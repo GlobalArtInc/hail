@@ -132,12 +132,12 @@ async fn token_errors_are_oauth_json_and_never_cached() {
     .await;
     assert!(
         metrics
-            .text
+            .raw()
             .contains(r#"hail_token_rejections_total{endpoint="token",reason="grant_type"} 1"#),
         "{}",
-        metrics.text
+        metrics.raw()
     );
-    assert!(metrics.text.contains("hail_http_requests_total"));
+    assert!(metrics.raw().contains("hail_http_requests_total"));
 }
 
 const FAILING: &str = "grant_type=password&client_id=hail-desktop";
@@ -280,11 +280,11 @@ async fn the_separate_metrics_listener_also_reports_token_metrics() {
     .await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(
-        reply.text.contains("hail_signing_key_rotations_total 0"),
+        reply.raw().contains("hail_signing_key_rotations_total 0"),
         "{}",
-        reply.text
+        reply.raw()
     );
-    assert!(reply.text.contains("hail_db_pool_connections"));
+    assert!(reply.raw().contains("hail_db_pool_connections"));
 }
 
 #[tokio::test]
@@ -341,4 +341,31 @@ async fn body_reads_beyond_the_concurrency_limit_get_503() {
     }
     drop(stream);
     servers.shut_down(Duration::from_secs(1)).await;
+}
+
+#[test]
+fn reply_messages_never_show_token_values() {
+    let raw = r#"{"access_token":"live-access-value","refresh_token":"live-refresh-value","token_type":"Bearer","push":{"handle":"live-handle-value"}}"#;
+    let reply = Reply::new(StatusCode::OK, axum::http::HeaderMap::new(), raw.to_owned());
+    for shown in [reply.summary(), format!("{reply:?}")] {
+        assert!(shown.contains("status 200"), "{shown}");
+        assert!(shown.contains("<redacted, 17 chars>"), "{shown}");
+        assert!(shown.contains("Bearer"), "{shown}");
+        for value in [
+            "live-access-value",
+            "live-refresh-value",
+            "live-handle-value",
+        ] {
+            assert!(
+                !shown.contains(value),
+                "a token value reached a test message"
+            );
+        }
+    }
+    let plain = Reply::new(
+        StatusCode::OK,
+        axum::http::HeaderMap::new(),
+        "not json live-access-value".to_owned(),
+    );
+    assert!(!plain.summary().contains("live-access-value"));
 }

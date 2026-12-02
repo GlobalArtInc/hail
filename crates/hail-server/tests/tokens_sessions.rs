@@ -116,7 +116,7 @@ async fn app_clients_need_hail_client_and_console_sessions_have_no_device() {
     let with = harness
         .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
         .await;
-    assert_eq!(with.status, StatusCode::OK, "{}", with.text);
+    assert_eq!(with.status, StatusCode::OK, "{}", with.summary());
     let desktop = issued(&with);
     let missing = send(
         &harness.router,
@@ -136,7 +136,7 @@ async fn app_clients_need_hail_client_and_console_sessions_have_no_device() {
             None,
         )
         .await;
-    assert_eq!(console.status, StatusCode::OK, "{}", console.text);
+    assert_eq!(console.status, StatusCode::OK, "{}", console.summary());
     assert!(console.body.get("device_id").is_none());
     let console = issued(&console);
     let shown = send(
@@ -221,7 +221,10 @@ async fn tokens_codes_and_verifiers_never_reach_logs_or_debug_output() {
         grant,
     );
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("refresh token presented again"), "{logs}");
+    assert!(
+        logs.contains("refresh token presented again"),
+        "the reuse warning was not logged"
+    );
     for secret in [
         code.expose(),
         verifier.as_str(),

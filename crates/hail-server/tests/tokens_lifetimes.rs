@@ -36,7 +36,7 @@ async fn each_refresh_slides_the_session_until_the_absolute_limit() {
             StatusCode::OK,
             "day {}: {}",
             elapsed.whole_days(),
-            reply.text
+            reply.summary()
         );
         current = issued(&reply);
     }
@@ -45,7 +45,7 @@ async fn each_refresh_slides_the_session_until_the_absolute_limit() {
         .clock
         .advance(SESSION_LIFETIME - elapsed - Duration::minutes(1));
     let last = harness.refresh(&current.refresh).await;
-    assert_eq!(last.status, StatusCode::OK, "{}", last.text);
+    assert_eq!(last.status, StatusCode::OK, "{}", last.summary());
     current = issued(&last);
     harness
         .clock
@@ -343,7 +343,7 @@ async fn a_secret_store_timeout_answers_503_with_retry_after() {
             reply.status,
             StatusCode::SERVICE_UNAVAILABLE,
             "{}",
-            reply.text
+            reply.summary()
         );
         assert_eq!(reply.body["error"], "temporarily_unavailable");
         assert!(reply.headers.contains_key(axum::http::header::RETRY_AFTER));
@@ -408,7 +408,7 @@ async fn successes_do_not_use_the_failure_limit_and_failures_stay_with_their_add
             ),
         )
         .await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
     }
     for _ in 0..3 {
         let reply = send(
@@ -436,6 +436,6 @@ async fn successes_do_not_use_the_failure_limit_and_failures_stay_with_their_add
         ),
     )
     .await;
-    assert_eq!(elsewhere.status, StatusCode::OK, "{}", elsewhere.text);
+    assert_eq!(elsewhere.status, StatusCode::OK, "{}", elsewhere.summary());
     harness.finish().await;
 }

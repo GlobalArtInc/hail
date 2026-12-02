@@ -210,7 +210,7 @@ async fn a_server_without_the_private_key_refuses_to_issue_but_still_verifies() 
             Some(DESKTOP_CLIENT),
         )
         .await;
-    assert_eq!(retry.status, StatusCode::OK, "{}", retry.text);
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.summary());
     harness.finish().await;
 }
 
