@@ -9,6 +9,8 @@ mod tests;
 
 use core::ffi::{CStr, c_int};
 use std::fmt;
+use std::io;
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard};
 
@@ -21,7 +23,7 @@ const MAX_STATIC_MODULES: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProbeError {
-    LockPoisoned,
+    SignalState(i32),
     LibreInit(i32),
     Config(i32),
     BaresipInit(i32),
@@ -32,7 +34,9 @@ pub enum ProbeError {
 impl fmt::Display for ProbeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LockPoisoned => f.write_str("engine lock poisoned by an earlier failure"),
+            Self::SignalState(code) => {
+                write!(f, "cannot read the SIGPIPE disposition (error {code})")
+            }
             Self::LibreInit(code) => write!(f, "libre initialisation failed (error {code})"),
             Self::Config(code) => write!(f, "baresip configuration failed (error {code})"),
             Self::BaresipInit(code) => write!(f, "baresip initialisation failed (error {code})"),
@@ -47,7 +51,7 @@ impl fmt::Display for ProbeError {
 impl std::error::Error for ProbeError {}
 
 pub fn engine_probe() -> Result<Vec<String>, ProbeError> {
-    let lock = engine_lock()?;
+    let lock = engine_lock();
     probe_locked(&lock)
 }
 
@@ -58,13 +62,17 @@ fn probe_locked(_lock: &MutexGuard<'static, ()>) -> Result<Vec<String>, ProbeErr
     session.loaded_modules()
 }
 
-fn engine_lock() -> Result<MutexGuard<'static, ()>, ProbeError> {
-    ENGINE_LOCK.lock().map_err(|_| ProbeError::LockPoisoned)
+fn engine_lock() -> MutexGuard<'static, ()> {
+    ENGINE_LOCK.lock().unwrap_or_else(|poisoned| {
+        ENGINE_LOCK.clear_poison();
+        poisoned.into_inner()
+    })
 }
 
 #[derive(Default)]
 struct Session {
     log_level: Option<c_int>,
+    sigpipe: Option<libc::sigaction>,
     libre: bool,
     conf: bool,
     baresip: bool,
@@ -75,6 +83,7 @@ impl Session {
     fn start(&mut self) -> Result<(), ProbeError> {
         self.log_level = Some(unsafe { ffi::log_level_get() });
         unsafe { ffi::log_level_set(ffi::LEVEL_WARN) };
+        self.sigpipe = Some(sigpipe_disposition()?);
 
         self.libre = true;
         check(unsafe { ffi::libre_init() }, ProbeError::LibreInit)?;
@@ -147,11 +156,27 @@ impl Drop for Session {
                 ffi::re_thread_async_close();
                 ffi::libre_close();
             }
+            if let Some(previous) = self.sigpipe.take() {
+                let code = libc::sigaction(libc::SIGPIPE, &previous, ptr::null_mut());
+                debug_assert_eq!(code, 0, "SIGPIPE disposition not restored");
+            }
             if let Some(level) = self.log_level {
                 ffi::log_level_set(level);
             }
         }
     }
+}
+
+fn sigpipe_disposition() -> Result<libc::sigaction, ProbeError> {
+    let mut current = MaybeUninit::<libc::sigaction>::zeroed();
+    let code = unsafe { libc::sigaction(libc::SIGPIPE, ptr::null(), current.as_mut_ptr()) };
+    if code != 0 {
+        let errno = io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or_default();
+        return Err(ProbeError::SignalState(errno));
+    }
+    Ok(unsafe { current.assume_init() })
 }
 
 fn check(code: c_int, err: fn(i32) -> ProbeError) -> Result<(), ProbeError> {

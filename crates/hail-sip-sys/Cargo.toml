@@ -8,6 +8,7 @@ links = "baresip"
 build = "build.rs"
 
 [dependencies]
+libc = "0.2"
 openssl-sys = { version = "0.9.118", features = ["vendored"] }
 
 [build-dependencies]

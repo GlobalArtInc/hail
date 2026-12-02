@@ -1,9 +1,11 @@
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-const COMMON_MODULES: [&str; 8] = [
-    "opus", "libg722", "g711", "srtp", "stun", "turn", "ice", "mwi",
+const COMMON_MODULES: [&str; 9] = [
+    "opus", "libg722", "g711", "auconv", "auresamp", "srtp", "stun", "turn", "mwi",
 ];
 
 struct OpenSsl {
@@ -18,6 +20,8 @@ struct Env {
     out_dir: PathBuf,
     profile: &'static str,
     empty_pkg_config: PathBuf,
+    deployment_target: Option<String>,
+    openssl_root: PathBuf,
 }
 
 fn main() {
@@ -40,6 +44,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", third_party.join(dir).display());
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    println!("cargo:rerun-if-env-changed=NM");
+
+    let deployment_target = (target_os == "macos").then(macos_deployment_target);
+    let openssl = openssl_paths();
 
     let empty_pkg_config = out_dir.join("empty-pkg-config");
     fs::create_dir_all(&empty_pkg_config).expect("cannot create empty pkg-config dir");
@@ -49,15 +58,19 @@ fn main() {
         out_dir,
         profile,
         empty_pkg_config,
+        deployment_target,
+        openssl_root: openssl.root.clone(),
     };
 
     let modules = module_set(&target_os);
-    let openssl = openssl_paths();
     let opus = build_opus(&env);
     let g722 = build_g722(&env);
     let re = build_re(&env, &openssl);
     let baresip = build_baresip(&env, &openssl, &re, &opus, &g722, &modules);
     verify_static_modules(&baresip, &modules);
+    verify_openssl_enabled(&env.out_dir.join("re").join("build"));
+    verify_openssl_enabled(&baresip);
+    verify_libre_links_openssl(&re.join("lib").join("libre.a"));
 
     println!("cargo:rustc-link-search=native={}", baresip.display());
     println!(
@@ -99,6 +112,52 @@ fn module_set(target_os: &str) -> Vec<&'static str> {
     modules
 }
 
+fn macos_deployment_target() -> String {
+    if let Some(value) = env::var("MACOSX_DEPLOYMENT_TARGET")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        return value;
+    }
+    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
+    let target = required_env("TARGET");
+    let output = Command::new(&rustc)
+        .args(["--print", "deployment-target", "--target", &target])
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run {rustc}: {e}"));
+    if !output.status.success() {
+        panic!("{rustc} --print deployment-target failed for {target}");
+    }
+    let text = String::from_utf8(output.stdout).expect("rustc printed non-UTF-8 output");
+    let value = text
+        .trim()
+        .strip_prefix("MACOSX_DEPLOYMENT_TARGET=")
+        .unwrap_or_else(|| panic!("unexpected rustc deployment target output: {text}"))
+        .to_owned();
+    println!(
+        "cargo:warning=MACOSX_DEPLOYMENT_TARGET is not set: vendored C code targets the rustc default {value}, but openssl-sys builds OpenSSL for the SDK version; set MACOSX_DEPLOYMENT_TARGET for consistent artifacts"
+    );
+    value
+}
+
+fn c_build(env: &Env) -> cc::Build {
+    let mut build = cc::Build::new();
+    build
+        .flag(format!(
+            "-ffile-prefix-map={}=third_party",
+            env.third_party.display()
+        ))
+        .flag(format!(
+            "-ffile-prefix-map={}=openssl",
+            env.openssl_root.display()
+        ))
+        .flag(format!("-ffile-prefix-map={}=out", env.out_dir.display()));
+    if let Some(target) = &env.deployment_target {
+        build.env("MACOSX_DEPLOYMENT_TARGET", target);
+    }
+    build
+}
+
 fn openssl_paths() -> OpenSsl {
     let root = PathBuf::from(env::var("DEP_OPENSSL_ROOT").unwrap_or_else(|_| {
         panic!(
@@ -126,6 +185,11 @@ fn openssl_paths() -> OpenSsl {
 
 fn cmake_config(env: &Env, source: &str, out: &str) -> cmake::Config {
     let mut cfg = cmake::Config::new(env.third_party.join(source));
+    cfg.init_c_cfg(c_build(env));
+    if let Some(target) = &env.deployment_target {
+        cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", target)
+            .env("MACOSX_DEPLOYMENT_TARGET", target);
+    }
     cfg.out_dir(env.out_dir.join(out))
         .profile(env.profile)
         .env("PKG_CONFIG_LIBDIR", &env.empty_pkg_config)
@@ -134,6 +198,13 @@ fn cmake_config(env: &Env, source: &str, out: &str) -> cmake::Config {
         .define("CMAKE_FIND_USE_PACKAGE_REGISTRY", "OFF")
         .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON");
     cfg
+}
+
+fn harden(cfg: &mut cmake::Config, env: &Env) {
+    cfg.cflag("-fstack-protector-strong");
+    if env.profile == "Release" {
+        cfg.cflag("-U_FORTIFY_SOURCE").cflag("-D_FORTIFY_SOURCE=2");
+    }
 }
 
 fn re_options(cfg: &mut cmake::Config, openssl: &OpenSsl) {
@@ -165,7 +236,7 @@ fn build_g722(env: &Env) -> PathBuf {
     let src = env.third_party.join("libg722");
     let out = env.out_dir.join("g722");
     fs::create_dir_all(&out).expect("cannot create g722 output dir");
-    cc::Build::new()
+    c_build(env)
         .files([src.join("g722_encode.c"), src.join("g722_decode.c")])
         .include(&src)
         .warnings(false)
@@ -181,6 +252,7 @@ fn build_re(env: &Env, openssl: &OpenSsl) -> PathBuf {
     cfg.define("LIBRE_BUILD_SHARED", "OFF")
         .define("LIBRE_BUILD_STATIC", "ON");
     re_options(&mut cfg, openssl);
+    harden(&mut cfg, env);
     let install = cfg.build();
     require_file(&install.join("lib").join("libre.a"));
     install
@@ -196,6 +268,7 @@ fn build_baresip(
 ) -> PathBuf {
     let mut cfg = cmake_config(env, "baresip", "baresip");
     cfg.define("STATIC", "ON")
+        .define("CMAKE_INSTALL_PREFIX", "/nonexistent")
         .define("MODULES", modules.join(";"))
         .define("re_DIR", env.third_party.join("re").join("cmake"))
         .define("RE_INCLUDE_DIR", re.join("include").join("re"))
@@ -206,6 +279,7 @@ fn build_baresip(
         .define("LIBG722_LIBRARY", g722.join("libg722.a"))
         .build_target("baresip");
     re_options(&mut cfg, openssl);
+    harden(&mut cfg, env);
     let build = cfg.build().join("build");
     require_file(&build.join("libbaresip.a"));
     build
@@ -226,6 +300,45 @@ fn verify_static_modules(baresip_build: &Path, modules: &[&str]) {
     have.sort_unstable();
     if want != have {
         panic!("baresip static module table mismatch: requested {want:?}, built {have:?}");
+    }
+}
+
+fn verify_openssl_enabled(build_dir: &Path) {
+    let cache_path = build_dir.join("CMakeCache.txt");
+    let cache = fs::read_to_string(&cache_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", cache_path.display()));
+    if !cache.lines().any(|l| l.trim() == "USE_OPENSSL:BOOL=ON") {
+        panic!(
+            "{} does not have USE_OPENSSL:BOOL=ON; TLS, DTLS and SRTP would be stubs",
+            cache_path.display()
+        );
+    }
+}
+
+fn verify_libre_links_openssl(libre: &Path) {
+    let nm = env::var("NM").unwrap_or_else(|_| "nm".to_owned());
+    let output = match Command::new(&nm).arg(libre).output() {
+        Ok(output) => output,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            println!(
+                "cargo:warning={nm} not found; skipping the check that libre.a references SSL_CTX_new"
+            );
+            return;
+        }
+        Err(e) => panic!("cannot run {nm}: {e}"),
+    };
+    if !output.status.success() {
+        panic!("{nm} {} failed", libre.display());
+    }
+    let symbols = String::from_utf8_lossy(&output.stdout);
+    let references_ssl = symbols.lines().any(|line| {
+        let mut fields = line.split_whitespace().rev();
+        let name = fields.next().unwrap_or_default();
+        let kind = fields.next().unwrap_or_default();
+        kind == "U" && name.trim_start_matches('_') == "SSL_CTX_new"
+    });
+    if !references_ssl {
+        panic!("libre.a does not reference SSL_CTX_new; it was built without OpenSSL");
     }
 }
 
