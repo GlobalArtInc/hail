@@ -3,9 +3,10 @@ import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/en.json';
+import devEn from '../screens/devtools/en.json';
 
 const SRC = join(import.meta.dirname, '..');
-const KEYS: ReadonlySet<string> = new Set(Object.keys(en));
+const KEYS: ReadonlySet<string> = new Set([...Object.keys(en), ...Object.keys(devEn)]);
 const KEY_SHAPE = /^(app|common|error|devtools)\.[a-z][a-z0-9_.-]*$/;
 const TEXT_ATTRIBUTES: ReadonlySet<string> = new Set([
   'aria-label',
@@ -101,7 +102,7 @@ describe('source rules', () => {
         if (
           ts.isCallExpression(node) &&
           ts.isIdentifier(node.expression) &&
-          node.expression.text === 't'
+          (node.expression.text === 't' || node.expression.text === 'dt')
         ) {
           const [first] = node.arguments;
           if (first !== undefined && ts.isStringLiteralLike(first)) {

@@ -50,7 +50,7 @@ describe('locale resolution', () => {
 describe('catalog', () => {
   it('only carries the namespaces the desktop app uses', () => {
     const prefixes = new Set(Object.keys(en).map((key) => key.split('.')[0]));
-    expect([...prefixes].sort()).toEqual(['app', 'common', 'devtools', 'error']);
+    expect([...prefixes].sort()).toEqual(['app', 'common', 'error']);
   });
 
   it('formats durations', () => {

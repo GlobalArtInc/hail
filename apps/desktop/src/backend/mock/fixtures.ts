@@ -1,4 +1,5 @@
 import { partyFromContact } from '../party';
+import { SIGN_IN_START, emptySnapshot } from '../snapshot';
 import type {
   Account,
   AppSnapshot,
@@ -9,7 +10,6 @@ import type {
   HistoryEntry,
   IncomingCall,
   Party,
-  SignInState,
   UpdateState,
   UserProfile,
 } from '../types';
@@ -17,6 +17,7 @@ import type {
 export const MOCK_NOW_MS = new Date(2026, 11, 2, 10, 14).getTime();
 export const MOCK_SERVER = 'hail.example.com';
 export const MOCK_ORGANISATION = 'Example Corp';
+export { SIGN_IN_START };
 export const MOCK_VERSION = '1.0.0';
 
 const MINUTE_MS = 60_000;
@@ -244,20 +245,6 @@ export const DIAGNOSTICS: DiagnosticsState = {
   lastExportFile: null,
 };
 
-export const SIGN_IN_START: SignInState = {
-  step: 'address',
-  address: '',
-  domain: null,
-  organisation: null,
-  displayName: null,
-  methods: [],
-  challenge: null,
-  serverMessage: null,
-  requiredVersion: null,
-  provisioningDone: 0,
-  acceptedAccounts: 0,
-};
-
 export function makeCall(
   id: string,
   party: Party,
@@ -287,29 +274,18 @@ export function makeIncoming(id: string, party: Party, accountId: string): Incom
 
 export function baseSnapshot(): AppSnapshot {
   return {
+    ...emptySnapshot(),
     nowMs: MOCK_NOW_MS,
     core: { status: 'running', dataDirReady: true },
     session: 'signed-in',
-    revoked: false,
     user: MOCK_USER,
-    devMode: false,
-    network: 'online',
-    server: 'reachable',
     accounts: DEFAULT_ACCOUNTS,
     contacts: CONTACTS,
-    directoryStatus: 'ready',
     history: HISTORY,
     newMissedCount: 2,
     voicemailCount: 3,
-    calls: [],
-    focusedCallId: null,
-    incoming: [],
-    transfer: null,
     audio: AUDIO,
     update: UPDATE,
     diagnostics: DIAGNOSTICS,
-    signIn: SIGN_IN_START,
-    settings: { personalAccountsAllowed: true, doNotDisturb: false, language: 'system' },
-    error: null,
   };
 }

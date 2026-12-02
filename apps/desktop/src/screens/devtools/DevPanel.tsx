@@ -1,20 +1,20 @@
 import { useDevControls, useSnapshot } from '../../backend/react';
 import type { DevScenarioGroup, ThemePreference } from '../../backend/types';
 import { Checkbox } from '../../design';
-import { useT } from '../../i18n/react';
-import type { TranslationKey } from '../../i18n';
 import { hrefFor } from '../../router/route';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useDevT } from './i18n';
+import type { DevKey } from './i18n';
 import { SCENARIO_KEYS, SIGN_IN_STEP_KEYS } from './labels';
 
 interface ThemeChoice {
   readonly value: ThemePreference;
-  readonly label: TranslationKey;
+  readonly label: DevKey;
 }
 
 interface GroupSpec {
   readonly group: DevScenarioGroup;
-  readonly label: TranslationKey;
+  readonly label: DevKey;
 }
 
 const THEMES: readonly ThemeChoice[] = [
@@ -32,7 +32,7 @@ const GROUPS: readonly GroupSpec[] = [
 ];
 
 export function DevPanel() {
-  const t = useT();
+  const t = useDevT();
   const dev = useDevControls();
   const snapshot = useSnapshot();
   const theme = useTheme();

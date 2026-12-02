@@ -21,6 +21,10 @@ export function readStoredTheme(): ThemePreference {
   return PREFERENCES.find((preference) => preference === stored) ?? 'system';
 }
 
+export function storeTheme(preference: ThemePreference): void {
+  window.localStorage.setItem(STORAGE_KEY, preference);
+}
+
 export function applyTheme(preference: ThemePreference): void {
   const root = document.documentElement;
   if (preference === 'system') {
@@ -38,7 +42,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   }, [preference]);
 
   const setPreference = useCallback((next: ThemePreference) => {
-    window.localStorage.setItem(STORAGE_KEY, next);
+    storeTheme(next);
     setPreferenceState(next);
   }, []);
 

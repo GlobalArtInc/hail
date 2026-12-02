@@ -6,6 +6,7 @@ import type { TranslationKey } from '../../i18n';
 import { useNavigate } from '../../router/route';
 import { ACCOUNT_STATUS_KEYS, dotFor, summarize } from '../../shell/status';
 import type { RegistrationSummary } from '../../shell/status';
+import { useDevT } from './i18n';
 
 interface SummaryView {
   readonly icon: IconName;
@@ -28,6 +29,7 @@ const VIEWS: Readonly<Record<RegistrationSummary, SummaryView>> = {
 
 export function MenuBarPreview() {
   const t = useT();
+  const dt = useDevT();
   const snapshot = useSnapshot();
   const navigate = useNavigate();
   const summary = summarize(snapshot);
@@ -42,7 +44,7 @@ export function MenuBarPreview() {
             navigate('keypad');
           }}
         />
-        <span className="win-title">{t('devtools.menubar.title')}</span>
+        <span className="win-title">{dt('devtools.menubar.title')}</span>
       </div>
       <div className="menubar-preview">
         <div className="menubar">

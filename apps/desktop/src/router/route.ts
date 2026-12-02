@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { MOCK_AVAILABLE } from '../mode';
 
 export type RouteName =
   | 'keypad'
@@ -35,9 +36,15 @@ export const DEFAULT_ROUTE: RouteName = 'keypad';
 
 const ROUTE_NAMES = Object.keys(ROUTE_PATHS) as readonly RouteName[];
 
-export function parseRoute(hash: string): RouteName {
+const DEV_ROUTES: readonly RouteName[] = ['menubar'];
+
+export function parseRoute(hash: string, devRoutes: boolean = MOCK_AVAILABLE): RouteName {
   const path = hash.replace(/^#/, '').split('?')[0] ?? '';
-  return ROUTE_NAMES.find((name) => ROUTE_PATHS[name] === path) ?? DEFAULT_ROUTE;
+  return (
+    ROUTE_NAMES.find(
+      (name) => ROUTE_PATHS[name] === path && (devRoutes || !DEV_ROUTES.includes(name)),
+    ) ?? DEFAULT_ROUTE
+  );
 }
 
 export function hrefFor(route: RouteName): string {

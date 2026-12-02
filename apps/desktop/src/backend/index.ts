@@ -1,19 +1,25 @@
-import { MockBackend } from './mock/MockBackend';
+import { loadMockBackend } from '../dev/entry';
+import { MOCK_AVAILABLE } from '../mode';
 import { TauriBackend } from './tauri/TauriBackend';
 import type { BackendKind, HailBackend } from './types';
 
 export function resolveBackendKind(): BackendKind {
-  const configured = import.meta.env.VITE_BACKEND;
-  if (configured === 'mock' || configured === 'tauri') {
-    return configured;
+  if (!MOCK_AVAILABLE) {
+    return 'tauri';
   }
-  return import.meta.env.DEV ? 'mock' : 'tauri';
+  return import.meta.env.VITE_BACKEND === 'tauri' ? 'tauri' : 'mock';
 }
 
-export function createBackend(kind: BackendKind, scenario?: string): HailBackend {
-  return kind === 'mock' ? new MockBackend(scenario) : new TauriBackend();
+export async function createBackend(kind: BackendKind, scenario?: string): Promise<HailBackend> {
+  if (kind === 'tauri') {
+    return new TauriBackend();
+  }
+  if (loadMockBackend === null) {
+    throw new Error('The mock backend is not part of this build');
+  }
+  return loadMockBackend(scenario);
 }
 
 export function devToolsAvailable(kind: BackendKind): boolean {
-  return import.meta.env.DEV && kind === 'mock';
+  return MOCK_AVAILABLE && kind === 'mock';
 }

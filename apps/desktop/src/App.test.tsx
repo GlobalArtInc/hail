@@ -228,7 +228,7 @@ describe('development tools', () => {
   it('switches scenarios and the explicit theme', async () => {
     const user = userEvent.setup();
     renderApp('ready', '#/keypad', true);
-    await user.click(screen.getByText('Development controls'));
+    await user.click(await screen.findByText('Development controls'));
     await user.click(screen.getByRole('button', { name: 'Dark' }));
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     await user.click(screen.getByRole('button', { name: 'System' }));
@@ -247,8 +247,9 @@ describe('development tools', () => {
     ).toBeInTheDocument();
   });
 
-  it('draws the menu bar preview from the registration state', () => {
+  it('draws the menu bar preview from the registration state', async () => {
     renderApp('offline', '#/dev/menubar');
+    expect(await screen.findByText('Menu bar item preview')).toBeInTheDocument();
     expect(screen.getAllByText('No network connection').length).toBeGreaterThan(0);
   });
 });

@@ -1,13 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { BackendProvider, useBackend, useSnapshot } from './backend/react';
 import type { HailBackend } from './backend/types';
+import { DevPanel, MenuBarPreview } from './dev/entry';
 import { I18nProvider } from './i18n/react';
 import { useNavigate, useRoute } from './router/route';
 import type { RouteName } from './router/route';
 import { CallScreen } from './screens/call/CallScreen';
-import { DevPanel } from './screens/devtools/DevPanel';
-import { MenuBarPreview } from './screens/devtools/MenuBarPreview';
 import { DiagnosticsScreen } from './screens/diagnostics/DiagnosticsScreen';
 import { IncomingStack } from './screens/incoming/IncomingStack';
 import { IncomingWindow } from './screens/incoming/IncomingWindow';
@@ -77,7 +76,11 @@ function Screen({ route }: ScreenProps) {
     case 'incoming':
       return <IncomingWindow />;
     case 'menubar':
-      return <MenuBarPreview />;
+      return MenuBarPreview === null ? null : (
+        <Suspense fallback={null}>
+          <MenuBarPreview />
+        </Suspense>
+      );
   }
 }
 
@@ -153,7 +156,11 @@ export function App({ backend, showDevTools }: AppProps) {
       <BackendProvider backend={backend}>
         <Localized>
           <Routes />
-          {showDevTools ? <DevPanel /> : null}
+          {showDevTools && DevPanel !== null ? (
+            <Suspense fallback={null}>
+              <DevPanel />
+            </Suspense>
+          ) : null}
         </Localized>
       </BackendProvider>
     </ThemeProvider>

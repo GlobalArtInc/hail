@@ -1,7 +1,7 @@
 import type { SignInStep } from '../../backend/types';
-import type { TranslationKey } from '../../i18n';
+import type { DevKey } from './i18n';
 
-export const SCENARIO_KEYS: Readonly<Record<string, TranslationKey>> = {
+export const SCENARIO_KEYS: Readonly<Record<string, DevKey>> = {
   ready: 'devtools.scenario.ready',
   offline: 'devtools.scenario.offline',
   unreachable: 'devtools.scenario.unreachable',
@@ -36,7 +36,7 @@ export const SCENARIO_KEYS: Readonly<Record<string, TranslationKey>> = {
   'audio-granted': 'devtools.scenario.audio-granted',
 };
 
-export const SIGN_IN_STEP_KEYS: Readonly<Record<SignInStep, TranslationKey>> = {
+export const SIGN_IN_STEP_KEYS: Readonly<Record<SignInStep, DevKey>> = {
   address: 'devtools.signin.address',
   resolving: 'devtools.signin.resolving',
   notfound: 'devtools.signin.notfound',

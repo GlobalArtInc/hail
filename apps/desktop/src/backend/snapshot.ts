@@ -1,0 +1,72 @@
+import type { AppSnapshot, SignInState } from './types';
+
+export const SIGN_IN_START: SignInState = {
+  step: 'address',
+  address: '',
+  domain: null,
+  organisation: null,
+  displayName: null,
+  methods: [],
+  challenge: null,
+  serverMessage: null,
+  requiredVersion: null,
+  provisioningDone: 0,
+  acceptedAccounts: 0,
+};
+
+export function emptySnapshot(): AppSnapshot {
+  const version = import.meta.env.VITE_APP_VERSION;
+  return {
+    nowMs: Date.now(),
+    core: { status: 'stopped', dataDirReady: false },
+    session: 'needs-sign-in',
+    revoked: false,
+    user: null,
+    devMode: false,
+    network: 'online',
+    server: 'reachable',
+    accounts: [],
+    contacts: [],
+    directoryStatus: 'ready',
+    history: [],
+    newMissedCount: 0,
+    voicemailCount: 0,
+    calls: [],
+    focusedCallId: null,
+    incoming: [],
+    transfer: null,
+    audio: {
+      inputs: [],
+      outputs: [],
+      inputId: '',
+      outputId: '',
+      ringerId: '',
+      noiseReduction: false,
+      autoGain: false,
+      permission: 'granted',
+      levelPercent: 0,
+      test: 'idle',
+    },
+    update: {
+      status: 'up-to-date',
+      currentVersion: version,
+      coreVersion: version,
+      availableVersion: null,
+      requiredVersion: null,
+      managedBy: null,
+    },
+    diagnostics: {
+      call: null,
+      registrations: [],
+      localAddress: '',
+      publicAddress: '',
+      lossSeries: [],
+      jitterSeries: [],
+      traceEnabled: false,
+      lastExportFile: null,
+    },
+    signIn: SIGN_IN_START,
+    settings: { personalAccountsAllowed: true, doNotDisturb: false, language: 'system' },
+    error: null,
+  };
+}

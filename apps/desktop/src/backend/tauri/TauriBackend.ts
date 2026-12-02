@@ -10,7 +10,7 @@ import type {
   SnapshotListener,
   Unsubscribe,
 } from '../types';
-import { baseSnapshot } from '../mock/fixtures';
+import { emptySnapshot } from '../snapshot';
 import {
   CORE_EVENT_NAME,
   CORE_START_COMMAND,
@@ -22,20 +22,6 @@ import {
 } from './contract';
 
 type ActionName = keyof BackendActions;
-
-function emptySnapshot(): AppSnapshot {
-  return {
-    ...baseSnapshot(),
-    core: { status: 'stopped', dataDirReady: false },
-    session: 'needs-sign-in',
-    user: null,
-    accounts: [],
-    contacts: [],
-    history: [],
-    newMissedCount: 0,
-    voicemailCount: 0,
-  };
-}
 
 function describe(error: unknown): string {
   const code = parseCommandError(error);
