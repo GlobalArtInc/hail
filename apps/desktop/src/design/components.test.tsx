@@ -1,0 +1,128 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../i18n/react';
+import {
+  Banner,
+  Button,
+  Checkbox,
+  IconButton,
+  LevelMeter,
+  SecretField,
+  Sheet,
+  Switch,
+} from './index';
+
+interface HostProps {
+  readonly open: boolean;
+}
+
+function wrap(node: React.ReactNode) {
+  return render(<I18nProvider preference="en">{node}</I18nProvider>);
+}
+
+describe('buttons', () => {
+  it('names an icon button from its label and keeps it focusable', async () => {
+    const onClick = vi.fn();
+    wrap(<IconButton icon="settings" label="Settings" onClick={onClick} />);
+    const button = screen.getByRole('button', { name: 'Settings' });
+    await userEvent.tab();
+    expect(button).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('disables and marks a busy button', () => {
+    wrap(
+      <Button busy variant="primary">
+        Continue
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Continue' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+  });
+});
+
+describe('form controls', () => {
+  it('exposes a switch with its state and toggles from the keyboard', async () => {
+    const onChange = vi.fn();
+    wrap(<Switch label="Ring" checked={false} onChange={onChange} />);
+    const control = screen.getByRole('switch', { name: 'Ring' });
+    await userEvent.tab();
+    await userEvent.keyboard(' ');
+    expect(control).not.toBeChecked();
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it('labels a checkbox by its text', () => {
+    wrap(
+      <Checkbox checked onChange={vi.fn()}>
+        Reduce background noise
+      </Checkbox>,
+    );
+    expect(screen.getByRole('checkbox', { name: 'Reduce background noise' })).toBeChecked();
+  });
+
+  it('toggles secret visibility with a pressed button', async () => {
+    wrap(<SecretField label="Password" defaultValue="hunter2" />);
+    const input = screen.getByLabelText('Password');
+    expect(input).toHaveAttribute('type', 'password');
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(input).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('exposes a level meter with its value clamped', () => {
+    wrap(<LevelMeter label="Input level" percent={140} />);
+    const meter = screen.getByRole('meter', { name: 'Input level' });
+    expect(meter).toHaveAttribute('aria-valuenow', '100');
+  });
+});
+
+describe('banner and sheet', () => {
+  it('announces blocking banners as alerts', () => {
+    wrap(
+      <Banner tone="danger" icon="circle-alert" role="alert" title="Problem">
+        Details
+      </Banner>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Problem');
+  });
+
+  it('labels a dialog, focuses the safe button, closes on Escape and returns focus', async () => {
+    const onClose = vi.fn();
+    function Host({ open }: HostProps) {
+      return (
+        <I18nProvider preference="en">
+          <button type="button">Trigger</button>
+          {open ? (
+            <Sheet
+              role="alertdialog"
+              title="Sign out?"
+              onClose={onClose}
+              footer={
+                <>
+                  <Button data-autofocus>Cancel</Button>
+                  <Button variant="danger">Sign out</Button>
+                </>
+              }
+            />
+          ) : null}
+        </I18nProvider>
+      );
+    }
+    const { rerender } = render(<Host open={false} />);
+    screen.getByRole('button', { name: 'Trigger' }).focus();
+    rerender(<Host open />);
+    expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+    rerender(<Host open={false} />);
+    expect(screen.getByRole('button', { name: 'Trigger' })).toHaveFocus();
+  });
+});
