@@ -19,11 +19,14 @@ import { Banner, CardSkeleton, EmptyState, ErrorState, PageHead } from '../compo
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Icon } from '../components/Icon';
 import { Select } from '../components/Select';
+import type { SelectOption } from '../components/Select';
 import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
 import { formatList } from '../format';
 import { useAction } from '../hooks/useAction';
+import { useLoadMore } from '../hooks/useLoadMore';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
@@ -430,6 +433,7 @@ function PolicyEditor({ target, layerType, layer, emptyName, onSaved }: PolicyEd
   const effective = preview.data?.effective ?? layer.effective;
   const ignored = preview.data?.ignored ?? layer.ignored;
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const guard = useUnsavedChanges(dirty);
 
   const setValidity = (rowId: string, valid: boolean): void => {
     setInvalidRows((current) => {
@@ -531,8 +535,26 @@ function PolicyEditor({ target, layerType, layer, emptyName, onSaved }: PolicyEd
           {t('console.common.save')}
         </Button>
       </div>
+      {guard.dialog}
     </>
   );
+}
+
+const SUBJECT_PAGE = 100;
+
+function nonEmpty(value: string | null): string | undefined {
+  return value === null || value === '' ? undefined : value;
+}
+
+function withSelected(
+  options: readonly SelectOption[],
+  id: string | undefined,
+  name: string | null,
+): readonly SelectOption[] {
+  if (id === undefined || options.some((option) => option.value === id)) {
+    return options;
+  }
+  return [{ value: id, label: name ?? id }, ...options];
 }
 
 function userLayersText(user: User | undefined): string {
@@ -549,13 +571,16 @@ export function PoliciesPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get('layer');
   const layerType: LayerType = requested === 'group' || requested === 'user' ? requested : 'org';
-  const groups = useResource('policies-groups', () => api.listGroups({ limit: 100 }));
-  const users = useResource('policies-users', () => api.listUsers({ limit: 100 }));
-  const groupItems = groups.data?.items ?? [];
-  const userItems = users.data?.items ?? [];
-  const groupId =
-    groupItems.find((group) => group.id === params.get('group'))?.id ?? groupItems[0]?.id;
-  const userId = userItems.find((user) => user.id === params.get('user'))?.id ?? userItems[0]?.id;
+  const groups = useLoadMore('policies-groups', (cursor) =>
+    api.listGroups({ limit: SUBJECT_PAGE, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  const users = useLoadMore('policies-users', (cursor) =>
+    api.listUsers({ limit: SUBJECT_PAGE, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  const groupItems = groups.items;
+  const userItems = users.items;
+  const groupId = nonEmpty(params.get('group')) ?? groupItems[0]?.id;
+  const userId = nonEmpty(params.get('user')) ?? userItems[0]?.id;
 
   const target: PolicyTarget | null =
     layerType === 'org'
@@ -583,12 +608,17 @@ export function PoliciesPage() {
   const layerData = layer.data;
   const selectedUser = userItems.find((user) => user.id === userId);
   const selectedGroup = groupItems.find((group) => group.id === groupId);
+  const layerName =
+    layerData !== null && layerData.scope.type !== 'org' && layerData.scope.id === target?.id
+      ? layerData.scope.name
+      : null;
   const subjectName =
     layerType === 'group'
-      ? (selectedGroup?.name ?? null)
+      ? (selectedGroup?.name ?? layerName)
       : layerType === 'user'
-        ? (selectedUser?.display_name ?? null)
+        ? (selectedUser?.display_name ?? layerName)
         : null;
+  const subjects = layerType === 'user' ? users : groups;
 
   return (
     <>
@@ -626,7 +656,11 @@ export function PoliciesPage() {
           onChange={(event) => {
             update({ group: event.target.value });
           }}
-          options={groupItems.map((group) => ({ value: group.id, label: group.name }))}
+          options={withSelected(
+            groupItems.map((group) => ({ value: group.id, label: group.name })),
+            groupId,
+            layerType === 'group' ? layerName : null,
+          )}
         />
         <Select
           label={t('console.policies.select_user')}
@@ -637,9 +671,31 @@ export function PoliciesPage() {
           onChange={(event) => {
             update({ user: event.target.value });
           }}
-          options={userItems.map((user) => ({ value: user.id, label: user.display_name }))}
+          options={withSelected(
+            userItems.map((user) => ({ value: user.id, label: user.display_name })),
+            userId,
+            layerType === 'user' ? layerName : null,
+          )}
         />
+        {layerType !== 'org' && subjects.hasMore ? (
+          <Button size="sm" busy={subjects.loadingMore} onClick={subjects.loadMore}>
+            {layerType === 'user'
+              ? t('console.policies.load_more_users')
+              : t('console.policies.load_more_groups')}
+          </Button>
+        ) : null}
       </div>
+      {subjects.moreError === null ? null : (
+        <ErrorBanner
+          error={subjects.moreError}
+          title={
+            layerType === 'user'
+              ? t('console.policies.load_more_users')
+              : t('console.policies.load_more_groups')
+          }
+          className="mb-4"
+        />
+      )}
       {layerType === 'user' && selectedUser !== undefined ? (
         <p className="hint mb-4">
           {t('console.policies.user.effective', {
@@ -648,7 +704,7 @@ export function PoliciesPage() {
           })}
         </p>
       ) : null}
-      {target === null && groups.data !== null && users.data !== null ? (
+      {target === null && groups.status === 'success' && users.status === 'success' ? (
         <EmptyState
           icon={layerType === 'group' ? 'users' : 'user'}
           title={

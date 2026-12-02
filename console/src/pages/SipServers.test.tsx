@@ -145,3 +145,20 @@ describe('SIP server form', () => {
     expect(await screen.findByText("Couldn't load SIP servers")).toBeInTheDocument();
   });
 });
+
+describe('unsaved changes', () => {
+  it('asks before leaving an edited form and stays when told to', async () => {
+    const { user, router } = renderRoute('/sip-servers/srv_main');
+    const label = await screen.findByLabelText('Label');
+    await user.type(label, ' edited');
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    await user.click(within(nav).getByRole('link', { name: 'Users' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Leave without saving?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Stay on this page' }));
+    expect(router.state.location.pathname).toBe('/sip-servers/srv_main');
+    expect(screen.getByLabelText('Label')).toHaveValue('Main PBX edited');
+    await user.click(within(nav).getByRole('link', { name: 'Users' }));
+    await user.click(await screen.findByRole('button', { name: 'Leave without saving' }));
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
+  });
+});

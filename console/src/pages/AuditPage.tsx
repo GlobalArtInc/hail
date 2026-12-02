@@ -1,5 +1,4 @@
 import { Fragment, useState } from 'react';
-import { useSearchParams } from 'react-router';
 import type { AuditCategory, AuditEntry, AuditPeriod, AuditResult } from '../api/contract';
 import { useApi } from '../app/ApiProvider';
 import { auditActionLabel, auditActorLabel, auditTargetLabel } from '../audit';
@@ -12,15 +11,25 @@ import { SearchField } from '../components/SearchField';
 import { Select } from '../components/Select';
 import { TextField } from '../components/TextField';
 import { formatDateTimeSeconds, timeZoneLabel } from '../format';
-import { useCursorPager } from '../hooks/useCursorPager';
-import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
+import { parseChoice, useUrlFilters, useUrlText } from '../hooks/useUrlState';
 import { t } from '../i18n';
 
 const PAGE_SIZE = 50;
 
 type PeriodChoice = AuditPeriod | 'custom';
+
+const PERIODS: readonly PeriodChoice[] = ['24h', '7d', '30d', 'custom'];
+const DEFAULT_PERIOD: PeriodChoice = '7d';
+const CATEGORIES: readonly AuditCategory[] = [
+  'sign_in',
+  'devices',
+  'credentials',
+  'admin',
+  'server',
+];
+const RESULTS: readonly AuditResult[] = ['ok', 'fail'];
 
 function toIso(local: string): string | undefined {
   if (local === '') {
@@ -52,17 +61,17 @@ function ResultCell({ entry }: ResultCellProps) {
 export function AuditPage() {
   usePageTitle(t('console.audit.title'));
   const api = useApi();
-  const [params] = useSearchParams();
-  const [period, setPeriod] = useState<PeriodChoice>('7d');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [search, setSearch] = useState(params.get('q') ?? '');
-  const [category, setCategory] = useState('');
-  const [result, setResult] = useState('');
+  const filters = useUrlFilters();
+  const [search, setSearch] = useUrlText('q');
+  const period = parseChoice(filters.value('period'), PERIODS) ?? DEFAULT_PERIOD;
+  const from = filters.value('from');
+  const to = filters.value('to');
+  const query = filters.value('q');
+  const category = parseChoice(filters.value('category'), CATEGORIES);
+  const result = parseChoice(filters.value('result'), RESULTS);
   const [expanded, setExpanded] = useState<ReadonlySet<string> | null>(null);
-  const debounced = useDebounced(search);
-  const scope = `${period}|${from}|${to}|${debounced}|${category}|${result}`;
-  const pager = useCursorPager(scope);
+  const pager = filters.pager;
+  const scope = `${period}|${from}|${to}|${query}|${category ?? ''}|${result ?? ''}`;
   const audit = useResource(
     `audit|${scope}|${pager.cursor ?? ''}`,
     () => {
@@ -72,9 +81,9 @@ export function AuditPage() {
         ...(period === 'custom' ? {} : { period }),
         ...(period === 'custom' && fromIso !== undefined ? { from: fromIso } : {}),
         ...(period === 'custom' && toValue !== undefined ? { to: toValue } : {}),
-        q: debounced,
-        ...(category === '' ? {} : { category: category as AuditCategory }),
-        ...(result === '' ? {} : { result: result as AuditResult }),
+        q: query,
+        ...(category === undefined ? {} : { category }),
+        ...(result === undefined ? {} : { result }),
         limit: PAGE_SIZE,
         ...(pager.cursor === undefined ? {} : { cursor: pager.cursor }),
       });
@@ -98,12 +107,7 @@ export function AuditPage() {
   };
 
   const clear = (): void => {
-    setPeriod('7d');
-    setFrom('');
-    setTo('');
-    setSearch('');
-    setCategory('');
-    setResult('');
+    filters.set({ period: '', from: '', to: '', q: '', category: '', result: '' });
   };
 
   return (
@@ -115,7 +119,8 @@ export function AuditPage() {
           hideLabel
           value={period}
           onChange={(event) => {
-            setPeriod(event.target.value as PeriodChoice);
+            const chosen = parseChoice(event.target.value, PERIODS) ?? DEFAULT_PERIOD;
+            filters.set({ period: chosen === DEFAULT_PERIOD ? '' : chosen });
           }}
           options={[
             { value: '24h', label: t('console.audit.period.24h') },
@@ -131,7 +136,7 @@ export function AuditPage() {
               label={t('console.audit.filter.from')}
               value={from}
               onChange={(event) => {
-                setFrom(event.target.value);
+                filters.set({ from: event.target.value });
               }}
             />
             <TextField
@@ -139,7 +144,7 @@ export function AuditPage() {
               label={t('console.audit.filter.to')}
               value={to}
               onChange={(event) => {
-                setTo(event.target.value);
+                filters.set({ to: event.target.value });
               }}
             />
           </>
@@ -152,9 +157,9 @@ export function AuditPage() {
         <Select
           label={t('console.audit.filter.action')}
           hideLabel
-          value={category}
+          value={category ?? ''}
           onChange={(event) => {
-            setCategory(event.target.value);
+            filters.set({ category: parseChoice(event.target.value, CATEGORIES) ?? '' });
           }}
           options={[
             { value: '', label: t('console.audit.filter.any_action') },
@@ -168,9 +173,9 @@ export function AuditPage() {
         <Select
           label={t('console.audit.col.result')}
           hideLabel
-          value={result}
+          value={result ?? ''}
           onChange={(event) => {
-            setResult(event.target.value);
+            filters.set({ result: parseChoice(event.target.value, RESULTS) ?? '' });
           }}
           options={[
             { value: '', label: t('console.audit.filter.any_result') },

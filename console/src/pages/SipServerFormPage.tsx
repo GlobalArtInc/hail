@@ -17,6 +17,7 @@ import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
 import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
@@ -141,9 +142,9 @@ function SipServerForm({ server }: SipServerFormProps) {
   const api = useApi();
   const navigate = useNavigate();
   const toast = useToast();
-  const [form, setForm] = useState<SipFormState>(() =>
-    server === null ? emptyForm() : toForm(server),
-  );
+  const [initial] = useState<SipFormState>(() => (server === null ? emptyForm() : toForm(server)));
+  const [form, setForm] = useState<SipFormState>(initial);
+  const guard = useUnsavedChanges(JSON.stringify(form) !== JSON.stringify(initial));
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const save = useIdempotentAction(async (key, state: SipFormState) => {
@@ -167,6 +168,7 @@ function SipServerForm({ server }: SipServerFormProps) {
     void save.run(form).then((result) => {
       if (result !== undefined) {
         toast.show(server === null ? t('console.sip.created') : t('console.sip.saved'));
+        guard.allowNavigation();
         void navigate('/sip-servers');
       }
     });
@@ -594,6 +596,7 @@ function SipServerForm({ server }: SipServerFormProps) {
                   void remove.run(server.id, server.etag).then((result) => {
                     if (result !== undefined) {
                       toast.show(t('console.sip.deleted'));
+                      guard.allowNavigation();
                       void navigate('/sip-servers');
                     }
                   });
@@ -610,6 +613,7 @@ function SipServerForm({ server }: SipServerFormProps) {
           )}
         </Dialog>
       ) : null}
+      {guard.dialog}
     </>
   );
 }

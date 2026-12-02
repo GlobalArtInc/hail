@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import type {
   CreateUserRequest,
   CreateUserResponse,
   FieldError,
   GroupSummary,
   User,
+  UserListQuery,
 } from '../api/contract';
 import { useApi } from '../app/ApiProvider';
 import {
@@ -40,15 +41,20 @@ import {
 import { UserStatusBadge } from '../components/UserStatusBadge';
 import { formatDateTime } from '../format';
 import { useAction, useIdempotentAction } from '../hooks/useAction';
-import { useCursorPager } from '../hooks/useCursorPager';
-import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
+import { parseChoice, useUrlFilters, useUrlText } from '../hooks/useUrlState';
 import { t } from '../i18n';
 import { usePasswordMinLength } from '../hooks/usePasswordMinLength';
 import { validateEmail, validateNewPassword, validateRequired } from '../validation/rules';
 
 const PAGE_SIZE = 10;
+
+const USER_STATUSES: readonly NonNullable<UserListQuery['status']>[] = [
+  'active',
+  'disabled',
+  'locked',
+];
 
 const CREATE_MESSAGES: FieldMessages = {
   email: 'console.users.field.email.invalid',
@@ -206,26 +212,25 @@ export function UsersPage() {
   usePageTitle(t('console.users.title'));
   const api = useApi();
   const toast = useToast();
-  const [params] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
-  const [groupId, setGroupId] = useState(params.get('group') ?? '');
-  const [creating, setCreating] = useState(params.get('add') === '1');
+  const filters = useUrlFilters();
+  const [search, setSearch] = useUrlText('q');
+  const query = filters.value('q');
+  const status = parseChoice(filters.value('status'), USER_STATUSES);
+  const groupId = filters.value('group');
+  const [creating, setCreating] = useState(filters.value('add') === '1');
   const [disabling, setDisabling] = useState<User | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [oneTime, setOneTime] = useState<OneTime | null>(null);
-  const debounced = useDebounced(search);
-  const scope = `${debounced}|${status}|${groupId}`;
-  const pager = useCursorPager(scope);
+  const pager = filters.pager;
 
   const groups = useResource('groups-filter', () => api.listGroups({ limit: 100 }));
   const enable = useAction(api.enableUser.bind(api));
   const users = useResource(
-    `users|${scope}|${pager.cursor ?? ''}`,
+    `users|${query}|${status ?? ''}|${groupId}|${pager.cursor ?? ''}`,
     () =>
       api.listUsers({
-        q: debounced,
-        ...(status === '' ? {} : { status: status as 'active' | 'disabled' | 'locked' }),
+        q: query,
+        ...(status === undefined ? {} : { status }),
         group_id: groupId,
         limit: PAGE_SIZE,
         ...(pager.cursor === undefined ? {} : { cursor: pager.cursor }),
@@ -234,13 +239,18 @@ export function UsersPage() {
   );
 
   const page = users.data;
-  const filtersActive = debounced !== '' || status !== '' || groupId !== '';
+  const filtersActive = query !== '' || status !== undefined || groupId !== '';
   const groupItems = groups.data?.items ?? [];
 
+  const closeCreate = (): void => {
+    setCreating(false);
+    if (filters.value('add') !== '') {
+      filters.set({ add: '' });
+    }
+  };
+
   const clearFilters = (): void => {
-    setSearch('');
-    setStatus('');
-    setGroupId('');
+    filters.set({ q: '', status: '', group: '' });
   };
 
   const columns: Column<User>[] = [
@@ -405,9 +415,9 @@ export function UsersPage() {
             <Select
               label={t('console.users.filter.status')}
               hideLabel
-              value={status}
+              value={status ?? ''}
               onChange={(event) => {
-                setStatus(event.target.value);
+                filters.set({ status: parseChoice(event.target.value, USER_STATUSES) ?? '' });
               }}
               options={[
                 { value: '', label: t('console.users.filter.any_status') },
@@ -421,7 +431,7 @@ export function UsersPage() {
               hideLabel
               value={groupId}
               onChange={(event) => {
-                setGroupId(event.target.value);
+                filters.set({ group: event.target.value });
               }}
               options={[
                 { value: '', label: t('console.users.filter.any_group') },
@@ -469,11 +479,9 @@ export function UsersPage() {
       {creating ? (
         <CreateUserDialog
           groups={groupItems}
-          onClose={() => {
-            setCreating(false);
-          }}
+          onClose={closeCreate}
           onCreated={(response) => {
-            setCreating(false);
+            closeCreate();
             const password = response.one_time_password;
             if (response.password_unavailable) {
               toast.show(t('console.users.created_password_unavailable'));

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { expectNoViolations, renderRoute } from '../test/render';
 
@@ -17,6 +17,39 @@ describe('users', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search by name or e-mail' }), 'ribeiro');
     expect(await screen.findByText('1 user')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Ana Ribeiro' })).toBeInTheDocument();
+  });
+
+  it('keeps search, filters and page in the address so back restores them', async () => {
+    const { user, router } = renderRoute('/users?status=active');
+    await screen.findByRole('table', { name: 'Users' });
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('active');
+    const search = screen.getByRole('searchbox', { name: 'Search by name or e-mail' });
+    await user.type(search, 'ribeiro');
+    expect(await screen.findByText('1 user')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?status=active&q=ribeiro');
+    });
+    expect(router.state.historyAction).toBe('REPLACE');
+    await user.click(screen.getByRole('link', { name: 'Ana Ribeiro' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Ana Ribeiro', level: 1 }),
+    ).toBeInTheDocument();
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText('1 user')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search by name or e-mail' })).toHaveValue(
+      'ribeiro',
+    );
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('active');
+  });
+
+  it('puts the page cursor in the address', async () => {
+    const { user, router } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.click(screen.getByRole('button', { name: /Next/ }));
+    expect(await screen.findByText('11–12 of 12')).toBeInTheDocument();
+    expect(router.state.location.search).toMatch(/^\?cursor=/);
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText('1–10 of 12')).toBeInTheDocument();
   });
 
   it('shows no-results and clears the filters', async () => {

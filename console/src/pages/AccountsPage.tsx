@@ -38,6 +38,7 @@ import { formatDateTime } from '../format';
 import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import { validateAccountFields } from '../validation/rules';
@@ -248,6 +249,8 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
         !sameFields(draftFields(draft), storedFields(base)) ||
         positionsChanged(draft, base);
 
+  const guard = useUnsavedChanges(dirty);
+
   if (seen !== account) {
     setSeen(account);
     if (!dirty) {
@@ -321,6 +324,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
       }
       toast.show(creating ? t('console.accounts.created') : t('console.common.saved'));
       if (creating) {
+        guard.allowNavigation();
         void navigate(`/accounts/${result.id}`);
       }
       onChanged();
@@ -608,6 +612,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                     if (result !== undefined) {
                       toast.show(t('console.accounts.deleted'));
                       setDialog(null);
+                      guard.allowNavigation();
                       void navigate('/accounts');
                       onChanged();
                     }
@@ -625,6 +630,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           )}
         </Dialog>
       ) : null}
+      {guard.dialog}
     </>
   );
 }
