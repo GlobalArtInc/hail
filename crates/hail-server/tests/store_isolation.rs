@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 const FOREIGN_HASH: [u8; 32] = [9; 32];
 
-const OWNED_TABLES: [&str; 15] = [
+const OWNED_TABLES: [&str; 16] = [
     "app_user",
     "app_group",
     "group_member",
@@ -30,6 +30,7 @@ const OWNED_TABLES: [&str; 15] = [
     "refresh_family",
     "refresh_token",
     "audit_event",
+    "secret",
 ];
 
 struct Foreign {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::Router;
+use axum::{Extension, Router};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -20,6 +20,7 @@ use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
 use crate::http::{self, AppState, Readiness};
 use crate::metrics::Metrics;
+use crate::secrets::{KekUsage, Keyring, PgSecretStore, SecretStore};
 use crate::store::{self, auth_methods, organisations};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -74,10 +75,14 @@ pub async fn migrate(config: &Config) -> Result<()> {
     }
 }
 
-pub async fn serve(config: &Config) -> Result<()> {
+pub async fn serve(mut config: Config) -> Result<()> {
     let discovery_config = config.discovery_config().context("invalid configuration")?;
+    let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
+    let config = &config;
     let mut signals = Signals::install().context("cannot install signal handlers")?;
     let pool = db::pool(&config.database)?;
+    let secrets = Arc::new(PgSecretStore::new(pool.clone(), Arc::new(keyring)));
+    let shared_secrets: Arc<dyn SecretStore> = secrets.clone();
     let readiness = Arc::new(Readiness::new());
     let state = AppState {
         pool: pool.clone(),
@@ -93,7 +98,8 @@ pub async fn serve(config: &Config) -> Result<()> {
 
     let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
-    let main_router = http::main_router(state.clone(), config.server.metrics_listen.is_none());
+    let main_router = http::main_router(state.clone(), config.server.metrics_listen.is_none())
+        .layer(Extension(shared_secrets));
     servers.spawn(main_listener, main_router);
     if let Some(addr) = config.server.metrics_listen {
         let listener = bind("server.metrics_listen", addr).await?;
@@ -130,19 +136,22 @@ pub async fn serve(config: &Config) -> Result<()> {
         other => other,
     };
     let (stop, drain) = match startup {
-        Ok(Migration::Done) => {
-            readiness.set_serving();
-            tracing::info!("migrations are up to date, serving");
-            let stop = tokio::select! {
-                () = signals.recv() => Stop::Signal,
-                error = servers.stopped_unexpectedly() => Stop::Failed(error),
-            };
-            let drain = match stop {
-                Stop::Signal => config.server.drain,
-                Stop::Failed(_) => Duration::ZERO,
-            };
-            (stop, drain)
-        }
+        Ok(Migration::Done) => match check_secrets(&secrets, &mut signals, &mut servers).await {
+            Some(stop) => (stop, Duration::ZERO),
+            None => {
+                readiness.set_serving();
+                tracing::info!("migrations are up to date, serving");
+                let stop = tokio::select! {
+                    () = signals.recv() => Stop::Signal,
+                    error = servers.stopped_unexpectedly() => Stop::Failed(error),
+                };
+                let drain = match stop {
+                    Stop::Signal => config.server.drain,
+                    Stop::Failed(_) => Duration::ZERO,
+                };
+                (stop, drain)
+            }
+        },
         Ok(Migration::Interrupted) => (
             reason.take().unwrap_or_else(|| {
                 Stop::Failed(anyhow::anyhow!("startup stopped without a reason"))
@@ -277,6 +286,52 @@ async fn bootstrap(
         );
     }
     Ok(())
+}
+
+async fn check_secrets(
+    store: &PgSecretStore,
+    signals: &mut Signals,
+    servers: &mut Servers,
+) -> Option<Stop> {
+    let checked = tokio::select! {
+        checked = store.verify() => checked,
+        () = signals.recv() => {
+            tracing::info!("shutdown requested during startup");
+            return Some(Stop::Signal);
+        }
+        error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+    };
+    match checked {
+        Ok(usage) => {
+            report_key_usage(store, &usage);
+            None
+        }
+        Err(error) => {
+            let context = error.start_context();
+            Some(Stop::Failed(anyhow::Error::from(error).context(context)))
+        }
+    }
+}
+
+fn report_key_usage(store: &PgSecretStore, usage: &[KekUsage]) {
+    let current = store.current_kek();
+    let total: i64 = usage.iter().map(|entry| entry.secrets).sum();
+    let pending: i64 = usage
+        .iter()
+        .filter(|entry| &entry.kek_id != current)
+        .map(|entry| entry.secrets)
+        .sum();
+    tracing::info!(
+        current_kek = %current,
+        secrets = total,
+        "the configured key encryption keys open the stored secrets"
+    );
+    if pending > 0 {
+        tracing::warn!(
+            secrets = pending,
+            "secrets are still wrapped by a previous key encryption key; run `hail-server keys rotate`"
+        );
+    }
 }
 
 struct Shutdown<'a> {

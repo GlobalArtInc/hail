@@ -57,6 +57,7 @@ impl Instance {
             .env("HAIL_DATABASE_URL", database_url)
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
             .env("HAIL_SERVER_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
+            .env("HAIL_SECRETS_KEK", common::TEST_KEK)
             .env("HAIL_SERVER_DRAIN_SECS", "0")
             .envs(extra_env.iter().copied())
             .stdout(log)

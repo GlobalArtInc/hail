@@ -98,6 +98,7 @@ impl Instance {
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
             .env("HAIL_SERVER_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
             .env("HAIL_LOG_LEVEL", "info")
+            .env("HAIL_SECRETS_KEK", common::TEST_KEK)
             .envs(extra_env.iter().copied())
             .stdout(File::create(&log).unwrap())
             .stderr(Stdio::inherit())
