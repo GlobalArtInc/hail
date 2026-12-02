@@ -2,6 +2,8 @@ mod bridge;
 mod commands;
 mod error;
 mod lifecycle;
+#[cfg(test)]
+mod test_support;
 mod tray;
 mod windows;
 
@@ -102,8 +104,9 @@ mod acl_tests {
     use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
 
     use super::{context, invoke_handler};
-    use crate::bridge::{Bridge, CoreEventPayload, EventSink};
+    use crate::bridge::Bridge;
     use crate::commands::SharedBridge;
+    use crate::test_support::NullSink;
 
     const COMMANDS: [&str; 5] = [
         "core_start",
@@ -112,12 +115,6 @@ mod acl_tests {
         "window_show_incoming",
         "window_hide_incoming",
     ];
-
-    struct NullSink;
-
-    impl EventSink for NullSink {
-        fn emit(&self, _event: CoreEventPayload) {}
-    }
 
     fn app() -> App<MockRuntime> {
         let app = mock_builder()
