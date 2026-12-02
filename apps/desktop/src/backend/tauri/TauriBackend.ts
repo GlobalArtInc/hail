@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AppSnapshot,
   BackendActions,
@@ -14,6 +15,8 @@ import {
   CORE_EVENT_NAME,
   CORE_START_COMMAND,
   CORE_STATUS_COMMAND,
+  MAIN_WINDOW_LABEL,
+  parseCommandError,
   parseCoreEvent,
   parseCoreStatus,
 } from './contract';
@@ -75,6 +78,10 @@ function emptySnapshot(): AppSnapshot {
 }
 
 function describe(error: unknown): string {
+  const code = parseCommandError(error);
+  if (code !== null) {
+    return code;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -85,8 +92,11 @@ export class TauriBackend implements HailBackend {
   private snapshot: AppSnapshot = emptySnapshot();
   private readonly listeners = new Set<SnapshotListener>();
   private unlisten: UnlistenFn | null = null;
+  private generation = 0;
+  private readonly windowLabel: string | undefined;
 
-  constructor() {
+  constructor(windowLabel?: string) {
+    this.windowLabel = windowLabel;
     const entries = TAURI_ACTION_NAMES.map((name) => [
       name,
       () => {
@@ -114,11 +124,20 @@ export class TauriBackend implements HailBackend {
   }
 
   async start(): Promise<void> {
+    const generation = ++this.generation;
+    if ((this.windowLabel ?? getCurrentWindow().label) !== MAIN_WINDOW_LABEL) {
+      return;
+    }
     this.setCore({ status: 'starting', dataDirReady: false });
     try {
-      this.unlisten = await listen<unknown>(CORE_EVENT_NAME, (event) => {
+      const unlisten = await listen<unknown>(CORE_EVENT_NAME, (event) => {
         this.onCoreEvent(event.payload);
       });
+      if (generation !== this.generation) {
+        unlisten();
+        return;
+      }
+      this.unlisten = unlisten;
       const status = parseCoreStatus(await invoke<unknown>(CORE_START_COMMAND));
       if (status === null) {
         throw new Error('core_start returned an unexpected payload');
@@ -131,6 +150,7 @@ export class TauriBackend implements HailBackend {
   }
 
   stop(): Promise<void> {
+    this.generation += 1;
     if (this.unlisten !== null) {
       this.unlisten();
       this.unlisten = null;

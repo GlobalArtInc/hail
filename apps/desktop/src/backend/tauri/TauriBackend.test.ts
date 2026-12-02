@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   invoke: vi.fn<(command: string) => Promise<unknown>>(),
   handler: null as EventHandler | null,
   unlisten: vi.fn(),
+  label: 'main',
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
@@ -19,6 +20,9 @@ vi.mock('@tauri-apps/api/event', () => ({
     return Promise.resolve(bridge.unlisten);
   },
 }));
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({ label: bridge.label }),
+}));
 
 import { TauriBackend } from './TauriBackend';
 
@@ -27,6 +31,7 @@ describe('TauriBackend', () => {
     bridge.invoke.mockReset();
     bridge.unlisten.mockReset();
     bridge.handler = null;
+    bridge.label = 'main';
   });
 
   it('starts the core and reports it running', async () => {
@@ -75,5 +80,43 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().error).toBeNull();
     await backend.stop();
     expect(bridge.unlisten).toHaveBeenCalledOnce();
+  });
+
+  it('reports typed command error codes as the failure detail', async () => {
+    bridge.invoke.mockRejectedValue('stopping');
+    const backend = new TauriBackend();
+    await backend.start();
+    expect(backend.getSnapshot().error).toEqual({ code: 'core-failed', detail: 'stopping' });
+  });
+
+  it('refreshes the status on core events it does not know yet', async () => {
+    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+    const backend = new TauriBackend();
+    await backend.start();
+    bridge.invoke.mockClear();
+    bridge.handler?.({ payload: { kind: 'unknown' } });
+    await vi.waitFor(() => {
+      expect(bridge.invoke).toHaveBeenCalledWith('core_status');
+    });
+    expect(backend.getSnapshot().error).toBeNull();
+  });
+
+  it('does not start the core from the incoming-call window', async () => {
+    bridge.label = 'incoming';
+    const backend = new TauriBackend();
+    await backend.start();
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.handler).toBeNull();
+    expect(backend.getSnapshot().error).toBeNull();
+  });
+
+  it('drops a listener that arrives after stop', async () => {
+    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+    const backend = new TauriBackend('main');
+    const starting = backend.start();
+    await backend.stop();
+    await starting;
+    expect(bridge.unlisten).toHaveBeenCalledOnce();
+    expect(bridge.invoke).not.toHaveBeenCalled();
   });
 });

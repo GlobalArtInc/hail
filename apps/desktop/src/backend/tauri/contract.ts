@@ -2,7 +2,17 @@ import type { CoreStatus } from '../types';
 
 export const CORE_START_COMMAND = 'core_start';
 export const CORE_STATUS_COMMAND = 'core_status';
+export const TRAY_SET_STATE_COMMAND = 'tray_set_state';
+export const WINDOW_SHOW_INCOMING_COMMAND = 'window_show_incoming';
+export const WINDOW_HIDE_INCOMING_COMMAND = 'window_hide_incoming';
 export const CORE_EVENT_NAME = 'hail://core-event';
+
+export const MAIN_WINDOW_LABEL = 'main';
+export const INCOMING_WINDOW_LABEL = 'incoming';
+
+export type TrayState = 'registered' | 'unregistered' | 'offline' | 'update';
+
+export type CommandErrorCode = 'failed' | 'stopping' | 'invalid_argument' | 'forbidden';
 
 export interface CoreStatusPayload {
   readonly status: CoreStatus;
@@ -23,10 +33,21 @@ export interface CoreEventsSkippedPayload {
   readonly count: number;
 }
 
+export interface CoreUnknownPayload {
+  readonly kind: 'unknown';
+}
+
 export type CoreEventPayload =
-  CoreStartedPayload | CoreSettingsChangedPayload | CoreEventsSkippedPayload;
+  CoreStartedPayload | CoreSettingsChangedPayload | CoreEventsSkippedPayload | CoreUnknownPayload;
 
 const STATUSES: readonly string[] = ['stopped', 'starting', 'running', 'failed'];
+
+const COMMAND_ERROR_CODES: readonly string[] = [
+  'failed',
+  'stopping',
+  'invalid_argument',
+  'forbidden',
+];
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
@@ -52,14 +73,25 @@ export function parseCoreEvent(value: unknown): CoreEventPayload | null {
     return null;
   }
   const { kind } = value;
-  if (kind === 'started') {
+  if (kind === 'started' || kind === 'unknown') {
     return { kind };
   }
   if (kind === 'settings_changed' && typeof value.key === 'string') {
     return { kind, key: value.key };
   }
-  if (kind === 'events_skipped' && typeof value.count === 'number') {
+  if (
+    kind === 'events_skipped' &&
+    typeof value.count === 'number' &&
+    Number.isInteger(value.count) &&
+    value.count >= 0
+  ) {
     return { kind, count: value.count };
   }
   return null;
+}
+
+export function parseCommandError(value: unknown): CommandErrorCode | null {
+  return typeof value === 'string' && COMMAND_ERROR_CODES.includes(value)
+    ? (value as CommandErrorCode)
+    : null;
 }
