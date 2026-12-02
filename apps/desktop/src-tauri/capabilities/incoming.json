@@ -1,0 +1,7 @@
+{
+  "identifier": "incoming",
+  "description": "Incoming-call panel: may only dismiss itself",
+  "local": true,
+  "windows": ["incoming"],
+  "permissions": ["allow-window-hide-incoming"]
+}
