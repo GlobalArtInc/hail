@@ -1,0 +1,347 @@
+# Hail: design overview and client
+
+Hail is an open-source (MIT) business softphone with a server that every organisation deploys
+itself. A user installs the app, enters the address of their organisation's server, signs in with
+whatever method that server offers, and receives ready-to-use SIP accounts. One installation serves one
+organisation. Hail works with any standards-compliant SIP PBX (Asterisk, FreeSWITCH, Kamailio,
+OpenSIPS, hosted PBXs). Hail is not a PBX and not a hosted service.
+
+- `FEATURES.md`: feature inventory and priorities.
+- `DESIGN.md` (this file): system overview, client architecture, client security, network, UX, owner
+  decisions.
+- `SERVER.md`: server, authentication, provisioning, push, deployment.
+- `ROADMAP.md`: stages, slicing, test strategy, app-store publication.
+
+## 1. System overview
+
+```
+ Hail app (macOS, iOS, ...) ──HTTPS (REST + WebSocket)──▶ Hail server ──▶ PostgreSQL
+        │      ▲                                              │   │
+        │      └── push (APNs/FCM) ◀── push relay (publisher) ◀┘   └── upstream IdPs (stage 3)
+        │
+        ├──SIP/TLS + SRTP──▶ organisation's PBX                          (desktop, default)
+        └──SIP/TLS + SRTP──▶ Hail edge (Kamailio) ──SIP──▶ PBX           (iOS, Android; optional for desktop)
+```
+
+Everything except the push relay runs on the organisation's own infrastructure. The relay is run by
+the publisher of the store apps (the project owner) because only the publisher holds the APNs and FCM
+keys for those apps (SERVER S-ADR-5).
+
+Principles:
+
+1. **Telephony never depends on server uptime.** A client with a cached profile and stored SIP
+   credentials keeps registering and calling while the Hail server is down, for a policy-defined
+   grace period (default 7 days). The server is a control plane only; media never passes through it.
+2. **The server provisions, the PBX authorises calls.** Policies are enforced by an open-source client
+   and can be bypassed by a modified build. Anything that must be enforced (who may call where, record
+   or not) is enforced by the PBX or the edge. The admin console says this next to every policy.
+3. **One protocol per concern.** SIP for telephony, OAuth 2 for sign-in, one REST API for everything
+   else. No proprietary SIP extensions.
+4. **Standards over vendor features.** Every client feature must work against a plain Asterisk with
+   default PJSIP settings, or be declared optional in the profile.
+5. **Server methods, client flows.** The client implements sign-in *flows*, not identity providers, so
+   a server can add OIDC, LDAP or TOTP without a client release (§4).
+
+## 2. Architecture decisions
+
+### ADR-1. SIP and media stack: baresip + libre, wrapped by a Rust core
+
+**Decision.** The client SIP/media engine is baresip with libre (both BSD-3-Clause), built from
+vendored sources and driven through FFI from a Rust core crate. Module set for stage 1: `g711`,
+`g722`/`libg722`, `opus`, `srtp`, `stun`, `turn`, `mwi`, `webrtc_aec`, and the platform audio driver
+(`coreaudio` on macOS, `audiounit` on iOS; `wasapi`, `pulse`/`pipewire`, `alsa`, `aaudio` with their
+platforms in stage 3). `ice` comes in stage 3, video modules (`vp8`, H.264) in stage 3.
+
+**Why.**
+- License: BSD-3 is compatible with an MIT project and with App Store distribution. baresip states
+  BSD-3 in its repository (checked 2026-12-02).
+- Completeness: one codebase already covers SIP over UDP/TCP/TLS/WebSocket, SDES-SRTP, DTLS-SRTP,
+  ICE/STUN/TURN, MWI, presence, conferencing primitives, and audio drivers for every Hail platform,
+  including iOS (`audiounit`) and Android (`aaudio`, `opensles`). The Android app baresip-studio ships
+  it on phones. No comparable public evidence was found for iOS with CallKit, which is why stage 1
+  contains a feasibility spike (ROADMAP X1).
+- Interop: years of production use against Asterisk, FreeSWITCH and Kamailio. A new SIP UA would
+  spend its first year rediscovering PBX quirks (digest variants, re-INVITE glare, early media,
+  REFER/NOTIFY handling, TCP connection reuse).
+
+**Rejected.**
+- pjproject: GPL-2.0-or-later or a paid commercial licence (pjsip.org/licensing). Linking GPL code is
+  excluded by the project rule in ADR-2; the commercial licence conflicts with open source.
+- Sofia-SIP: LGPL-2.1 (excluded by the same rule for statically linked mobile builds), signalling only,
+  development has largely stalled.
+- Pure Rust stacks: `rsipstack` (0.6, transaction/dialog layers, TLS/WS) and `rsiprtp` (audio-only
+  UA, no consent freshness yet) are promising but unproven against heterogeneous PBXs; `ezk` could
+  not be assessed. Revisit after stage 3 for the server-side edge, not for the client.
+- libwebrtc / webrtc-rs / str0m with SIP over WebSocket: WebRTC media requires ICE + DTLS-SRTP on the
+  far end; most PBX trunks and desk phones speak plain RTP or SDES-SRTP. Would force a gateway into
+  every deployment.
+
+**Codec licensing.**
+
+| Codec | Ship? | Reason |
+|---|---|---|
+| Opus, G.711, G.722 | Yes | Royalty-free; BSD / public-domain implementations |
+| iLBC, GSM | Stage 4, optional | BSD implementations exist; low demand |
+| G.729 | No | Patents expired 2017, but bcg729 is GPL-3.0 (or commercial). PBX transcodes |
+| VP8 | Stage 3 | libvpx BSD + Google patent grant |
+| H.264 | Stage 3 | Desktop: Cisco's OpenH264 binary downloaded at runtime (Cisco covers royalties only for its own binary, which Hail does not redistribute). iOS/Android: OS hardware codec (VideoToolbox, MediaCodec). Never compile OpenH264 from source into Hail |
+| AAC, AMR, aptX | No | Patent pools; not needed for SIP calling |
+| FFmpeg `avcodec` module | No | LGPL/GPL mix and bundled patent-encumbered codecs |
+
+ZRTP (`gzrtp` module, GNU ZRTP C++ library) is deferred to stage 4 and only if its licence passes the
+no-GPL-linking rule.
+
+### ADR-2. Project licensing: MIT for everything (owner decision, 2026-12-02)
+
+**Decision.** Every part of Hail is MIT: apps, client core, protocol crate, `hail-cli`, server, admin
+console, push relay, edge configuration, deployment files. No CLA. Commits carry a DCO sign-off
+(`Signed-off-by`), checked by CI.
+
+**Consequences the owner accepted.**
+- MIT has no explicit patent licence (Apache-2.0 §3 has one). A contributor could in theory assert a
+  patent on their own contribution; the DCO sign-off records provenance, which is why it stays
+  mandatory even though no relicensing is planned.
+- Anyone may run a closed, modified Hail server as a hosted service or publish a closed rebranded app.
+  The AGPL alternative that prevented this was rejected by the owner.
+
+**Dependency compatibility.** Linked into Hail binaries, all compatible with MIT distribution:
+baresip and libre (BSD-3, SRTP is libre's own), Opus (BSD-3), libvpx (BSD-3), webrtc-audio-processing
+(BSD-3), OpenSSL 3 (Apache-2.0; its notice is shipped), Tauri (MIT/Apache-2.0), UniFFI (MPL-2.0,
+used unmodified; file-level copyleft only), Rust crates under MIT/Apache/BSD/ISC. Not linked and not
+redistributed: Cisco's OpenH264 binary (downloaded by the user's machine from Cisco under Cisco's
+licence). PostgreSQL and coturn are referenced as upstream images.
+
+**Kamailio (GPL-2.0-or-later) in the edge.** It runs as a separate process in its own container and is
+never linked with Hail code; Hail talks to it over SIP, HTTP and its database tables. Hail's config
+templates and control code stay MIT. Because the `hail-edge` image redistributes Kamailio binaries, the
+project meets GPL §3 for that image: the Containerfile installs pinned upstream packages, the image
+carries `org.opencontainers.image.licenses` and source-URL labels, and the deployment guide's
+"third-party components" page names Kamailio, its licence, and where its exact source is obtained.
+
+**CI gate (mandatory).** No GPL, LGPL, AGPL, SSPL or BUSL code in anything Hail links:
+`cargo deny check licenses` with an allow-list (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib,
+MPL-2.0, Unicode-3.0, CC0-1.0, 0BSD) on every Rust workspace; `pnpm licenses list` checked against the
+same list for the desktop app and the console; a REUSE-style licence manifest for `third_party/`
+vendored C code, checked by script. The edge image is outside the linking gate and documented as
+above.
+
+**Rejected.** Apache-2.0 + AGPL-3.0 split (previous proposal; owner chose MIT); GPL client (App Store
+conflict); source-available licences (not open source).
+
+### ADR-3. Client structure: shared Rust core, Tauri desktop, native mobile shells
+
+**Decision.**
+- `hail-core` (Rust): auth client, provisioning sync, account manager, SIP engine wrapper, call model,
+  audio device management, network monitoring, storage, diagnostics. Owns all state; UIs are views
+  over its event stream.
+- Desktop: Tauri 2 + React + TypeScript, one app for macOS, Windows, Linux. macOS ships in stage 1;
+  Windows and Linux in stage 3 from the same code base, adding only their audio, keychain, URI and
+  packaging slices.
+- Mobile: native shells, Swift/SwiftUI on iOS (stage 2) and Kotlin/Compose on Android (stage 3),
+  calling the core through UniFFI-generated bindings.
+
+**Why.**
+- Same stack as the owner's Finch Mail (Tauri 2 + Rust + React); reuse of build, signing and update
+  experience.
+- On mobile the hard part is not the UI but the lifecycle: PushKit must report a call to CallKit
+  inside the push callback or iOS kills the app and eventually stops delivering pushes; Android needs
+  ConnectionService / Jetpack Core-Telecom, full-screen intents and audio focus. These are native APIs
+  with synchronous contracts; a cross-platform UI layer would sit between them and the core and add a
+  third runtime without removing native code.
+- The core's event-driven API is identical for both bindings, so business logic is written once.
+
+**Rejected.** Tauri mobile (plugin model too thin for CallKit/PushKit audio-session handover today);
+Flutter / React Native (extra runtime, native telephony code needed anyway); native desktop UIs (three
+UI codebases for no user-visible gain).
+
+Core internals:
+- The SIP engine runs on one dedicated thread that owns the libre main loop. Commands enter through a
+  libre message queue; events leave through a bounded channel. No other thread touches baresip
+  objects. This is the only concurrency boundary in the core and gets the strictest review.
+- The call model is a pure reducer over engine events (no I/O, no threads), so it is unit-testable
+  with recorded event sequences.
+- Async runtime: Tokio for HTTP, WebSocket and timers.
+- The core builds for Linux from stage 1 because `hail-cli` and the interop tests run in Linux CI;
+  only the Linux *desktop app* waits for stage 3.
+
+### ADR-4. Platform order: server first, then macOS, then iOS (owner decision, 2026-12-02)
+
+**Decision.**
+- Stage 1: the complete server, plus the macOS app with the chain "server address → sign-in → account
+  → call", plus a feasibility spike "baresip on iOS with CallKit".
+- Stage 2: iOS, with everything iOS needs to receive calls while closed: the edge, the push relay,
+  TURN, and network-change handling.
+- Stage 3: Windows, Linux, Android, additional sign-in methods and the rest of the former v1.
+- Stage 4: the former v2.
+
+**Why this order works technically.** The server and the core carry the full contracts from stage 1
+(discovery with the complete method list, device and push fields in the protocol, credential modes),
+so later stages add implementations, not breaking changes. iOS moving to second place pulls the edge
+and the relay forward: they were planned for v1 alongside Android and are now on the stage 2 critical
+path. The biggest unknown (baresip under CallKit's audio session on iOS) is tested in stage 1, while
+the server work runs, so a negative result changes the plan before stage 2 starts rather than during
+it.
+
+**What it costs.** Stage 2 is the riskiest stage (most of its slices are native, concurrent or
+security work). Enterprises that need SSO wait until stage 3. Windows and Linux users wait for stage 3
+although the Tauri app would mostly run there already.
+
+### ADR-5. Audio pipeline
+
+**Decision.** Stage 1 uses baresip's own platform audio modules plus `webrtc_aec` (WebRTC audio
+processing: AEC3, noise suppression, AGC) on macOS. The Rust core owns device enumeration and hot-plug
+detection and tells the engine which device to use for capture, playback and ringing. On iOS (and later
+Android) the OS voice processing path is used (iOS VoiceProcessingIO under the CallKit-activated audio
+session; Android `VOICE_COMMUNICATION` source), and `webrtc_aec` is disabled.
+
+**Why.** Least new native code before the first call; the modules are proven. A Rust-owned audio graph
+(needed for N-way mixing, recording taps, per-call effects) can replace the modules behind the same
+core API in stage 3 without UI changes.
+
+**Rejected.** Writing a cpal-based audio graph in stage 1: more risky native/realtime code before the
+first call.
+
+### ADR-6. Client storage and secrets
+
+**Decision.** Non-secret state (profile cache, history, contacts cache, settings) in SQLite through
+`rusqlite` with the bundled build. Secrets (refresh token, device key, SIP passwords) only in the OS
+store: macOS/iOS Keychain (stages 1–2); Windows Credential Manager, Linux Secret Service and Android
+Keystore-wrapped storage (stage 3). On Linux without a Secret Service the app refuses to persist
+secrets and asks the user to sign in on each start rather than writing a plaintext file.
+
+## 3. Client security
+
+- **Server trust.** Server identity is the TLS certificate validated against the OS trust store.
+  Managed deployments can pre-set the server URL and an optional SPKI pin through MDM / managed
+  config. The sign-in screen always shows the server's domain; browser sign-in only opens URLs on that
+  domain.
+- **Dev-mode servers.** If discovery reports `dev_mode: true` (SERVER §4), every app screen shows a
+  persistent "development server" banner; nothing else changes.
+- **Profile trust.** A profile is accepted only from the signed-in server over TLS. It can configure
+  SIP, media, policy and branding values from a fixed schema; it cannot run code, open arbitrary URLs
+  in embedded views, or add trust anchors outside a named SIP server (a custom CA in a profile is
+  scoped to that SIP server's hostnames).
+- **Signalling and media.** TLS for SIP by default with certificate verification. SDES-SRTP keys are
+  only offered over TLS; SDES over UDP/TCP is refused unless policy explicitly allows it (and the UI
+  then shows the call as unencrypted). DTLS-SRTP preferred when the far end supports it (stage 3).
+- **Untrusted input.** SIP messages, SDP, discovery documents, profiles, URI-handler arguments and
+  push payloads are untrusted. Rust parsers are fuzzed with `cargo fuzz`; the libre SIP/SDP parsers get
+  a libFuzzer harness in CI (ROADMAP T4). URI-handler invocations never dial silently; they pre-fill
+  the dialer and require one click.
+- **Logs.** A redaction layer removes `Authorization`, `Proxy-Authorization`, SDES `a=crypto` keys,
+  tokens and passwords before anything reaches a file or an export bundle. SIP traces are off by
+  default and auto-expire after 24 hours.
+- **Updates.** macOS: Tauri updater with Ed25519-signed manifests, plus Apple notarisation; Windows
+  Authenticode, signed deb/rpm repositories and Flatpak in stage 3. Releases carry SBOMs and Sigstore
+  provenance. Server policy can pin a version range, pause auto-update, or point at a mirror.
+- **Revocation.** On sign-out, device revocation (event channel) or a 401 on profile fetch, the client
+  unregisters provisioned accounts, deletes their secrets from the OS store and drops the profile
+  cache. Manual accounts are untouched.
+
+## 4. Sign-in and accounts in the client
+
+**Sign-in flows.** The discovery document lists methods, each with a `flow`. The client implements
+flows; method `type` is only a label and icon hint. From stage 1 the client implements:
+- `challenge`: a server-driven step loop on `/oauth/challenge`; each step describes its input fields
+  (`text`, `secret`, `otp`, `choice`) and the client renders them generically. Password works this way
+  in stage 1; LDAP bind and TOTP become new server methods and steps with no client change.
+- `browser`: system browser with PKCE and a loopback redirect (macOS) or `ASWebAuthenticationSession`
+  (iOS). In stage 1 it is exercised by the server's own hosted password page, which the admin console
+  needs anyway, so OIDC and SAML-via-broker in stage 3 need no client change.
+- Unknown flows are listed greyed out with "requires a newer version of the app".
+
+Two later flows do need a client update, by nature: `negotiate` (Kerberos, needs OS GSSAPI/SSPI calls)
+and `device` (device-code display), both stage 3.
+
+**Accounts.**
+- Two kinds: **provisioned** (from the server profile, read-only for the user except personal
+  preferences such as ring device) and **manual** (entered by the user).
+- The app works without any server (manual-only mode) for users of plain SIP providers.
+- When signed in, server policy `manual_accounts` decides: `allow` (default), `deny` (existing manual
+  accounts are disabled and hidden while signed in; re-enabled after sign-out), or `allow_domains`
+  (only listed SIP domains).
+- One Hail server per client in stages 1–3. Multiple servers in stage 4.
+
+## 5. Network behaviour
+
+- **Transport.** Profile chooses; default TLS over TCP. TCP/TLS flows send CRLF keep-alives (RFC 5626
+  §4.4.1) every 30 s; UDP uses `rport` and 25 s keep-alives. SIP Outbound (instance-id, reg-id) is
+  used when the registrar advertises `outbound`.
+- **NAT.** Stage 1: STUN for SDP addresses. Stage 2: TURN with credentials issued by the server (TURN
+  REST shared-secret scheme, coturn compatible), used even without ICE: the client advertises its relay
+  address, which works against PBXs that do not do ICE. Stage 3: full ICE. Without TURN or ICE, Hail
+  relies on symmetric RTP; the interop guide documents the PBX settings this needs (e.g. Asterisk
+  `rtp_symmetric`, `force_rport`, `rewrite_contact`, which are not all on by default).
+- **Network change (stage 2, also used on macOS).** The core subscribes to OS path changes
+  (NWPathMonitor on Apple platforms; ConnectivityManager, IP interface notifications and netlink with
+  their platforms in stage 3). On change: close flows, open a new flow, re-REGISTER, then re-INVITE each
+  active call with the new address (ICE restart when ICE is in use). Target: audio back within 2 s on a
+  Wi-Fi ↔ LTE switch. SIP has no MOBIKE equivalent; the re-INVITE is the mechanism.
+- **QoS.** DSCP EF for audio, AF41 for video, CS3 for SIP. Windows ignores DSCP without a QoS GPO; the
+  admin guide says so.
+- **Battery (mobile).** No SIP socket while idle in background. Mobile devices register through the
+  Hail edge, which holds the upstream registration and wakes the device with a push (SERVER S-ADR-5).
+  Android (stage 3) has an opt-in "always connected" mode with a foreground service for devices without
+  Google services.
+- **Server outage.** HTTP calls to the Hail server back off exponentially (1 s to 5 min, jittered).
+  SIP registrations continue independently (principle 1).
+
+## 6. UX: screens and scenarios
+
+Original visual design; mock-ups follow in a separate step, macOS first, then iOS.
+
+Screens:
+1. **First run**: server address or work e-mail; "use without a server" link (manual SIP account).
+2. **Sign-in method picker**: methods from the server's discovery document, in its order; one method
+   means skip straight to it.
+3. **Challenge step**: fields described by the server (username and password in stage 1; one-time
+   code later).
+4. **Browser sign-in waiting**: "continue in your browser", cancel.
+5. **Main window**: dialer, history, contacts/directory, voicemail badge, account status strip.
+6. **Incoming call**: always-on-top window on macOS (several stacked when calls overlap), CallKit UI on
+   iOS. Shows caller, account it came to, answer / decline / answer-and-hold.
+7. **Active call**: line cards for every call; hold, mute, keypad, transfer, add call, merge (stage 3),
+   record (stage 3), devices, quality indicator.
+8. **Transfer flow**: one control with two paths: "transfer now" (blind) and "talk first" (attended,
+   then complete or cancel).
+9. **Conference panel** (stage 3): participants, per-leg mute / drop, split back to lines.
+10. **Settings**: accounts (provisioned with lock icon and source, manual editable), audio devices with
+    mic level meter, test tone, separate ring device; hotkeys (stage 3); network; language;
+    about/update.
+11. **Call diagnostics**: live codec, packet loss, jitter, RTT, estimated MOS, media path (direct /
+    TURN), signalling and media encryption state; "export diagnostics" button.
+12. **Device health** (iOS, stage 2): push registered yes/no, relay reachable, last push test, edge
+    registration state; "calls arrive only while the app is open" when push is unavailable.
+13. **State screens**: signed out by admin, update required, server unreachable (cached profile in use),
+    development-server banner.
+
+Key scenarios to design and test end to end: first run to first call in under a minute; second call
+arriving during a call; attended transfer with the consult leg on another account; Wi-Fi drop mid-call;
+headset unplugged mid-call (audio moves to the default device without dropping the call); admin revokes
+device during a call (call continues, no new registrations); iPhone locked and app closed, call
+arrives (stage 2).
+
+## 7. Owner decisions and open questions
+
+### Accepted on 2026-12-02
+
+| # | Question | Decision | Where it is reflected |
+|---|---|---|---|
+| 1 | Who is it for | Open-source product; every user deploys their own server. Not a hosted service, no special deployment for any company | One organisation per installation, `org_id` kept (SERVER S-ADR-7) |
+| 2 | Platforms and order | Server first; macOS, then iOS; Windows, Linux, Android after | ADR-4; ROADMAP stages 1–4 |
+| 3 | Sign-in methods at start | Username and password only; OIDC and the rest later; `admin/admin` only in explicit dev mode | SERVER §4 (dev mode), §4 method scope; client flow contract §4 above |
+| 4 | Licence | MIT for everything | ADR-2 |
+| 5 | Publishing and push | The owner publishes the apps from his own Apple and Google developer accounts; one store app serves all self-hosted servers; the owner runs and pays for the push relay, which alone holds the APNs and FCM keys | SERVER S-ADR-5; ROADMAP §5 (App Review) |
+
+### Still open
+
+1. **Who may use the public push relay?** Default: any self-hosted server registers automatically,
+   with per-server quotas; the owner can block a server. Alternative: registration needs manual
+   approval, which stops anonymous abuse but adds a support queue for the owner.
+2. **OIDC timing.** Default: stage 3, as decided. During stage 2 the server lane is mostly idle (stage 2
+   is iOS, edge and relay), so OIDC could be built in parallel and ship with stage 2 at no schedule
+   cost. Say if that is wanted.
+3. **Legal identity of the publisher.** The apps and the relay are published personally, so the
+   owner's name appears as seller and he is the data controller for relay data (device push tokens,
+   server registrations) under the privacy policy. Default: publish personally with a minimal-data
+   privacy policy (ROADMAP P1). Alternative: a legal entity before the first store submission.

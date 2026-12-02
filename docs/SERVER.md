@@ -1,0 +1,509 @@
+# Hail server: authentication, provisioning, push, deployment
+
+The Hail server is the control plane of Hail. Each organisation deploys its own (MIT licence, one
+installation = one organisation). It tells clients how to sign in, signs them in, and delivers their
+SIP accounts and policies. It is **not a PBX**: it never handles calls or media. The only SIP
+component Hail ships is the **edge** (S-ADR-5), needed for mobile push wake-up and for deployments
+that must not hand PBX passwords to devices.
+
+## 1. Components
+
+| Component | What | Ships as | Run by | Needed from |
+|---|---|---|---|---|
+| `hail-server` | REST API, OAuth server, provisioning, admin console, directory, audit | Rust binary, OCI image | The organisation | Stage 1 |
+| PostgreSQL ≥ 16 | All state | Upstream image in compose, or external | The organisation | Stage 1 |
+| `hail-edge` | Kamailio (GPL, separate process) with Hail-generated config: device registrar, upstream registration on behalf, push wake-up | OCI image | The organisation | Stage 2 (iOS) |
+| coturn | TURN relay with shared-secret credentials issued by the server | Upstream image | The organisation | Stage 2, optional |
+| `hail-push-relay` | Holds the APNs/FCM keys of the store apps; forwards encrypted pushes | Rust binary | The app publisher (project owner) | Stage 2 |
+
+## 2. Server decisions
+
+### S-ADR-1. Rust, one binary, PostgreSQL only
+
+**Decision.** `hail-server` is a single Rust binary (axum, sqlx, rustls, Tokio) with the admin console
+embedded as static files. PostgreSQL is the only stateful dependency; cross-replica events use
+`LISTEN/NOTIFY`. No Redis, no message broker.
+
+**Why.** The owner prefers Rust; the server and the client core share the `hail-proto` crate
+(discovery document, profile schema, API types), so a schema change is one compile error on both sides
+instead of two drifting implementations. One binary + Postgres is the simplest thing to self-host.
+
+**Rejected.** Go: stronger SAML (crewjam/saml) and pure-Go Kerberos (gokrb5), but splits the type model
+and toolchain; SAML is delegated to brokers (S-ADR-3) and Kerberos uses system GSSAPI, so Go's edge
+does not outweigh shared types. Microservices: no load that justifies them.
+
+### S-ADR-2. API style: REST + JSON + OpenAPI, WebSocket for events
+
+**Decision.** REST over HTTPS with JSON bodies, described by an OpenAPI 3.1 document generated from
+Rust types (`utoipa`). Server-to-client notifications over one WebSocket per client
+(`/api/v1/events`). The admin console uses a TypeScript client generated from the same OpenAPI.
+
+**Why.** Every platform has a good HTTP client; easy to debug with curl; proxies and WAFs understand
+it; the admin console needs it anyway.
+
+**Rejected.** gRPC (browser console would need grpc-web and a proxy; poorer debuggability for
+self-hosters); GraphQL (per-field authorisation and caching complexity for a small, stable API).
+
+**Versioning and compatibility.**
+- Major version in the path (`/api/v1`). Within a major version changes are additive only; clients
+  ignore unknown fields. A new major runs alongside the old one for at least 12 months.
+- Clients send `Hail-Client: <app>/<version> core/<version> caps=<list>`; capabilities are short tokens
+  (`ice`, `video`, `dtls-srtp`, `edge`, `flow-negotiate`).
+- Discovery advertises supported API majors and `min_client_version`. Below the minimum the client shows
+  "update required" and keeps calling with its cached profile (DESIGN principle 1).
+- Each provisioned account carries `requires` capability tokens. A client lacking one shows that account
+  as "needs update" instead of applying a half-understood configuration.
+
+## 3. Discovery
+
+The user types a server address (`hail.example.com`, a full URL) or a work e-mail. The client resolves:
+
+1. URL or host: `GET https://<host>/.well-known/hail` (redirects followed only within HTTPS).
+2. E-mail `user@example.com`: `https://example.com/.well-known/hail`, then DNS SRV
+   `_hail._tcp.example.com` → host, then step 1.
+3. Pre-set by MDM / managed app config, QR code or `hail://connect?server=...` link (stage 3).
+
+The discovery document is public, cacheable for 5 minutes, and contains no secrets. Its shape is final
+from stage 1; a stage 1 server lists only `local`. Example of a stage 3 server:
+
+```json
+{ "issuer": "https://hail.example.com", "name": "Example Corp", "api": [1], "min_client_version": "1.0.0",
+  "dev_mode": false,
+  "auth_methods": [
+    { "id": "local", "type": "password", "label": "Hail account", "flow": "challenge" },
+    { "id": "corp-sso", "type": "oidc", "label": "Example SSO", "flow": "browser" },
+    { "id": "ad", "type": "kerberos", "label": "Windows sign-in", "flow": "negotiate", "spn": "HTTP/hail.example.com" } ],
+  "endpoints": { "authorize": "/oauth/authorize", "token": "/oauth/token", "challenge": "/oauth/challenge" },
+  "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" } }
+```
+
+## 4. Authentication
+
+### S-ADR-3. The Hail server is the OAuth authorisation server for its own clients
+
+**Decision.** Every sign-in ends at the Hail server's `/oauth/token`, which issues Hail tokens. Identity
+sources are plug-in **methods** behind it. Clients implement **flows**, not methods (DESIGN §4):
+
+| Flow | Methods using it | Client support |
+|---|---|---|
+| `challenge` | Local password (stage 1); LDAP bind, TOTP step (stage 3) | Stage 1: generic step loop on `/oauth/challenge`, fields described by the server (modelled on draft-ietf-oauth-first-party-apps) |
+| `browser` | Server-hosted password page (stage 1, used by the console); OIDC, SAML via broker (stage 3) | Stage 1: system browser, authorization code + PKCE to the Hail server, which brokers to any IdP |
+| `negotiate` | Kerberos / SPNEGO | Stage 3, needs a client update (OS GSSAPI/SSPI) |
+| `device` | Any `browser` method, completed on another device (RFC 8628) | Stage 3, needs a client update |
+
+**Why.** Upstream IdPs register exactly one redirect URI (the Hail server's callback), not per-platform
+app URIs; the client knows one protocol; claim mapping and just-in-time user creation live in one
+place. With both generic flows in clients from stage 1, adding OIDC, LDAP or TOTP to a server is a
+server change only. Okta, Entra ID and Google are OIDC presets, not separate code.
+
+**Rejected.** Clients talking to IdPs directly (every IdP must know every client redirect, claim mapping
+duplicated in every app); OAuth password grant (removed in OAuth 2.1; the challenge endpoint gives the
+same native UX with room for MFA steps); native SAML (Rust SAML libraries depend on xmlsec FFI and
+signature-wrapping bugs are a known attack class; Keycloak/Authentik broker SAML to OIDC today).
+
+Method plug-in contract: a Rust trait with `describe()` (discovery entry), and either
+`begin_browser()/finish_callback()` or `challenge(step, input)`; result is a verified identity
+(method id, subject, claims) that the identity-mapping layer turns into a Hail user. The stage 1
+password method is implemented through this trait, not beside it.
+
+Challenge protocol: the client posts `{method, auth_session?, inputs}`; the server answers either with
+the next step (`auth_session`, step id, field list with `name`, `kind`, `label`) or with an
+authorization code for `/oauth/token`. A stage 1 client that meets an unknown field `kind` stops with
+"requires a newer version of the app".
+
+**Method scope.**
+
+| Method | Stage | Notes |
+|---|---|---|
+| Local password (Argon2id), challenge and hosted page | 1 | Rate limiting and lockout; forced change after `admin init` |
+| Generic OIDC with presets | 3 (DESIGN open question 2: could move to 2) | ID token validation via issuer JWKS, PKCE + nonce to upstream, JIT optional, group claims mapping |
+| Kerberos / SPNEGO | 3 | System GSSAPI (MIT krb5) via `libgssapi`, keytab from config |
+| LDAP bind | 3 | LDAPS or StartTLS mandatory; search-then-bind; filter values escaped |
+| TOTP second factor (local users) | 3 | RFC 6238, recovery codes. External IdPs do their own MFA |
+| Device code | 3 | Fallback when loopback redirect is blocked, and for thin clients |
+| Admin API tokens | 3 | Scoped, hashed, for automation only; never for softphone sign-in |
+| SAML 2.0 native | 4, on demand | Until then: documented Keycloak/Authentik broker setup |
+| WebAuthn / passkeys (local users) | 4 | In the browser flow |
+
+### Bootstrap and development mode
+
+Production mode is the default and has **no built-in accounts**.
+- `hail-server admin init` creates the organisation and the first admin. The password comes from
+  `--password-file <path>`; without it a random 24-character password is generated and printed once to
+  stdout. Either way the account is flagged `must_change_password` and the first sign-in forces a
+  change. A second `init` on an initialised database refuses to run.
+
+Development mode exists only for local tests and is switched on solely by `HAIL_DEV_MODE=1`:
+- On an empty database it seeds the organisation "Development" and user `admin` with password `admin`,
+  flagged `dev_seeded`. On a non-empty database it seeds nothing.
+- The server listens only on loopback addresses. A non-loopback listen address makes start-up fail
+  unless `HAIL_DEV_MODE_ALLOW_REMOTE=1` is also set (for a lab VM), which logs a second warning.
+- At every start: audit event `dev_mode_enabled` (with the allow-remote flag), a WARN log line, metric
+  `hail_dev_mode 1`.
+- Discovery reports `"dev_mode": true`; the console shows a red banner that cannot be dismissed; apps
+  show a "development server" banner.
+- Production guard: started without dev mode, the server refuses to start while any `dev_seeded`
+  account still verifies against the password `admin`, and names the fix
+  (`hail-server admin reset-password`). A development database cannot silently become production.
+- The App Review demo server (ROADMAP §5) runs in production mode with its own reviewer account.
+
+### Tokens and sessions
+
+- Access token: JWT signed with Ed25519 (EdDSA), 10 minutes, claims `sub`, `org`, `dev`, `sid`.
+  Sensitive endpoints (profile, credentials, events) also check that the session is live, so revocation
+  takes effect immediately there.
+- Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
+  (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute lifetime
+  from policy (default 180 days).
+- Device: created at first sign-in (platform, app version, model). Stage 2 adds the device's HPKE key
+  and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
+  available) and DPoP (RFC 9449) on refresh, so a copied refresh token is useless elsewhere.
+
+### Flow: browser sign-in (stage 1 hosted page, stage 3 OIDC)
+
+1. Client reads discovery, user picks a `browser` method.
+2. Client creates PKCE verifier and `state`, opens a listener on `127.0.0.1:<random port>` (RFC 8252
+   §7.3) on macOS, and opens the system browser at
+   `/oauth/authorize?client_id=hail-desktop&method=<id>&redirect_uri=http://127.0.0.1:<port>/cb&code_challenge=...`.
+   iOS uses `ASWebAuthenticationSession` with a callback scheme; Android (stage 3) Custom Tabs with a
+   verified App Link (`https://<server>/app/callback`).
+3. Stage 1: the server shows its own password page. Stage 3 OIDC: the server, as confidential relying
+   party, redirects to the IdP with its own PKCE and nonce; the IdP returns to
+   `/oauth/callback/<id>`; the server validates the ID token and maps the identity.
+4. The server redirects to the loopback URI with a one-time Hail code; the client exchanges code +
+   verifier at `/oauth/token`.
+
+Risks: endpoint-security software blocking loopback listeners (device code fallback in stage 3); IdP
+sessions in a browser other than the user's default; phishing servers offering a fake SSO (client shows
+the server's domain on every sign-in screen, never opens sign-in URLs on another origin without
+displaying it).
+
+### Flow: Kerberos / SPNEGO (stage 3)
+
+Desktop (silent SSO):
+1. Discovery entry carries the SPN (`HTTP/hail.example.com`).
+2. Client asks the OS for a Negotiate token for that SPN using the logged-in user's ticket: Windows SSPI
+   (`InitializeSecurityContext`, Negotiate package), macOS GSS.framework, Linux system GSSAPI via
+   `dlopen` (ticket cache from SSSD or `kinit`).
+3. Client posts it to `/oauth/challenge` (`method=ad`); the server accepts it with its keytab, rejects
+   NTLM tokens inside Negotiate, maps `user@REALM` to a Hail user (identity link or directory attribute),
+   and returns tokens. Mutual-auth token is checked by the client.
+
+Mobile: iOS only through Apple's Kerberos SSO extension configured by MDM; the client then uses the
+browser flow against `/oauth/authorize?method=ad`, which answers `WWW-Authenticate: Negotiate`. Android
+has no system Kerberos: recommend OIDC through an IdP that itself accepts Kerberos (Keycloak, AD FS).
+
+Risks: SPN must match the host clients use (TLS terminators and load balancers included); clock skew
+over 5 minutes; Linux machines without a ticket cache (method hidden when no credentials, user picks
+another); Kerberos code is FFI into system libraries on both sides (risky-area review).
+
+### Identity mapping
+
+Per method: claim used as subject, e-mail and name claims, group claim → Hail groups, JIT creation on
+or off, and an optional claim that fills account template variables (e.g. `extension`). Users can have
+several identity links (local password + SSO).
+
+## 5. Data model
+
+| Entity | Key fields | Notes |
+|---|---|---|
+| Organisation | id, name, slug, domains | Exactly one row per installation in stages 1–3 (S-ADR-7). Every row below carries `org_id` |
+| User | id, email, display_name, status, attributes (jsonb), must_change_password, dev_seeded | Attributes feed templates |
+| Group | id, name, source (local / claim / LDAP) | Many-to-many with users |
+| IdentityLink | user_id, method_id, subject | Unique per method + subject |
+| AuthMethod | id, type, config (jsonb, secrets encrypted), order, enabled | One row per discovery entry |
+| SipServer | id, label, domain, port (null = SRV/NAPTR), registrar, outbound_proxy, force_outbound_proxy, register (on/off), register_expires, transport (auto / udp / tcp / tls), srtp (off / optional / required), allow_self_signed, ca_pin, rport, keepalive, nat (none / stun / ice / turn, urls, credential ref), custom_dns[2], port_ranges (sip, rtp_audio, rtp_video), dial_plan, voicemail number, pai, dtmf, codecs | PBX connection profile. Field set checked against the Bria Solo dashboard, see 6.1 |
+| SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, edge on/off, unique_user_per_registration | Concrete line |
+| AccountTemplate (stage 3) | sip_server_id, AOR/auth patterns with `${attr}` | Generates accounts from user attributes |
+| Assignment | account_id, user_id or group_id, order | Group assignment = shared line |
+| Policy | scope (org / group / user), settings (jsonb), locked keys | Merge: org < group < user; locked keys cannot be overridden lower |
+| Device | id, user_id, platform, app/core versions, model, push handle (stage 2), HPKE public key (stage 2), edge credential (stage 2), signing key (stage 3), last_seen, status | Revocable |
+| Session | id, device_id, refresh family, expiry, revoked_at | |
+| RelayRegistration (stage 2) | relay URL, server_id, key ref, status, last_ok, last_error | One row; console shows its health |
+| DirectorySource (stage 3) | type (internal / LDAP / CardDAV), config, schedule | Synced into DirectoryEntry |
+| DirectoryEntry | name, numbers, email, department, photo ref, source | Trigram index for search |
+| CallLogEntry (stage 3) | user_id, device_id, direction, remote, account, start, duration, outcome | Synced history |
+| QualityReport (stage 3) | call ref, codec, loss, jitter, RTT, MOS estimate, network, audio device | 90-day retention |
+| AuditEvent | time, actor, action, target, details | Append-only |
+| AdminRole | user_id, role, org_id | Stage 1: `admin`; stage 3: `helpdesk`, `auditor`; stage 4 with multi-org: `superadmin` |
+
+### S-ADR-7. One organisation per installation, `org_id` kept
+
+**Decision.** The schema keeps the `organisation` table and an `org_id` column (with index and foreign
+key) on every organisation-owned row. Stages 1–3 run with exactly one implicit organisation, created
+by `admin init` (or by dev-mode seeding). Nothing outside the repository layer knows about
+organisations: no organisation in URLs, discovery, console navigation or roles. The repository layer
+takes the organisation scope from the server's single-organisation context, and the type system makes
+a query without a scope impossible to write.
+
+**Why.** The owner's model is self-hosting: one organisation per server. Removing the column now saves
+almost nothing (one indexed UUID per row), while adding it later means a migration touching every
+table, a change to every query, and a security review of every endpoint, which is the expensive and
+risky part of multi-tenancy. Keeping the column but no tenant UI is the cheapest state that leaves
+multi-organisation hosting open for stage 4.
+
+**Rejected.** Dropping `org_id` (expensive and risky to retrofit); full multi-tenancy now (per-org
+discovery by host name, per-org signing keys, a superadmin console, tenant isolation tests on every
+route: real cost, no user who needs it).
+
+**Costs.** One unused dimension in the schema; per-tenant isolation tests are reduced to one rule (no
+unscoped query compiles) until stage 4 adds real tenants.
+
+## 6. Provisioning
+
+- `GET /api/v1/me/profile` returns the merged profile with an ETag; the client polls on start, on
+  WebSocket `profile_changed`, and every 6 hours.
+- Profile content: schema version, organisation name and branding, merged policy, accounts (SIP server
+  settings inlined, `requires`, credential mode, never the secret), directory and voicemail settings,
+  update channel and allowed version range; stage 2 adds `push` (enabled, relay `server_id`).
+- Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials`. That keeps the
+  profile safe to cache and log, and makes every secret delivery a distinct audited event.
+- Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
+  always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- WebSocket events: `profile_changed`, `session_revoked`, `device_revoked`, `directory_changed`,
+  `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id.
+
+### 6.1 SIP profile field reference (from the Bria Solo dashboard)
+
+Source: the vendor's hosted account dashboard (`solo.softphone.com/dashboard`), viewed first-hand on a
+trial account on 2026-12-02; screenshots are kept outside the repository because they show account
+data. It is the closest existing example of "SIP settings live in an account on a server and reach
+every client", which is the Hail model, so its form is used as a completeness checklist. Names below
+are Hail's own. Phases are expressed as ROADMAP stages.
+
+| Dashboard setting | Hail field | Phase | Note |
+|---|---|---|---|
+| Service label | `SipServer.label` | Stage 1 | |
+| Domain, Port (Auto) | `domain`, `port` | Stage 1 | Empty port means SRV/NAPTR lookup |
+| SIP username / call extension | `SipAccount.aor` user part | Stage 1 | |
+| Authorization username | `SipAccount.auth_user` | Stage 1 | Differs from the AOR on many PBXs |
+| SIP/voice password | secret, never in the profile | Stage 1 | Delivered by the credentials endpoint (S-ADR-4); masked in the console |
+| Call display (optional) | `SipAccount.call_display` | Stage 1 | |
+| SIP proxy (optional) | `outbound_proxy` | Stage 1 | |
+| Register with domain and receive calls | `register` | Stage 1 | Off means an outbound-only line |
+| Transport: automatic / UDP / TCP / TLS | `transport` | Stage 1 | Automatic follows NAPTR priority |
+| SRTP | `srtp` | Stage 1 | Policy `srtp_required` overrides |
+| Self-signed certificate support | `allow_self_signed` | Stage 1 | Admin-only and off by default; `ca_pin` is the preferred way |
+| Registration time (3600) | `register_expires` | Stage 1 | |
+| rport, keep-alive | `rport`, `keepalive` | Stage 1 | See DESIGN §5 for the defaults |
+| Voicemail number | `voicemail_number` | Stage 1 | MWI works without it |
+| Firewall method (none, server URL, user, password) | `nat` | Stage 1: none and STUN; stage 2: TURN; stage 3: ICE | TURN credentials are issued per device |
+| Custom DNS server 1 and 2 | `custom_dns` | Stage 3 | Needed for PBXs reachable only through split-horizon DNS |
+| Force outbound proxy on all requests | `force_outbound_proxy` | Stage 3 | |
+| Dial plan (free text with a syntax of its own) | `dial_plan` | Stage 3 | Ordered rules: pattern, replacement, action. Use cases: outside-line prefix, emergency numbers, short extensions. Syntax is decided in the dial-plan slice |
+| Restrict port ranges for SIP, RTP audio, RTP video | `port_ranges` | Stage 3 | For firewalled sites |
+| Service needs a different username per registration | `unique_user_per_registration` | Stage 3 | One extension on several devices against a PBX that rejects a second registration |
+| DTMF delivery (RFC 2833 by default) | `dtmf`: rfc2833, info, inband | Stage 1 | |
+| P-Asserted-Identity header | `pai` | Stage 3 | |
+| Show SIP domains in the UI | policy `show_sip_domains` | Stage 3 | |
+| Codec lists: Desktop, Mobile cellular, Mobile Wi-Fi; at most 5 audio codecs; video list | policy `codecs.{desktop, mobile_cellular, mobile_wifi}.{audio, video}`, ordered | Stage 1 for desktop; stage 2 for the mobile lists | Per-network lists let admins keep cellular on Opus and G.711 only. Hail ships no G.729 (FEATURES §3) |
+| Up to 5 voice services per user | policy `max_accounts` | Stage 1 | Default unlimited; the vendor limit is a plan limit |
+| Up to 3 devices; unregister allowed 14 days after first use | policy `max_devices`, `device_unregister_cooldown_days` | Stage 3 | Licence enforcement in the reference product; optional in Hail, default off |
+| "Restart or re-login to apply changes" | none | Stage 1 | Hail applies profile changes live through `profile_changed` |
+
+### S-ADR-4. SIP credentials
+
+**Decision.** Three credential modes per account; the admin chooses per SIP server.
+
+| Mode | Stage | Device receives | Revocation |
+|---|---|---|---|
+| `static` | 1 | The PBX password | Server stops delivering; device wipes it. A copied password stays valid until rotated at the PBX |
+| `edge` | 2 | Only a per-device digest credential for the Hail edge; PBX password stays on the server/edge | Delete the device row; immediate |
+| `ephemeral` | 3 | Time-limited HMAC credentials (Kamailio `auth_ephemeral` style), refreshed through the API | Expiry (default 12 h) |
+
+PBX-native per-device endpoints through adapters (FreeSWITCH `mod_xml_curl` directory, Asterisk
+realtime, Kamailio subscriber table) are stage 4.
+
+At rest on the server, secrets are encrypted with AES-256-GCM under a data key wrapped by a key
+encryption key from a file or environment variable (KMS in stage 4); `hail-server keys rotate`
+re-wraps. Admins can write but never read SIP passwords. On the device, secrets live only in the OS
+store (DESIGN ADR-6). Recommendation in the admin guide: `edge` for mobile and for any PBX that only
+supports static passwords. In stage 1 only `static` exists, so the macOS app holds PBX passwords in the
+Keychain; the admin guide says this plainly.
+
+### S-ADR-5. Mobile push: Hail edge + push relay run by the app publisher
+
+**Problem.** iOS gives a suspended app no network; the only wake-up is a PushKit VoIP push, which must
+immediately become a CallKit call. A SIP PBX cannot send APNs/FCM pushes. One store app (published by
+the project owner from his own Apple and Google accounts) serves every self-hosted server, and only the
+publisher holds the keys that can push to it. The reference product solves this with a vendor push
+server that registers to the PBX on the device's behalf and stores the user's account configuration.
+
+**Decision, part 1: the edge (organisation side).**
+1. **Hail edge** (Kamailio, pinned version, config generated by `hail-server`) runs next to the
+   organisation's Hail server. For every edge-enabled account it keeps one upstream REGISTER to the PBX
+   (Contact = edge), acts as registrar for the user's devices (digest with per-device edge credentials),
+   and forks incoming INVITEs to all of them. All devices of an edge-enabled account register through
+   the edge, so the PBX sees exactly one contact and no registration-mode settings exist.
+2. **Wake-up.** When an INVITE arrives and a device has no live flow, the edge suspends the transaction
+   (Kamailio `tsilo`/`tmx`) and calls `hail-server` over HTTP; the server sends a push through the relay;
+   the app reports the call to CallKit, connects to the edge over TLS, registers, and the edge appends
+   the new branch to the waiting transaction. Hold time is configurable (default 25 s).
+3. **iOS rules.** VoIP pushes are sent only for real incoming calls. Call-cancelled and profile updates
+   go as standard pushes. If the device connects and the call is gone, the app ends the CallKit call as
+   remotely ended.
+4. **Android (stage 3).** FCM high-priority data messages, then Core-Telecom incoming call with
+   full-screen intent. No-Google devices: opt-in persistent connection mode; UnifiedPush in stage 4.
+
+**Decision, part 2: the relay (publisher side).** `hail-push-relay` (MIT, in the Hail repository) runs
+on the owner's infrastructure at an address compiled into the store apps. APNs keys and FCM service
+credentials exist only there.
+
+- **Server registration.** Push is off until an admin enables it in the console and accepts the
+  relay's terms. The server then generates an Ed25519 key pair (private key encrypted under the KEK)
+  and calls `POST /v1/servers` with the public key, its Hail version and an optional admin contact
+  e-mail. The relay returns a `server_id` and the server's quotas. Every later request is signed over
+  method, path, body hash, timestamp and nonce; the relay accepts a 60 s window and remembers nonces for
+  5 minutes. Key rotation is a request signed by the old key; deregistration deletes the record.
+- **Device handles.** The app obtains its PushKit (or FCM) token and sends it to the relay
+  (`POST /v1/handles`) together with the `server_id` from its profile. The relay returns an opaque
+  handle: the token, platform, app ID, `server_id` and issue date sealed with the relay's own AEAD key.
+  The relay keeps no handle table. The app gives the handle and its HPKE public key to its Hail server.
+  A handle is valid only in requests signed by the `server_id` sealed inside it, so a server cannot use
+  another server's devices. The app refreshes the handle when the token changes and at least monthly;
+  handles older than 90 days are rejected.
+- **Notifications.** `POST /v1/notify` carries handle, kind (`call`, `cancel`, `update`), TTL, collapse
+  ID and a ciphertext of at most 3 KB, HPKE-encrypted (RFC 9180) by the Hail server to the device key.
+  Only `call` becomes a VoIP push. The app decrypts caller name and number on the device.
+- **Limits and abuse.** Defaults: 20 call pushes per handle per hour; 300 pushes per minute and 50,000
+  per day per server; 10 % of that during a server's first 7 days; 429 with `Retry-After` above the
+  limit. A server whose requests produce more than 20 % invalid-token errors from APNs/FCM is suspended
+  automatically. The owner can block a `server_id` with the relay's admin CLI and raise quotas on
+  request. A stolen raw device token could be bound to an attacker's server; App Attest / Play
+  Integrity on handle creation closes this in stage 4.
+- **What the relay sees and keeps.**
+
+| Data | Seen | Stored | Retention |
+|---|---|---|---|
+| Server registration: `server_id`, public key, Hail version, optional contact, quota, status | Yes | Yes | Until deregistered or 180 days without traffic |
+| Device push token, platform, app ID | Yes, inside the handle while sending | No | — |
+| Per-server daily counters (pushes, errors) | Yes | Yes | 30 days |
+| APNs/FCM error records (`server_id`, status code, time) | Yes | Yes | 7 days |
+| Client IP addresses | Yes | Reverse-proxy access log only | 24 hours |
+| Payload ciphertext, size, timing | Yes | No | — |
+| Caller names, numbers, SIP accounts, PBX addresses, user identities, server URL | Never | — | — |
+
+  The privacy policy for the store apps (ROADMAP P1) states this table.
+- **Relay unreachable.** The server probes the relay every 60 s and records each failed notify. The
+  console shows a banner "Push relay unreachable since <time>: iOS devices receive calls only while the
+  app is open"; an audit event and metric `hail_push_relay_up 0` are written; a webhook alert follows in
+  stage 3. The edge stops waiting for devices it cannot wake and answers such INVITEs at once with
+  480, so the PBX's voicemail or fallback routing works. Apps show the degraded state on the device
+  health screen. Everything else on the server keeps working; desktop clients are unaffected.
+- **Relay shut down for good.** Every self-hosted installation keeps working, but the store iOS app
+  receives calls only in the foreground and Android falls back to the persistent-connection mode. The
+  official app cannot be pointed at another relay: only the publisher's keys can push to it, and its
+  relay address is compiled in, never taken from a server profile (which also stops a hostile server
+  from collecting device tokens).
+- **Own relay for forks.** Supported and documented: a fork builds the apps under its own bundle ID with
+  its own APNs/FCM credentials and relay address, and either runs its own `hail-push-relay` or sets
+  `push.mode = direct` in `hail-server`, which embeds the same sender code and pushes to Apple and Google
+  with no relay at all.
+
+**Why.** Works with any PBX that accepts a registration, without RFC 8599 support at the PBX; the
+organisation's PBX passwords never leave its infrastructure; the publisher's relay sees no call content
+or identities and holds almost no state. Kamailio already has the needed primitives (`uac` remote
+registrations, `tsilo` transaction suspension, digest auth, TLS, WebSocket) and decades of production
+use.
+
+**Rejected.** RFC 8599 at the PBX (Asterisk lacks it; even where scriptable, the PBX would still need
+the publisher's keys); a Rust edge now (Rust SIP proxies not proven, see DESIGN ADR-1; revisit after
+stage 3); persistent background sockets on iOS (not allowed since PushKit became mandatory); a central
+push server holding organisations' SIP accounts (contradicts self-hosting and privacy).
+
+**Costs.** Kamailio config is a second language in the repository and needs its own integration tests;
+`uac` remote registration stores the upstream password in the edge's table (separate database role
+readable only by the edge, documented); the owner personally operates and pays for the relay, answers
+abuse reports, and is the data controller for the relay data above; if the relay goes down, background
+calls on iOS stop for every installation using the store app.
+
+## 7. Directory and contacts
+
+- Stage 1: internal directory built from the organisation's users and their account extensions;
+  `GET /api/v1/directory?q=` with prefix and trigram search.
+- Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
+  directory credentials. Photos served by the server.
+- Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent
+  and never uploaded (OS address book in stage 3, cloud accounts in stage 4).
+
+### S-ADR-6. Presence and IM: Matrix, in stage 4
+
+**Decision.** No chat or rich presence before stage 4. MWI (stage 1) and BLF (stage 3) are pure SIP
+between client and PBX. In stage 4, chat, rooms, file transfer and presence come from a Matrix
+homeserver chosen by the organisation. The Hail server is its OIDC provider, so signing in to Hail signs
+in to Matrix; the core uses `matrix-rust-sdk` (Apache-2.0, compatible with MIT distribution); the
+client publishes "on a call" as presence.
+
+**Why.** Matrix is an open standard with several self-hostable servers (Synapse with Matrix
+Authentication Service supports OIDC login; Conduit-family servers such as Tuwunel: OIDC login
+unverified) and gives history sync, multi-device, E2EE and federation that a softphone would otherwise
+reimplement. Telephony is the product's core; chat can wait.
+
+**Rejected.** XMPP (smaller modern-client ecosystem, weaker multi-device story); SIP SIMPLE (uneven PBX
+support, no history or multi-device sync); an own chat service.
+
+## 8. Call history, CDR, quality, audit
+
+- Call history: local in stage 1; stage 3 clients upload their own entries and get other devices'
+  entries over the event channel. Stage 4: CDR ingest adapters (FreeSWITCH `mod_json_cdr` HTTP,
+  Asterisk CDR/CEL) for calls no device saw.
+- Quality: stage 3 clients post a summary per call; console shows per-user and per-PBX trends and flags
+  calls with estimated MOS below 3.5. Optional RTCP-XR / RFC 6035 collector in stage 4.
+- Audit: sign-ins (success and failure), token reuse, device enrol/revoke, every credential delivery,
+  every admin change with before/after diff (secrets masked), dev mode at start, relay registration and
+  relay outages. Export as JSON lines or syslog (stage 3).
+- Recording itself is the PBX's job; client-side recording (stage 3) is controlled by the `recording`
+  policy.
+
+## 9. Admin console
+
+React + TypeScript SPA embedded in the server. Signs in through the same OAuth server (browser flow,
+client `hail-console`), keeps the session in an HttpOnly, Secure, SameSite=Strict cookie with a CSRF
+token; strict CSP. Stage 1 role: `admin`. Stage 1 screens: users and groups, SIP servers, SIP accounts
+and assignments, sign-in methods (password settings; list ready for more), policies, devices, audit
+log; dev-mode banner. Stage 2: push and relay registration, relay health, edge status, per-device push
+state with "test push". Stage 3: `helpdesk` and `auditor` roles, method configuration for OIDC, LDAP,
+Kerberos with a "test sign-in" button, directory sources, quality, account templates. Strings through
+OwnLate.
+
+## 10. Deployment
+
+- **Artefacts.** `hail-server` for Linux x86_64 and arm64 (glibc, because system GSSAPI is loaded at
+  run time from stage 3), OCI images, a Podman compose file (server + Postgres), Quadlet units for
+  systemd hosts; `hail-edge` image and edge compose profile (stage 2); Helm chart (stage 3).
+- **Configuration.** One TOML file plus `HAIL_*` environment overrides; every secret also accepts a
+  `*_file` path (Podman and Kubernetes secrets). Runtime settings (methods, policies, PBXs) live in the
+  database and are edited in the console. Bootstrap: `hail-server admin init` (§4); dev mode only with
+  `HAIL_DEV_MODE=1`.
+- **Third-party components page.** The deployment guide lists every upstream component shipped in a
+  Hail image with its licence and source location. For `hail-edge` it states that Kamailio is
+  GPL-2.0-or-later, runs as a separate unmodified process, is not linked with Hail code, and gives the
+  pinned upstream version and source URL; the image carries the same data in OCI labels.
+- **Upgrades.** Embedded migrations run at start under a Postgres advisory lock. Expand/contract
+  discipline: release N's schema works with release N-1's binary, so rolling upgrades need no
+  downtime. Downgrade = restore from backup.
+- **High availability.** Server replicas are stateless behind any load balancer that passes
+  WebSockets; events cross replicas via `LISTEN/NOTIFY`. PostgreSQL HA via the operator's choice
+  (CloudNativePG, Patroni), documented, not shipped. Edge: two instances sharing their tables, reached
+  through DNS SRV; after failover desktop clients re-register on their next refresh and mobile devices
+  on their next push.
+- **Backups.** Postgres dumps or WAL archiving. The key encryption key is backed up separately and
+  never stored with the dumps; losing it makes stored SIP passwords and the relay key unrecoverable
+  (re-register with the relay; devices re-send handles on next launch).
+- **Observability.** Prometheus metrics, JSON logs, optional OpenTelemetry traces.
+
+## 11. Server security
+
+- TLS by rustls or a reverse proxy; HSTS; the server refuses plain HTTP except `/healthz`.
+- No default credentials in production mode; dev mode is opt-in, loopback-only unless a second flag is
+  set, visible in console, discovery, logs, metrics and audit, and blocked from reaching production by
+  the start-up guard (§4).
+- Auth endpoints rate-limited per IP and per account; Argon2id; constant-time comparisons.
+- Every query scoped by `org_id` through one repository layer that cannot be called without a scope
+  (S-ADR-7); per-role authorisation matrix tests on every admin route.
+- Outbound fetches configured by admins (OIDC issuers, CardDAV, LDAP, push relay URL) go through an
+  SSRF guard that blocks loopback, link-local and metadata addresses unless explicitly allowed.
+- LDAP filter values escaped; OIDC `iss`, `aud`, `nonce`, `exp` and signature validated; JWKS cached
+  with rotation.
+- `cargo deny` (advisories, licences with the no-GPL-linking allow-list from DESIGN ADR-2),
+  `cargo audit`, SBOM and Sigstore provenance on releases; fuzzing of JSON inputs to public endpoints.
