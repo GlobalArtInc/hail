@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::support::{TARGET, bench, connect, ended, progress};
 use crate::tests::peer::Peer;
 use crate::tests::{Seen, block_on, exclusive, seen, until};
@@ -143,6 +145,74 @@ fn an_attended_transfer_refers_with_replaces_for_the_consultation_call() {
             .expect("snapshot");
         let calls: Vec<CallId> = snapshot.calls.iter().map(|call| call.call).collect();
         assert_eq!(calls, [consultation]);
+        bench.engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_transfer_without_an_outcome_fails_at_the_deadline_and_keeps_the_call() {
+    let _guard = exclusive();
+    let mut bench = bench(|engine, _| engine.transfer_outcome_timeout = Duration::from_secs(1));
+    let mut peer = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut peer, true).await;
+        for accepted in [false, true] {
+            bench
+                .engine
+                .transfer_blind(call, TARGET)
+                .expect("queued")
+                .await
+                .expect("referred");
+            let sent = Instant::now();
+            assert_eq!(
+                bench
+                    .engine
+                    .transfer_blind(call, TARGET)
+                    .expect("queued")
+                    .await,
+                Err(EngineError::Busy)
+            );
+            let refer = peer.next(|message| message.is("REFER"));
+            if accepted {
+                peer.reply(&refer, 202, "Accepted", "", None);
+            }
+            let events = until(&mut bench.events, |event| {
+                matches!(
+                    event,
+                    EngineEvent::TransferProgress {
+                        state: TransferState::Failed { .. },
+                        ..
+                    }
+                )
+            })
+            .await;
+            let waited = sent.elapsed();
+            assert_eq!(
+                progress(&events, call),
+                [
+                    TransferState::Trying,
+                    TransferState::Failed { status: None }
+                ]
+            );
+            assert!(
+                (Duration::from_millis(900)..Duration::from_millis(2_600)).contains(&waited),
+                "{waited:?}"
+            );
+        }
+        let snapshot = bench
+            .engine
+            .snapshot()
+            .expect("queued")
+            .await
+            .expect("snapshot");
+        assert_eq!(snapshot.calls.len(), 1);
+        assert_eq!(snapshot.calls[0].phase, CallPhase::Established);
+        bench
+            .engine
+            .hangup(call)
+            .expect("queued")
+            .await
+            .expect("hung up");
         bench.engine.shutdown().await;
     });
 }

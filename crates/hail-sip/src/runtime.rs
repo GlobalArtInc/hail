@@ -118,7 +118,10 @@ fn run_engine(
         shared,
         commands,
         events,
-        prepared.transfer_request_timeout,
+        TransferTimeouts {
+            request: prepared.transfer_request_timeout,
+            outcome: prepared.transfer_outcome_timeout,
+        },
     ));
     let reason = {
         let mut runtime = Runtime::new(&ctx, &lease);
@@ -243,6 +246,13 @@ impl DtmfQueue {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Referral {
+    None,
+    Pending(Instant),
+    Expired,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct TransferLink {
     original: CallId,
@@ -261,7 +271,7 @@ struct CallEntry {
     remote_hold: bool,
     hold_offer: Option<bool>,
     dtmf: DtmfQueue,
-    transferring: bool,
+    referral: Referral,
     replacement: Option<CallId>,
     transfer_of: Option<TransferLink>,
     hangup_at: Option<Instant>,
@@ -296,7 +306,7 @@ impl CallEntry {
                 pending: VecDeque::new(),
                 step: DtmfStep::Idle,
             },
-            transferring: false,
+            referral: Referral::None,
             replacement: None,
             transfer_of: None,
             hangup_at: None,
@@ -353,7 +363,13 @@ pub(crate) struct EngineCtx {
     deadline: UnsafeCell<ffi::Tmr>,
     dtmf: UnsafeCell<ffi::Tmr>,
     dtmf_armed: Cell<bool>,
-    transfer_timeout: Duration,
+    transfer_timeouts: TransferTimeouts,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TransferTimeouts {
+    request: Duration,
+    outcome: Duration,
 }
 
 impl EngineCtx {
@@ -361,7 +377,7 @@ impl EngineCtx {
         shared: Arc<Shared>,
         commands: Receiver<Command>,
         events: broadcast::Sender<EngineEvent>,
-        transfer_timeout: Duration,
+        transfer_timeouts: TransferTimeouts,
     ) -> EngineCtx {
         EngineCtx {
             shared,
@@ -374,7 +390,7 @@ impl EngineCtx {
             deadline: UnsafeCell::new(ffi::Tmr::zeroed()),
             dtmf: UnsafeCell::new(ffi::Tmr::zeroed()),
             dtmf_armed: Cell::new(false),
-            transfer_timeout,
+            transfer_timeouts,
         }
     }
 
@@ -440,6 +456,7 @@ impl EngineCtx {
     fn on_backstop(&self) {
         self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
         self.settle_holds();
+        self.expire_referrals();
         self.expire_transfer_requests();
         self.hang_up_transferred_calls();
         self.shared.clear_wake();
@@ -1101,6 +1118,7 @@ impl EngineCtx {
 
     fn transfer_blind(&self, call: CallId, target: &CStr) -> Result<(), EngineError> {
         let (handle, _) = self.established_call(call)?;
+        self.ensure_no_referral(call)?;
         check(
             unsafe { ffi::call_transfer(handle.as_ptr(), target.as_ptr()) },
             Operation::Transfer,
@@ -1112,6 +1130,7 @@ impl EngineCtx {
     fn transfer_attended(&self, call: CallId, other: CallId) -> Result<(), EngineError> {
         let (handle, _) = self.established_call(call)?;
         let (source, _) = self.established_call(other)?;
+        self.ensure_no_referral(call)?;
         check(
             unsafe { ffi::call_replace_transfer(handle.as_ptr(), source.as_ptr()) },
             Operation::Transfer,
@@ -1120,9 +1139,47 @@ impl EngineCtx {
         Ok(())
     }
 
+    fn ensure_no_referral(&self, call: CallId) -> Result<(), EngineError> {
+        let pending = self
+            .state
+            .borrow()
+            .calls
+            .get(&call)
+            .is_some_and(|entry| matches!(entry.referral, Referral::Pending(_)));
+        if pending {
+            return Err(EngineError::Busy);
+        }
+        Ok(())
+    }
+
+    fn expire_referrals(&self) {
+        let now = Instant::now();
+        let expired: Vec<CallId> = {
+            let mut state = self.state.borrow_mut();
+            state
+                .calls
+                .iter_mut()
+                .filter(|(_, entry)| {
+                    matches!(entry.referral, Referral::Pending(deadline) if deadline <= now)
+                })
+                .map(|(call, entry)| {
+                    entry.referral = Referral::Expired;
+                    *call
+                })
+                .collect()
+        };
+        for call in expired {
+            self.emit(EngineEvent::TransferProgress {
+                call,
+                state: TransferState::Failed { status: None },
+            });
+        }
+    }
+
     fn transfer_started(&self, call: CallId) {
+        let deadline = Instant::now() + self.transfer_timeouts.outcome;
         if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
-            entry.transferring = true;
+            entry.referral = Referral::Pending(deadline);
         }
         self.emit(EngineEvent::TransferProgress {
             call,
@@ -1409,10 +1466,10 @@ impl EngineCtx {
             let Some(entry) = state.calls.get_mut(&call) else {
                 return;
             };
-            if !entry.transferring {
+            if !matches!(entry.referral, Referral::Pending(_)) {
                 return;
             }
-            entry.transferring = false;
+            entry.referral = Referral::None;
             call
         };
         let status = reason::status_code(&text).filter(|status| *status >= 300);
@@ -1478,7 +1535,7 @@ impl EngineCtx {
             PendingTransfer {
                 call,
                 target,
-                deadline: Instant::now() + self.transfer_timeout,
+                deadline: Instant::now() + self.transfer_timeouts.request,
             },
         );
         Ok((call, id, shown))
@@ -1675,7 +1732,7 @@ impl EngineCtx {
             (call, entry)
         };
         let sip_status = (status != 0).then_some(status);
-        let transferred = entry.transferring && text == TRANSFERRED_TEXT;
+        let transferred = entry.referral != Referral::None && text == TRANSFERRED_TEXT;
         let ending = match (&entry.ending, transferred) {
             (Some(ending), _) => ending.clone(),
             (None, true) => Ending {
@@ -1687,7 +1744,7 @@ impl EngineCtx {
                 sip_status,
             },
         };
-        if transferred {
+        if transferred && matches!(entry.referral, Referral::Pending(_)) {
             self.emit(EngineEvent::TransferProgress {
                 call,
                 state: TransferState::Succeeded,
