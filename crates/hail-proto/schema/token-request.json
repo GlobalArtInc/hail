@@ -12,10 +12,7 @@
           "$ref": "#/$defs/Secret"
         },
         "redirect_uri": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [

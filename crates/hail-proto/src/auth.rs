@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
-use serde::de::{self, DeserializeOwned};
+use serde::de::{self, DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use url::form_urlencoded;
 use utoipa::openapi::RefOr;
@@ -113,10 +113,76 @@ pub fn validate_code_challenge(challenge: &str) -> Result<(), ValidationError> {
     }
 }
 
-fn without_empty_values(text: &str) -> Result<String, FormError> {
+pub(crate) fn non_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    match Option::<String>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(text) if text.is_empty() => Ok(None),
+        Some(text) => {
+            T::deserialize(IntoDeserializer::<D::Error>::into_deserializer(text)).map(Some)
+        }
+    }
+}
+
+fn required(value: String, name: &'static str) -> Result<String, ValidationError> {
+    if value.is_empty() {
+        Err(ValidationError::MissingParameter(name))
+    } else {
+        Ok(value)
+    }
+}
+
+fn required_client(client_id: ClientId) -> Result<ClientId, ValidationError> {
+    if client_id.as_str().is_empty() {
+        Err(ValidationError::MissingParameter("client_id"))
+    } else {
+        Ok(client_id)
+    }
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    char::from(byte)
+        .to_digit(16)
+        .and_then(|digit| u8::try_from(digit).ok())
+}
+
+fn decode_component(raw: &str) -> Result<String, FormError> {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let escaped = (byte == b'%')
+            .then(|| bytes.get(index + 1).copied().and_then(hex_digit))
+            .flatten()
+            .zip(bytes.get(index + 2).copied().and_then(hex_digit));
+        match (byte, escaped) {
+            (b'%', Some((high, low))) => {
+                decoded.push(high << 4 | low);
+                index += 3;
+            }
+            (b'+', _) => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            (other, _) => {
+                decoded.push(other);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| FormError::InvalidEncoding)
+}
+
+fn canonical_form(text: &str) -> Result<String, FormError> {
     let mut seen = BTreeSet::new();
     let mut kept = form_urlencoded::Serializer::new(String::new());
-    for (key, value) in form_urlencoded::parse(text.as_bytes()) {
+    for pair in text.split('&').filter(|pair| !pair.is_empty()) {
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_component(raw_key)?;
+        let value = decode_component(raw_value)?;
         if !seen.insert(key.clone()) {
             return Err(FormError::DuplicateParameter);
         }
@@ -138,28 +204,81 @@ pub trait FormBody: Serialize + DeserializeOwned {
     }
 
     fn from_form(text: &str) -> Result<Self, FormError> {
-        let value: Self = serde_urlencoded::from_str(&without_empty_values(text)?)
+        let value: Self = serde_urlencoded::from_str(&canonical_form(text)?)
             .map_err(|error| FormError::Decode(error.to_string()))?;
         value.validate()?;
         Ok(value)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, ToSchema)]
 pub struct ChallengeRequest {
     pub client_id: ClientId,
     pub response_type: ResponseType,
     pub method: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Secret")]
+    #[schema(value_type = Secret, required = false)]
     pub auth_session: Option<Secret>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    #[schema(value_type = String, required = false)]
     pub code_challenge: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CodeChallengeMethod")]
+    #[schema(value_type = CodeChallengeMethod, required = false)]
     pub code_challenge_method: Option<CodeChallengeMethod>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    #[schema(value_type = String, required = false)]
     pub device_id: Option<String>,
     #[serde(flatten)]
     pub inputs: BTreeMap<String, Secret>,
+}
+
+#[derive(Deserialize)]
+struct ChallengeRequestWire {
+    client_id: ClientId,
+    response_type: ResponseType,
+    method: String,
+    #[serde(default, deserialize_with = "non_empty")]
+    auth_session: Option<Secret>,
+    #[serde(default, deserialize_with = "non_empty")]
+    code_challenge: Option<String>,
+    #[serde(default, deserialize_with = "non_empty")]
+    code_challenge_method: Option<CodeChallengeMethod>,
+    #[serde(default, deserialize_with = "non_empty")]
+    device_id: Option<String>,
+    #[serde(flatten)]
+    inputs: BTreeMap<String, Secret>,
+}
+
+impl TryFrom<ChallengeRequestWire> for ChallengeRequest {
+    type Error = ValidationError;
+
+    fn try_from(wire: ChallengeRequestWire) -> Result<Self, ValidationError> {
+        let mut inputs = wire.inputs;
+        inputs.retain(|_, value| !value.expose().is_empty());
+        let request = Self {
+            client_id: required_client(wire.client_id)?,
+            response_type: wire.response_type,
+            method: required(wire.method, "method")?,
+            auth_session: wire.auth_session,
+            code_challenge: wire.code_challenge,
+            code_challenge_method: wire.code_challenge_method,
+            device_id: wire.device_id,
+            inputs,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChallengeRequest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ChallengeRequestWire::deserialize(deserializer)?;
+        Self::try_from(wire).map_err(de::Error::custom)
+    }
 }
 
 impl ChallengeRequest {
@@ -233,7 +352,7 @@ impl FormBody for ChallengeRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema, IntoParams)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, ToSchema, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AuthorizeQuery {
     pub client_id: ClientId,
@@ -244,7 +363,49 @@ pub struct AuthorizeQuery {
     pub code_challenge: String,
     pub code_challenge_method: CodeChallengeMethod,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    #[schema(value_type = String, required = false)]
+    #[param(value_type = String, required = false)]
     pub device_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AuthorizeQueryWire {
+    client_id: ClientId,
+    response_type: ResponseType,
+    method: String,
+    redirect_uri: String,
+    state: String,
+    code_challenge: String,
+    code_challenge_method: CodeChallengeMethod,
+    #[serde(default, deserialize_with = "non_empty")]
+    device_id: Option<String>,
+}
+
+impl TryFrom<AuthorizeQueryWire> for AuthorizeQuery {
+    type Error = ValidationError;
+
+    fn try_from(wire: AuthorizeQueryWire) -> Result<Self, ValidationError> {
+        let query = Self {
+            client_id: required_client(wire.client_id)?,
+            response_type: wire.response_type,
+            method: required(wire.method, "method")?,
+            redirect_uri: required(wire.redirect_uri, "redirect_uri")?,
+            state: required(wire.state, "state")?,
+            code_challenge: required(wire.code_challenge, "code_challenge")?,
+            code_challenge_method: wire.code_challenge_method,
+            device_id: wire.device_id,
+        };
+        query.validate()?;
+        Ok(query)
+    }
+}
+
+impl<'de> Deserialize<'de> for AuthorizeQuery {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = AuthorizeQueryWire::deserialize(deserializer)?;
+        Self::try_from(wire).map_err(de::Error::custom)
+    }
 }
 
 impl FormBody for AuthorizeQuery {
@@ -258,7 +419,13 @@ pub struct AuthorizationCodeGrant {
     pub client_id: ClientId,
     pub code: Secret,
     pub code_verifier: Secret,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_empty"
+    )]
+    #[schemars(with = "String")]
+    #[schema(value_type = String, required = false)]
     pub redirect_uri: Option<String>,
 }
 
@@ -277,7 +444,16 @@ pub enum TokenRequest {
     Unsupported,
 }
 
-impl FormBody for TokenRequest {}
+impl FormBody for TokenRequest {
+    fn to_form(&self) -> Result<String, FormError> {
+        if matches!(self, Self::Unsupported) {
+            return Err(FormError::Encode(
+                "an unsupported grant type cannot be encoded".to_owned(),
+            ));
+        }
+        serde_urlencoded::to_string(self).map_err(|error| FormError::Encode(error.to_string()))
+    }
+}
 
 impl JsonSchema for TokenRequest {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -330,7 +506,13 @@ impl ToSchema for TokenRequest {
 pub struct RevokeRequest {
     pub client_id: ClientId,
     pub token: Secret,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_empty"
+    )]
+    #[schemars(with = "TokenTypeHint")]
+    #[schema(value_type = TokenTypeHint, required = false)]
     pub token_type_hint: Option<TokenTypeHint>,
 }
 

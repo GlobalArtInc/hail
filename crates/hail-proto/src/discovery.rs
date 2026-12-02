@@ -32,7 +32,7 @@ open_enum! {
 }
 
 const ISSUER_PATTERN: &str = r"^https?://[^/?#@\\\s]+(/[^?#@\\\s]*)?$";
-const ENDPOINT_PATTERN: &str = r"^/([^/?#\\\s][^?#\\\s]*)?$";
+const ENDPOINT_PATTERN: &str = r#"^/([!-"$-.0->@-\[\]-~][!-"$->@-\[\]-~]*)?$"#;
 
 fn is_loopback(host: Host<&str>) -> bool {
     match host {
@@ -84,7 +84,15 @@ impl FromStr for Issuer {
             return Err(invalid);
         }
         let url = Url::parse(text).map_err(|_| invalid)?;
+        let canonical = url.as_str();
+        if canonical != text && canonical.strip_suffix('/') != Some(text) {
+            return Err(invalid);
+        }
         let host = url.host().ok_or(invalid)?;
+        let empty_label = matches!(host, Host::Domain(name) if name.split('.').any(str::is_empty));
+        if empty_label || url.port() == Some(0) {
+            return Err(invalid);
+        }
         let scheme_allowed = match url.scheme() {
             "https" => true,
             "http" => is_loopback(host),
@@ -183,7 +191,10 @@ impl FromStr for Endpoint {
     fn from_str(text: &str) -> Result<Self, InvalidValue> {
         let invalid = InvalidValue("endpoint path");
         let rest = text.strip_prefix('/').ok_or(invalid)?;
-        if rest.starts_with('/') || has_forbidden_char(text) || rest.split('/').any(is_dot_segment)
+        if !text.is_ascii()
+            || rest.starts_with('/')
+            || has_forbidden_char(text)
+            || rest.split('/').any(is_dot_segment)
         {
             return Err(invalid);
         }
@@ -280,6 +291,14 @@ impl DiscoveryDocument {
         EndpointName::ALL
             .into_iter()
             .try_for_each(|name| self.endpoint_url(name).map(drop))
+    }
+
+    pub fn verify_source(&self, fetched_from: &Url) -> Result<(), ValidationError> {
+        if fetched_from.origin() == self.issuer.url().origin() {
+            Ok(())
+        } else {
+            Err(ValidationError::UntrustedSource)
+        }
     }
 
     pub fn endpoint_url(&self, name: EndpointName) -> Result<Url, ValidationError> {

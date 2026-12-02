@@ -55,6 +55,7 @@ impl From<ValidationError> for UpdateReason {
             | ValidationError::MissingParameter(_)
             | ValidationError::InvalidCodeChallenge
             | ValidationError::InvalidIssuer
+            | ValidationError::UntrustedSource
             | ValidationError::CrossOriginEndpoint(_) => Self::Malformed,
         }
     }

@@ -35,10 +35,7 @@
       "$ref": "#/$defs/CodeChallengeMethod"
     },
     "device_id": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "method": {
       "type": "string"

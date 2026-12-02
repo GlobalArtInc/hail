@@ -195,11 +195,14 @@ pub struct PushSettings {
 pub struct PolicyNotes {
     pub fell_back_keys: Vec<String>,
     pub dropped_codecs: Vec<String>,
+    pub dropped_entries: Vec<String>,
 }
 
 impl PolicyNotes {
     pub fn is_empty(&self) -> bool {
-        self.fell_back_keys.is_empty() && self.dropped_codecs.is_empty()
+        self.fell_back_keys.is_empty()
+            && self.dropped_codecs.is_empty()
+            && self.dropped_entries.is_empty()
     }
 }
 
@@ -259,38 +262,42 @@ fn policy_value<T: DeserializeOwned>(
     }
 }
 
-fn policy_list<T: DeserializeOwned>(
-    map: &Map<String, Value>,
-    key: &str,
+fn filtered_list<T: DeserializeOwned>(
+    value: Option<&Value>,
+    path: &str,
     notes: &mut PolicyNotes,
-) -> Vec<T> {
-    match map.get(key) {
-        None => Vec::new(),
-        Some(value) => Vec::<T>::deserialize(value).unwrap_or_else(|_| {
-            notes.fell_back_keys.push(key.to_owned());
-            Vec::new()
-        }),
-    }
-}
-
-fn codec_names(value: Option<&Value>, path: &str, notes: &mut PolicyNotes) -> Vec<Codec> {
+) -> (Vec<T>, bool) {
     match value {
-        None => Vec::new(),
+        None | Some(Value::Null) => (Vec::new(), false),
         Some(Value::Array(items)) => {
-            let codecs: Vec<Codec> = items
+            let kept: Vec<T> = items
                 .iter()
-                .filter_map(|item| Codec::deserialize(item).ok())
+                .filter_map(|item| T::deserialize(item).ok())
                 .collect();
-            if codecs.len() != items.len() {
-                notes.dropped_codecs.push(path.to_owned());
-            }
-            codecs
+            let dropped = kept.len() != items.len();
+            (kept, dropped)
         }
         Some(_) => {
             notes.fell_back_keys.push(path.to_owned());
-            Vec::new()
+            (Vec::new(), false)
         }
     }
+}
+
+fn policy_list(map: &Map<String, Value>, key: &str, notes: &mut PolicyNotes) -> Vec<String> {
+    let (kept, dropped) = filtered_list(map.get(key), key, notes);
+    if dropped {
+        notes.dropped_entries.push(key.to_owned());
+    }
+    kept
+}
+
+fn codec_names(value: Option<&Value>, path: &str, notes: &mut PolicyNotes) -> Vec<Codec> {
+    let (kept, dropped) = filtered_list(value, path, notes);
+    if dropped {
+        notes.dropped_codecs.push(path.to_owned());
+    }
+    kept
 }
 
 fn codec_list(value: Option<&Value>, path: &str, notes: &mut PolicyNotes) -> Option<CodecList> {
@@ -336,7 +343,7 @@ impl<'de> Deserialize<'de> for Policy {
             manual_account_domains: policy_list(&map, "manual_account_domains", n),
             recording: policy_value(&map, "recording", Some(Recording::Off), n),
             offline_grace_days: policy_value(&map, "offline_grace_days", None, n),
-            srtp_required: policy_value(&map, "srtp_required", None, n),
+            srtp_required: policy_value(&map, "srtp_required", Some(true), n),
             allowed_codecs: codec_names(map.get("allowed_codecs"), "allowed_codecs", n),
             auto_update: policy_value(&map, "auto_update", None, n),
             show_sip_domains: policy_value(&map, "show_sip_domains", None, n),

@@ -33,39 +33,19 @@
   },
   "properties": {
     "auth_session": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Secret"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/Secret"
     },
     "client_id": {
       "$ref": "#/$defs/ClientId"
     },
     "code_challenge": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "code_challenge_method": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/CodeChallengeMethod"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/CodeChallengeMethod"
     },
     "device_id": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "method": {
       "type": "string"

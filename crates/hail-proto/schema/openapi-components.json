@@ -112,10 +112,7 @@
           "$ref": "#/components/schemas/Secret"
         },
         "redirect_uri": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [
@@ -137,10 +134,7 @@
           "$ref": "#/components/schemas/CodeChallengeMethod"
         },
         "device_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "method": {
           "type": "string"
@@ -249,39 +243,19 @@
       },
       "properties": {
         "auth_session": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/Secret"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/components/schemas/Secret"
         },
         "client_id": {
           "$ref": "#/components/schemas/ClientId"
         },
         "code_challenge": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "code_challenge_method": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/CodeChallengeMethod"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/components/schemas/CodeChallengeMethod"
         },
         "device_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "method": {
           "type": "string"
@@ -715,7 +689,7 @@
       "type": "object"
     },
     "Endpoint": {
-      "pattern": "^/([^/?#\\\\\\s][^?#\\\\\\s]*)?$",
+      "pattern": "^/([!-\"$-.0->@-\\[\\]-~][!-\"$->@-\\[\\]-~]*)?$",
       "type": "string"
     },
     "Endpoints": {
@@ -776,10 +750,7 @@
     "EventsQuery": {
       "properties": {
         "last_event_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "type": "object"
@@ -1260,14 +1231,7 @@
           "$ref": "#/components/schemas/Secret"
         },
         "token_type_hint": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/TokenTypeHint"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/components/schemas/TokenTypeHint"
         }
       },
       "required": [

@@ -257,27 +257,94 @@ fn unknown_policy_values_fall_back_per_key_and_are_noted() {
     );
 }
 
+fn policy_with(changes: Value) -> Profile {
+    let mut profile = common::json("profile");
+    for (key, value) in changes.as_object().unwrap() {
+        profile["policy"][key] = value.clone();
+    }
+    serde_json::from_value(profile).expect("the profile still applies")
+}
+
 #[test]
 fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
-    let mut profile = common::json("profile");
-    profile["policy"]["allowed_codecs"] = Value::Null;
-    profile["policy"]["codecs"]["desktop"]["audio"] = json!("opus");
-    profile["policy"]["max_devices"] = json!(-1);
-    let parsed: Profile = serde_json::from_value(profile).expect("the profile still applies");
+    let parsed = policy_with(json!({
+        "allowed_codecs": {},
+        "codecs": { "desktop": { "audio": "opus", "video": ["h264"] }, "mobile_wifi": 3 },
+        "max_devices": -1
+    }));
     let policy = &parsed.policy;
     assert!(policy.allowed_codecs.is_empty());
-    let desktop = policy.codecs.as_ref().unwrap().desktop.as_ref().unwrap();
+    let codecs = policy.codecs.as_ref().unwrap();
+    let desktop = codecs.desktop.as_ref().unwrap();
     assert!(desktop.audio.is_empty());
     assert_eq!(desktop.video, [Codec::H264]);
+    assert_eq!(codecs.mobile_wifi, None);
     assert_eq!(policy.max_devices, None);
     assert_eq!(policy.max_accounts, Some(5));
     assert_eq!(policy.recording, Some(Recording::OnDemand));
     assert_eq!(
         policy.notes.fell_back_keys,
-        ["allowed_codecs", "codecs.desktop.audio", "max_devices"]
+        [
+            "allowed_codecs",
+            "codecs.desktop.audio",
+            "codecs.mobile_wifi",
+            "max_devices"
+        ]
     );
     assert!(policy.notes.dropped_codecs.is_empty());
     assert_eq!(parsed.accounts.len(), 2);
+
+    let whole = policy_with(json!({ "codecs": "opus" }));
+    assert_eq!(whole.policy.codecs, None);
+    assert_eq!(whole.policy.notes.fell_back_keys, ["codecs"]);
+}
+
+#[test]
+fn null_policy_values_are_absent_and_not_noted() {
+    let parsed = policy_with(json!({
+        "allowed_codecs": null,
+        "locked": null,
+        "manual_account_domains": null,
+        "recording": null,
+        "codecs": { "desktop": { "audio": null } }
+    }));
+    let policy = &parsed.policy;
+    assert!(policy.allowed_codecs.is_empty() && policy.locked.is_empty());
+    assert!(policy.manual_account_domains.is_empty());
+    assert_eq!(policy.recording, None);
+    assert!(!policy.needs_update(), "{:?}", policy.notes);
+}
+
+#[test]
+fn a_bad_entry_in_a_string_list_drops_only_that_entry() {
+    let parsed = policy_with(json!({
+        "locked": ["srtp_required", 5, "recording"],
+        "manual_account_domains": [null, "partner.example.com"]
+    }));
+    let policy = &parsed.policy;
+    assert_eq!(policy.locked, ["srtp_required", "recording"]);
+    assert_eq!(policy.manual_account_domains, ["partner.example.com"]);
+    assert_eq!(
+        policy.notes.dropped_entries,
+        ["manual_account_domains", "locked"]
+    );
+    assert!(policy.notes.fell_back_keys.is_empty());
+
+    let not_a_list = policy_with(json!({ "locked": "srtp_required" }));
+    assert!(not_a_list.policy.locked.is_empty());
+    assert_eq!(not_a_list.policy.notes.fell_back_keys, ["locked"]);
+}
+
+#[test]
+fn a_malformed_srtp_requirement_falls_back_to_required() {
+    for bad in [json!("yes"), json!(0), json!({})] {
+        let parsed = policy_with(json!({ "srtp_required": bad }));
+        assert_eq!(parsed.policy.srtp_required, Some(true));
+        assert_eq!(parsed.policy.notes.fell_back_keys, ["srtp_required"]);
+    }
+    let parsed = policy_with(json!({ "srtp_required": false }));
+    assert_eq!(parsed.policy.srtp_required, Some(false));
+    assert!(!parsed.policy.needs_update());
 }
 
 #[test]

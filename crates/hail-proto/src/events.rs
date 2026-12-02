@@ -36,6 +36,13 @@ impl FormBody for EventsQuery {}
 )]
 #[into_params(parameter_in = Query)]
 pub struct EventsQuery {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::auth::non_empty"
+    )]
+    #[schemars(with = "String")]
+    #[schema(value_type = String, required = false)]
+    #[param(value_type = String, required = false)]
     pub last_event_id: Option<String>,
 }

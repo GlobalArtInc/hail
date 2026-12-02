@@ -14,6 +14,7 @@ pub enum ValidationError {
     InvalidCodeChallenge,
     UnknownValue(&'static str),
     InvalidIssuer,
+    UntrustedSource,
     CrossOriginEndpoint(&'static str),
 }
 
@@ -45,6 +46,9 @@ impl fmt::Display for ValidationError {
             }
             Self::UnknownValue(field) => write!(f, "field `{field}` has an unknown value"),
             Self::InvalidIssuer => f.write_str("issuer is not a valid issuer URL"),
+            Self::UntrustedSource => {
+                f.write_str("the discovery document was not served from the issuer origin")
+            }
             Self::CrossOriginEndpoint(name) => {
                 write!(f, "endpoint `{name}` is not same-origin with the issuer")
             }
@@ -59,6 +63,7 @@ pub enum FormError {
     Encode(String),
     Decode(String),
     DuplicateParameter,
+    InvalidEncoding,
     Invalid(ValidationError),
 }
 
@@ -68,6 +73,7 @@ impl fmt::Display for FormError {
             Self::Encode(message) => write!(f, "cannot encode form: {message}"),
             Self::Decode(message) => write!(f, "cannot decode form: {message}"),
             Self::DuplicateParameter => f.write_str("cannot decode form: a parameter is repeated"),
+            Self::InvalidEncoding => f.write_str("cannot decode form: a value is not UTF-8"),
             Self::Invalid(error) => write!(f, "invalid form: {error}"),
         }
     }

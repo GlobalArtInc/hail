@@ -19,6 +19,7 @@ use hail_proto::profile::Profile;
 use hail_proto::tolerant::{UpdateReason, Validate};
 use hail_proto::{Secret, Timestamp};
 use serde_json::{Value, json};
+use url::Url;
 
 fn field(name: &str, kind: &str, options: Value) -> Result<ChallengeField, serde_json::Error> {
     let mut value = json!({ "name": name, "kind": kind, "label": "L" });
@@ -100,8 +101,29 @@ fn a_step_with_duplicate_or_reserved_field_names_does_not_parse() {
     assert!(serde_json::from_str::<ChallengeResponse>(&choice.to_string()).is_err());
 }
 
+fn decoded<T: FormBody>(text: &str) -> [Result<T, String>; 2] {
+    [
+        T::from_form(text).map_err(|error| error.to_string()),
+        serde_urlencoded::from_str::<T>(text).map_err(|error| error.to_string()),
+    ]
+}
+
+fn rejected<T: FormBody + std::fmt::Debug>(text: &str, expected: ValidationError) {
+    for result in decoded::<T>(text) {
+        let error = result.expect_err(text);
+        assert!(error.contains(&expected.to_string()), "{text}: {error}");
+    }
+}
+
+fn rejected_without<T: FormBody + std::fmt::Debug>(text: &str, parameter: &str) {
+    for result in decoded::<T>(text) {
+        let error = result.expect_err(text);
+        assert!(error.contains(&format!("`{parameter}`")), "{text}: {error}");
+    }
+}
+
 #[test]
-fn challenge_inputs_are_checked_before_encoding_and_after_decoding() {
+fn challenge_inputs_are_checked_before_encoding_and_on_every_decode_path() {
     let text = common::form("challenge-request");
     let mut request = ChallengeRequest::from_form(&text).unwrap();
     request.inputs.insert("Bad Name".into(), Secret::new("x"));
@@ -109,10 +131,10 @@ fn challenge_inputs_are_checked_before_encoding_and_after_decoding() {
         request.to_form(),
         Err(FormError::Invalid(ValidationError::InvalidFieldName(_)))
     ));
-    assert!(matches!(
-        ChallengeRequest::from_form(&format!("{text}&Bad-Name=x")),
-        Err(FormError::Invalid(_))
-    ));
+    rejected::<ChallengeRequest>(
+        &format!("{text}&Username=x"),
+        ValidationError::InvalidFieldName("Username".into()),
+    );
 }
 
 #[test]
@@ -237,6 +259,7 @@ fn endpoints_that_are_not_plain_absolute_paths_are_rejected_on_every_parse_path(
         "/a b",
         "/a\tb",
         "/a\u{0}b",
+        "/caf\u{e9}",
     ] {
         let text = discovery_text("https://hail.example.com", bad);
         assert!(
@@ -280,6 +303,16 @@ fn the_issuer_is_https_or_loopback_http_without_userinfo_query_or_fragment() {
         "https://hail.example.com?q=1",
         "https://hail.example.com/?",
         "https://hail.example.com#frag",
+        "https:hail.example.com",
+        "https:/hail.example.com",
+        "https:///hail.example.com",
+        "https://hail.example.com/a/../b",
+        "https://hail.example.com/%2e%2e/",
+        "https://hail.example.com:",
+        "https://hail.example.com:0",
+        "https://hail.example.com:443",
+        "https://HAIL.example.com",
+        "https://a.b..c",
         "ftp://hail.example.com",
         "hail.example.com",
         "",
@@ -288,6 +321,27 @@ fn the_issuer_is_https_or_loopback_http_without_userinfo_query_or_fragment() {
         assert!(
             serde_json::from_str::<DiscoveryDocument>(&text).is_err(),
             "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_discovery_document_must_come_from_the_issuer_origin() {
+    let document =
+        DiscoveryDocument::parse(&discovery_text("https://hail.example.com", "/oauth/token"))
+            .unwrap();
+    let source = |url: &str| document.verify_source(&Url::parse(url).unwrap());
+    assert_eq!(source("https://hail.example.com/.well-known/hail"), Ok(()));
+    for other in [
+        "https://evil.example/.well-known/hail",
+        "http://hail.example.com/.well-known/hail",
+        "https://hail.example.com:8443/.well-known/hail",
+        "https://www.hail.example.com/.well-known/hail",
+    ] {
+        assert_eq!(
+            source(other),
+            Err(ValidationError::UntrustedSource),
+            "{other}"
         );
     }
 }
@@ -416,91 +470,117 @@ fn secrets_never_leak_through_debug_or_type_errors() {
 }
 
 #[test]
-fn form_parameters_must_not_repeat_and_empty_values_count_as_absent() {
+fn only_from_form_sees_repeated_parameters_and_bad_utf8() {
     let text = common::form("challenge-request");
-    for repeated in [
-        format!("{text}&username=bob"),
-        format!("{text}&client_id=hail-ios"),
-    ] {
-        assert_eq!(
-            ChallengeRequest::from_form(&repeated),
-            Err(FormError::DuplicateParameter)
-        );
-    }
+    let repeated = format!("{text}&username=bob");
+    assert_eq!(
+        ChallengeRequest::from_form(&repeated),
+        Err(FormError::DuplicateParameter)
+    );
+    assert!(serde_urlencoded::from_str::<ChallengeRequest>(&repeated).is_ok());
     assert_eq!(
         TokenRequest::from_form(
             "grant_type=refresh_token&client_id=hail-ios&refresh_token=a&refresh_token=b"
         ),
         Err(FormError::DuplicateParameter)
     );
-
-    let code = common::form("token-request-code");
-    let without_uri = code.split("&redirect_uri=").next().unwrap();
-    let TokenRequest::AuthorizationCode(grant) =
-        TokenRequest::from_form(&format!("{without_uri}&redirect_uri=")).unwrap()
-    else {
-        panic!("expected an authorization code grant");
-    };
-    assert_eq!(grant.redirect_uri, None);
+    assert_eq!(
+        ChallengeRequest::from_form(&format!("{text}&otp=%ff")),
+        Err(FormError::InvalidEncoding)
+    );
+    let decoded = ChallengeRequest::from_form(&format!("{text}&note=a+b%2Bc%zz")).unwrap();
+    assert_eq!(decoded.inputs["note"].expose(), "a b+c%zz");
 }
 
-fn first_request(extra: &str) -> Result<ChallengeRequest, FormError> {
-    ChallengeRequest::from_form(&format!(
-        "client_id=hail-desktop&response_type=code&method=local{extra}"
-    ))
+#[test]
+fn empty_values_count_as_absent_on_every_decode_path() {
+    let code = common::form("token-request-code");
+    let without_uri = code.split("&redirect_uri=").next().unwrap();
+    for result in decoded::<TokenRequest>(&format!("{without_uri}&redirect_uri=")) {
+        let Ok(TokenRequest::AuthorizationCode(grant)) = result else {
+            panic!("expected an authorization code grant");
+        };
+        assert_eq!(grant.redirect_uri, None);
+    }
+
+    let base = "client_id=hail-desktop&response_type=code&method=local&username=alice";
+    for result in decoded::<ChallengeRequest>(&format!(
+        "{base}&auth_session=&password=&code_challenge={CHALLENGE}&code_challenge_method=S256"
+    )) {
+        let request = result.unwrap();
+        assert!(request.is_first());
+        assert_eq!(request.inputs.len(), 1);
+    }
+    rejected::<ChallengeRequest>(
+        &format!("{base}&auth_session="),
+        ValidationError::MissingParameter("code_challenge"),
+    );
+    rejected_without::<ChallengeRequest>(
+        "client_id=hail-desktop&response_type=code&auth_session=s&method=",
+        "method",
+    );
+}
+
+#[test]
+fn unsupported_grants_cannot_be_encoded() {
+    assert!(matches!(
+        TokenRequest::Unsupported.to_form(),
+        Err(FormError::Encode(_))
+    ));
 }
 
 #[test]
 fn the_first_challenge_request_carries_an_s256_code_challenge() {
-    let missing = |name| Err(FormError::Invalid(ValidationError::MissingParameter(name)));
-    assert_eq!(first_request(""), missing("code_challenge"));
-    assert_eq!(
-        first_request("&code_challenge_method=S256"),
-        missing("code_challenge")
+    let first =
+        |extra: &str| format!("client_id=hail-desktop&response_type=code&method=local{extra}");
+    let missing = ValidationError::MissingParameter;
+    rejected::<ChallengeRequest>(&first(""), missing("code_challenge"));
+    rejected::<ChallengeRequest>(
+        &first("&code_challenge_method=S256"),
+        missing("code_challenge"),
     );
-    assert_eq!(
-        first_request(&format!("&code_challenge={CHALLENGE}")),
-        missing("code_challenge_method")
+    rejected::<ChallengeRequest>(
+        &first(&format!("&code_challenge={CHALLENGE}")),
+        missing("code_challenge_method"),
     );
-    assert!(
-        first_request(&format!(
-            "&code_challenge={CHALLENGE}&code_challenge_method=plain"
-        ))
-        .is_err()
-    );
-    assert!(
-        first_request(&format!(
-            "&code_challenge={CHALLENGE}&code_challenge_method=S256"
-        ))
-        .is_ok()
-    );
-    assert!(first_request("&auth_session=sess-1").is_ok());
+    for result in decoded::<ChallengeRequest>(&first(&format!(
+        "&code_challenge={CHALLENGE}&code_challenge_method=plain"
+    ))) {
+        assert!(result.is_err());
+    }
+    for extra in [
+        format!("&code_challenge={CHALLENGE}&code_challenge_method=S256"),
+        "&auth_session=sess-1".to_owned(),
+    ] {
+        for result in decoded::<ChallengeRequest>(&first(&extra)) {
+            assert!(result.is_ok(), "{extra}");
+        }
+    }
 
-    let invalid = Err(FormError::Invalid(ValidationError::InvalidCodeChallenge));
     for (challenge, valid) in [
         ("a".repeat(42), false),
         ("a".repeat(43), true),
         ("a".repeat(128), true),
         ("a".repeat(129), false),
-        (format!("{}+", "a".repeat(42)), false),
+        (format!("{}%2B", "a".repeat(42)), false),
         (format!("{}-._~", "A0".repeat(20)), true),
     ] {
-        let parsed = first_request(&format!(
+        let text = first(&format!(
             "&code_challenge={challenge}&code_challenge_method=S256"
         ));
         if valid {
-            assert!(parsed.is_ok(), "{challenge}");
+            for result in decoded::<ChallengeRequest>(&text) {
+                assert!(result.is_ok(), "{challenge}");
+            }
         } else {
-            assert_eq!(parsed, invalid, "{challenge}");
+            rejected::<ChallengeRequest>(&text, ValidationError::InvalidCodeChallenge);
         }
     }
 
-    let mut authorize = common::form("authorize-query");
-    authorize = authorize.replace(CHALLENGE, "short");
-    assert_eq!(
-        AuthorizeQuery::from_form(&authorize),
-        Err(FormError::Invalid(ValidationError::InvalidCodeChallenge))
-    );
+    let authorize = common::form("authorize-query").replace(CHALLENGE, "short");
+    rejected::<AuthorizeQuery>(&authorize, ValidationError::InvalidCodeChallenge);
+    let no_state = common::form("authorize-query").replace("state=xyz", "state=");
+    rejected_without::<AuthorizeQuery>(&no_state, "state");
 }
 
 #[test]

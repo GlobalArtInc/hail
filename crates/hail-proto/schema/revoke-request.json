@@ -31,14 +31,7 @@
       "$ref": "#/$defs/Secret"
     },
     "token_type_hint": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/TokenTypeHint"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/TokenTypeHint"
     }
   },
   "required": [
