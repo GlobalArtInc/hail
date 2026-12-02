@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, de};
 use sqlx::postgres::PgConnectOptions;
 use tracing::level_filters::LevelFilter;
@@ -18,6 +19,7 @@ const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_DRAIN_SECS: u64 = 5;
 
 const KNOWN_ENV: &[&str] = &[
+    "HAIL_CONFIG",
     "HAIL_SERVER_LISTEN",
     "HAIL_SERVER_METRICS_LISTEN",
     "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS",
@@ -247,12 +249,42 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
     Ok(layer)
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListenOnly {
+    server: ListenOnlyServer,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListenOnlyServer {
+    listen: Option<String>,
+}
+
+pub fn load_listen(
+    path: Option<&Path>,
+    env: &BTreeMap<String, String>,
+) -> Result<SocketAddr, ConfigError> {
+    let from_file = match path {
+        Some(path) => read_toml::<ListenOnly>(path)?.server.listen,
+        None => None,
+    };
+    let value = env.get("HAIL_SERVER_LISTEN").cloned().or(from_file);
+    parse_addr("server.listen", value.as_deref().unwrap_or(DEFAULT_LISTEN))
+}
+
 fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
+    let layer: RawConfig = read_toml(path)?;
+    layer.check_secret_exclusive("the config file")?;
+    Ok(layer)
+}
+
+fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|reason| ConfigError::ReadFile {
         path: path.to_owned(),
         reason,
     })?;
-    let layer: RawConfig = toml::from_str(&text).map_err(|error| {
+    toml::from_str(&text).map_err(|error| {
         let location = error
             .span()
             .map(|span| {
@@ -266,9 +298,7 @@ fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
             path: path.to_owned(),
             message: format!("{}{location}", error.message()),
         }
-    })?;
-    layer.check_secret_exclusive("the config file")?;
-    Ok(layer)
+    })
 }
 
 fn read_secret_file(key: &'static str, path: &Path) -> Result<String, ConfigError> {
@@ -521,6 +551,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("both set in the config file"));
+    }
+
+    #[test]
+    fn listen_alone_loads_without_the_rest_of_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[server]\nlisten = \"0.0.0.0:9300\"\n[database]\nurl = 42\n",
+        );
+        let from_file = load_listen(Some(&path), &BTreeMap::new()).unwrap();
+        assert_eq!(from_file.port(), 9300);
+        let from_env = load_listen(
+            Some(&path),
+            &env(&[("HAIL_SERVER_LISTEN", "127.0.0.1:9400")]),
+        )
+        .unwrap();
+        assert_eq!(from_env.port(), 9400);
+        assert_eq!(load_listen(None, &BTreeMap::new()).unwrap().port(), 8080);
     }
 
     #[test]

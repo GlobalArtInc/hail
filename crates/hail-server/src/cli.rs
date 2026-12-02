@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -14,6 +14,7 @@ pub struct Cli {
         long,
         global = true,
         value_name = "PATH",
+        env = "HAIL_CONFIG",
         help = "TOML configuration file"
     )]
     pub config: Option<PathBuf>,
@@ -34,21 +35,19 @@ pub enum Command {
 
 pub async fn run(cli: Cli) -> Result<()> {
     let env = config::process_env()?;
-    let config = Config::load(cli.config.as_deref(), &env).context("invalid configuration")?;
+    let path = cli.config.as_deref();
     match cli.command {
-        Command::Healthcheck => healthcheck::check(config.server.listen).await,
-        Command::Serve => {
-            start_logging(&config, &env);
-            serve::serve(&config).await
+        Command::Healthcheck => {
+            let listen = config::load_listen(path, &env).context("invalid configuration")?;
+            healthcheck::check(listen).await
         }
-        Command::Migrate => {
-            start_logging(&config, &env);
-            serve::migrate(&config).await
-        }
+        Command::Serve => serve::serve(&start(path, &env)?).await,
+        Command::Migrate => serve::migrate(&start(path, &env)?).await,
     }
 }
 
-fn start_logging(config: &Config, env: &BTreeMap<String, String>) {
+fn start(path: Option<&Path>, env: &BTreeMap<String, String>) -> Result<Config> {
+    let config = Config::load(path, env).context("invalid configuration")?;
     logging::init(&config.log);
     let unknown = config::unknown_env_keys(env);
     if !unknown.is_empty() {
@@ -57,6 +56,7 @@ fn start_logging(config: &Config, env: &BTreeMap<String, String>) {
             "ignoring unknown HAIL_* environment variables"
         );
     }
+    Ok(config)
 }
 
 pub fn render_error(error: &anyhow::Error) -> String {

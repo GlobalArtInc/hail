@@ -7,9 +7,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
+use hail_server::serve::{ConnectionLimits, Servers};
 use sqlx::postgres::PgPoolOptions;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
 fn state_without_database() -> AppState {
@@ -79,53 +80,130 @@ async fn metrics_move_to_their_own_router_when_configured() {
     assert_eq!(get(&separate, "/healthz").await.0, StatusCode::NOT_FOUND);
 }
 
-async fn answer_once(listener: TcpListener, response: &'static str) {
-    let (mut stream, _) = listener.accept().await.unwrap();
-    let mut request = [0_u8; 1024];
-    let _read = stream.read(&mut request).await.unwrap();
-    stream.write_all(response.as_bytes()).await.unwrap();
+async fn start(router: Router, limits: ConnectionLimits) -> (Servers, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut servers = Servers::new(limits);
+    servers.spawn(listener, router);
+    (servers, port)
 }
 
-fn healthcheck(port: u16) -> std::process::Output {
+async fn read_until_closed(stream: &mut TcpStream) -> Vec<u8> {
+    let mut response = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut response))
+        .await
+        .expect("connection was not closed in time");
+    if let Err(error) = read {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+    }
+    response
+}
+
+async fn healthz_status(port: u16) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let response = read_until_closed(&mut stream).await;
+    String::from_utf8_lossy(&response)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn healthcheck(config: &std::path::Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_hail-server"))
         .arg("healthcheck")
         .env_clear()
-        .env(
-            "HAIL_DATABASE_URL",
-            "postgres://hail:secret_7d2@127.0.0.1:1/hail",
-        )
-        .env("HAIL_SERVER_LISTEN", format!("0.0.0.0:{port}"))
+        .env("HAIL_CONFIG", config)
         .output()
         .unwrap()
 }
 
-#[tokio::test]
-async fn healthcheck_exits_0_on_200_and_1_otherwise() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(answer_once(
-        listener,
-        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
-    ));
-    let healthy = tokio::task::spawn_blocking(move || healthcheck(port))
+#[tokio::test(flavor = "multi_thread")]
+async fn healthcheck_needs_only_the_listen_address() {
+    let router = http::main_router(state_without_database(), true);
+    let (mut servers, port) = start(router, ConnectionLimits::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("hail.toml");
+    std::fs::write(
+        &config,
+        format!("[server]\nlisten = \"0.0.0.0:{port}\"\n[log]\nlevel = \"info\"\n"),
+    )
+    .unwrap();
+
+    let path = config.clone();
+    let healthy = tokio::task::spawn_blocking(move || healthcheck(&path))
         .await
         .unwrap();
-    server.await.unwrap();
-    assert_eq!(healthy.status.code(), Some(0));
+    assert_eq!(healthy.status.code(), Some(0), "{healthy:?}");
     assert!(healthy.stdout.is_empty() && healthy.stderr.is_empty());
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(answer_once(
-        listener,
-        "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-    ));
-    let unhealthy = tokio::task::spawn_blocking(move || healthcheck(port))
+    servers.shut_down(Duration::from_secs(5)).await;
+    let unhealthy = tokio::task::spawn_blocking(move || healthcheck(&config))
         .await
         .unwrap();
-    server.await.unwrap();
     assert_eq!(unhealthy.status.code(), Some(1));
-    let stderr = String::from_utf8(unhealthy.stderr).unwrap();
-    assert!(stderr.contains("503"));
-    assert!(!stderr.contains("secret_7d2"));
+}
+
+#[tokio::test]
+async fn oversized_headers_are_rejected_and_the_server_keeps_serving() {
+    let router = http::main_router(state_without_database(), true);
+    let (_servers, port) = start(router, ConnectionLimits::default()).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut request = b"GET /healthz HTTP/1.1\r\nhost: x\r\nx-big: ".to_vec();
+    request.extend(std::iter::repeat_n(b'a', 20 * 1024));
+    request.extend(b"\r\n\r\n");
+    if let Err(error) = stream.write_all(&request).await {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+    }
+    let response = read_until_closed(&mut stream).await;
+    assert!(
+        response.is_empty() || response.starts_with(b"HTTP/1.1 431"),
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    assert_eq!(healthz_status(port).await, "HTTP/1.1 200 OK");
+}
+
+#[tokio::test]
+async fn half_open_connection_is_closed_after_the_header_timeout() {
+    let router = http::main_router(state_without_database(), true);
+    let limits = ConnectionLimits {
+        header_read_timeout: Duration::from_millis(200),
+        ..ConnectionLimits::default()
+    };
+    let (_servers, port) = start(router, limits).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\n")
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let response = read_until_closed(&mut stream).await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!response.starts_with(b"HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn shutdown_timeout_aborts_a_stuck_request() {
+    let router = Router::new().route(
+        "/hang",
+        axum::routing::get(std::future::pending::<&'static str>),
+    );
+    let (mut servers, port) = start(router, ConnectionLimits::default()).await;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream
+        .write_all(b"GET /hang HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let started = std::time::Instant::now();
+    let finished = servers.shut_down(Duration::from_millis(300)).await;
+    assert!(!finished);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(read_until_closed(&mut stream).await.is_empty());
 }

@@ -5,7 +5,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use hail_server::db;
+use hail_server::config::Config;
+use hail_server::db::{self, Migration};
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use sqlx::migrate::Migrator;
@@ -70,6 +71,49 @@ impl TestDb {
     }
 }
 
+async fn status_at(port: u16, path: &str) -> Option<u16> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+    let request = format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.ok()?;
+    response.split_whitespace().nth(1)?.parse().ok()
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn count_backends(pool: &PgPool, filter: &str) -> i64 {
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "select count(*) from pg_stat_activity where pid <> pg_backend_pid() and {filter}"
+    )))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn wait_for_backends(pool: &PgPool, filter: &str, expected: i64, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    loop {
+        let count = count_backends(pool, filter).await;
+        if count == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{count} backends match `{filter}`, expected {expected}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+const WAITING_FOR_LOCK: &str = "wait_event_type = 'Lock' and query ilike '%pg_advisory_lock%'";
+
 struct Instance {
     child: Child,
     port: u16,
@@ -83,6 +127,10 @@ impl Instance {
     }
 
     fn spawn_with(database_url: &str, extra_env: &[(&str, &str)]) -> Instance {
+        Instance::spawn_command("serve", database_url, extra_env)
+    }
+
+    fn spawn_command(command: &str, database_url: &str, extra_env: &[(&str, &str)]) -> Instance {
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -91,7 +139,7 @@ impl Instance {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("server.log");
         let child = Command::new(env!("CARGO_BIN_EXE_hail-server"))
-            .arg("serve")
+            .arg(command)
             .env_clear()
             .env("HAIL_DATABASE_URL", database_url)
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
@@ -114,13 +162,7 @@ impl Instance {
     }
 
     async fn status(&self, path: &str) -> Option<u16> {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.ok()?;
-        let request =
-            format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n");
-        stream.write_all(request.as_bytes()).await.ok()?;
-        let mut response = String::new();
-        stream.read_to_string(&mut response).await.ok()?;
-        response.split_whitespace().nth(1)?.parse().ok()
+        status_at(self.port, path).await
     }
 
     async fn wait_for_status(&mut self, path: &str, expected: u16) {
@@ -325,9 +367,7 @@ async fn unknown_migration_below_the_newest_known_one_fails() {
     database.drop_database().await;
 }
 
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn sigterm_while_waiting_for_the_migration_lock_exits_quickly() {
+async fn sigterm_while_waiting_for_the_migration_lock(command: &str, expected_exit: i32) {
     let database = TestDb::create().await;
     let dir = tempfile::tempdir().unwrap();
     let blocker = migrator_with(&dir, &[("0001_block.sql", "select pg_sleep(60);")]).await;
@@ -337,34 +377,92 @@ async fn sigterm_while_waiting_for_the_migration_lock_exits_quickly() {
     let pool = database.pool().await;
     local
         .run_until(async {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let granted: i64 = sqlx::query_scalar(
-                    "select count(*) from pg_locks where locktype = 'advisory' and granted",
-                )
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-                if granted > 0 {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "blocker never took the lock");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
+            wait_for_backends(
+                &pool,
+                "query ilike '%pg_sleep(60)%'",
+                1,
+                Duration::from_secs(10),
+            )
+            .await;
 
-            let mut server = Instance::spawn(&database.url);
-            server.wait_for_status("/healthz", 200).await;
-            assert_eq!(server.status("/readyz").await, Some(503));
+            let mut server =
+                Instance::spawn_command(command, &database.url, &[("HAIL_SERVER_DRAIN_SECS", "0")]);
+            wait_for_backends(&pool, WAITING_FOR_LOCK, 1, Duration::from_secs(10)).await;
+            if command == "serve" {
+                assert_eq!(server.status("/healthz").await, Some(200));
+                assert_eq!(server.status("/readyz").await, Some(503));
+            }
             let signalled = Instant::now();
             server.signal("-TERM");
             let exit = server.wait_for_exit();
             assert!(signalled.elapsed() < Duration::from_secs(2));
-            assert!(exit.success(), "exit status {exit}:\n{}", server.log_text());
+            assert_eq!(exit.code(), Some(expected_exit), "{}", server.log_text());
+            wait_for_backends(&pool, WAITING_FOR_LOCK, 0, Duration::from_secs(2)).await;
         })
         .await;
 
     holding.abort();
     pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn serve_exits_quickly_on_sigterm_while_waiting_for_the_migration_lock() {
+    sigterm_while_waiting_for_the_migration_lock("serve", 0).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn migrate_exits_quickly_on_sigterm_while_waiting_for_the_migration_lock() {
+    sigterm_while_waiting_for_the_migration_lock("migrate", 1).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn interrupted_migration_cancels_its_backend() {
+    let database = TestDb::create().await;
+    let dir = tempfile::tempdir().unwrap();
+    let slow = migrator_with(&dir, &[("0001_slow.sql", "select pg_sleep(30);")]).await;
+    let config = Config::load(
+        None,
+        &[("HAIL_DATABASE_URL".to_owned(), database.url.clone())]
+            .into_iter()
+            .collect(),
+    )
+    .unwrap();
+    let pool = database.pool().await;
+    let sleeping = "query ilike '%pg_sleep(30)%'";
+    let outcome = db::migrate_until(&config.database, &slow, async {
+        wait_for_backends(&pool, sleeping, 1, Duration::from_secs(10)).await;
+    })
+    .await
+    .unwrap();
+    assert!(matches!(outcome, Migration::Interrupted));
+    wait_for_backends(&pool, sleeping, 0, Duration::from_secs(2)).await;
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn metrics_listen_removes_metrics_from_the_main_port() {
+    let database = TestDb::create().await;
+    let metrics_port = free_port();
+    let mut server = Instance::spawn_with(
+        &database.url,
+        &[
+            ("HAIL_SERVER_DRAIN_SECS", "0"),
+            (
+                "HAIL_SERVER_METRICS_LISTEN",
+                &format!("127.0.0.1:{metrics_port}"),
+            ),
+        ],
+    );
+    server.wait_for_status("/readyz", 200).await;
+    assert_eq!(server.status("/metrics").await, Some(404));
+    assert_eq!(status_at(metrics_port, "/metrics").await, Some(200));
+    drop(server);
     database.drop_database().await;
 }
 

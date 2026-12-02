@@ -54,3 +54,18 @@ pub async fn check(listen: SocketAddr) -> Result<()> {
         Err(anyhow::anyhow!("/healthz on {target} returned {status}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unspecified_listen_addresses_map_to_loopback() {
+        let v6: SocketAddr = "[::]:8080".parse().unwrap();
+        assert_eq!(local_target(v6), "[::1]:8080".parse().unwrap());
+        let v4: SocketAddr = "0.0.0.0:8080".parse().unwrap();
+        assert_eq!(local_target(v4), "127.0.0.1:8080".parse().unwrap());
+        let fixed: SocketAddr = "10.0.0.5:8080".parse().unwrap();
+        assert_eq!(local_target(fixed), fixed);
+    }
+}

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,55 +8,65 @@ use axum::Router;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use sqlx::{Connection, PgPool};
+use sqlx::PgPool;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tower::ServiceExt;
 
 use crate::config::Config;
-use crate::db;
+use crate::db::{self, Migration};
 use crate::http::{self, AppState, Readiness};
 use crate::metrics::Metrics;
 
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-const IDLE_CLOSE_GRACE: Duration = Duration::from_secs(1);
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 #[error("shutdown forced by a second signal")]
 pub struct ForcedShutdown;
 
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectionLimits {
+    pub header_read_timeout: Duration,
+    pub idle_close_grace: Duration,
+    pub max_buf_size: usize,
+}
+
+impl Default for ConnectionLimits {
+    fn default() -> ConnectionLimits {
+        ConnectionLimits {
+            header_read_timeout: Duration::from_secs(10),
+            idle_close_grace: Duration::from_secs(1),
+            max_buf_size: 16 * 1024,
+        }
+    }
+}
+
 enum Stop {
     Signal,
     Failed(anyhow::Error),
 }
 
-pub async fn migrate(config: &Config) -> Result<()> {
-    let mut signals = Signals::install().context("cannot install signal handlers")?;
-    tokio::select! {
-        result = run_migrations(config) => {
-            result?;
-            tracing::info!("migrations are up to date");
-            Ok(())
-        }
-        () = signals.recv() => {
-            Err(anyhow::anyhow!("interrupted by a signal before migrations finished"))
-        }
-    }
-}
-
-async fn run_migrations(config: &Config) -> Result<()> {
+fn log_target(config: &Config) -> Result<()> {
     tracing::info!(
         database = %db::describe_target(&config.database)?,
         "connecting to the database"
     );
-    let mut connection = db::connect(&config.database).await?;
-    let result = db::migrate(&mut connection, &db::migrator()).await;
-    if let Err(error) = connection.close().await {
-        tracing::warn!(%error, "cannot close the migration connection cleanly");
+    Ok(())
+}
+
+pub async fn migrate(config: &Config) -> Result<()> {
+    let mut signals = Signals::install().context("cannot install signal handlers")?;
+    log_target(config)?;
+    match db::migrate_until(&config.database, &db::migrator(), signals.recv()).await? {
+        Migration::Done => {
+            tracing::info!("migrations are up to date");
+            Ok(())
+        }
+        Migration::Interrupted => Err(anyhow::anyhow!(
+            "interrupted by a signal before migrations finished"
+        )),
     }
-    result
 }
 
 pub async fn serve(config: &Config) -> Result<()> {
@@ -68,32 +79,35 @@ pub async fn serve(config: &Config) -> Result<()> {
         readiness: readiness.clone(),
     };
 
-    let (stop_tx, stop_rx) = watch::channel(false);
-    let mut servers = JoinSet::new();
+    let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
     let main_router = http::main_router(state.clone(), config.server.metrics_listen.is_none());
-    servers.spawn(accept_loop(main_listener, main_router, stop_rx.clone()));
+    servers.spawn(main_listener, main_router);
     if let Some(addr) = config.server.metrics_listen {
         let listener = bind("server.metrics_listen", addr).await?;
-        servers.spawn(accept_loop(listener, http::metrics_router(state), stop_rx));
+        servers.spawn(listener, http::metrics_router(state));
     }
 
-    let startup = tokio::select! {
-        result = run_migrations(config) => result.err().map(Stop::Failed),
-        () = signals.recv() => {
-            tracing::info!("shutdown requested during startup");
-            Some(Stop::Signal)
-        }
-        Some(joined) = servers.join_next() => Some(Stop::Failed(server_exit_error(joined))),
-    };
+    log_target(config)?;
+    let reason = Cell::new(None);
+    let startup = db::migrate_until(&config.database, &db::migrator(), async {
+        let stop = tokio::select! {
+            () = signals.recv() => {
+                tracing::info!("shutdown requested during startup");
+                Stop::Signal
+            }
+            error = servers.stopped_unexpectedly() => Stop::Failed(error),
+        };
+        reason.set(Some(stop));
+    })
+    .await;
     let (stop, drain) = match startup {
-        Some(stop) => (stop, Duration::ZERO),
-        None => {
+        Ok(Migration::Done) => {
             readiness.set_serving();
             tracing::info!("migrations are up to date, serving");
             let stop = tokio::select! {
                 () = signals.recv() => Stop::Signal,
-                Some(joined) = servers.join_next() => Stop::Failed(server_exit_error(joined)),
+                error = servers.stopped_unexpectedly() => Stop::Failed(error),
             };
             let drain = match stop {
                 Stop::Signal => config.server.drain,
@@ -101,18 +115,23 @@ pub async fn serve(config: &Config) -> Result<()> {
             };
             (stop, drain)
         }
+        Ok(Migration::Interrupted) => (
+            reason.take().unwrap_or_else(|| {
+                Stop::Failed(anyhow::anyhow!("startup stopped without a reason"))
+            }),
+            Duration::ZERO,
+        ),
+        Err(error) => (Stop::Failed(error), Duration::ZERO),
     };
 
     let shutdown = Shutdown {
         readiness: &readiness,
-        stop: &stop_tx,
         pool: &pool,
         drain,
         timeout: config.server.shutdown_timeout,
     };
     if let Err(forced) = shutdown.run(&mut signals, &mut servers).await {
         tracing::warn!("second signal received, exiting immediately");
-        servers.abort_all();
         return Err(forced.into());
     }
     match stop {
@@ -123,18 +142,13 @@ pub async fn serve(config: &Config) -> Result<()> {
 
 struct Shutdown<'a> {
     readiness: &'a Readiness,
-    stop: &'a watch::Sender<bool>,
     pool: &'a PgPool,
     drain: Duration,
     timeout: Duration,
 }
 
 impl Shutdown<'_> {
-    async fn run(
-        self,
-        signals: &mut Signals,
-        servers: &mut JoinSet<()>,
-    ) -> Result<(), ForcedShutdown> {
+    async fn run(self, signals: &mut Signals, servers: &mut Servers) -> Result<(), ForcedShutdown> {
         self.readiness.set_draining();
         if !self.drain.is_zero() {
             tracing::info!(
@@ -150,22 +164,9 @@ impl Shutdown<'_> {
             timeout_secs = self.timeout.as_secs(),
             "closing listeners and waiting for open requests"
         );
-        self.stop.send_replace(true);
-        let drained = async {
-            while let Some(joined) = servers.join_next().await {
-                if let Err(error) = joined {
-                    tracing::error!(%error, "server task failed during shutdown");
-                }
-            }
-        };
-        let finished = tokio::select! {
-            finished = tokio::time::timeout(self.timeout, drained) => finished.is_ok(),
+        tokio::select! {
+            _ = servers.shut_down(self.timeout) => {}
             () = signals.recv() => return Err(ForcedShutdown),
-        };
-        if !finished {
-            tracing::warn!("shutdown timeout reached, dropping remaining connections");
-            servers.abort_all();
-            while servers.join_next().await.is_some() {}
         }
         tokio::select! {
             () = self.pool.close() => {}
@@ -173,6 +174,58 @@ impl Shutdown<'_> {
         }
         tracing::info!("stopped");
         Ok(())
+    }
+}
+
+pub struct Servers {
+    tasks: JoinSet<()>,
+    stop: watch::Sender<bool>,
+    limits: ConnectionLimits,
+}
+
+impl Servers {
+    pub fn new(limits: ConnectionLimits) -> Servers {
+        Servers {
+            tasks: JoinSet::new(),
+            stop: watch::Sender::new(false),
+            limits,
+        }
+    }
+
+    pub fn spawn(&mut self, listener: TcpListener, router: Router) {
+        self.tasks.spawn(accept_loop(
+            listener,
+            router,
+            self.stop.subscribe(),
+            self.limits,
+        ));
+    }
+
+    async fn stopped_unexpectedly(&mut self) -> anyhow::Error {
+        match self.tasks.join_next().await {
+            Some(joined) => server_exit_error(joined),
+            None => std::future::pending().await,
+        }
+    }
+
+    pub async fn shut_down(&mut self, timeout: Duration) -> bool {
+        self.stop.send_replace(true);
+        let tasks = &mut self.tasks;
+        let finished = tokio::time::timeout(timeout, async {
+            while let Some(joined) = tasks.join_next().await {
+                if let Err(error) = joined {
+                    tracing::error!(%error, "server task failed during shutdown");
+                }
+            }
+        })
+        .await
+        .is_ok();
+        if !finished {
+            tracing::warn!("shutdown timeout reached, dropping remaining connections");
+            self.tasks.abort_all();
+            while self.tasks.join_next().await.is_some() {}
+        }
+        finished
     }
 }
 
@@ -191,11 +244,12 @@ async fn bind(key: &str, addr: SocketAddr) -> Result<TcpListener> {
     Ok(listener)
 }
 
-fn connection_builder() -> http1::Builder {
+fn connection_builder(limits: ConnectionLimits) -> http1::Builder {
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_READ_TIMEOUT)
+        .header_read_timeout(limits.header_read_timeout)
+        .max_buf_size(limits.max_buf_size)
         .keep_alive(true);
     builder
 }
@@ -215,8 +269,13 @@ fn report_connection(joined: Result<(), JoinError>) {
     }
 }
 
-async fn accept_loop(listener: TcpListener, router: Router, mut stop: watch::Receiver<bool>) {
-    let builder = connection_builder();
+async fn accept_loop(
+    listener: TcpListener,
+    router: Router,
+    mut stop: watch::Receiver<bool>,
+    limits: ConnectionLimits,
+) {
+    let builder = connection_builder(limits);
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -228,6 +287,7 @@ async fn accept_loop(listener: TcpListener, router: Router, mut stop: watch::Rec
                         stream,
                         router.clone(),
                         stop.clone(),
+                        limits.idle_close_grace,
                     ));
                 }
                 Err(error) if is_connection_error(&error) => {
@@ -268,9 +328,9 @@ async fn stop_requested(stop: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn idle_for_grace(idle: &mut watch::Receiver<usize>) {
+async fn idle_for_grace(idle: &mut watch::Receiver<usize>, grace: Duration) {
     if idle.wait_for(|count| *count == 0).await.is_ok() {
-        tokio::time::sleep(IDLE_CLOSE_GRACE).await;
+        tokio::time::sleep(grace).await;
     }
 }
 
@@ -279,6 +339,7 @@ async fn serve_connection(
     stream: TcpStream,
     router: Router,
     mut stop: watch::Receiver<bool>,
+    idle_close_grace: Duration,
 ) {
     let counter = Arc::new(watch::Sender::new(0_usize));
     let mut idle = counter.subscribe();
@@ -291,7 +352,9 @@ async fn serve_connection(
             response
         }
     });
-    let connection = builder.serve_connection(TokioIo::new(stream), service);
+    let connection = builder
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
     tokio::pin!(connection);
     let result = tokio::select! {
         result = connection.as_mut() => Some(result),
@@ -300,7 +363,7 @@ async fn serve_connection(
             loop {
                 tokio::select! {
                     result = connection.as_mut() => break Some(result),
-                    () = idle_for_grace(&mut idle) => {
+                    () = idle_for_grace(&mut idle, idle_close_grace) => {
                         if *idle.borrow() == 0 {
                             break None;
                         }
