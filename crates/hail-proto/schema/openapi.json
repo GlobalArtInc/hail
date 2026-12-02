@@ -101,6 +101,31 @@
         ],
         "type": "object"
       },
+      "AuthorizationCodeGrant": {
+        "properties": {
+          "client_id": {
+            "$ref": "#/components/schemas/ClientId"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Secret"
+          },
+          "code_verifier": {
+            "$ref": "#/components/schemas/Secret"
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "code",
+          "code_verifier"
+        ],
+        "type": "object"
+      },
       "AuthorizeQuery": {
         "properties": {
           "client_id": {
@@ -274,7 +299,7 @@
         "type": "object"
       },
       "ChallengeResponse": {
-        "oneOf": [
+        "anyOf": [
           {
             "allOf": [
               {
@@ -320,10 +345,11 @@
           {
             "properties": {
               "status": {
-                "enum": [
-                  "unsupported"
-                ],
-                "type": "string"
+                "type": "string",
+                "x-extensible-enum": [
+                  "step",
+                  "code"
+                ]
               }
             },
             "required": [
@@ -651,7 +677,7 @@
             "$ref": "#/components/schemas/Endpoints"
           },
           "issuer": {
-            "type": "string"
+            "$ref": "#/components/schemas/Issuer"
           },
           "min_client_version": {
             "type": "string"
@@ -689,19 +715,23 @@
         ],
         "type": "object"
       },
+      "Endpoint": {
+        "pattern": "^/([^/?#\\\\\\s][^?#\\\\\\s]*)?$",
+        "type": "string"
+      },
       "Endpoints": {
         "properties": {
           "authorize": {
-            "type": "string"
+            "$ref": "#/components/schemas/Endpoint"
           },
           "challenge": {
-            "type": "string"
+            "$ref": "#/components/schemas/Endpoint"
           },
           "revoke": {
-            "type": "string"
+            "$ref": "#/components/schemas/Endpoint"
           },
           "token": {
-            "type": "string"
+            "$ref": "#/components/schemas/Endpoint"
           }
         },
         "required": [
@@ -778,9 +808,14 @@
         "type": "string"
       },
       "HpkeSuite": {
-        "examples": [
+        "enum": [
           "x25519-sha256-chacha20poly1305"
         ],
+        "type": "string"
+      },
+      "Issuer": {
+        "format": "uri",
+        "pattern": "^https?://[^/?#@\\\\\\s]+(/[^?#@\\\\\\s]*)?$",
         "type": "string"
       },
       "ManualAccounts": {
@@ -1053,7 +1088,10 @@
       "Problem": {
         "properties": {
           "code": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "detail": {
             "type": [
@@ -1067,16 +1105,17 @@
             "type": "integer"
           },
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "type": {
             "type": "string"
           }
         },
         "required": [
-          "title",
-          "status",
-          "code"
+          "status"
         ],
         "type": "object"
       },
@@ -1191,6 +1230,21 @@
           "always"
         ],
         "type": "string"
+      },
+      "RefreshTokenGrant": {
+        "properties": {
+          "client_id": {
+            "$ref": "#/components/schemas/ClientId"
+          },
+          "refresh_token": {
+            "$ref": "#/components/schemas/Secret"
+          }
+        },
+        "required": [
+          "client_id",
+          "refresh_token"
+        ],
+        "type": "object"
       },
       "ResponseType": {
         "enum": [
@@ -1370,68 +1424,57 @@
         "type": "string"
       },
       "TokenRequest": {
-        "oneOf": [
+        "anyOf": [
           {
-            "properties": {
-              "client_id": {
-                "$ref": "#/components/schemas/ClientId"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AuthorizationCodeGrant"
               },
-              "code": {
-                "$ref": "#/components/schemas/Secret"
-              },
-              "code_verifier": {
-                "$ref": "#/components/schemas/Secret"
-              },
-              "grant_type": {
-                "enum": [
-                  "authorization_code"
+              {
+                "properties": {
+                  "grant_type": {
+                    "enum": [
+                      "authorization_code"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "grant_type"
                 ],
-                "type": "string"
-              },
-              "redirect_uri": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "object"
               }
-            },
-            "required": [
-              "client_id",
-              "code",
-              "code_verifier",
-              "grant_type"
-            ],
-            "type": "object"
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RefreshTokenGrant"
+              },
+              {
+                "properties": {
+                  "grant_type": {
+                    "enum": [
+                      "refresh_token"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "grant_type"
+                ],
+                "type": "object"
+              }
+            ]
           },
           {
             "properties": {
-              "client_id": {
-                "$ref": "#/components/schemas/ClientId"
-              },
               "grant_type": {
-                "enum": [
+                "type": "string",
+                "x-extensible-enum": [
+                  "authorization_code",
                   "refresh_token"
-                ],
-                "type": "string"
-              },
-              "refresh_token": {
-                "$ref": "#/components/schemas/Secret"
-              }
-            },
-            "required": [
-              "client_id",
-              "refresh_token",
-              "grant_type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "grant_type": {
-                "enum": [
-                  "unsupported"
-                ],
-                "type": "string"
+                ]
               }
             },
             "required": [
@@ -1535,6 +1578,12 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -1578,6 +1627,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1591,9 +1652,22 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer error=\"invalid_token\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "crate::operations"
         ]
@@ -1609,6 +1683,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -1629,6 +1715,14 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer error=\"invalid_token\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "404": {
@@ -1641,6 +1735,11 @@
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "crate::operations"
         ]
@@ -1649,6 +1748,20 @@
     "/api/v1/me/device": {
       "get": {
         "operationId": "device",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1666,15 +1779,42 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer error=\"invalid_token\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "crate::operations"
         ]
       },
       "put": {
         "operationId": "update_device",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1711,9 +1851,22 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer error=\"invalid_token\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "crate::operations"
         ]
@@ -1722,6 +1875,20 @@
     "/api/v1/me/profile": {
       "get": {
         "operationId": "profile",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1739,9 +1906,22 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer error=\"invalid_token\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "crate::operations"
         ]
@@ -1838,6 +2018,20 @@
     "/oauth/challenge": {
       "post": {
         "operationId": "challenge",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -1892,6 +2086,14 @@
                   "$ref": "#/components/schemas/OAuthError"
                 }
               }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds or HTTP date after which the client may retry",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "503": {
@@ -1899,6 +2101,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds or HTTP date after which the client may retry",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1912,6 +2122,20 @@
     "/oauth/revoke": {
       "post": {
         "operationId": "revoke",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -1944,6 +2168,20 @@
     "/oauth/token": {
       "post": {
         "operationId": "token",
+        "parameters": [
+          {
+            "description": "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs",
+            "in": "header",
+            "name": "Hail-Client",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {

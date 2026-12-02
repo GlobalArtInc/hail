@@ -1,13 +1,14 @@
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
 use crate::capabilities::Capability;
 use crate::discovery::Branding;
-use crate::error::ValidationError;
+use crate::error::{DocumentError, ValidationError};
 use crate::keys::CaPin;
-use crate::tolerant::{NeedsUpdate, Tolerant, Validate};
+use crate::tolerant::{NeedsUpdate, Tolerant, UpdateReason, Validate, diagnose_paths, fits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -63,7 +64,7 @@ pub enum NatMode {
     Turn,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManualAccounts {
     Allow,
@@ -71,25 +72,7 @@ pub enum ManualAccounts {
     AllowDomains,
 }
 
-impl ManualAccounts {
-    fn parse(text: &str) -> Option<Self> {
-        match text {
-            "allow" => Some(Self::Allow),
-            "deny" => Some(Self::Deny),
-            "allow_domains" => Some(Self::AllowDomains),
-            _ => None,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ManualAccounts {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        Ok(value.as_str().and_then(Self::parse).unwrap_or(Self::Deny))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Recording {
     Off,
@@ -97,25 +80,7 @@ pub enum Recording {
     Always,
 }
 
-impl Recording {
-    fn parse(text: &str) -> Option<Self> {
-        match text {
-            "off" => Some(Self::Off),
-            "on_demand" => Some(Self::OnDemand),
-            "always" => Some(Self::Always),
-            _ => None,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Recording {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        Ok(value.as_str().and_then(Self::parse).unwrap_or(Self::Off))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     Opus,
@@ -124,28 +89,6 @@ pub enum Codec {
     G722,
     Vp8,
     H264,
-}
-
-impl Codec {
-    fn parse(text: &str) -> Option<Self> {
-        match text {
-            "opus" => Some(Self::Opus),
-            "pcmu" => Some(Self::Pcmu),
-            "pcma" => Some(Self::Pcma),
-            "g722" => Some(Self::G722),
-            "vp8" => Some(Self::Vp8),
-            "h264" => Some(Self::H264),
-            _ => None,
-        }
-    }
-}
-
-fn known_codecs<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Codec>, D::Error> {
-    let values = Vec::<Value>::deserialize(deserializer)?;
-    Ok(values
-        .iter()
-        .filter_map(|value| value.as_str().and_then(Codec::parse))
-        .collect())
 }
 
 fn default_true() -> bool {
@@ -180,7 +123,18 @@ pub enum AccountState<'a> {
     NeedsUpdate(NeedsUpdate),
 }
 
+#[derive(Deserialize)]
+struct SchemaVersionOnly {
+    schema_version: u32,
+}
+
 impl Profile {
+    pub fn peek_schema_version(text: &str) -> Result<u32, DocumentError> {
+        serde_json::from_str::<SchemaVersionOnly>(text)
+            .map(|peeked| peeked.schema_version)
+            .map_err(|error| DocumentError::Json(error.to_string()))
+    }
+
     pub fn account_states(&self, capabilities: &[Capability]) -> Vec<AccountState<'_>> {
         self.accounts
             .iter()
@@ -190,11 +144,10 @@ impl Profile {
                     if missing.is_empty() {
                         AccountState::Ready(account)
                     } else {
-                        let names: Vec<&str> = missing.iter().map(Capability::as_str).collect();
                         AccountState::NeedsUpdate(NeedsUpdate {
                             id: Some(account.id.clone()),
                             label: Some(account.sip_server.label().to_owned()),
-                            reason: format!("requires {}", names.join(" ")),
+                            reason: UpdateReason::UnsupportedRequires { tokens: missing },
                             raw: serde_json::to_value(account).unwrap_or(Value::Null),
                         })
                     }
@@ -238,7 +191,19 @@ pub struct PushSettings {
     pub server_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PolicyNotes {
+    pub fell_back_keys: Vec<String>,
+    pub dropped_codecs: Vec<String>,
+}
+
+impl PolicyNotes {
+    pub fn is_empty(&self) -> bool {
+        self.fell_back_keys.is_empty() && self.dropped_codecs.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, JsonSchema, ToSchema)]
 pub struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_accounts: Option<ManualAccounts>,
@@ -250,11 +215,7 @@ pub struct Policy {
     pub offline_grace_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub srtp_required: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "known_codecs"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_codecs: Vec<Codec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
@@ -270,6 +231,129 @@ pub struct Policy {
     pub device_unregister_cooldown_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked: Vec<String>,
+    #[serde(skip)]
+    pub notes: PolicyNotes,
+}
+
+impl Policy {
+    pub fn needs_update(&self) -> bool {
+        !self.notes.is_empty()
+    }
+}
+
+fn policy_value<T: DeserializeOwned>(
+    map: &Map<String, Value>,
+    key: &str,
+    fallback: Option<T>,
+    notes: &mut PolicyNotes,
+) -> Option<T> {
+    match map.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => match T::deserialize(value) {
+            Ok(parsed) => Some(parsed),
+            Err(_) => {
+                notes.fell_back_keys.push(key.to_owned());
+                fallback
+            }
+        },
+    }
+}
+
+fn policy_list<T: DeserializeOwned>(
+    map: &Map<String, Value>,
+    key: &str,
+    notes: &mut PolicyNotes,
+) -> Vec<T> {
+    match map.get(key) {
+        None => Vec::new(),
+        Some(value) => Vec::<T>::deserialize(value).unwrap_or_else(|_| {
+            notes.fell_back_keys.push(key.to_owned());
+            Vec::new()
+        }),
+    }
+}
+
+fn codec_names(value: Option<&Value>, path: &str, notes: &mut PolicyNotes) -> Vec<Codec> {
+    match value {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            let codecs: Vec<Codec> = items
+                .iter()
+                .filter_map(|item| Codec::deserialize(item).ok())
+                .collect();
+            if codecs.len() != items.len() {
+                notes.dropped_codecs.push(path.to_owned());
+            }
+            codecs
+        }
+        Some(_) => {
+            notes.fell_back_keys.push(path.to_owned());
+            Vec::new()
+        }
+    }
+}
+
+fn codec_list(value: Option<&Value>, path: &str, notes: &mut PolicyNotes) -> Option<CodecList> {
+    match value {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => Some(CodecList {
+            audio: codec_names(map.get("audio"), &format!("{path}.audio"), notes),
+            video: codec_names(map.get("video"), &format!("{path}.video"), notes),
+        }),
+        Some(_) => {
+            notes.fell_back_keys.push(path.to_owned());
+            None
+        }
+    }
+}
+
+fn codec_policy(value: Option<&Value>, notes: &mut PolicyNotes) -> Option<CodecPolicy> {
+    match value {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => Some(CodecPolicy {
+            desktop: codec_list(map.get("desktop"), "codecs.desktop", notes),
+            mobile_cellular: codec_list(
+                map.get("mobile_cellular"),
+                "codecs.mobile_cellular",
+                notes,
+            ),
+            mobile_wifi: codec_list(map.get("mobile_wifi"), "codecs.mobile_wifi", notes),
+        }),
+        Some(_) => {
+            notes.fell_back_keys.push("codecs".to_owned());
+            None
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Policy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let map = Map::<String, Value>::deserialize(deserializer)?;
+        let mut notes = PolicyNotes::default();
+        let n = &mut notes;
+        let policy = Self {
+            manual_accounts: policy_value(&map, "manual_accounts", Some(ManualAccounts::Deny), n),
+            manual_account_domains: policy_list(&map, "manual_account_domains", n),
+            recording: policy_value(&map, "recording", Some(Recording::Off), n),
+            offline_grace_days: policy_value(&map, "offline_grace_days", None, n),
+            srtp_required: policy_value(&map, "srtp_required", None, n),
+            allowed_codecs: codec_names(map.get("allowed_codecs"), "allowed_codecs", n),
+            auto_update: policy_value(&map, "auto_update", None, n),
+            show_sip_domains: policy_value(&map, "show_sip_domains", None, n),
+            codecs: codec_policy(map.get("codecs"), n),
+            max_accounts: policy_value(&map, "max_accounts", None, n),
+            max_devices: policy_value(&map, "max_devices", None, n),
+            device_unregister_cooldown_days: policy_value(
+                &map,
+                "device_unregister_cooldown_days",
+                None,
+                n,
+            ),
+            locked: policy_list(&map, "locked", n),
+            notes: std::mem::take(n),
+        };
+        Ok(policy)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -284,17 +368,9 @@ pub struct CodecPolicy {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
 pub struct CodecList {
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "known_codecs"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio: Vec<Codec>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "known_codecs"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub video: Vec<Codec>,
 }
 
@@ -347,6 +423,26 @@ impl Validate for Account {
             return Err(ValidationError::EdgeNotRequired);
         }
         Ok(())
+    }
+
+    fn diagnose(raw: &Value) -> UpdateReason {
+        diagnose_paths(
+            raw,
+            &[
+                ("credential_mode", fits::<CredentialMode>),
+                ("sip_server.transport", fits::<Transport>),
+                ("sip_server.srtp", fits::<Srtp>),
+                ("sip_server.dtmf", fits::<Dtmf>),
+                ("sip_server.nat.mode", fits::<NatMode>),
+            ],
+            &[
+                "id",
+                "aor",
+                "credential_mode",
+                "sip_server.id",
+                "sip_server.domain",
+            ],
+        )
     }
 }
 

@@ -1,12 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use serde::de::{self, DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize};
+use url::form_urlencoded;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::Schema;
+use utoipa::{IntoParams, PartialSchema, ToSchema};
 
 use crate::Secret;
 use crate::error::{FormError, ValidationError};
+use crate::schema::{extensible_union_json, extensible_union_openapi};
 
 open_enum! {
     ClientId {
@@ -97,6 +101,32 @@ pub fn validate_field_name(name: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+pub fn validate_code_challenge(challenge: &str) -> Result<(), ValidationError> {
+    let valid = (43..=128).contains(&challenge.len())
+        && challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
+    if valid {
+        Ok(())
+    } else {
+        Err(ValidationError::InvalidCodeChallenge)
+    }
+}
+
+fn without_empty_values(text: &str) -> Result<String, FormError> {
+    let mut seen = BTreeSet::new();
+    let mut kept = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in form_urlencoded::parse(text.as_bytes()) {
+        if !seen.insert(key.clone()) {
+            return Err(FormError::DuplicateParameter);
+        }
+        if !value.is_empty() {
+            kept.append_pair(&key, &value);
+        }
+    }
+    Ok(kept.finish())
+}
+
 pub trait FormBody: Serialize + DeserializeOwned {
     fn validate(&self) -> Result<(), ValidationError> {
         Ok(())
@@ -108,7 +138,7 @@ pub trait FormBody: Serialize + DeserializeOwned {
     }
 
     fn from_form(text: &str) -> Result<Self, FormError> {
-        let value: Self = serde_urlencoded::from_str(text)
+        let value: Self = serde_urlencoded::from_str(&without_empty_values(text)?)
             .map_err(|error| FormError::Decode(error.to_string()))?;
         value.validate()?;
         Ok(value)
@@ -132,11 +162,74 @@ pub struct ChallengeRequest {
     pub inputs: BTreeMap<String, Secret>,
 }
 
+impl ChallengeRequest {
+    pub fn first(
+        client_id: ClientId,
+        method: impl Into<String>,
+        code_challenge: impl Into<String>,
+        device_id: Option<String>,
+        inputs: BTreeMap<String, Secret>,
+    ) -> Result<Self, ValidationError> {
+        let request = Self {
+            client_id,
+            response_type: ResponseType::Code,
+            method: method.into(),
+            auth_session: None,
+            code_challenge: Some(code_challenge.into()),
+            code_challenge_method: Some(CodeChallengeMethod::S256),
+            device_id,
+            inputs,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    pub fn subsequent(
+        client_id: ClientId,
+        method: impl Into<String>,
+        auth_session: Secret,
+        inputs: BTreeMap<String, Secret>,
+    ) -> Result<Self, ValidationError> {
+        let request = Self {
+            client_id,
+            response_type: ResponseType::Code,
+            method: method.into(),
+            auth_session: Some(auth_session),
+            code_challenge: None,
+            code_challenge_method: None,
+            device_id: None,
+            inputs,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    pub fn is_first(&self) -> bool {
+        self.auth_session.is_none()
+    }
+}
+
 impl FormBody for ChallengeRequest {
     fn validate(&self) -> Result<(), ValidationError> {
         self.inputs
             .keys()
-            .try_for_each(|name| validate_field_name(name))
+            .try_for_each(|name| validate_field_name(name))?;
+        if self
+            .auth_session
+            .as_ref()
+            .is_some_and(|session| session.expose().is_empty())
+        {
+            return Err(ValidationError::MissingParameter("auth_session"));
+        }
+        match (&self.code_challenge, &self.code_challenge_method) {
+            (Some(challenge), Some(_)) => validate_code_challenge(challenge),
+            (Some(_), None) => Err(ValidationError::MissingParameter("code_challenge_method")),
+            (None, Some(_)) => Err(ValidationError::MissingParameter("code_challenge")),
+            (None, None) if self.is_first() => {
+                Err(ValidationError::MissingParameter("code_challenge"))
+            }
+            (None, None) => Ok(()),
+        }
     }
 }
 
@@ -154,27 +247,84 @@ pub struct AuthorizeQuery {
     pub device_id: Option<String>,
 }
 
-impl FormBody for AuthorizeQuery {}
+impl FormBody for AuthorizeQuery {
+    fn validate(&self) -> Result<(), ValidationError> {
+        validate_code_challenge(&self.code_challenge)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+pub struct AuthorizationCodeGrant {
+    pub client_id: ClientId,
+    pub code: Secret,
+    pub code_verifier: Secret,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uri: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+pub struct RefreshTokenGrant {
+    pub client_id: ClientId,
+    pub refresh_token: Secret,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "grant_type", rename_all = "snake_case")]
 pub enum TokenRequest {
-    AuthorizationCode {
-        client_id: ClientId,
-        code: Secret,
-        code_verifier: Secret,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        redirect_uri: Option<String>,
-    },
-    RefreshToken {
-        client_id: ClientId,
-        refresh_token: Secret,
-    },
+    AuthorizationCode(AuthorizationCodeGrant),
+    RefreshToken(RefreshTokenGrant),
     #[serde(other)]
     Unsupported,
 }
 
 impl FormBody for TokenRequest {}
+
+impl JsonSchema for TokenRequest {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "TokenRequest".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let branches = vec![
+            (
+                "authorization_code",
+                generator.subschema_for::<AuthorizationCodeGrant>(),
+            ),
+            (
+                "refresh_token",
+                generator.subschema_for::<RefreshTokenGrant>(),
+            ),
+        ];
+        extensible_union_json("grant_type", branches)
+    }
+}
+
+impl PartialSchema for TokenRequest {
+    fn schema() -> RefOr<Schema> {
+        extensible_union_openapi(
+            "grant_type",
+            &[
+                ("authorization_code", "AuthorizationCodeGrant"),
+                ("refresh_token", "RefreshTokenGrant"),
+            ],
+        )
+    }
+}
+
+impl ToSchema for TokenRequest {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.push((
+            AuthorizationCodeGrant::name().into_owned(),
+            AuthorizationCodeGrant::schema(),
+        ));
+        AuthorizationCodeGrant::schemas(schemas);
+        schemas.push((
+            RefreshTokenGrant::name().into_owned(),
+            RefreshTokenGrant::schema(),
+        ));
+        RefreshTokenGrant::schemas(schemas);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
 pub struct RevokeRequest {
@@ -213,7 +363,7 @@ pub struct ChallengeOption {
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, ToSchema)]
 pub struct ChallengeField {
     pub name: String,
     pub kind: FieldKind,
@@ -226,6 +376,32 @@ pub struct ChallengeField {
 
 fn default_required() -> bool {
     true
+}
+
+#[derive(Deserialize)]
+struct ChallengeFieldWire {
+    name: String,
+    kind: FieldKind,
+    label: String,
+    #[serde(default = "default_required")]
+    required: bool,
+    #[serde(default)]
+    options: Option<Vec<ChallengeOption>>,
+}
+
+impl<'de> Deserialize<'de> for ChallengeField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ChallengeFieldWire::deserialize(deserializer)?;
+        let field = Self {
+            name: wire.name,
+            kind: wire.kind,
+            label: wire.label,
+            required: wire.required,
+            options: wire.options,
+        };
+        field.validate().map_err(de::Error::custom)?;
+        Ok(field)
+    }
 }
 
 impl ChallengeField {
@@ -247,7 +423,7 @@ pub struct StepError {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, ToSchema)]
 pub struct ChallengeStep {
     pub auth_session: Secret,
     pub step: String,
@@ -256,6 +432,32 @@ pub struct ChallengeStep {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<StepError>,
+}
+
+#[derive(Deserialize)]
+struct ChallengeStepWire {
+    auth_session: Secret,
+    step: String,
+    fields: Vec<ChallengeField>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    error: Option<StepError>,
+}
+
+impl<'de> Deserialize<'de> for ChallengeStep {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ChallengeStepWire::deserialize(deserializer)?;
+        let step = Self {
+            auth_session: wire.auth_session,
+            step: wire.step,
+            fields: wire.fields,
+            message: wire.message,
+            error: wire.error,
+        };
+        step.validate().map_err(de::Error::custom)?;
+        Ok(step)
+    }
 }
 
 impl ChallengeStep {
@@ -280,7 +482,7 @@ pub struct AuthorizationCode {
     pub authorization_code: Secret,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ChallengeResponse {
     Step(ChallengeStep),
@@ -295,5 +497,40 @@ impl ChallengeResponse {
             Self::Step(step) => step.validate(),
             Self::Code(_) | Self::Unsupported => Ok(()),
         }
+    }
+}
+
+impl JsonSchema for ChallengeResponse {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ChallengeResponse".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let branches = vec![
+            ("step", generator.subschema_for::<ChallengeStep>()),
+            ("code", generator.subschema_for::<AuthorizationCode>()),
+        ];
+        extensible_union_json("status", branches)
+    }
+}
+
+impl PartialSchema for ChallengeResponse {
+    fn schema() -> RefOr<Schema> {
+        extensible_union_openapi(
+            "status",
+            &[("step", "ChallengeStep"), ("code", "AuthorizationCode")],
+        )
+    }
+}
+
+impl ToSchema for ChallengeResponse {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.push((ChallengeStep::name().into_owned(), ChallengeStep::schema()));
+        ChallengeStep::schemas(schemas);
+        schemas.push((
+            AuthorizationCode::name().into_owned(),
+            AuthorizationCode::schema(),
+        ));
+        AuthorizationCode::schemas(schemas);
     }
 }

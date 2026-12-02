@@ -1,29 +1,34 @@
 mod common;
 
+use std::collections::BTreeMap;
+
 use hail_proto::auth::{
-    ChallengeField, ChallengeRequest, ChallengeResponse, ClientId, FieldKind, FormBody,
-    RESERVED_PARAMETERS, validate_field_name,
+    AuthorizeQuery, ChallengeField, ChallengeRequest, ChallengeResponse, ClientId, FieldKind,
+    FormBody, RESERVED_PARAMETERS, TokenRequest, validate_field_name,
 };
 use hail_proto::capabilities::Capability;
 use hail_proto::client::{ClientInfo, ClientInfoError};
 use hail_proto::credentials::CredentialsResponse;
 use hail_proto::device::{DeviceUpdate, Platform};
-use hail_proto::discovery::DiscoveryDocument;
-use hail_proto::error::{DocumentError, FormError, ValidationError};
+use hail_proto::discovery::{DiscoveryDocument, EndpointName};
+use hail_proto::error::{FormError, ValidationError};
 use hail_proto::events::{CLOSE_ACCESS_TOKEN_EXPIRED, CLOSE_SESSION_REVOKED};
 use hail_proto::keys::{CaPin, HpkePublicKey};
+use hail_proto::problem::Problem;
 use hail_proto::profile::Profile;
-use hail_proto::tolerant::Validate;
+use hail_proto::tolerant::{UpdateReason, Validate};
 use hail_proto::{Secret, Timestamp};
 use serde_json::{Value, json};
 
-fn field(name: &str, kind: &str, options: Value) -> ChallengeField {
+fn field(name: &str, kind: &str, options: Value) -> Result<ChallengeField, serde_json::Error> {
     let mut value = json!({ "name": name, "kind": kind, "label": "L" });
     if !options.is_null() {
         value["options"] = options;
     }
-    serde_json::from_value(value).unwrap()
+    serde_json::from_value(value)
 }
+
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 #[test]
 fn field_names_follow_the_pattern_and_avoid_reserved_names() {
@@ -50,41 +55,49 @@ fn field_names_follow_the_pattern_and_avoid_reserved_names() {
 #[test]
 fn choice_fields_need_options_and_other_kinds_must_not_have_them() {
     let options = json!([{ "value": "a", "label": "A" }]);
-    assert_eq!(field("pick", "choice", options.clone()).validate(), Ok(()));
-    assert_eq!(field("name", "text", Value::Null).validate(), Ok(()));
-    assert!(matches!(
-        field("pick", "choice", Value::Null).validate(),
-        Err(ValidationError::ChoiceWithoutOptions(_))
-    ));
-    assert!(matches!(
-        field("pick", "choice", json!([])).validate(),
-        Err(ValidationError::ChoiceWithoutOptions(_))
-    ));
-    assert!(matches!(
-        field("name", "text", options).validate(),
-        Err(ValidationError::OptionsOnNonChoice(_))
-    ));
+    assert!(field("pick", "choice", options.clone()).is_ok());
+    assert!(field("name", "text", Value::Null).is_ok());
+    assert!(field("scan", "fingerprint", options.clone()).is_ok());
+    for (name, kind, options) in [
+        ("pick", "choice", Value::Null),
+        ("pick", "choice", json!([])),
+        ("name", "text", options),
+        ("Bad Name", "text", Value::Null),
+        ("method", "text", Value::Null),
+    ] {
+        assert!(field(name, kind, options).is_err(), "{name} {kind}");
+    }
 }
 
 #[test]
-fn a_step_with_duplicate_or_reserved_field_names_is_invalid() {
+fn a_challenge_field_is_required_unless_it_says_otherwise() {
+    let implicit = field("name", "text", Value::Null).unwrap();
+    assert!(implicit.required);
+    let explicit: ChallengeField = serde_json::from_value(
+        json!({ "name": "name", "kind": "text", "label": "L", "required": false }),
+    )
+    .unwrap();
+    assert!(!explicit.required);
+}
+
+#[test]
+fn a_step_with_duplicate_or_reserved_field_names_does_not_parse() {
     let mut step = common::json("challenge-response-step");
-    let response: ChallengeResponse = serde_json::from_value(step.clone()).unwrap();
+    let response: ChallengeResponse = serde_json::from_str(&step.to_string()).unwrap();
     assert_eq!(response.validate(), Ok(()));
 
     step["fields"][1]["name"] = json!("username");
-    let response: ChallengeResponse = serde_json::from_value(step.clone()).unwrap();
-    assert_eq!(
-        response.validate(),
-        Err(ValidationError::DuplicateFieldName("username".into()))
-    );
+    assert!(serde_json::from_str::<ChallengeResponse>(&step.to_string()).is_err());
 
     step["fields"][1]["name"] = json!("method");
-    let response: ChallengeResponse = serde_json::from_value(step).unwrap();
-    assert!(matches!(
-        response.validate(),
-        Err(ValidationError::ReservedFieldName(_))
-    ));
+    assert!(serde_json::from_str::<ChallengeResponse>(&step.to_string()).is_err());
+
+    let mut choice = common::json("challenge-response-step");
+    choice["fields"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("options");
+    assert!(serde_json::from_str::<ChallengeResponse>(&choice.to_string()).is_err());
 }
 
 #[test]
@@ -105,18 +118,18 @@ fn challenge_inputs_are_checked_before_encoding_and_after_decoding() {
 #[test]
 fn expires_at_is_required_for_ephemeral_credentials_only() {
     let ephemeral: CredentialsResponse =
-        serde_json::from_value(common::json("credentials-response")).unwrap();
+        serde_json::from_str(&common::json("credentials-response").to_string()).unwrap();
     assert_eq!(ephemeral.validate(), Ok(()));
 
     let mut without = common::json("credentials-response");
     without.as_object_mut().unwrap().remove("expires_at");
-    let parsed: CredentialsResponse = serde_json::from_value(without).unwrap();
-    assert_eq!(parsed.validate(), Err(ValidationError::ExpiresAtMismatch));
+    assert!(serde_json::from_str::<CredentialsResponse>(&without.to_string()).is_err());
 
     let mut stat = common::json("credentials-response");
     stat["mode"] = json!("static");
-    let parsed: CredentialsResponse = serde_json::from_value(stat).unwrap();
-    assert_eq!(parsed.validate(), Err(ValidationError::ExpiresAtMismatch));
+    assert!(serde_json::from_str::<CredentialsResponse>(&stat.to_string()).is_err());
+    stat.as_object_mut().unwrap().remove("expires_at");
+    assert!(serde_json::from_str::<CredentialsResponse>(&stat.to_string()).is_ok());
 
     let mut no_user = common::json("credentials-response");
     no_user.as_object_mut().unwrap().remove("auth_user");
@@ -134,7 +147,7 @@ fn edge_mode_and_edge_object_go_together_and_require_the_edge_token() {
     let parsed: Profile = serde_json::from_value(profile).unwrap();
     assert_eq!(
         parsed.accounts[0].needs_update().unwrap().reason,
-        ValidationError::EdgeModeMismatch.to_string()
+        UpdateReason::EdgeMismatch
     );
 
     let mut not_required = account.clone();
@@ -144,7 +157,7 @@ fn edge_mode_and_edge_object_go_together_and_require_the_edge_token() {
     let parsed: Profile = serde_json::from_value(profile).unwrap();
     assert_eq!(
         parsed.accounts[0].needs_update().unwrap().reason,
-        ValidationError::EdgeNotRequired.to_string()
+        UpdateReason::EdgeMismatch
     );
 
     let mut static_with_edge = account;
@@ -158,38 +171,125 @@ fn edge_mode_and_edge_object_go_together_and_require_the_edge_token() {
     assert_eq!(valid.accounts[1].parsed().unwrap().validate(), Ok(()));
 }
 
+fn discovery_text(issuer: &str, token: &str) -> String {
+    let mut document = common::json("discovery-document");
+    document["issuer"] = json!(issuer);
+    document["endpoints"]["token"] = json!(token);
+    document.to_string()
+}
+
 #[test]
-fn discovery_endpoints_must_be_same_origin_with_the_issuer() {
-    let parse = |endpoint: &str| {
-        let mut document = common::json("discovery-document");
-        document["endpoints"]["token"] = json!(endpoint);
-        DiscoveryDocument::parse(&document.to_string())
-    };
-    assert!(parse("/oauth/token").is_ok());
-    assert!(parse("https://hail.example.com/oauth/token").is_ok());
-    for bad in [
-        "https://evil.example.net/oauth/token",
-        "//evil.example.net/oauth/token",
-        "http://hail.example.com/oauth/token",
-        "https://hail.example.com:8443/oauth/token",
-        "https://hail.example.com@evil.example.net/oauth/token",
-        "/\\evil.example.net/oauth/token",
+fn endpoints_are_absolute_paths_on_the_issuer_origin_and_a_path_prefix_belongs_in_the_endpoint() {
+    for (issuer, token, expected) in [
+        (
+            "https://hail.example.com",
+            "/oauth/token",
+            "https://hail.example.com/oauth/token",
+        ),
+        (
+            "https://hail.example.com",
+            "/api/v1/me",
+            "https://hail.example.com/api/v1/me",
+        ),
+        (
+            "https://hail.example.com/tenant",
+            "/tenant/oauth/token",
+            "https://hail.example.com/tenant/oauth/token",
+        ),
+        (
+            "https://hail.example.com/tenant/",
+            "/oauth/token",
+            "https://hail.example.com/oauth/token",
+        ),
     ] {
+        let document = DiscoveryDocument::parse(&discovery_text(issuer, token)).unwrap();
+        let url = document.endpoint_url(EndpointName::Token).unwrap();
         assert_eq!(
-            parse(bad),
-            Err(DocumentError::Invalid(
-                ValidationError::CrossOriginEndpoint("token")
-            )),
+            url.as_str(),
+            expected,
+            "endpoints resolve against the issuer origin only"
+        );
+        assert_eq!(url.origin(), document.issuer.url().origin());
+    }
+}
+
+#[test]
+fn endpoints_that_are_not_plain_absolute_paths_are_rejected_on_every_parse_path() {
+    for bad in [
+        "@evil.example/x",
+        ".evil.example/x",
+        "https://evil/x",
+        "//evil/x",
+        "\\\\evil",
+        "/\\evil.example/x",
+        "?q=1",
+        "#frag",
+        "/x?q=1",
+        "/x#frag",
+        "",
+        "x/y",
+        "https://hail.example.com:443/x",
+        "https://hail.example.com/oauth/token",
+        "/a/../x",
+        "/..",
+        "/./x",
+        "/%2E%2e/x",
+        "/a b",
+        "/a\tb",
+        "/a\u{0}b",
+    ] {
+        let text = discovery_text("https://hail.example.com", bad);
+        assert!(
+            serde_json::from_str::<DiscoveryDocument>(&text).is_err(),
+            "{bad:?}"
+        );
+        assert!(DiscoveryDocument::parse(&text).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_issuer_is_https_or_loopback_http_without_userinfo_query_or_fragment() {
+    for good in [
+        "https://hail.example.com",
+        "http://localhost:8080",
+        "http://dev.localhost",
+        "http://127.0.0.2",
+        "http://[::1]:9000",
+    ] {
+        assert!(
+            DiscoveryDocument::parse(&discovery_text(good, "/oauth/token")).is_ok(),
+            "{good}"
+        );
+    }
+    let slashed =
+        DiscoveryDocument::parse(&discovery_text("https://hail.example.com/", "/oauth/token"))
+            .unwrap();
+    assert_eq!(slashed.issuer.as_str(), "https://hail.example.com");
+    assert_eq!(
+        serde_json::to_value(&slashed).unwrap()["issuer"],
+        "https://hail.example.com"
+    );
+
+    for bad in [
+        "http://hail.example.com",
+        "http://localhost.evil.example",
+        "http://128.0.0.1",
+        "https://user@hail.example.com",
+        "https://user:pw@hail.example.com",
+        "https://evil.example\\@hail.example.com",
+        "https://hail.example.com?q=1",
+        "https://hail.example.com/?",
+        "https://hail.example.com#frag",
+        "ftp://hail.example.com",
+        "hail.example.com",
+        "",
+    ] {
+        let text = discovery_text(bad, "/oauth/token");
+        assert!(
+            serde_json::from_str::<DiscoveryDocument>(&text).is_err(),
             "{bad}"
         );
     }
-
-    let mut document = common::json("discovery-document");
-    document["issuer"] = json!("ftp://hail.example.com");
-    assert_eq!(
-        DiscoveryDocument::parse(&document.to_string()),
-        Err(DocumentError::Invalid(ValidationError::InvalidIssuer))
-    );
 }
 
 #[test]
@@ -313,6 +413,166 @@ fn secrets_never_leak_through_debug_or_type_errors() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("string"), "{error}");
+}
+
+#[test]
+fn form_parameters_must_not_repeat_and_empty_values_count_as_absent() {
+    let text = common::form("challenge-request");
+    for repeated in [
+        format!("{text}&username=bob"),
+        format!("{text}&client_id=hail-ios"),
+    ] {
+        assert_eq!(
+            ChallengeRequest::from_form(&repeated),
+            Err(FormError::DuplicateParameter)
+        );
+    }
+    assert_eq!(
+        TokenRequest::from_form(
+            "grant_type=refresh_token&client_id=hail-ios&refresh_token=a&refresh_token=b"
+        ),
+        Err(FormError::DuplicateParameter)
+    );
+
+    let code = common::form("token-request-code");
+    let without_uri = code.split("&redirect_uri=").next().unwrap();
+    let TokenRequest::AuthorizationCode(grant) =
+        TokenRequest::from_form(&format!("{without_uri}&redirect_uri=")).unwrap()
+    else {
+        panic!("expected an authorization code grant");
+    };
+    assert_eq!(grant.redirect_uri, None);
+}
+
+fn first_request(extra: &str) -> Result<ChallengeRequest, FormError> {
+    ChallengeRequest::from_form(&format!(
+        "client_id=hail-desktop&response_type=code&method=local{extra}"
+    ))
+}
+
+#[test]
+fn the_first_challenge_request_carries_an_s256_code_challenge() {
+    let missing = |name| Err(FormError::Invalid(ValidationError::MissingParameter(name)));
+    assert_eq!(first_request(""), missing("code_challenge"));
+    assert_eq!(
+        first_request("&code_challenge_method=S256"),
+        missing("code_challenge")
+    );
+    assert_eq!(
+        first_request(&format!("&code_challenge={CHALLENGE}")),
+        missing("code_challenge_method")
+    );
+    assert!(
+        first_request(&format!(
+            "&code_challenge={CHALLENGE}&code_challenge_method=plain"
+        ))
+        .is_err()
+    );
+    assert!(
+        first_request(&format!(
+            "&code_challenge={CHALLENGE}&code_challenge_method=S256"
+        ))
+        .is_ok()
+    );
+    assert!(first_request("&auth_session=sess-1").is_ok());
+
+    let invalid = Err(FormError::Invalid(ValidationError::InvalidCodeChallenge));
+    for (challenge, valid) in [
+        ("a".repeat(42), false),
+        ("a".repeat(43), true),
+        ("a".repeat(128), true),
+        ("a".repeat(129), false),
+        (format!("{}+", "a".repeat(42)), false),
+        (format!("{}-._~", "A0".repeat(20)), true),
+    ] {
+        let parsed = first_request(&format!(
+            "&code_challenge={challenge}&code_challenge_method=S256"
+        ));
+        if valid {
+            assert!(parsed.is_ok(), "{challenge}");
+        } else {
+            assert_eq!(parsed, invalid, "{challenge}");
+        }
+    }
+
+    let mut authorize = common::form("authorize-query");
+    authorize = authorize.replace(CHALLENGE, "short");
+    assert_eq!(
+        AuthorizeQuery::from_form(&authorize),
+        Err(FormError::Invalid(ValidationError::InvalidCodeChallenge))
+    );
+}
+
+#[test]
+fn first_and_subsequent_challenge_requests_are_built_separately() {
+    let inputs = BTreeMap::from([("username".to_owned(), Secret::new("alice"))]);
+    let first = ChallengeRequest::first(
+        ClientId::Desktop,
+        "local",
+        CHALLENGE,
+        Some("dev-1".into()),
+        inputs.clone(),
+    )
+    .unwrap();
+    assert!(first.is_first());
+    assert_eq!(
+        ChallengeRequest::from_form(&first.to_form().unwrap()),
+        Ok(first)
+    );
+    assert_eq!(
+        ChallengeRequest::first(ClientId::Desktop, "local", "short", None, inputs.clone()),
+        Err(ValidationError::InvalidCodeChallenge)
+    );
+
+    let next = ChallengeRequest::subsequent(
+        ClientId::Desktop,
+        "local",
+        Secret::new("sess-1"),
+        inputs.clone(),
+    )
+    .unwrap();
+    assert!(!next.is_first());
+    assert_eq!(next.code_challenge, None);
+    assert_eq!(
+        ChallengeRequest::from_form(&next.to_form().unwrap()),
+        Ok(next)
+    );
+    assert_eq!(
+        ChallengeRequest::subsequent(ClientId::Desktop, "local", Secret::new(""), inputs),
+        Err(ValidationError::MissingParameter("auth_session"))
+    );
+}
+
+#[test]
+fn a_problem_from_a_proxy_may_lack_title_and_code_but_ours_always_has_a_code() {
+    let proxy: Problem = serde_json::from_value(json!({ "status": 502 })).unwrap();
+    assert_eq!(proxy.code, None);
+    assert_eq!(proxy.title, None);
+    assert_eq!(proxy.problem_type, "about:blank");
+
+    let ours = Problem::new(403, "device_revoked", "Device revoked")
+        .with_type("https://hail.example.com/problems/device-revoked")
+        .with_detail("This installation has been signed out by an administrator");
+    assert_eq!(
+        serde_json::to_value(&ours).unwrap(),
+        common::json("problem")
+    );
+}
+
+#[test]
+fn the_hpke_suite_has_a_single_value() {
+    let mut update = common::json("device-update");
+    update["push"]["hpke_suite"] = json!("x25519-sha256-aes128gcm");
+    assert!(serde_json::from_value::<DeviceUpdate>(update).is_err());
+}
+
+#[test]
+fn the_profile_schema_version_can_be_read_without_parsing_the_rest() {
+    let future = json!({ "schema_version": 2, "organisation": 7, "accounts": "later" });
+    assert_eq!(Profile::peek_schema_version(&future.to_string()), Ok(2));
+    assert!(serde_json::from_value::<Profile>(future).is_err());
+    assert!(Profile::peek_schema_version(r#"{"schema_version":"1"}"#).is_err());
+    assert!(Profile::peek_schema_version("{}").is_err());
 }
 
 #[test]

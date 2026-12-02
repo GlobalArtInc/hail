@@ -4,12 +4,13 @@ use hail_proto::Tolerant;
 use hail_proto::auth::{ChallengeResponse, FieldKind, FormBody, TokenRequest};
 use hail_proto::capabilities::Capability;
 use hail_proto::device::DeviceStatus;
-use hail_proto::discovery::{DiscoveryDocument, Flow};
+use hail_proto::discovery::DiscoveryDocument;
 use hail_proto::events::{EventEnvelope, EventType};
 use hail_proto::profile::{
-    AccountState, CredentialMode, Dtmf, ManualAccounts, NatMode, Profile, Recording, Srtp,
+    AccountState, Codec, CredentialMode, Dtmf, ManualAccounts, NatMode, Profile, Recording, Srtp,
     Transport,
 };
+use hail_proto::tolerant::UpdateReason;
 use serde_json::{Value, json};
 
 fn profile_with_accounts(accounts: Value) -> Profile {
@@ -48,16 +49,29 @@ fn unknown_grant_type_is_a_unit_variant() {
 }
 
 #[test]
-fn unknown_flow_event_type_and_device_status_are_kept() {
+fn a_sign_in_method_with_an_unknown_flow_or_type_needs_an_update() {
     let mut discovery = common::json("discovery-document");
     discovery["auth_methods"][0]["flow"] = json!("hologram");
+    discovery["auth_methods"][1]["type"] = json!("webauthn");
     let parsed: DiscoveryDocument = serde_json::from_value(discovery.clone()).unwrap();
+    let flow = parsed.auth_methods[0].needs_update().expect("unknown flow");
+    assert_eq!(flow.id.as_deref(), Some("local"));
     assert_eq!(
-        parsed.methods().next().unwrap().flow,
-        Flow::Unknown("hologram".into())
+        flow.reason,
+        UpdateReason::UnknownEnumValue { field: "flow" }
     );
+    let kind = parsed.auth_methods[1].needs_update().expect("unknown type");
+    assert_eq!(
+        kind.reason,
+        UpdateReason::UnknownEnumValue { field: "type" }
+    );
+    let offered: Vec<&str> = parsed.methods().map(|method| method.id.as_str()).collect();
+    assert_eq!(offered, ["ad"]);
     assert_eq!(serde_json::to_value(&parsed).unwrap(), discovery);
+}
 
+#[test]
+fn unknown_event_type_and_device_status_are_kept() {
     let mut event = common::json("event-envelope");
     event["type"] = json!("presence_changed");
     let parsed: EventEnvelope = serde_json::from_value(event.clone()).unwrap();
@@ -152,7 +166,20 @@ fn a_bad_account_does_not_poison_the_rest_of_the_profile() {
     assert_eq!(broken[1].id.as_deref(), Some("acc-m"));
     assert_eq!(broken[2].id.as_deref(), Some("acc-a"));
     assert_eq!(broken[3].id, None);
-    assert!(!broken[0].reason.is_empty());
+    assert_eq!(
+        broken[0].reason,
+        UpdateReason::UnknownEnumValue {
+            field: "sip_server.transport"
+        }
+    );
+    assert_eq!(
+        broken[1].reason,
+        UpdateReason::UnknownEnumValue {
+            field: "credential_mode"
+        }
+    );
+    assert_eq!(broken[2].reason, UpdateReason::InvalidField { path: "aor" });
+    assert_eq!(broken[3].reason, UpdateReason::Malformed);
     assert_eq!(
         profile.accounts[1].parsed().map(|a| a.id.as_str()),
         Some("acc-1")
@@ -176,7 +203,12 @@ fn an_account_requiring_an_unsupported_token_needs_an_update() {
         panic!("expected needs-update");
     };
     assert_eq!(update.id.as_deref(), Some("acc-1"));
-    assert!(update.reason.contains("quantum"));
+    assert_eq!(
+        update.reason,
+        UpdateReason::UnsupportedRequires {
+            tokens: vec![Capability::Unknown("quantum".into())]
+        }
+    );
 
     let mut supported = common::json("profile-minimal")["accounts"][0].clone();
     supported["requires"] = json!(["ice"]);
@@ -197,19 +229,74 @@ fn edge_accounts_are_ready_only_for_clients_that_know_edge() {
 }
 
 #[test]
-fn policy_values_fall_back_per_key() {
+fn unknown_policy_values_fall_back_per_key_and_are_noted() {
+    let clean: Profile = serde_json::from_value(common::json("profile")).unwrap();
+    assert!(!clean.policy.needs_update());
+
     let mut profile = common::json("profile");
     profile["policy"]["manual_accounts"] = json!("allow_everything");
     profile["policy"]["recording"] = json!("sometimes");
     profile["policy"]["allowed_codecs"] = json!(["opus", "g729", "pcma"]);
     profile["policy"]["codecs"]["desktop"]["audio"] = json!(["speex", "opus"]);
     let parsed: Profile = serde_json::from_value(profile).unwrap();
-    assert_eq!(parsed.policy.manual_accounts, Some(ManualAccounts::Deny));
-    assert_eq!(parsed.policy.recording, Some(Recording::Off));
-    assert_eq!(parsed.policy.allowed_codecs.len(), 2);
-    let desktop = parsed.policy.codecs.unwrap().desktop.unwrap();
-    assert_eq!(desktop.audio.len(), 1);
-    assert_eq!(parsed.policy.srtp_required, Some(true));
+    let policy = &parsed.policy;
+    assert_eq!(policy.manual_accounts, Some(ManualAccounts::Deny));
+    assert_eq!(policy.recording, Some(Recording::Off));
+    assert_eq!(policy.allowed_codecs, [Codec::Opus, Codec::Pcma]);
+    let desktop = policy.codecs.as_ref().unwrap().desktop.as_ref().unwrap();
+    assert_eq!(desktop.audio, [Codec::Opus]);
+    assert_eq!(policy.srtp_required, Some(true));
+    assert!(policy.needs_update());
+    assert_eq!(
+        policy.notes.fell_back_keys,
+        ["manual_accounts", "recording"]
+    );
+    assert_eq!(
+        policy.notes.dropped_codecs,
+        ["allowed_codecs", "codecs.desktop.audio"]
+    );
+}
+
+#[test]
+fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
+    let mut profile = common::json("profile");
+    profile["policy"]["allowed_codecs"] = Value::Null;
+    profile["policy"]["codecs"]["desktop"]["audio"] = json!("opus");
+    profile["policy"]["max_devices"] = json!(-1);
+    let parsed: Profile = serde_json::from_value(profile).expect("the profile still applies");
+    let policy = &parsed.policy;
+    assert!(policy.allowed_codecs.is_empty());
+    let desktop = policy.codecs.as_ref().unwrap().desktop.as_ref().unwrap();
+    assert!(desktop.audio.is_empty());
+    assert_eq!(desktop.video, [Codec::H264]);
+    assert_eq!(policy.max_devices, None);
+    assert_eq!(policy.max_accounts, Some(5));
+    assert_eq!(policy.recording, Some(Recording::OnDemand));
+    assert_eq!(
+        policy.notes.fell_back_keys,
+        ["allowed_codecs", "codecs.desktop.audio", "max_devices"]
+    );
+    assert!(policy.notes.dropped_codecs.is_empty());
+    assert_eq!(parsed.accounts.len(), 2);
+}
+
+#[test]
+fn needs_update_never_shows_the_offending_value() {
+    let mut account = common::json("profile-minimal")["accounts"][0].clone();
+    account["sip_server"]["register"] = json!("hunter2");
+    let profile = profile_with_accounts(json!([account]));
+    let update = profile.accounts[0].needs_update().expect("needs update");
+    assert_eq!(update.reason, UpdateReason::Malformed);
+    for rendered in [
+        format!("{update:?}"),
+        format!("{:?}", profile.accounts[0]),
+        format!("{profile:?}"),
+        update.reason.to_string(),
+    ] {
+        assert!(!rendered.contains("hunter2"), "{rendered}");
+        assert!(!rendered.contains("sip:1001"), "{rendered}");
+    }
+    assert!(format!("{update:?}").contains("acc-1"));
 }
 
 #[test]

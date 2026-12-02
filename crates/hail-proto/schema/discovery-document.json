@@ -46,19 +46,23 @@
       },
       "type": "object"
     },
+    "Endpoint": {
+      "pattern": "^/([^/?#\\\\\\s][^?#\\\\\\s]*)?$",
+      "type": "string"
+    },
     "Endpoints": {
       "properties": {
         "authorize": {
-          "type": "string"
+          "$ref": "#/$defs/Endpoint"
         },
         "challenge": {
-          "type": "string"
+          "$ref": "#/$defs/Endpoint"
         },
         "revoke": {
-          "type": "string"
+          "$ref": "#/$defs/Endpoint"
         },
         "token": {
-          "type": "string"
+          "$ref": "#/$defs/Endpoint"
         }
       },
       "required": [
@@ -76,6 +80,11 @@
         "negotiate",
         "device"
       ],
+      "type": "string"
+    },
+    "Issuer": {
+      "format": "uri",
+      "pattern": "^https?://[^/?#@\\\\\\s]+(/[^?#@\\\\\\s]*)?$",
       "type": "string"
     },
     "MethodType": {
@@ -132,7 +141,7 @@
       "$ref": "#/$defs/Endpoints"
     },
     "issuer": {
-      "type": "string"
+      "$ref": "#/$defs/Issuer"
     },
     "min_client_version": {
       "type": "string"

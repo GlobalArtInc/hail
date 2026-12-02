@@ -11,6 +11,8 @@ pub enum ValidationError {
     EdgeNotRequired,
     ExpiresAtMismatch,
     MissingParameter(&'static str),
+    InvalidCodeChallenge,
+    UnknownValue(&'static str),
     InvalidIssuer,
     CrossOriginEndpoint(&'static str),
 }
@@ -38,7 +40,11 @@ impl fmt::Display for ValidationError {
                 f.write_str("expires_at is required for ephemeral credentials and absent otherwise")
             }
             Self::MissingParameter(name) => write!(f, "missing parameter `{name}`"),
-            Self::InvalidIssuer => f.write_str("issuer is not an http(s) URL"),
+            Self::InvalidCodeChallenge => {
+                f.write_str("code_challenge must be 43 to 128 unreserved characters")
+            }
+            Self::UnknownValue(field) => write!(f, "field `{field}` has an unknown value"),
+            Self::InvalidIssuer => f.write_str("issuer is not a valid issuer URL"),
             Self::CrossOriginEndpoint(name) => {
                 write!(f, "endpoint `{name}` is not same-origin with the issuer")
             }
@@ -52,6 +58,7 @@ impl std::error::Error for ValidationError {}
 pub enum FormError {
     Encode(String),
     Decode(String),
+    DuplicateParameter,
     Invalid(ValidationError),
 }
 
@@ -60,6 +67,7 @@ impl fmt::Display for FormError {
         match self {
             Self::Encode(message) => write!(f, "cannot encode form: {message}"),
             Self::Decode(message) => write!(f, "cannot decode form: {message}"),
+            Self::DuplicateParameter => f.write_str("cannot decode form: a parameter is repeated"),
             Self::Invalid(error) => write!(f, "invalid form: {error}"),
         }
     }

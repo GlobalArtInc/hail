@@ -126,38 +126,57 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "oneOf": [
+  "anyOf": [
     {
-      "$ref": "#/$defs/ChallengeStep",
-      "properties": {
-        "status": {
-          "const": "step",
-          "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/$defs/ChallengeStep"
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "step"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "status"
-      ],
-      "type": "object"
+      ]
     },
     {
-      "$ref": "#/$defs/AuthorizationCode",
-      "properties": {
-        "status": {
-          "const": "code",
-          "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/$defs/AuthorizationCode"
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "code"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "status"
-      ],
-      "type": "object"
+      ]
     },
     {
       "properties": {
         "status": {
-          "const": "unsupported",
-          "type": "string"
+          "type": "string",
+          "x-extensible-enum": [
+            "step",
+            "code"
+          ]
         }
       },
       "required": [

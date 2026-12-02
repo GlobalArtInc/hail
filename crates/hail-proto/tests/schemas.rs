@@ -49,13 +49,17 @@ fn generated_schemas_have_sorted_keys() {
     );
 }
 
-#[test]
-fn openapi_declares_the_media_type_per_operation() {
+fn generated(file: &str) -> Value {
     let (_, text) = schema::generated_files()
         .into_iter()
-        .find(|(name, _)| name == schema::OPENAPI_FILE)
-        .expect("openapi.json is generated");
-    let document: Value = serde_json::from_str(&text).unwrap();
+        .find(|(name, _)| name == file)
+        .unwrap_or_else(|| panic!("{file} is generated"));
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn openapi_declares_the_media_type_per_operation() {
+    let document = generated(schema::OPENAPI_FILE);
     assert_eq!(document["openapi"], "3.1.0");
     let form = "application/x-www-form-urlencoded";
     for path in ["/oauth/challenge", "/oauth/token", "/oauth/revoke"] {
@@ -65,6 +69,73 @@ fn openapi_declares_the_media_type_per_operation() {
     }
     let problem = &document["paths"]["/api/v1/me/profile"]["get"]["responses"]["401"]["content"];
     assert!(problem.get("application/problem+json").is_some());
+}
+
+fn has_header(operation: &Value, name: &str) -> bool {
+    operation["parameters"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|p| p["in"] == "header" && p["name"] == name)
+    })
+}
+
+#[test]
+fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
+    let document = generated(schema::OPENAPI_FILE);
+    assert_eq!(
+        document["components"]["securitySchemes"][schema::BEARER_SCHEME],
+        json!({ "type": "http", "scheme": "bearer" })
+    );
+    for (path, method) in [
+        ("/api/v1/me/profile", "get"),
+        ("/api/v1/me/accounts/{id}/credentials", "post"),
+        ("/api/v1/me/device", "get"),
+        ("/api/v1/me/device", "put"),
+        ("/api/v1/events", "get"),
+    ] {
+        let operation = &document["paths"][path][method];
+        assert_eq!(operation["security"], json!([{ "bearer": [] }]), "{path}");
+        assert!(has_header(operation, "Hail-Client"), "{path}");
+        let unauthorized = &operation["responses"]["401"]["headers"];
+        assert!(unauthorized.get("WWW-Authenticate").is_some(), "{path}");
+    }
+    for path in ["/oauth/challenge", "/oauth/token", "/oauth/revoke"] {
+        let operation = &document["paths"][path]["post"];
+        assert!(has_header(operation, "Hail-Client"), "{path}");
+        assert!(operation.get("security").is_none(), "{path}");
+    }
+    for status in ["429", "503"] {
+        let headers =
+            &document["paths"]["/oauth/challenge"]["post"]["responses"][status]["headers"];
+        assert!(headers.get("Retry-After").is_some(), "{status}");
+    }
+}
+
+#[test]
+fn open_discriminators_accept_future_values_in_every_schema() {
+    let components = generated(schema::OPENAPI_COMPONENTS_FILE);
+    for (file, component, tag, known) in [
+        (
+            "challenge-response.json",
+            "ChallengeResponse",
+            "status",
+            json!(["step", "code"]),
+        ),
+        (
+            "token-request.json",
+            "TokenRequest",
+            "grant_type",
+            json!(["authorization_code", "refresh_token"]),
+        ),
+    ] {
+        for schema in [generated(file), components["schemas"][component].clone()] {
+            let branches = schema["anyOf"].as_array().expect("anyOf");
+            let fallback = &branches[branches.len() - 1]["properties"][tag];
+            assert_eq!(fallback["type"], "string", "{file}");
+            assert_eq!(fallback["x-extensible-enum"], known, "{file}");
+            assert!(!schema.to_string().contains("unsupported"), "{file}");
+        }
+    }
 }
 
 const ALLOWED_NAMES: [&str; 3] = ["credential_mode", "credentialmode", "token"];

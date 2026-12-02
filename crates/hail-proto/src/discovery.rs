@@ -1,10 +1,16 @@
+use std::fmt;
+use std::net::IpAddr;
+use std::str::FromStr;
+
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use url::Url;
+use serde::de;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+use url::{Host, Url};
 use utoipa::ToSchema;
 
-use crate::error::{DocumentError, ValidationError};
-use crate::tolerant::{Tolerant, Validate};
+use crate::error::{DocumentError, InvalidValue, ValidationError};
+use crate::tolerant::{Tolerant, UpdateReason, Validate, diagnose_paths};
 
 open_enum! {
     Flow {
@@ -25,9 +31,228 @@ open_enum! {
     }
 }
 
+const ISSUER_PATTERN: &str = r"^https?://[^/?#@\\\s]+(/[^?#@\\\s]*)?$";
+const ENDPOINT_PATTERN: &str = r"^/([^/?#\\\s][^?#\\\s]*)?$";
+
+fn is_loopback(host: Host<&str>) -> bool {
+    match host {
+        Host::Domain(name) => name == "localhost" || name.ends_with(".localhost"),
+        Host::Ipv4(address) => IpAddr::V4(address).is_loopback(),
+        Host::Ipv6(address) => IpAddr::V6(address).is_loopback(),
+    }
+}
+
+fn has_forbidden_char(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '?' | '#'))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Issuer {
+    url: Url,
+    text: String,
+}
+
+impl Issuer {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+}
+
+impl fmt::Display for Issuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl fmt::Debug for Issuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Issuer({})", self.text)
+    }
+}
+
+impl FromStr for Issuer {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        let invalid = InvalidValue("issuer");
+        if has_forbidden_char(text) || text.contains('@') {
+            return Err(invalid);
+        }
+        let url = Url::parse(text).map_err(|_| invalid)?;
+        let host = url.host().ok_or(invalid)?;
+        let scheme_allowed = match url.scheme() {
+            "https" => true,
+            "http" => is_loopback(host),
+            _ => false,
+        };
+        if !scheme_allowed
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(invalid);
+        }
+        let serialized = url.as_str();
+        let text = serialized
+            .strip_suffix('/')
+            .unwrap_or(serialized)
+            .to_owned();
+        Ok(Self { url, text })
+    }
+}
+
+impl Serialize for Issuer {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
+    }
+}
+
+impl<'de> Deserialize<'de> for Issuer {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(de::Error::custom)
+    }
+}
+
+impl JsonSchema for Issuer {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Issuer".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "format": "uri",
+            "pattern": ISSUER_PATTERN
+        })
+    }
+}
+
+impl utoipa::PartialSchema for Issuer {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .format(Some(utoipa::openapi::schema::SchemaFormat::Custom(
+                "uri".to_owned(),
+            )))
+            .pattern(Some(ISSUER_PATTERN))
+            .build()
+            .into()
+    }
+}
+
+impl ToSchema for Issuer {}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Endpoint(String);
+
+impl Endpoint {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_dot_segment(segment: &str) -> bool {
+    matches!(
+        segment.to_ascii_lowercase().as_str(),
+        "." | ".." | "%2e" | "%2e%2e" | ".%2e" | "%2e."
+    )
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Endpoint({})", self.0)
+    }
+}
+
+impl FromStr for Endpoint {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        let invalid = InvalidValue("endpoint path");
+        let rest = text.strip_prefix('/').ok_or(invalid)?;
+        if rest.starts_with('/') || has_forbidden_char(text) || rest.split('/').any(is_dot_segment)
+        {
+            return Err(invalid);
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl Serialize for Endpoint {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Endpoint {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(de::Error::custom)
+    }
+}
+
+impl JsonSchema for Endpoint {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Endpoint".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": ENDPOINT_PATTERN
+        })
+    }
+}
+
+impl utoipa::PartialSchema for Endpoint {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some(ENDPOINT_PATTERN))
+            .build()
+            .into()
+    }
+}
+
+impl ToSchema for Endpoint {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EndpointName {
+    Authorize,
+    Token,
+    Challenge,
+    Revoke,
+}
+
+impl EndpointName {
+    pub const ALL: [Self; 4] = [Self::Authorize, Self::Token, Self::Challenge, Self::Revoke];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Authorize => "authorize",
+            Self::Token => "token",
+            Self::Challenge => "challenge",
+            Self::Revoke => "revoke",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
 pub struct DiscoveryDocument {
-    pub issuer: String,
+    pub issuer: Issuer,
     pub name: String,
     pub api: Vec<u32>,
     pub min_client_version: String,
@@ -52,25 +277,20 @@ impl DiscoveryDocument {
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
-        let issuer = Url::parse(&self.issuer).map_err(|_| ValidationError::InvalidIssuer)?;
-        if !matches!(issuer.scheme(), "http" | "https") || issuer.host_str().is_none() {
-            return Err(ValidationError::InvalidIssuer);
+        EndpointName::ALL
+            .into_iter()
+            .try_for_each(|name| self.endpoint_url(name).map(drop))
+    }
+
+    pub fn endpoint_url(&self, name: EndpointName) -> Result<Url, ValidationError> {
+        let base = self.issuer.url();
+        let resolved = base
+            .join(self.endpoints.get(name).as_str())
+            .map_err(|_| ValidationError::CrossOriginEndpoint(name.as_str()))?;
+        if resolved.origin() != base.origin() {
+            return Err(ValidationError::CrossOriginEndpoint(name.as_str()));
         }
-        let endpoints = [
-            ("authorize", &self.endpoints.authorize),
-            ("token", &self.endpoints.token),
-            ("challenge", &self.endpoints.challenge),
-            ("revoke", &self.endpoints.revoke),
-        ];
-        for (name, value) in endpoints {
-            let resolved = issuer
-                .join(value)
-                .map_err(|_| ValidationError::CrossOriginEndpoint(name))?;
-            if resolved.origin() != issuer.origin() {
-                return Err(ValidationError::CrossOriginEndpoint(name));
-            }
-        }
-        Ok(())
+        Ok(resolved)
     }
 
     pub fn methods(&self) -> impl Iterator<Item = &AuthMethod> {
@@ -90,16 +310,37 @@ pub struct AuthMethod {
 
 impl Validate for AuthMethod {
     fn validate(&self) -> Result<(), ValidationError> {
+        if !self.r#type.is_known() {
+            return Err(ValidationError::UnknownValue("type"));
+        }
+        if !self.flow.is_known() {
+            return Err(ValidationError::UnknownValue("flow"));
+        }
         Ok(())
+    }
+
+    fn diagnose(raw: &Value) -> UpdateReason {
+        diagnose_paths(raw, &[], &["id", "type", "label", "flow"])
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
 pub struct Endpoints {
-    pub authorize: String,
-    pub token: String,
-    pub challenge: String,
-    pub revoke: String,
+    pub authorize: Endpoint,
+    pub token: Endpoint,
+    pub challenge: Endpoint,
+    pub revoke: Endpoint,
+}
+
+impl Endpoints {
+    pub fn get(&self, name: EndpointName) -> &Endpoint {
+        match name {
+            EndpointName::Authorize => &self.authorize,
+            EndpointName::Token => &self.token,
+            EndpointName::Challenge => &self.challenge,
+            EndpointName::Revoke => &self.revoke,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]

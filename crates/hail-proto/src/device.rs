@@ -28,10 +28,10 @@ impl DeviceStatus {
     }
 }
 
-open_enum! {
-    HpkeSuite {
-        X25519Sha256Chacha20Poly1305 => "x25519-sha256-chacha20poly1305",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, ToSchema)]
+pub enum HpkeSuite {
+    #[serde(rename = "x25519-sha256-chacha20poly1305")]
+    X25519Sha256Chacha20Poly1305,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
