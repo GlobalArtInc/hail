@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type {
   Assignment,
@@ -28,7 +28,7 @@ import type { FieldMessages } from '../components/fieldErrors';
 import { Icon } from '../components/Icon';
 import { SidePanel } from '../components/Panels';
 import { SearchField } from '../components/SearchField';
-import { SecretField } from '../components/SecretField';
+import { SecretField, readSecret } from '../components/SecretField';
 import { Select } from '../components/Select';
 import { DataTable } from '../components/Table';
 import type { Column } from '../components/Table';
@@ -234,7 +234,8 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
   const [base, setBase] = useState<SipAccount | null>(account);
   const [seen, setSeen] = useState<SipAccount | null>(account);
   const [draft, setDraft] = useState<AccountDraft>(() => draftOf(account, servers));
-  const [password, setPassword] = useState('');
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const [passwordTyped, setPasswordTyped] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [dialog, setDialog] = useState<PanelDialog>(null);
@@ -242,7 +243,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
 
   const dirty =
     base === null
-      ? draft.user !== '' || draft.displayName !== '' || draft.callDisplay !== '' || password !== ''
+      ? draft.user !== '' || draft.displayName !== '' || draft.callDisplay !== '' || passwordTyped
       : replacing ||
         !sameFields(draftFields(draft), storedFields(base)) ||
         positionsChanged(draft, base);
@@ -261,6 +262,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
 
   const save = useIdempotentAction(async (key) => {
     const fields = draftFields(draft);
+    const password = readSecret(passwordRef.current);
     if (base === null) {
       return api.createSipAccount({ ...fields, password }, key);
     }
@@ -273,7 +275,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
       );
       setBase(current);
       setReplacing(false);
-      setPassword('');
+      setPasswordTyped(false);
       onChanged();
     }
     for (const item of current.assignments) {
@@ -299,7 +301,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
 
   const submit = (): void => {
     const local = validateAccountFields(draftFields(draft));
-    if ((creating || replacing) && password === '') {
+    if ((creating || replacing) && readSecret(passwordRef.current) === '') {
       local.push({ field: 'password', code: 'required' });
     }
     const positionsInvalid = assignments.some((item) => {
@@ -439,10 +441,12 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           {base === null || replacing ? (
             <div className="grid-gap-2">
               <SecretField
+                ref={passwordRef}
                 label={t('console.accounts.password.new')}
                 hideLabel
-                value={password}
-                onValueChange={setPassword}
+                onValueChange={(value) => {
+                  setPasswordTyped(value !== '');
+                }}
                 error={messages.password}
               />
               <p className="hint">{t('console.accounts.password.write_only')}</p>
@@ -452,7 +456,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                   className="justify-self-start"
                   onClick={() => {
                     setReplacing(false);
-                    setPassword('');
+                    setPasswordTyped(false);
                   }}
                 >
                   {t('console.accounts.password.cancel')}

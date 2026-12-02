@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Device, PasswordSpec, ResetPasswordResponse, User } from '../api/contract';
 import type { ApiError } from '../api/errors';
 import { useApi } from '../app/ApiProvider';
@@ -12,7 +12,7 @@ import { Banner } from './Display';
 import { Dialog } from './Dialog';
 import { ErrorBanner } from './ErrorBanner';
 import { Icon } from './Icon';
-import { SecretField } from './SecretField';
+import { SecretField, readSecret } from './SecretField';
 import { useToast } from './Toast';
 
 export interface DisableUserDialogProps {
@@ -74,9 +74,9 @@ export interface ResetPasswordDialogProps {
 export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDialogProps) {
   const api = useApi();
   const [mode, setMode] = useState<'generate' | 'set'>('generate');
-  const [value, setValue] = useState('');
+  const valueRef = useRef<HTMLInputElement>(null);
   const [signOut, setSignOut] = useState(true);
-  const [touched, setTouched] = useState(false);
+  const [tooShort, setTooShort] = useState(false);
   const minLength = usePasswordMinLength();
   const reset = useAction(async (password: PasswordSpec) =>
     api.resetUserPassword(user.id, {
@@ -85,12 +85,13 @@ export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDial
       sign_out_devices: signOut,
     }),
   );
-  const passwordError = mode === 'set' ? validateNewPassword(value, minLength) : null;
   const serverTooShort =
     reset.error?.fieldErrors.some((error) => error.field.startsWith('password')) === true;
   const submit = (): void => {
-    setTouched(true);
-    if (passwordError !== null) {
+    const value = readSecret(valueRef.current);
+    const invalid = mode === 'set' && validateNewPassword(value, minLength) !== null;
+    setTooShort(invalid);
+    if (invalid) {
       return;
     }
     void reset
@@ -134,12 +135,11 @@ export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDial
       />
       {mode === 'set' ? (
         <SecretField
+          ref={valueRef}
           label={t('console.users.field.password.input')}
-          value={value}
-          onValueChange={setValue}
           hint={t('console.users.field.password.min', { n: minLength })}
           error={
-            (touched && passwordError !== null) || serverTooShort
+            tooShort || serverTooShort
               ? t('console.users.field.password.length', { n: minLength })
               : undefined
           }
@@ -170,6 +170,13 @@ export interface OneTimePasswordDialogProps {
 export function OneTimePasswordDialog({ name, password, onClose }: OneTimePasswordDialogProps) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (fieldRef.current !== null) {
+      fieldRef.current.value = password;
+    }
+  }, [password]);
   const copy = (): void => {
     navigator.clipboard.writeText(password).then(
       () => {
@@ -184,8 +191,9 @@ export function OneTimePasswordDialog({ name, password, onClose }: OneTimePasswo
     <Dialog
       title={t('console.user.reset.done.title')}
       onClose={onClose}
+      dismissible={saved}
       footer={
-        <Button variant="primary" onClick={onClose}>
+        <Button variant="primary" onClick={onClose} disabled={!saved}>
           {t('console.common.done')}
         </Button>
       }
@@ -193,9 +201,11 @@ export function OneTimePasswordDialog({ name, password, onClose }: OneTimePasswo
       <p>{t('console.user.reset.done.body', { name })}</p>
       <div className="input-group">
         <input
+          ref={fieldRef}
           className="input input-mono"
           readOnly
-          value={password}
+          autoComplete="off"
+          spellCheck={false}
           aria-label={t('console.user.reset.done.field')}
           data-autofocus
         />
@@ -208,6 +218,11 @@ export function OneTimePasswordDialog({ name, password, onClose }: OneTimePasswo
         {copied ? t('console.common.copied') : ''}
         {copyFailed ? t('console.common.copy_failed') : ''}
       </p>
+      <Checkbox
+        label={t('console.user.reset.done.confirm')}
+        checked={saved}
+        onCheckedChange={setSaved}
+      />
     </Dialog>
   );
 }

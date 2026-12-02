@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { isApiError } from '../api/errors';
@@ -8,7 +8,7 @@ import { useSessionContext } from '../app/SessionProvider';
 import { Button } from '../components/Button';
 import { Banner, DevBanner } from '../components/Display';
 import { BrandMark, Icon } from '../components/Icon';
-import { SecretField } from '../components/SecretField';
+import { SecretField, readSecret } from '../components/SecretField';
 import { TextField } from '../components/TextField';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
@@ -49,9 +49,12 @@ export function LoginPage() {
   const info = useResource('sign-in-info', () => api.getSignInInfo());
   const [view, setView] = useState<LoginView>(presetView);
   const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [repeat, setRepeat] = useState('');
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const repeatRef = useRef<HTMLInputElement>(null);
+  const temporaryPassword = useRef('');
+  const [newLength, setNewLength] = useState(0);
+  const [differs, setDiffers] = useState(false);
   const [mismatch, setMismatch] = useState(false);
   const [lockMinutes, setLockMinutes] = useState(15);
   const [missing, setMissing] = useState<readonly ('username' | 'password')[]>([]);
@@ -91,6 +94,7 @@ export function LoginPage() {
 
   const submit = (event: SyntheticEvent): void => {
     event.preventDefault();
+    const password = readSecret(passwordRef.current);
     const empty: ('username' | 'password')[] = [];
     if (!redirectMode && username.trim() === '') {
       empty.push('username');
@@ -103,6 +107,7 @@ export function LoginPage() {
       return;
     }
     setView('loading');
+    temporaryPassword.current = password;
     const attempt = redirectMode ? api.redirectToSignIn() : api.signIn({ username, password });
     attempt.then((session) => {
       if (session !== null) {
@@ -124,20 +129,27 @@ export function LoginPage() {
     };
   }, []);
 
-  const lengthOk = newPassword.length >= DEFAULT_MIN_PASSWORD_LENGTH;
-  const differs = newPassword !== '' && newPassword !== password;
+  const lengthOk = newLength >= DEFAULT_MIN_PASSWORD_LENGTH;
+
+  const newPasswordChanged = (value: string): void => {
+    setNewLength(value.length);
+    setDiffers(value !== '' && value !== temporaryPassword.current);
+  };
 
   const submitChange = (event: SyntheticEvent): void => {
     event.preventDefault();
-    if (newPassword !== repeat) {
+    const next = readSecret(newPasswordRef.current);
+    if (next !== readSecret(repeatRef.current)) {
       setMismatch(true);
       return;
     }
     setMismatch(false);
-    api.changeInitialPassword({ username, password, new_password: newPassword }).then((session) => {
-      establish(session);
-      finish();
-    }, fail);
+    api
+      .changeInitialPassword({ username, password: temporaryPassword.current, new_password: next })
+      .then((session) => {
+        establish(session);
+        finish();
+      }, fail);
   };
 
   const changing = view === 'change';
@@ -192,9 +204,9 @@ export function LoginPage() {
           {changing ? (
             <form onSubmit={submitChange} noValidate>
               <SecretField
+                ref={newPasswordRef}
                 label={t('console.login.change.new')}
-                value={newPassword}
-                onValueChange={setNewPassword}
+                onValueChange={newPasswordChanged}
                 autoComplete="new-password"
                 data-autofocus
               />
@@ -209,9 +221,8 @@ export function LoginPage() {
                 </li>
               </ul>
               <SecretField
+                ref={repeatRef}
                 label={t('console.login.change.repeat')}
-                value={repeat}
-                onValueChange={setRepeat}
                 error={mismatch ? t('console.login.change.mismatch') : undefined}
               />
               <Button type="submit" variant="primary" size="lg" disabled={!lengthOk || !differs}>
@@ -247,9 +258,8 @@ export function LoginPage() {
                     }
                   />
                   <SecretField
+                    ref={passwordRef}
                     label={t('console.login.password')}
-                    value={password}
-                    onValueChange={setPassword}
                     autoComplete="current-password"
                     error={
                       missing.includes('password')

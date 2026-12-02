@@ -3,11 +3,10 @@ import { TextField } from './TextField';
 
 export interface SecretFieldProps extends Omit<
   ComponentPropsWithRef<'input'>,
-  'type' | 'value' | 'onChange' | 'defaultValue'
+  'type' | 'value' | 'onChange' | 'defaultValue' | 'spellCheck'
 > {
   label: string;
-  value: string;
-  onValueChange: (value: string) => void;
+  onValueChange?: ((value: string) => void) | undefined;
   hint?: string | undefined;
   error?: string | undefined;
   optional?: boolean | undefined;
@@ -16,7 +15,6 @@ export interface SecretFieldProps extends Omit<
 
 export function SecretField({
   label,
-  value,
   onValueChange,
   hint,
   error,
@@ -30,10 +28,13 @@ export function SecretField({
       {...rest}
       label={label}
       type="password"
-      value={value}
-      onChange={(event) => {
-        onValueChange(event.target.value);
-      }}
+      onChange={
+        onValueChange === undefined
+          ? undefined
+          : (event) => {
+              onValueChange(event.target.value);
+            }
+      }
       hint={hint}
       error={error}
       optional={optional}
@@ -44,4 +45,8 @@ export function SecretField({
       autoCorrect="off"
     />
   );
+}
+
+export function readSecret(input: HTMLInputElement | null): string {
+  return input === null ? '' : input.value;
 }

@@ -51,6 +51,7 @@ describe('user card', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Reset password' }));
     const reveal = await screen.findByRole('dialog', { name: 'New one-time password' });
     expect(within(reveal).getByLabelText<HTMLInputElement>('One-time password').value).toMatch(/-/);
+    await user.click(within(reveal).getByRole('checkbox', { name: 'I have copied the password' }));
     await user.click(within(reveal).getByRole('button', { name: 'Done' }));
     expect(screen.queryByLabelText('One-time password')).not.toBeInTheDocument();
   });

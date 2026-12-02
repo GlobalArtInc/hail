@@ -54,12 +54,33 @@ describe('users', () => {
     await user.type(email, '.com');
     await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
     const reveal = await screen.findByRole('dialog', { name: 'New one-time password' });
-    const shown = within(reveal).getByLabelText('One-time password');
+    const shown = within(reveal).getByLabelText<HTMLInputElement>('One-time password');
     expect(shown).toHaveAttribute('readonly');
-    expect((shown as HTMLInputElement).value).toMatch(/^\S{4}(-\S{4}){3}$/);
+    expect(shown.value).toMatch(/^\S{4}(-\S{4}){3}$/);
+    expect(shown.getAttribute('value')).toBeNull();
+    expect(within(reveal).getByText(/^Give this password to Hana Test/)).toBeInTheDocument();
+    await user.click(within(reveal).getByRole('checkbox', { name: 'I have copied the password' }));
     await user.click(within(reveal).getByRole('button', { name: 'Done' }));
     expect(screen.queryByLabelText('One-time password')).not.toBeInTheDocument();
     expect(await screen.findByText('13 users')).toBeInTheDocument();
+  });
+
+  it('keeps the one-time password open until the administrator confirms the copy', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.click(screen.getByRole('button', { name: 'Actions for Ana Ribeiro' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Reset password' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ana Ribeiro' });
+    await user.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+    const reveal = await screen.findByRole('dialog', { name: 'New one-time password' });
+    await user.keyboard('{Escape}');
+    const close = within(reveal).getByRole('button', { name: 'Close' });
+    expect(close).toBeDisabled();
+    expect(within(reveal).getByRole('button', { name: 'Done' })).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: 'New one-time password' })).toBeInTheDocument();
+    await user.click(within(reveal).getByRole('checkbox', { name: 'I have copied the password' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'New one-time password' })).not.toBeInTheDocument();
   });
 
   it('reports a taken e-mail on the field', async () => {

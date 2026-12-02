@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type {
   CreateUserRequest,
@@ -26,7 +26,7 @@ import { MenuButton } from '../components/MenuButton';
 import { Icon } from '../components/Icon';
 import { Pagination } from '../components/Pagination';
 import { SearchField } from '../components/SearchField';
-import { SecretField } from '../components/SecretField';
+import { SecretField, readSecret } from '../components/SecretField';
 import { Select } from '../components/Select';
 import { DataTable } from '../components/Table';
 import type { Column } from '../components/Table';
@@ -68,7 +68,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [mode, setMode] = useState<'generate' | 'set'>('generate');
-  const [password, setPassword] = useState('');
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [groupId, setGroupId] = useState('');
   const [extension, setExtension] = useState('');
   const [errors, setErrors] = useState<FieldError[]>([]);
@@ -78,6 +78,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
   );
 
   const submit = (): void => {
+    const password = readSecret(passwordRef.current);
     const local = [
       validateRequired(displayName, 'display_name'),
       validateEmail(email),
@@ -159,9 +160,8 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
         />
         {mode === 'set' ? (
           <SecretField
+            ref={passwordRef}
             label={t('console.users.field.password.input')}
-            value={password}
-            onValueChange={setPassword}
             hint={t('console.users.field.password.min', { n: minLength })}
             error={messages.password}
           />

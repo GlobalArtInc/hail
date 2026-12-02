@@ -17,6 +17,7 @@ export interface DialogProps {
   danger?: boolean;
   wide?: boolean;
   showClose?: boolean;
+  dismissible?: boolean;
   onSubmit?: () => void;
 }
 
@@ -35,6 +36,7 @@ export function Dialog({
   danger = false,
   wide = false,
   showClose = role === 'dialog',
+  dismissible = true,
   onSubmit,
 }: DialogProps) {
   const titleId = useId();
@@ -62,7 +64,11 @@ export function Dialog({
     };
   }, []);
 
-  const closeEvent = useEffectEvent(onClose);
+  const closeEvent = useEffectEvent((): void => {
+    if (dismissible) {
+      onClose();
+    }
+  });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -121,6 +127,7 @@ export function Dialog({
             icon="x"
             label={t('console.common.close')}
             onClick={onClose}
+            disabled={!dismissible}
             data-close="true"
           />
         ) : null}

@@ -97,17 +97,25 @@ describe('Dialog', () => {
 });
 
 describe('SecretField', () => {
-  it('is write-only: a password input that never prints its value', async () => {
-    function Host() {
-      const [value, setValue] = useState('');
-      return <SecretField label="New password" value={value} onValueChange={setValue} />;
-    }
-    const { user, container } = renderElement(<Host />);
-    const input = screen.getByLabelText('New password');
+  it('is write-only: a password input that never puts its value in the markup', async () => {
+    const typed: string[] = [];
+    const { user, container } = renderElement(
+      <SecretField
+        label="New password"
+        onValueChange={(value) => {
+          typed.push(value);
+        }}
+      />,
+    );
+    const input = screen.getByLabelText<HTMLInputElement>('New password');
     await user.type(input, 'hunter2-hunter2');
+    expect(input.value).toBe('hunter2-hunter2');
+    expect(typed.at(-1)).toBe('hunter2-hunter2');
+    expect(input.getAttribute('value')).toBeNull();
+    expect(container.innerHTML).not.toContain('hunter2');
     expect(input).toHaveAttribute('type', 'password');
     expect(input).toHaveAttribute('autocomplete', 'new-password');
-    expect(container.textContent).not.toContain('hunter2');
+    expect(input).toHaveAttribute('spellcheck', 'false');
     expect(container.querySelector('button')).toBeNull();
     expect(container.querySelector('[title]')).toBeNull();
   });

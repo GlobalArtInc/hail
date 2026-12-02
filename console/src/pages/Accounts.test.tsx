@@ -30,7 +30,8 @@ describe('SIP accounts', () => {
     expect(field).toHaveAttribute('type', 'password');
     await user.type(field, 'S3cret-value-1');
     expect(within(panel).getByText(/Passwords are write-only/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('S3cret-value-1');
+    expect(field.getAttribute('value')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('S3cret-value-1');
     await user.click(within(panel).getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Changes saved')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('S3cret-value-1');
