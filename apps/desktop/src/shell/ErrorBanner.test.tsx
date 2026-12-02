@@ -1,0 +1,101 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { BackendProvider } from '../backend/react';
+import { MockBackend } from '../backend/mock/MockBackend';
+import { TauriBackend } from '../backend/tauri/TauriBackend';
+import { emptySnapshot } from '../backend/snapshot';
+import type { BackendErrorCode, HailBackend } from '../backend/types';
+import { I18nProvider } from '../i18n/react';
+import { ErrorBanner } from './ErrorBanner';
+
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string) => Promise<unknown>>(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: () => Promise.resolve(() => undefined),
+}));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }));
+
+const CODES: readonly BackendErrorCode[] = [
+  'core-failed',
+  'core-event-invalid',
+  'not-available',
+  'invalid-account',
+  'personal-accounts-off',
+];
+
+function backendWithError(code: BackendErrorCode): HailBackend {
+  const snapshot = { ...emptySnapshot(), error: { code, detail: null } };
+  return {
+    kind: 'tauri',
+    actions: new TauriBackend('main').actions,
+    dev: null,
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+  };
+}
+
+beforeEach(() => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+});
+
+describe('error banner', () => {
+  it('gives every error code its own localized title and body', () => {
+    const titles = new Set<string>();
+    const bodies = new Set<string>();
+    for (const code of CODES) {
+      const { unmount } = render(
+        <I18nProvider preference="en">
+          <BackendProvider backend={backendWithError(code)}>
+            <ErrorBanner />
+          </BackendProvider>
+        </I18nProvider>,
+      );
+      const alert = screen.getByRole('alert');
+      titles.add(alert.querySelector('.banner-title')?.textContent ?? '');
+      bodies.add(alert.querySelector('.banner-body > span:not(.banner-title)')?.textContent ?? '');
+      unmount();
+    }
+    expect(titles.size).toBe(CODES.length);
+    expect(bodies.size).toBe(CODES.length);
+    expect(titles).not.toContain('');
+  });
+
+  it.each(['#/keypad', '#/settings/accounts', '#/diagnostics'])('shows on %s', (hash) => {
+    window.location.hash = hash;
+    const backend = new MockBackend('ready');
+    render(<App backend={backend} showDevTools={false} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    act(() => {
+      backend.actions.addPersonalAccount({ address: 'nope', password: '' });
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent("That account can't be added");
+  });
+
+  it('shows on the sign-in screen', () => {
+    window.location.hash = '#/signin';
+    const backend = new MockBackend('first-run');
+    render(<App backend={backend} showDevTools={false} />);
+    act(() => {
+      backend.actions.addPersonalAccount({ address: 'nope', password: '' });
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent("That account can't be added");
+  });
+
+  it('reports an unavailable sign-in action instead of doing nothing', async () => {
+    window.location.hash = '#/signin';
+    const user = userEvent.setup();
+    render(<App backend={new TauriBackend('main')} showDevTools={false} />);
+    await user.type(screen.getByLabelText('Server address or work e-mail'), 'ana@example.com');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("This isn't available yet");
+  });
+});

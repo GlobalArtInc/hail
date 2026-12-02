@@ -18,6 +18,10 @@ interface BannerProps {
   readonly actions?: ReactNode;
 }
 
+interface LiveRegionProps {
+  readonly children?: ReactNode;
+}
+
 interface SpinnerProps {
   readonly large?: boolean | undefined;
   readonly inline?: boolean | undefined;
@@ -105,6 +109,10 @@ export function Banner({ tone = 'neutral', icon, title, role, children, actions 
       {actions === undefined ? null : <div className="actions">{actions}</div>}
     </div>
   );
+}
+
+export function LiveRegion({ children }: LiveRegionProps) {
+  return <div role="status">{children}</div>;
 }
 
 export function DevBanner() {

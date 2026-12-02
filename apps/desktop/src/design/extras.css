@@ -528,3 +528,7 @@ html.incoming-route body {
 .prefs-wide {
   padding: var(--space-6) var(--space-8);
 }
+
+.signin-shell .pane-banner {
+  align-self: stretch;
+}

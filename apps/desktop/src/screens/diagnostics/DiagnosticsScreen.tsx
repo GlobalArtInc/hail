@@ -1,10 +1,19 @@
 import { useActions, useSnapshot } from '../../backend/react';
 import type { CallStats, QualityLevel } from '../../backend/types';
-import { Banner, Button, DevBanner, EmptyState, IconButton, Switch } from '../../design';
+import {
+  Banner,
+  Button,
+  DevBanner,
+  EmptyState,
+  IconButton,
+  LiveRegion,
+  Switch,
+} from '../../design';
 import { formatDuration } from '../../i18n';
 import type { Locale, Translate, TranslationKey } from '../../i18n';
 import { useLocale, useT } from '../../i18n/react';
 import { useNavigate } from '../../router/route';
+import { ErrorBanner } from '../../shell/ErrorBanner';
 
 interface SparkProps {
   readonly label: string;
@@ -167,12 +176,15 @@ export function DiagnosticsScreen() {
         <span className="win-title">{t('app.diag.title')}</span>
       </div>
       {snapshot.devMode ? <DevBanner /> : null}
+      <ErrorBanner />
       <div className="diag">
-        {diagnostics.lastExportFile === null ? null : (
-          <Banner tone="success" icon="check" role="status">
-            {t('app.diag.exported', { file: diagnostics.lastExportFile })}
-          </Banner>
-        )}
+        <LiveRegion>
+          {diagnostics.lastExportFile === null ? null : (
+            <Banner tone="success" icon="check">
+              {t('app.diag.exported', { file: diagnostics.lastExportFile })}
+            </Banner>
+          )}
+        </LiveRegion>
         {stats === null ? (
           <>
             <div className="card">

@@ -222,8 +222,15 @@ export interface CoreState {
   readonly dataDirReady: boolean;
 }
 
+export type BackendErrorCode =
+  | 'core-failed'
+  | 'core-event-invalid'
+  | 'not-available'
+  | 'invalid-account'
+  | 'personal-accounts-off';
+
 export interface BackendError {
-  readonly code: string;
+  readonly code: BackendErrorCode;
   readonly detail: string | null;
 }
 

@@ -6,6 +6,7 @@ import { Banner, Button, Chip, DevBanner, Icon, Logo, Spinner, TextField } from 
 import type { IconName } from '../../design';
 import { useT } from '../../i18n/react';
 import { useNavigate } from '../../router/route';
+import { ErrorBanner } from '../../shell/ErrorBanner';
 import { ChallengeForm } from './ChallengeForm';
 
 const METHOD_ICON: Readonly<Record<string, IconName>> = {
@@ -201,6 +202,7 @@ function DomainChip({ domain }: DomainChipProps) {
 function UpdateStep({ signIn }: StepProps) {
   const t = useT();
   const navigate = useNavigate();
+  const version = useSnapshot().update.currentVersion;
   return (
     <>
       <div className="signin-head">
@@ -214,7 +216,7 @@ function UpdateStep({ signIn }: StepProps) {
         role="alert"
         title={t('app.update.required.server', { version: signIn.requiredVersion ?? '' })}
       >
-        {t('app.update.required.have', { version: '1.0.0' })}
+        {t('app.update.required.have', { version })}
       </Banner>
       <Button
         variant="primary"
@@ -417,6 +419,7 @@ export function SignInScreen() {
         <span className="win-title titlebar-lead">{t('app.signin.window')}</span>
       </div>
       {snapshot.devMode ? <DevBanner /> : null}
+      <ErrorBanner />
       <div className="signin">
         <StepBody signIn={signIn} />
         <p className="signin-foot">

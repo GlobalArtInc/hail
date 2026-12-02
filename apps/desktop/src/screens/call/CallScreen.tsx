@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
 import type { Call } from '../../backend/types';
-import { Avatar, Banner, Button, Chip, Icon, KeypadKey, QualityBars, Spinner } from '../../design';
+import {
+  Avatar,
+  Banner,
+  Button,
+  Chip,
+  Icon,
+  KeypadKey,
+  LiveRegion,
+  QualityBars,
+  Spinner,
+} from '../../design';
 import type { IconName } from '../../design';
 import { formatDuration } from '../../i18n';
 import { useT } from '../../i18n/react';
@@ -132,25 +142,22 @@ export function CallScreen() {
 
   return (
     <MainFrame route="call" title={t('app.call.title')} paneClass="pane-flex">
-      {focused.reconnecting ? (
-        <div className="pane-banner">
-          <Banner tone="warning" icon="wifi" role="status" title={t('app.call.reconnect.title')}>
-            {t('app.call.reconnect.body')}
-          </Banner>
-        </div>
-      ) : null}
-      {focused.encrypted ? null : (
-        <div className="pane-banner">
-          <Banner
-            tone="warning"
-            icon="lock-open"
-            role="status"
-            title={t('app.call.insecure.title')}
-          >
-            {t('app.call.insecure.body')}
-          </Banner>
-        </div>
-      )}
+      <LiveRegion>
+        {focused.reconnecting ? (
+          <div className="pane-banner">
+            <Banner tone="warning" icon="wifi" title={t('app.call.reconnect.title')}>
+              {t('app.call.reconnect.body')}
+            </Banner>
+          </div>
+        ) : null}
+        {focused.encrypted ? null : (
+          <div className="pane-banner">
+            <Banner tone="warning" icon="lock-open" title={t('app.call.insecure.title')}>
+              {t('app.call.insecure.body')}
+            </Banner>
+          </div>
+        )}
+      </LiveRegion>
       <div className={`lines${compact ? ' lines-stacked' : ''}`}>
         {snapshot.calls.map((call) => (
           <button

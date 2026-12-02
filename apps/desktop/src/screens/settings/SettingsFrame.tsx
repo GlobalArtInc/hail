@@ -5,6 +5,7 @@ import type { TabItem } from '../../design';
 import { useT } from '../../i18n/react';
 import type { TranslationKey } from '../../i18n';
 import { hrefFor, useNavigate } from '../../router/route';
+import { ErrorBanner } from '../../shell/ErrorBanner';
 import type { RouteName } from '../../router/route';
 
 interface SettingsFrameProps {
@@ -58,6 +59,7 @@ export function SettingsFrame({ route, children }: SettingsFrameProps) {
         <span className="win-title">{t(titleKey)}</span>
       </div>
       {snapshot.devMode ? <DevBanner /> : null}
+      <ErrorBanner />
       <Tabs label={t('app.settings.sections')} items={tabs} />
       <div className="settings-body">{children}</div>
     </div>
