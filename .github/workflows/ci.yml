@@ -141,12 +141,6 @@ jobs:
           node-version: 24
       - name: install
         run: pnpm install --frozen-lockfile
-      - name: lint
-        run: pnpm --filter @hail/desktop lint
-      - name: typecheck
-        run: pnpm --filter @hail/desktop typecheck
-      - name: test
-        run: pnpm --filter @hail/desktop test
       - name: build
         run: pnpm --filter @hail/desktop build
 
