@@ -4,7 +4,7 @@ mod profile_support;
 mod tokens_support;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -15,7 +15,7 @@ use hail_server::config::CredentialsConfig;
 use hail_server::http;
 use hail_server::oauth::OAuthState;
 use hail_server::secrets::{PURPOSE_SIGNING_KEY, PURPOSE_SIP_ACCOUNT};
-use hail_server::store::{devices, sessions, users};
+use hail_server::store::{devices, groups, sessions, users};
 use hail_server::tokens::ManualClock;
 use profile_support::{
     account, account_with, assign_group, assign_user, group, server, set_server_settings,
@@ -221,6 +221,146 @@ async fn unassigned_missing_foreign_and_malformed_accounts_get_the_same_404() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn group_assignments_count_only_while_the_user_is_a_member() {
+    let h = Harness::new(4).await;
+    let api = api(&h);
+    let ada = h.user("ada@own.test").await;
+    let bob = h.user("bob@own.test").await;
+    let others = group(&h, "others", &[bob]).await;
+    let empty = group(&h, "empty", &[]).await;
+    let team = group(&h, "team", &[ada]).await;
+    let theirs = line(&h, "sip:2101@pbx.example", Some(PASSWORD)).await;
+    assign_group(&h, theirs, others, 1).await;
+    assign_group(&h, theirs, empty, 2).await;
+    let ours = line(&h, "sip:2102@pbx.example", Some(SHARED_PASSWORD)).await;
+    assign_group(&h, ours, team, 3).await;
+    let access = h.sign_in(ada, None).await.access;
+
+    refused(
+        &fetch(&api, &access, theirs).await,
+        StatusCode::NOT_FOUND,
+        "account_not_found",
+    );
+    let response = delivered(&fetch(&api, &access, ours).await);
+    assert!(
+        response.password.expose() == SHARED_PASSWORD,
+        "the delivered password differs from the stored one"
+    );
+    groups::remove_member(&h.pool, &h.scope, team, ada)
+        .await
+        .unwrap();
+    refused(
+        &fetch(&api, &access, ours).await,
+        StatusCode::NOT_FOUND,
+        "account_not_found",
+    );
+
+    assert_eq!(causes(&h).await, ["not_assigned", "not_assigned"]);
+    let targets: Vec<Option<String>> = audit_rows(&h, DENIED)
+        .await
+        .into_iter()
+        .map(|(_, target, _)| target)
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            Some(format!("sip_account:{theirs}")),
+            Some(format!("sip_account:{ours}"))
+        ]
+    );
+    assert_eq!(audit_rows(&h, DELIVERED).await.len(), 1);
+    drop(api);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_stalled_account_lookup_gets_503_within_the_store_timeout() {
+    let h = Harness::new(4).await;
+    let api = api(&h);
+    let ada = h.user("ada@own.test").await;
+    let id = line(&h, "sip:2201@pbx.example", Some(PASSWORD)).await;
+    assign_user(&h, id, ada, 1).await;
+    let access = h.sign_in(ada, None).await.access;
+    let mut lock = h.pool.begin().await.unwrap();
+    sqlx::query("lock table sip_account in access exclusive mode")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let reply = tokio::time::timeout(STORE_TIMEOUT * 3, fetch(&api, &access, id))
+        .await
+        .expect("the account lookup was not bounded by the store timeout");
+    assert!(started.elapsed() >= STORE_TIMEOUT);
+    refused(&reply, StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    assert_eq!(reply.headers[header::RETRY_AFTER], "5");
+    lock.rollback().await.unwrap();
+    delivered(&fetch(&api, &access, id).await);
+    assert!(causes(&h).await.is_empty());
+    drop(api);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn bodies_other_than_an_empty_object_are_refused_and_slow_bodies_get_408() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = Harness::new(4).await;
+    let api = api(&h);
+    let ada = h.user("ada@own.test").await;
+    let id = line(&h, "sip:2301@pbx.example", Some(PASSWORD)).await;
+    assign_user(&h, id, ada, 1).await;
+    let access = h.sign_in(ada, None).await.access;
+    let path = id.to_string();
+    let large = format!("{{\"pad\":\"{}\"}}", "x".repeat(2048));
+    for (text, status, code) in [
+        ("null", StatusCode::BAD_REQUEST, "invalid_body"),
+        ("[]", StatusCode::BAD_REQUEST, "invalid_body"),
+        ("{} {}", StatusCode::BAD_REQUEST, "invalid_body"),
+        (
+            large.as_str(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "body_too_large",
+        ),
+    ] {
+        let body = Some(("application/json", text));
+        let reply = send(
+            &api,
+            request("POST", &access, &path, Some(DESKTOP_CLIENT), body),
+        )
+        .await;
+        refused(&reply, status, code);
+    }
+
+    let (address, mut servers) = tokens_support::serve_router(api.clone()).await;
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "POST {} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {access}\r\nhail-client: {DESKTOP_CLIENT}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{",
+        uri(&path)
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut response = vec![0; 2048];
+    let read = tokio::time::timeout(Duration::from_secs(20), stream.read(&mut response))
+        .await
+        .expect("the server kept waiting for the body")
+        .unwrap();
+    let text = String::from_utf8_lossy(&response[..read]).to_string();
+    assert!(
+        text.starts_with("HTTP/1.1 408"),
+        "{}",
+        text.lines().next().unwrap_or_default()
+    );
+    assert!(text.contains("body_timeout"));
+    assert!(!text.contains(PASSWORD));
+    servers.shut_down(Duration::from_secs(1)).await;
+    assert!(audit_rows(&h, DELIVERED).await.is_empty());
+    drop(api);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn console_sessions_get_403_and_dead_sessions_devices_and_users_get_401() {
     let h = Harness::new(4).await;
     let api = api(&h);
@@ -336,12 +476,14 @@ async fn unreadable_secrets_get_500_and_a_silent_store_gets_503() {
     let access = h.sign_in(ada, None).await.access;
     for id in [signing, binary, damaged] {
         let reply = fetch(&api, &access, id).await;
-        refused(&reply, StatusCode::INTERNAL_SERVER_ERROR, "server_error");
+        refused(&reply, StatusCode::INTERNAL_SERVER_ERROR, "internal");
     }
 
     let silent = api_with(&h, &CredentialsConfig::default(), Arc::new(HangingStore));
     let started = Instant::now();
-    let reply = fetch(&silent, &access, hanging).await;
+    let reply = tokio::time::timeout(STORE_TIMEOUT * 3, fetch(&silent, &access, hanging))
+        .await
+        .expect("reading the secret was not bounded by the store timeout");
     assert!(started.elapsed() >= STORE_TIMEOUT);
     assert!(started.elapsed() < STORE_TIMEOUT * 3);
     refused(&reply, StatusCode::SERVICE_UNAVAILABLE, "unavailable");

@@ -11,8 +11,9 @@ use hail_proto::Secret;
 use hail_proto::auth::{
     AuthorizationCodeGrant, ClientId, FormBody, RefreshTokenGrant, RevokeRequest, TokenRequest,
 };
+use hail_server::api::CredentialsApi;
 use hail_server::config::TrustedProxies;
-use hail_server::config::{DiscoveryConfig, TokenConfig};
+use hail_server::config::{CredentialsConfig, DiscoveryConfig, TokenConfig};
 use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;

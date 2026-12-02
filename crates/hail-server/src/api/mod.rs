@@ -4,7 +4,7 @@ mod profile;
 
 use std::sync::Arc;
 
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -23,9 +23,18 @@ pub const PROFILE_PATH: &str = "/api/v1/me/profile";
 pub const CREDENTIALS_PATH: &str = "/api/v1/me/accounts/{id}/credentials";
 const NO_STORE: &str = "no-store";
 const NO_CACHE: &str = "no-cache";
+const JSON: &str = "application/json";
 
 #[derive(Clone)]
 struct BodyReaders(Arc<Semaphore>);
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case(JSON))
+}
 
 async fn no_store(mut response: Response) -> Response {
     response
