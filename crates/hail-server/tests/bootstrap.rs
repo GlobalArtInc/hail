@@ -10,26 +10,34 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use common::TestDb;
 use hail_proto::discovery::DiscoveryDocument;
-use hail_server::config::DiscoveryConfig;
+use hail_server::config::{DiscoveryConfig, OrganisationConfig};
+use hail_server::db::Migration;
 use hail_server::discovery::{
-    DISCOVERY_PATH, DevMode, DiscoveryState, DiscoveryTiming, MethodRow, MethodSource,
+    DISCOVERY_PATH, DevMode, DiscoveryState, DiscoveryTiming, FAILURE_TTL, MethodRow, MethodSource,
     PgMethodSource, PluginRegistry,
 };
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
+use hail_server::serve::bootstrap_until;
 use hail_server::store::{self, OrgScope, StoreError, auth_methods, organisations};
 use serde_json::json;
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tower::ServiceExt;
 
 const SECRET: &str = "super-secret-config-value";
+const ORGANISATION_LOCK: i64 = 0x6861_696c_5f6f_7267;
+const WAITING_FOR_ORGANISATION_LOCK: &str =
+    "wait_event_type = 'Lock' and query ilike '%pg_advisory_xact_lock%'";
+const APPEAR_LIMIT: Duration = Duration::from_secs(30);
+const STOP_LIMIT: Duration = Duration::from_secs(2);
 
 struct Instance {
     child: Child,
     port: u16,
+    log: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -41,7 +49,8 @@ impl Instance {
             .unwrap()
             .port();
         let dir = tempfile::tempdir().unwrap();
-        let log = File::create(dir.path().join("server.log")).unwrap();
+        let log_path = dir.path().join("server.log");
+        let log = File::create(&log_path).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_hail-server"))
             .arg("serve")
             .env_clear()
@@ -57,7 +66,31 @@ impl Instance {
         Instance {
             child,
             port,
+            log: log_path,
             _dir: dir,
+        }
+    }
+
+    fn log_text(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn terminate(&self) {
+        let signalled = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
+    }
+
+    fn wait_for_exit(&mut self) -> std::process::ExitStatus {
+        let deadline = Instant::now() + STOP_LIMIT;
+        loop {
+            if let Some(exit) = self.child.try_wait().unwrap() {
+                return exit;
+            }
+            assert!(Instant::now() < deadline, "server did not exit in time");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -336,7 +369,49 @@ async fn pg_source_lists_enabled_methods_by_position_then_id() {
     database.drop_database().await;
 }
 
-fn router_over(source: PgMethodSource) -> axum::Router {
+async fn count_waiting(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "select count(*) from pg_stat_activity where datname = current_database() \
+         and pid <> pg_backend_pid() and {WAITING_FOR_ORGANISATION_LOCK}"
+    )))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn wait_for_waiting(pool: &PgPool, expected: i64, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    loop {
+        let count = count_waiting(pool).await;
+        if count == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{count} backends wait for the organisation lock, expected {expected}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn hold_organisation_lock(database: &TestDb) -> sqlx::PgConnection {
+    let mut holder = database.connection().await;
+    sqlx::query("select pg_advisory_lock($1)")
+        .bind(ORGANISATION_LOCK)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    holder
+}
+
+fn organisation() -> OrganisationConfig {
+    OrganisationConfig {
+        name: "Hail".to_owned(),
+        slug: "default".to_owned(),
+    }
+}
+
+fn router_over(source: PgMethodSource, timing: DiscoveryTiming) -> axum::Router {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://hail:hail@127.0.0.1:1/hail")
         .unwrap();
@@ -346,11 +421,7 @@ fn router_over(source: PgMethodSource) -> axum::Router {
         PluginRegistry::stage_one(),
         DevMode::default(),
     )
-    .with_timing(DiscoveryTiming {
-        ttl: Duration::ZERO,
-        failure_ttl: Duration::ZERO,
-        source_timeout: Duration::from_secs(2),
-    });
+    .with_timing(timing);
     http::main_router(
         AppState {
             pool,
@@ -362,13 +433,9 @@ fn router_over(source: PgMethodSource) -> axum::Router {
     )
 }
 
-#[tokio::test]
-async fn a_closed_pool_gives_503_without_caching() {
-    let pool = PgPoolOptions::new()
-        .connect_lazy("postgres://hail:hail@127.0.0.1:1/hail")
-        .unwrap();
-    pool.close().await;
-    let response = router_over(PgMethodSource::new(pool))
+async fn get_discovery(router: &axum::Router) -> axum::http::Response<Body> {
+    router
+        .clone()
         .oneshot(
             Request::builder()
                 .uri(DISCOVERY_PATH)
@@ -376,7 +443,20 @@ async fn a_closed_pool_gives_503_without_caching() {
                 .unwrap(),
         )
         .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_closed_pool_gives_503_without_caching() {
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://hail:hail@127.0.0.1:1/hail")
         .unwrap();
+    pool.close().await;
+    let response = get_discovery(&router_over(
+        PgMethodSource::new(pool),
+        DiscoveryTiming::default(),
+    ))
+    .await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -391,4 +471,121 @@ fn the_discovery_row_is_the_store_row_and_hides_its_config() {
     let shown = format!("{:?}", store_row(method("local", true, 0)));
     assert!(!shown.contains(SECRET), "{shown}");
     assert!(shown.contains("<redacted>"), "{shown}");
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sigterm_during_bootstrap_exits_quickly_and_releases_the_backend() {
+    let database = TestDb::create().await;
+    let holder = hold_organisation_lock(&database).await;
+    let pool = database.pool().await;
+    let mut server = Instance::spawn(&database.url, &[]);
+    wait_for_waiting(&pool, 1, APPEAR_LIMIT).await;
+    assert_eq!(server.get("/healthz").await.map(|reply| reply.0), Some(200));
+    assert_eq!(server.get("/readyz").await.map(|reply| reply.0), Some(503));
+
+    let signalled = Instant::now();
+    server.terminate();
+    let exit = server.wait_for_exit();
+    assert!(signalled.elapsed() < STOP_LIMIT);
+    assert_eq!(exit.code(), Some(0), "{}", server.log_text());
+    assert!(!server.log_text().contains("serving"));
+    wait_for_waiting(&pool, 0, STOP_LIMIT).await;
+
+    drop(holder);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn bootstrap_times_out_without_a_signal_and_releases_the_backend() {
+    let (database, pool) = TestDb::migrated().await;
+    let holder = hold_organisation_lock(&database).await;
+    let watcher = database.pool().await;
+
+    let started = Instant::now();
+    let error = bootstrap_until(
+        &pool,
+        &organisation(),
+        Duration::from_secs(1),
+        std::future::pending(),
+    )
+    .await
+    .err()
+    .expect("bootstrap must time out");
+    assert_eq!(error.to_string(), "bootstrap timed out after 1s");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    wait_for_waiting(&watcher, 0, STOP_LIMIT).await;
+
+    drop(holder);
+    pool.close().await;
+    watcher.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn organisation_and_method_become_visible_together() {
+    let (database, pool) = TestDb::migrated().await;
+    let mut tx = pool.begin().await.unwrap();
+    let (scope, created) = store::ensure_single_organisation_in(&mut tx, "Hail", "default")
+        .await
+        .unwrap();
+    assert!(created);
+    assert!(
+        auth_methods::ensure_default_password_method(&mut *tx, &scope)
+            .await
+            .unwrap()
+    );
+
+    let mut observer = database.connection().await;
+    assert!(matches!(
+        OrgScope::single(&mut observer).await,
+        Err(StoreError::NoOrganisation)
+    ));
+    tx.commit().await.unwrap();
+
+    let seen = OrgScope::single(&mut observer).await.unwrap();
+    let methods = auth_methods::list_enabled_ordered(&mut observer, &seen)
+        .await
+        .unwrap();
+    assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].id, "local");
+
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn discovery_recovers_from_a_missing_organisation_within_the_failure_ttl() {
+    let (database, pool) = TestDb::migrated().await;
+    let router = router_over(
+        PgMethodSource::new(pool.clone()),
+        DiscoveryTiming::default(),
+    );
+
+    let before = get_discovery(&router).await;
+    assert_eq!(before.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(before.headers()[header::CACHE_CONTROL], "no-store");
+
+    let outcome = bootstrap_until(&pool, &organisation(), STOP_LIMIT, std::future::pending())
+        .await
+        .unwrap();
+    assert!(matches!(outcome, Migration::Done));
+    tokio::time::sleep(FAILURE_TTL + Duration::from_millis(200)).await;
+
+    let after = get_discovery(&router).await;
+    assert_eq!(after.status(), StatusCode::OK);
+    let body = to_bytes(after.into_body(), usize::MAX).await.unwrap();
+    let document = DiscoveryDocument::parse(std::str::from_utf8(&body).unwrap()).unwrap();
+    let ids: Vec<&str> = document
+        .methods()
+        .map(|method| method.id.as_str())
+        .collect();
+    assert_eq!(ids, ["local"]);
+
+    pool.close().await;
+    database.drop_database().await;
 }

@@ -116,8 +116,8 @@ pub async fn create<'c>(
 pub async fn ensure_default_password_method<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<bool, StoreError> {
+    let result = sqlx::query(
         "insert into auth_method (org_id, id, kind, label, enabled, position, config) \
          values ($1, $2, $3, $4, true, 0, '{}') on conflict (org_id, id) do nothing",
     )
@@ -127,7 +127,7 @@ pub async fn ensure_default_password_method<'c>(
     .bind(DEFAULT_METHOD_LABEL)
     .execute(db)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn update<'c>(

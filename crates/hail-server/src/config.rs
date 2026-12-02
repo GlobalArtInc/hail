@@ -1021,4 +1021,63 @@ mod tests {
             .to_string();
         assert!(error.contains("organisation.name"), "{error}");
     }
+
+    #[test]
+    fn organisation_toml_layer_loses_to_env_per_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nname = \"From File\"\nslug = \"from-file\"\n",
+        );
+        let from_file = Config::load(Some(&path), &BTreeMap::new())
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (from_file.name.as_str(), from_file.slug.as_str()),
+            ("From File", "from-file")
+        );
+        let mixed = Config::load(Some(&path), &env(&[("HAIL_ORGANISATION_NAME", "From Env")]))
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (mixed.name.as_str(), mixed.slug.as_str()),
+            ("From Env", "from-file")
+        );
+        let derived = write(
+            &dir,
+            "name-only.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nname = \"Derived Name\"\n",
+        );
+        let slug_from_env = Config::load(
+            Some(&derived),
+            &env(&[("HAIL_ORGANISATION_SLUG", "env-slug")]),
+        )
+        .unwrap()
+        .organisation;
+        assert_eq!(slug_from_env.slug, "env-slug");
+        let unknown = write(
+            &dir,
+            "unknown.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nlabel = \"x\"\n",
+        );
+        assert!(Config::load(Some(&unknown), &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn organisation_name_length_boundary_is_one_hundred_characters() {
+        let load = |name: &str| {
+            Config::load(
+                None,
+                &env(&[
+                    ("HAIL_DATABASE_URL", ENV_URL),
+                    ("HAIL_ORGANISATION_NAME", name),
+                ]),
+            )
+        };
+        let longest = "a".repeat(100);
+        assert_eq!(load(&longest).unwrap().organisation.name, longest);
+        let error = load(&"a".repeat(101)).unwrap_err().to_string();
+        assert!(error.contains("organisation.name"), "{error}");
+    }
 }
