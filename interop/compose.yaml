@@ -8,6 +8,7 @@ services:
   asterisk:
     image: docker.io/andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
     container_name: hail-interop-asterisk
+    command: ["/usr/sbin/asterisk", "-vvvdddf", "-T", "-W", "-p"]
     hostname: asterisk.lab
     networks:
       lab:
@@ -25,7 +26,7 @@ services:
       - ./asterisk/logger.conf:/etc/asterisk/logger.conf:ro
       - ./.generated/asterisk:/certs:ro
     healthcheck:
-      test: ["CMD-SHELL", "asterisk -rx 'pjsip show transports' | grep -q transport-tls"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5061"]
       interval: 3s
       timeout: 5s
       retries: 40

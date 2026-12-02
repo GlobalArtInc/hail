@@ -6,6 +6,7 @@ export PODMAN_COMPOSE_WARNING_LOGS=false
 
 pbxs=(asterisk freeswitch kamailio)
 wait_seconds="${INTEROP_WAIT_SECONDS:-420}"
+logdir=""
 
 tls_port() {
     case "$1" in
@@ -27,6 +28,7 @@ usage: run.sh <command>
   down                stop everything (including optional profiles) and remove volumes
   status              show container state and health
   register-test       SIPp registers user 1001 over TLS on every PBX and prints a table
+  relay-test          check that Kamailio refuses in-dialog requests routed to a foreign host
   logs <pbx> [args]   show logs of asterisk, freeswitch, kamailio or baresip (extra args go to compose logs)
 USAGE
 }
@@ -66,8 +68,13 @@ wait_ready() {
 }
 
 cmd_up() {
-    "$here/certs/gen.sh"
-    compose up -d "${pbxs[@]}"
+    local cert_output recreate=()
+    cert_output="$("$here/certs/gen.sh")"
+    echo "$cert_output"
+    case "$cert_output" in
+        *written*) recreate=(--force-recreate) ;;
+    esac
+    compose up -d ${recreate[@]+"${recreate[@]}"} "${pbxs[@]}"
     wait_ready
     echo "lab is up"
     cmd_status
@@ -78,7 +85,7 @@ cmd_down() {
 }
 
 cmd_status() {
-    local pbx
+    local pbx state health
     printf '%-12s %-10s %s\n' PBX STATE HEALTH
     for pbx in "${pbxs[@]}" baresip; do
         read -r state health < <(container_state "$pbx")
@@ -86,55 +93,100 @@ cmd_status() {
     done
 }
 
-sipp_run() {
-    compose --profile tools run --rm -T sipp "$@"
+cleanup_test() {
+    local id
+    for id in $(podman ps -aq --filter "name=hail-interop-sipp-run-$$-" 2>/dev/null); do
+        podman rm -f "$id" >/dev/null 2>&1 || true
+    done
+    if [ -n "$logdir" ]; then
+        rm -rf "$logdir"
+    fi
 }
 
-cmd_register_test() {
-    local pbx host port tls_result reg_result failed=0 logdir
-    logdir="$(mktemp -d)"
-    trap 'rm -rf "$logdir"' RETURN
-    "$here/certs/gen.sh" >/dev/null
+start_test() {
+    local pbx
+    "$here/certs/gen.sh" --check || {
+        echo "certificates are missing or expired; run 'run.sh up' first" >&2
+        return 2
+    }
     for pbx in "${pbxs[@]}"; do
         if [ "$(container_state "$pbx")" != "running healthy" ]; then
             echo "$pbx is not up; run 'run.sh up' first" >&2
             return 2
         fi
     done
-    compose --profile tools build sipp >/dev/null
+    logdir="$(mktemp -d)"
+    trap 'cleanup_test; exit 130' INT TERM
+    trap cleanup_test EXIT
+    if ! compose --profile tools build sipp >"$logdir/build.log" 2>&1; then
+        echo "building the sipp image failed:" >&2
+        tail -n 30 "$logdir/build.log" >&2
+        return 2
+    fi
+}
 
+sipp_scenario() {
+    local name="$1" host="$2" port="$3" scenario="$4"
+    shift 4
+    compose --profile tools run --rm -T --name "hail-interop-sipp-run-$$-$name" --entrypoint sh sipp \
+        /scenarios/run-scenario.sh "$host:$port" -sf "/scenarios/$scenario" -inf /scenarios/users.csv -key domain "$host" \
+        -t l1 -tls_ca /certs/ca.pem -tls_cert /certs/client/cert.pem -tls_key /certs/client/key.pem \
+        -m 1 -timeout 20s -nostdin "$@"
+}
+
+print_reason() {
+    local title="$1" file="$2"
+    echo "--- $title" >&2
+    if grep -q '^--- SIPp exit code' "$file"; then
+        sed -n '/^--- SIPp exit code/,$p' "$file" >&2
+    else
+        tail -n 15 "$file" >&2
+    fi
+}
+
+cmd_register_test() {
+    local pbx host port tls_result reg_result failed=0
+    start_test
     local rows=()
     for pbx in "${pbxs[@]}"; do
         host="$pbx.lab"
         port="$(tls_port "$pbx")"
         tls_result=ok
         reg_result=ok
-        if ! compose --profile tools run --rm -T --entrypoint openssl sipp s_client \
+        if ! compose --profile tools run --rm -T --name "hail-interop-sipp-run-$$-tls-$pbx" --entrypoint openssl sipp s_client \
             -connect "$host:$port" -servername "$host" -CAfile /certs/ca.pem \
             -verify_hostname "$host" -verify_return_error </dev/null >"$logdir/tls.log" 2>&1; then
             tls_result=FAIL
             failed=1
         fi
-        if ! sipp_run "$host:$port" -sf /scenarios/register.xml -inf /scenarios/users.csv \
-            -key domain "$host" -t l1 -tls_ca /certs/ca.pem \
-            -tls_cert /certs/client/cert.pem -tls_key /certs/client/key.pem \
-            -m 1 -timeout 20s -nostdin -trace_err >"$logdir/sipp.log" 2>&1; then
+        if ! sipp_scenario "reg-$pbx" "$host" "$port" register.xml >"$logdir/sipp.log" 2>&1; then
             reg_result=FAIL
             failed=1
         fi
         rows+=("$(printf '%-12s %-9s %-9s' "$pbx" "$tls_result" "$reg_result")")
         if [ "$tls_result" = FAIL ]; then
-            echo "--- $pbx TLS check output" >&2
-            tail -n 15 "$logdir/tls.log" >&2
+            print_reason "$pbx TLS check" "$logdir/tls.log"
         fi
         if [ "$reg_result" = FAIL ]; then
-            echo "--- $pbx SIPp output" >&2
-            tail -n 25 "$logdir/sipp.log" >&2
+            print_reason "$pbx REGISTER" "$logdir/sipp.log"
         fi
     done
 
     printf '%-12s %-9s %-9s\n' PBX TLS-CERT REGISTER
     printf '%s\n' "${rows[@]}"
+    return "$failed"
+}
+
+cmd_relay_test() {
+    local result=ok failed=0
+    start_test
+    if ! sipp_scenario relay kamailio.lab "$(tls_port kamailio)" relay.xml >"$logdir/sipp.log" 2>&1; then
+        result=FAIL
+        failed=1
+        print_reason "kamailio relay" "$logdir/sipp.log"
+    fi
+    printf '%-12s %s\n' PBX "FOREIGN-ROUTE-REFUSED"
+    printf '%-12s %s\n' kamailio "$result"
     return "$failed"
 }
 
@@ -156,6 +208,7 @@ case "${1:-}" in
     down) cmd_down ;;
     status) cmd_status ;;
     register-test) cmd_register_test ;;
+    relay-test) cmd_relay_test ;;
     logs)
         shift
         cmd_logs "$@"
