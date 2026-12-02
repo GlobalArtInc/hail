@@ -4,8 +4,20 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COMMON_MODULES: [&str; 9] = [
-    "opus", "libg722", "g711", "auconv", "auresamp", "srtp", "stun", "turn", "mwi",
+const COMMON_MODULES: [&str; 11] = [
+    "opus", "libg722", "g711", "auconv", "auresamp", "aufile", "srtp", "stun", "turn", "mwi",
+    "uuid",
+];
+
+const TMR_LAYOUT_64: [(&str, usize); 8] = [
+    ("HAIL_TMR_SIZE", 80),
+    ("HAIL_TMR_LE", 0),
+    ("HAIL_TMR_LLOCK", 32),
+    ("HAIL_TMR_TH", 40),
+    ("HAIL_TMR_ARG", 48),
+    ("HAIL_TMR_JFS", 56),
+    ("HAIL_TMR_FILE", 64),
+    ("HAIL_TMR_LINE", 72),
 ];
 
 struct OpenSsl {
@@ -44,6 +56,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", third_party.join(dir).display());
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/shim.c");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     println!("cargo:rerun-if-env-changed=NM");
 
@@ -71,6 +84,7 @@ fn main() {
     verify_openssl_enabled(&env.out_dir.join("re").join("build"));
     verify_openssl_enabled(&baresip);
     verify_libre_links_openssl(&re.join("lib").join("libre.a"));
+    build_shim(&env, &re);
 
     println!("cargo:rustc-link-search=native={}", baresip.display());
     println!(
@@ -283,6 +297,25 @@ fn build_baresip(
     let build = cfg.build().join("build");
     require_file(&build.join("libbaresip.a"));
     build
+}
+
+fn build_shim(env: &Env, re: &Path) {
+    let pointer_width = required_env("CARGO_CFG_TARGET_POINTER_WIDTH");
+    if pointer_width != "64" {
+        panic!("the struct tmr mirror is checked for 64-bit targets only, not {pointer_width}-bit");
+    }
+    let out = env.out_dir.join("shim");
+    fs::create_dir_all(&out).expect("cannot create shim output dir");
+    let mut build = c_build(env);
+    build
+        .file("src/shim.c")
+        .include(re.join("include").join("re"))
+        .include(env.third_party.join("baresip").join("include"))
+        .out_dir(&out);
+    for (name, value) in TMR_LAYOUT_64 {
+        build.define(name, value.to_string().as_str());
+    }
+    build.compile("hail_sip_shim");
 }
 
 fn verify_static_modules(baresip_build: &Path, modules: &[&str]) {

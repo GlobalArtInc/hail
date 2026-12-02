@@ -1,71 +1,251 @@
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::mem::{offset_of, size_of};
 
-pub(crate) const LEVEL_WARN: c_int = 2;
+pub const LEVEL_WARN: c_int = 2;
+
+pub const VIDMODE_OFF: c_int = 0;
+
+pub const BEVENT_REGISTERING: c_int = 0;
+pub const BEVENT_REGISTER_OK: c_int = 1;
+pub const BEVENT_REGISTER_FAIL: c_int = 2;
+pub const BEVENT_UNREGISTERING: c_int = 3;
+pub const BEVENT_SHUTDOWN: c_int = 8;
+pub const BEVENT_EXIT: c_int = 9;
+pub const BEVENT_CALL_INCOMING: c_int = 10;
+pub const BEVENT_CALL_OUTGOING: c_int = 11;
+pub const BEVENT_CALL_RINGING: c_int = 12;
+pub const BEVENT_CALL_PROGRESS: c_int = 13;
+pub const BEVENT_CALL_ANSWERED: c_int = 14;
+pub const BEVENT_CALL_ESTABLISHED: c_int = 15;
+pub const BEVENT_CALL_CLOSED: c_int = 16;
+pub const BEVENT_CALL_TRANSFER: c_int = 17;
+pub const BEVENT_CALL_TRANSFER_FAILED: c_int = 19;
+pub const BEVENT_CALL_DTMF_START: c_int = 20;
+pub const BEVENT_CALL_DTMF_END: c_int = 21;
+pub const BEVENT_CALL_HOLD: c_int = 30;
+pub const BEVENT_CALL_RESUME: c_int = 31;
+pub const BEVENT_SIPSESS_FAILED: c_int = 37;
+pub const BEVENT_MAX: c_int = 38;
 
 #[repr(C)]
-pub(crate) struct ModExport {
-    pub(crate) name: *const c_char,
+pub struct ModExport {
+    pub name: *const c_char,
     _kind: *const c_char,
     _init: Option<unsafe extern "C" fn() -> c_int>,
     _close: Option<unsafe extern "C" fn() -> c_int>,
 }
 
 #[repr(C)]
-pub(crate) struct Le {
+pub struct Le {
     _prev: *mut Le,
-    pub(crate) next: *mut Le,
+    pub next: *mut Le,
     _list: *mut List,
-    pub(crate) data: *mut c_void,
+    pub data: *mut c_void,
 }
 
 #[repr(C)]
-pub(crate) struct List {
+pub struct List {
     _opaque: [u8; 0],
 }
 
 #[repr(C)]
-pub(crate) struct Mod {
+pub struct Mod {
     _opaque: [u8; 0],
 }
 
 #[repr(C)]
-pub(crate) struct Config {
+pub struct Config {
     _opaque: [u8; 0],
 }
 
-#[cfg(all(test, debug_assertions))]
+#[repr(C)]
+pub struct Ua {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Call {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Account {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Bevent {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Mqueue {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Tls {
+    _opaque: [u8; 0],
+}
+
+pub type TmrH = unsafe extern "C" fn(arg: *mut c_void);
+pub type MqueueH = unsafe extern "C" fn(id: c_int, data: *mut c_void, arg: *mut c_void);
+pub type BeventH = unsafe extern "C" fn(ev: c_int, event: *mut Bevent, arg: *mut c_void);
+pub type UaExitH = unsafe extern "C" fn(arg: *mut c_void);
+pub type ReSignalH = unsafe extern "C" fn(sig: c_int);
+
+#[repr(C)]
+pub struct Tmr {
+    _le: Le,
+    _llock: usize,
+    _th: Option<TmrH>,
+    _arg: *mut c_void,
+    _jfs: u64,
+    _file: *const c_char,
+    _line: c_int,
+}
+
+impl Tmr {
+    pub const fn zeroed() -> Tmr {
+        Tmr {
+            _le: Le {
+                _prev: core::ptr::null_mut(),
+                next: core::ptr::null_mut(),
+                _list: core::ptr::null_mut(),
+                data: core::ptr::null_mut(),
+            },
+            _llock: 0,
+            _th: None,
+            _arg: core::ptr::null_mut(),
+            _jfs: 0,
+            _file: core::ptr::null(),
+            _line: 0,
+        }
+    }
+}
+
+pub const TMR_LAYOUT: [usize; 8] = [
+    size_of::<Tmr>(),
+    offset_of!(Tmr, _le),
+    offset_of!(Tmr, _llock),
+    offset_of!(Tmr, _th),
+    offset_of!(Tmr, _arg),
+    offset_of!(Tmr, _jfs),
+    offset_of!(Tmr, _file),
+    offset_of!(Tmr, _line),
+];
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(TMR_LAYOUT[0] == 80);
+    assert!(TMR_LAYOUT[1] == 0);
+    assert!(TMR_LAYOUT[2] == 32);
+    assert!(TMR_LAYOUT[3] == 40);
+    assert!(TMR_LAYOUT[4] == 48);
+    assert!(TMR_LAYOUT[5] == 56);
+    assert!(TMR_LAYOUT[6] == 64);
+    assert!(TMR_LAYOUT[7] == 72);
+};
+
+#[cfg(debug_assertions)]
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct MemStat {
-    pub(crate) bytes_cur: usize,
-    pub(crate) blocks_cur: usize,
+pub struct MemStat {
+    pub bytes_cur: usize,
+    pub blocks_cur: usize,
 }
 
 unsafe extern "C" {
-    pub(crate) static mod_table: [*const ModExport; 0];
+    pub static mod_table: [*const ModExport; 0];
 
-    pub(crate) fn log_level_get() -> c_int;
-    pub(crate) fn log_level_set(level: c_int);
+    pub fn log_level_get() -> c_int;
+    pub fn log_level_set(level: c_int);
+    pub fn log_enable_stdout(enable: bool);
 
-    pub(crate) fn libre_init() -> c_int;
-    pub(crate) fn libre_close();
-    pub(crate) fn re_thread_async_close();
+    pub fn libre_init() -> c_int;
+    pub fn libre_close();
+    pub fn re_thread_async_close();
+    pub fn re_main(signalh: Option<ReSignalH>) -> c_int;
+    pub fn re_cancel();
 
-    pub(crate) fn conf_configure_buf(buf: *const u8, sz: usize) -> c_int;
-    pub(crate) fn conf_config() -> *mut Config;
-    pub(crate) fn conf_close();
+    pub fn mem_deref(data: *mut c_void) -> *mut c_void;
 
-    pub(crate) fn baresip_init(cfg: *mut Config) -> c_int;
-    pub(crate) fn baresip_close();
+    pub fn mqueue_alloc(mqp: *mut *mut Mqueue, h: Option<MqueueH>, arg: *mut c_void) -> c_int;
+    pub fn mqueue_push(mq: *mut Mqueue, id: c_int, data: *mut c_void) -> c_int;
 
-    pub(crate) fn mod_add(mp: *mut *mut Mod, me: *const ModExport) -> c_int;
-    pub(crate) fn mod_close();
-    pub(crate) fn mod_list() -> *mut List;
-    pub(crate) fn mod_export(m: *const Mod) -> *const ModExport;
+    pub fn tmr_init(tmr: *mut Tmr);
+    pub fn tmr_start_dbg(
+        tmr: *mut Tmr,
+        delay: u64,
+        th: Option<TmrH>,
+        arg: *mut c_void,
+        file: *const c_char,
+        line: c_int,
+    );
+    pub fn tmr_cancel(tmr: *mut Tmr);
 
-    pub(crate) fn list_head(list: *const List) -> *mut Le;
-    pub(crate) fn list_count(list: *const List) -> u32;
+    pub fn tls_add_cafile_path(
+        tls: *mut Tls,
+        cafile: *const c_char,
+        capath: *const c_char,
+    ) -> c_int;
+    pub fn tls_add_capem(tls: *const Tls, capem: *const c_char) -> c_int;
 
-    #[cfg(all(test, debug_assertions))]
-    pub(crate) fn mem_get_stat(mstat: *mut MemStat) -> c_int;
+    pub fn conf_configure_buf(buf: *const u8, sz: usize) -> c_int;
+    pub fn conf_path_set(path: *const c_char) -> c_int;
+    pub fn conf_config() -> *mut Config;
+    pub fn conf_close();
+
+    pub fn baresip_init(cfg: *mut Config) -> c_int;
+    pub fn baresip_close();
+
+    pub fn mod_add(mp: *mut *mut Mod, me: *const ModExport) -> c_int;
+    pub fn mod_close();
+    pub fn mod_list() -> *mut List;
+    pub fn mod_export(m: *const Mod) -> *const ModExport;
+
+    pub fn list_head(list: *const List) -> *mut Le;
+    pub fn list_count(list: *const List) -> u32;
+
+    pub fn ua_init(software: *const c_char, udp: bool, tcp: bool, tls: bool) -> c_int;
+    pub fn ua_close();
+    pub fn ua_stop_all(forced: bool);
+    pub fn uag_set_exit_handler(exith: Option<UaExitH>, arg: *mut c_void);
+    pub fn uag_tls() -> *mut Tls;
+    pub fn uag_list() -> *mut List;
+
+    pub fn ua_alloc(uap: *mut *mut Ua, aor: *const c_char) -> c_int;
+    pub fn ua_register(ua: *mut Ua) -> c_int;
+    pub fn ua_destroy(ua: *mut Ua) -> c_uint;
+    pub fn ua_account(ua: *const Ua) -> *mut Account;
+    pub fn ua_calls(ua: *const Ua) -> *mut List;
+    pub fn ua_connect(
+        ua: *mut Ua,
+        callp: *mut *mut Call,
+        from_uri: *const c_char,
+        req_uri: *const c_char,
+        vmode: c_int,
+    ) -> c_int;
+    pub fn ua_answer(ua: *mut Ua, call: *mut Call, vmode: c_int) -> c_int;
+    pub fn ua_hangup(ua: *mut Ua, call: *mut Call, scode: u16, reason: *const c_char);
+
+    pub fn account_set_auth_user(acc: *mut Account, user: *const c_char) -> c_int;
+    pub fn account_set_auth_pass(acc: *mut Account, pass: *const c_char) -> c_int;
+
+    pub fn call_peeruri(call: *const Call) -> *const c_char;
+    pub fn call_peername(call: *const Call) -> *const c_char;
+    pub fn call_scode(call: *const Call) -> u16;
+
+    pub fn bevent_register(eh: Option<BeventH>, arg: *mut c_void) -> c_int;
+    pub fn bevent_unregister(eh: Option<BeventH>);
+    pub fn bevent_get_call(event: *const Bevent) -> *mut Call;
+    pub fn bevent_get_ua(event: *const Bevent) -> *mut Ua;
+    pub fn bevent_get_text(event: *const Bevent) -> *const c_char;
+    pub fn bevent_str(ev: c_int) -> *const c_char;
+
+    pub fn hail_sip_tmr_layout(field: usize) -> usize;
+    pub fn hail_sip_uuid_clear();
+
+    #[cfg(debug_assertions)]
+    pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;
 }

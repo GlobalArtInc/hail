@@ -49,12 +49,20 @@ copyright holders under the component's BSD-3-Clause licence.
 
 Stage 1 (DESIGN ADR-1), registered statically through baresip's generated `mod_table`:
 
-- all targets: `opus`, `libg722`, `g711`, `auconv`, `auresamp`, `srtp`, `stun`, `turn`, `mwi`;
+- all targets: `opus`, `libg722`, `g711`, `auconv`, `auresamp`, `aufile`, `srtp`, `stun`, `turn`, `mwi`,
+  `uuid`;
 - macOS: `coreaudio`;
 - Linux (headless CI only): no audio driver.
 
 `auconv` and `auresamp` convert sample format, rate and channel count between the codec and the
 audio device; without them baresip drops frames whenever the two differ. Both depend only on libre.
+`aufile` reads the transmitted audio from a WAV file and writes the received audio to another; the
+engine uses it when it is configured with file audio (tests and headless runs without an audio
+device). It depends only on libre and is covered by the baresip notice.
+`uuid` reads the SIP instance identifier (RFC 5626 `+sip.instance`) from `<conf path>/uuid`. The engine
+loads it only when it is configured with an instance UUID, after writing that file into its own data
+directory and pointing baresip's configuration path there; without a configured path the module would
+create `~/.baresip/uuid`, so `engine_probe()` does not load it.
 
 The build fails if baresip's generated module table differs from the requested set, if libre or
 baresip was configured without `USE_OPENSSL:BOOL=ON`, or if `libre.a` does not reference
@@ -137,8 +145,10 @@ the `openssl` row in `sources.tsv`.
    - `baresip/cmake/modules.cmake` and the CMake options passed by `crates/hail-sip-sys/build.rs`
      (an unknown or renamed option is ignored silently by CMake);
    - libre and baresip changelogs for changes to the C declarations mirrored in
-     `crates/hail-sip-sys/src/ffi.rs` (`struct mod_export`, `struct le`, `struct memstat`,
-     `enum log_level`, and the function signatures);
+     `crates/hail-sip-sys/src/ffi.rs` (`struct mod_export`, `struct le`, `struct tmr`,
+     `struct memstat`, `enum log_level`, `enum bevent_ev`, `enum vidmode`, and the function
+     signatures); `crates/hail-sip-sys/src/shim.c` fails the build when `struct tmr` no longer has
+     the size and offsets that `ffi.rs` mirrors;
    - for opus, that the default build still needs no `dnn/*_data.c` file.
 6. Run `scripts/gen-third-party-notices.sh` and commit `THIRD_PARTY_NOTICES.md` with the update.
 7. Run `cargo test -p hail-sip-sys` on macOS (arm64), build `--target x86_64-apple-darwin`, and run
