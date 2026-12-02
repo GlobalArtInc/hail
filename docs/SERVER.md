@@ -166,15 +166,16 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   (purpose `signing_key`). The server rotates it every `tokens.signing_key_rotation_days` (default 30);
   a retired key verifies tokens only until the last token it signed expires, then it is deleted.
   `hail-server tokens rotate-key` rotates by hand; with `--purge-old --yes` it also drops the retired keys
-  at once (other replicas notice within a minute), which invalidates every token they signed.
+  at once, which invalidates every token they signed. Other replicas notice within a minute and may sign
+  with the dropped key until then; tokens issued in that window stop working and clients refresh again.
 - Limits: the token endpoints count failed attempts (`tokens.failed_attempts_per_minute`, default 30
   per client address and client ID) and all requests (`tokens.requests_per_minute`, default 600 per
   address) in memory per replica. The client address is the connection address unless the connection comes
   from a proxy listed in `server.trusted_proxies` (CIDR list, default empty); then the rightmost untrusted
-  `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds.
+  `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds. Behind a reverse proxy, set `server.trusted_proxies`; without it every client shares the proxy's address and one failure bucket.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
-  (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute lifetime
-  from policy (default 180 days). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+  (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
+  180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
 - Device: created or reused when tokens are issued for an app client; `device_id` returned in the token
   response; mutable data through `PUT /api/v1/me/device` (§12 C-5). Stage 2 adds the device's HPKE key
   and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
