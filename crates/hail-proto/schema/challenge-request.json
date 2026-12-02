@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ChallengeRequest",
+  "type": "object",
+  "properties": {
+    "auth_session": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Secret"
+      },
+      "default": {}
+    },
+    "method": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "method"
+  ],
+  "$defs": {
+    "Secret": {
+      "type": "string",
+      "format": "password"
+    }
+  }
+}

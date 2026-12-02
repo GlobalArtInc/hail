@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ChallengeResponse",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/ChallengeStep"
+    },
+    {
+      "$ref": "#/$defs/AuthorizationCode"
+    }
+  ],
+  "$defs": {
+    "AuthorizationCode": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Secret"
+        }
+      },
+      "required": [
+        "code"
+      ]
+    },
+    "ChallengeField": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChallengeOption"
+          }
+        },
+        "required": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "label"
+      ]
+    },
+    "ChallengeOption": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ]
+    },
+    "ChallengeStep": {
+      "type": "object",
+      "properties": {
+        "auth_session": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChallengeField"
+          }
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "auth_session",
+        "step",
+        "fields"
+      ]
+    },
+    "FieldKind": {
+      "type": "string",
+      "examples": [
+        "text",
+        "secret",
+        "otp",
+        "choice"
+      ]
+    },
+    "Secret": {
+      "type": "string",
+      "format": "password"
+    }
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TokenRequest",
+  "type": "object",
+  "properties": {
+    "client_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "code": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Secret"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code_verifier": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Secret"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "grant_type": {
+      "$ref": "#/$defs/GrantType"
+    },
+    "redirect_uri": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "refresh_token": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Secret"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "grant_type"
+  ],
+  "$defs": {
+    "GrantType": {
+      "type": "string",
+      "examples": [
+        "authorization_code",
+        "refresh_token"
+      ]
+    },
+    "Secret": {
+      "type": "string",
+      "format": "password"
+    }
+  }
+}

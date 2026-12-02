@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Device",
+  "type": "object",
+  "properties": {
+    "app_version": {
+      "type": "string"
+    },
+    "core_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "last_seen": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "platform": {
+      "$ref": "#/$defs/Platform"
+    },
+    "push_registered": {
+      "type": "boolean",
+      "default": false
+    },
+    "status": {
+      "$ref": "#/$defs/DeviceStatus"
+    }
+  },
+  "required": [
+    "id",
+    "platform",
+    "app_version",
+    "status"
+  ],
+  "$defs": {
+    "DeviceStatus": {
+      "type": "string",
+      "examples": [
+        "active",
+        "revoked"
+      ]
+    },
+    "Platform": {
+      "type": "string",
+      "examples": [
+        "macos",
+        "ios",
+        "android",
+        "windows",
+        "linux"
+      ]
+    }
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiscoveryDocument",
+  "type": "object",
+  "properties": {
+    "api": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      }
+    },
+    "auth_methods": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AuthMethod"
+      }
+    },
+    "branding": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Branding"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dev_mode": {
+      "type": "boolean",
+      "default": false
+    },
+    "endpoints": {
+      "$ref": "#/$defs/Endpoints"
+    },
+    "issuer": {
+      "type": "string"
+    },
+    "min_client_version": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "issuer",
+    "name",
+    "api",
+    "min_client_version",
+    "auth_methods",
+    "endpoints"
+  ],
+  "$defs": {
+    "AuthMethod": {
+      "type": "object",
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/Flow"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "spn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/MethodType"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "flow"
+      ]
+    },
+    "Branding": {
+      "type": "object",
+      "properties": {
+        "accent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Endpoints": {
+      "type": "object",
+      "properties": {
+        "authorize": {
+          "type": "string"
+        },
+        "challenge": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "authorize",
+        "token",
+        "challenge"
+      ]
+    },
+    "Flow": {
+      "type": "string",
+      "examples": [
+        "challenge",
+        "browser",
+        "negotiate",
+        "device"
+      ]
+    },
+    "MethodType": {
+      "type": "string",
+      "examples": [
+        "password",
+        "oidc",
+        "saml",
+        "kerberos",
+        "ldap"
+      ]
+    }
+  }
+}

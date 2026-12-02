@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EventsQuery",
+  "type": "object",
+  "properties": {
+    "last_event_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}
