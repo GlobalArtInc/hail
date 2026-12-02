@@ -10,10 +10,12 @@ use hail_sip::{
 use crate::events::{
     call_state, established, incoming, next_event, register, terminated, termination, until,
 };
+#[cfg(debug_assertions)]
+use crate::support::allocated_blocks;
 use crate::support::{Lab, OWNER, block_on, exclusive, loud_samples};
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_outgoing_call_to_the_echo_test_carries_file_audio() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -65,7 +67,7 @@ fn an_outgoing_call_to_the_echo_test_carries_file_audio() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_incoming_call_is_answered_and_ended_by_the_caller() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -90,7 +92,7 @@ fn an_incoming_call_is_answered_and_ended_by_the_caller() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_incoming_call_is_answered_and_ended_locally() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -123,7 +125,7 @@ fn an_incoming_call_is_answered_and_ended_locally() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn incoming_calls_are_rejected_with_486_and_603() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -152,17 +154,12 @@ fn incoming_calls_are_rejected_with_486_and_603() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn shutdown_with_a_live_call_sends_bye_and_releases_everything() {
     let _guard = exclusive();
     let lab = Lab::new();
     #[cfg(debug_assertions)]
-    let blocks = || {
-        let lease = hail_sip_sys::EngineLease::try_acquire().expect("no engine is running");
-        hail_sip_sys::allocated_blocks(&lease)
-    };
-    #[cfg(debug_assertions)]
-    let baseline = blocks();
+    let baseline = allocated_blocks();
 
     let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
     let call = block_on(async {
@@ -204,11 +201,11 @@ fn shutdown_with_a_live_call_sends_bye_and_releases_everything() {
     );
     drop(engine);
     #[cfg(debug_assertions)]
-    assert_eq!(blocks(), baseline);
+    assert_eq!(allocated_blocks(), baseline);
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn parallel_calls_and_hangups_leave_the_engine_healthy() {
     let _guard = exclusive();
     let lab = Lab::new();

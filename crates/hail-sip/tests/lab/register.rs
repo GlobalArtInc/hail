@@ -15,7 +15,7 @@ use crate::events::{
 use crate::support::{Lab, OWNER, block_on, exclusive, lab_address};
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn registers_and_unregisters_over_udp_tcp_and_tls() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -45,7 +45,7 @@ fn registers_and_unregisters_over_udp_tcp_and_tls() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn tls_registration_is_refused_unless_the_server_is_verified() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -87,7 +87,7 @@ fn tls_registration_is_refused_unless_the_server_is_verified() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_outbound_account_registers_with_an_instance_id() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -119,7 +119,7 @@ fn an_outbound_account_registers_with_an_instance_id() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn a_wrong_password_fails_registration() {
     let _guard = exclusive();
     let lab = Lab::new();

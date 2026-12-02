@@ -12,7 +12,7 @@ use crate::events::{
 use crate::support::{FAR_END, Lab, OWNER, block_on, exclusive};
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn a_blind_transfer_through_asterisk_ends_the_call_as_transferred() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -51,7 +51,7 @@ fn a_blind_transfer_through_asterisk_ends_the_call_as_transferred() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_attended_transfer_through_asterisk_replaces_the_consultation_call() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -102,7 +102,7 @@ fn an_attended_transfer_through_asterisk_replaces_the_consultation_call() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_incoming_refer_from_sipp_is_accepted_and_the_target_is_called() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -157,7 +157,7 @@ fn an_incoming_refer_from_sipp_is_accepted_and_the_target_is_called() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn an_incoming_refer_is_declined_on_request_and_after_the_timeout() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -220,7 +220,7 @@ fn an_incoming_refer_is_declined_on_request_and_after_the_timeout() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn a_refer_flood_from_five_calls_leaves_four_requests_pending() {
     let _guard = exclusive();
     let lab = Lab::new();

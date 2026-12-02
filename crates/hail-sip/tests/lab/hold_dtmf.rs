@@ -9,10 +9,12 @@ use crate::events::{
     call_state, change_hold, connect, established, held, next_event, register, terminated,
     termination, until,
 };
+#[cfg(debug_assertions)]
+use crate::support::allocated_blocks;
 use crate::support::{Lab, block_on, exclusive};
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn hold_resume_and_dtmf_reach_a_sipp_far_end_and_come_back() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -61,7 +63,7 @@ fn hold_resume_and_dtmf_reach_a_sipp_far_end_and_come_back() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn dtmf_in_every_mode_is_echoed_back_by_asterisk() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -110,7 +112,7 @@ fn dtmf_in_every_mode_is_echoed_back_by_asterisk() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn twenty_parallel_hold_and_resume_requests_leave_the_call_consistent() {
     let _guard = exclusive();
     let lab = Lab::new();
@@ -172,17 +174,12 @@ fn twenty_parallel_hold_and_resume_requests_leave_the_call_consistent() {
 }
 
 #[test]
-#[ignore = "needs the interop lab: run interop/run.sh up"]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn shutdown_with_a_held_call_a_pending_transfer_and_queued_digits_releases_everything() {
     let _guard = exclusive();
     let lab = Lab::new();
     #[cfg(debug_assertions)]
-    let blocks = || {
-        let lease = hail_sip_sys::EngineLease::try_acquire().expect("no engine is running");
-        hail_sip_sys::allocated_blocks(&lease)
-    };
-    #[cfg(debug_assertions)]
-    let baseline = blocks();
+    let baseline = allocated_blocks();
 
     let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
     block_on(async {
@@ -227,5 +224,5 @@ fn shutdown_with_a_held_call_a_pending_transfer_and_queued_digits_releases_every
     });
     drop(engine);
     #[cfg(debug_assertions)]
-    assert_eq!(blocks(), baseline);
+    assert_eq!(allocated_blocks(), baseline);
 }

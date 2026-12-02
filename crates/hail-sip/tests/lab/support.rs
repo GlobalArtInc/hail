@@ -349,3 +349,9 @@ pub(crate) fn lab_address(lab: &Lab, port: u16) -> SocketAddr {
         .find(SocketAddr::is_ipv4)
         .expect("an IPv4 address for the lab host")
 }
+
+#[cfg(debug_assertions)]
+pub(crate) fn allocated_blocks() -> usize {
+    let lease = hail_sip_sys::EngineLease::try_acquire().expect("no engine is running");
+    hail_sip_sys::allocated_blocks(&lease).expect("libre memory statistics are unavailable")
+}
