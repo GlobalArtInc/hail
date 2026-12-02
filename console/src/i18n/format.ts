@@ -40,12 +40,15 @@ function parsePluralOptions(source: string): PluralOption[] {
   return options;
 }
 
-function lookup(params: MessageParams, name: string, message: string): string | number {
+const NOT_A_NUMBER = '—';
+
+function placeholder(name: string): string {
+  return `{${name}}`;
+}
+
+function lookup(params: MessageParams, name: string): string {
   const value = params[name];
-  if (value === undefined) {
-    throw new Error(`Missing message parameter "${name}" for: ${message}`);
-  }
-  return value;
+  return value === undefined ? placeholder(name) : String(value);
 }
 
 function renderPlural(
@@ -54,21 +57,26 @@ function renderPlural(
   params: MessageParams,
   message: string,
 ): string {
-  const raw = lookup(params, name, message);
-  const count = Number(raw);
-  if (Number.isNaN(count)) {
-    throw new Error(`Parameter "${name}" is not a number for: ${message}`);
-  }
+  const raw = params[name];
+  const count = raw === undefined ? Number.NaN : Number(raw);
+  const known = Number.isFinite(count);
   const options = parsePluralOptions(optionsSource);
-  const exact = options.find((option) => option.selector === `=${String(count)}`);
+  const exact = known
+    ? options.find((option) => option.selector === `=${String(count)}`)
+    : undefined;
   const chosen =
     exact ??
-    options.find((option) => option.selector === pluralRules.select(count)) ??
+    (known ? options.find((option) => option.selector === pluralRules.select(count)) : undefined) ??
     options.find((option) => option.selector === 'other');
   if (!chosen) {
     throw new Error(`Plural "${name}" has no matching option in: ${message}`);
   }
-  return render(chosen.text.replaceAll('#', numberFormat.format(count)), params, message);
+  const shown = known
+    ? numberFormat.format(count)
+    : raw === undefined
+      ? placeholder(name)
+      : NOT_A_NUMBER;
+  return render(chosen.text.replaceAll('#', shown), params, message);
 }
 
 function render(template: string, params: MessageParams, message: string): string {
@@ -85,7 +93,7 @@ function render(template: string, params: MessageParams, message: string): strin
     const inner = template.slice(open + 1, close);
     const firstComma = inner.indexOf(',');
     if (firstComma === -1) {
-      output += String(lookup(params, inner.trim(), message));
+      output += lookup(params, inner.trim());
     } else {
       const name = inner.slice(0, firstComma).trim();
       const rest = inner.slice(firstComma + 1);

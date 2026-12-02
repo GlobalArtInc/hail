@@ -29,27 +29,42 @@ const timeOnly = new Intl.DateTimeFormat(LOCALE, {
 
 const list = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
+export const NO_VALUE = '—';
+
+function parseTime(iso: string): Date | null {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatWith(format: Intl.DateTimeFormat, iso: string): string {
+  const date = parseTime(iso);
+  return date === null ? NO_VALUE : format.format(date);
+}
+
 export function formatDateTime(iso: string): string {
-  return dateTime.format(new Date(iso));
+  return formatWith(dateTime, iso);
 }
 
 export function formatDateTimeSeconds(iso: string): string {
-  return dateTimeSeconds.format(new Date(iso));
+  return formatWith(dateTimeSeconds, iso);
 }
 
 export function formatDayMonth(iso: string): string {
-  return dayMonth.format(new Date(iso));
+  return formatWith(dayMonth, iso);
 }
 
 export function formatTime(iso: string): string {
-  return timeOnly.format(new Date(iso));
+  return formatWith(timeOnly, iso);
 }
 
 export function formatList(items: readonly string[]): string {
-  return list.format(items);
+  return list.format(items.map(String));
 }
 
 export function timeZoneLabel(date: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) {
+    return NO_VALUE;
+  }
   const offset = -date.getTimezoneOffset();
   const sign = offset < 0 ? '-' : '+';
   const absolute = Math.abs(offset);

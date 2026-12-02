@@ -8,5 +8,5 @@ export type { MessageParams };
 export const messages: Record<MessageKey, string> = en;
 
 export function t(key: MessageKey, params?: MessageParams): string {
-  return formatMessage(messages[key], params);
+  return Object.hasOwn(messages, key) ? formatMessage(messages[key], params) : key;
 }

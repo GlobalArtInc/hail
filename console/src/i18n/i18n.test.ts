@@ -81,8 +81,15 @@ describe('message formatting', () => {
     expect(t('console.accounts.assignee.group', { count: 7 })).toBe('Group · 7 members');
   });
 
-  it('fails loudly on a missing parameter or a bad plural', () => {
-    expect(() => formatMessage('Hi {name}', {})).toThrow(/Missing message parameter "name"/);
+  it('shows the parameter name for a missing parameter and a dash for a bad number', () => {
+    expect(formatMessage('Hi {name}', {})).toBe('Hi {name}');
+    const message = '{count, plural, one {# user} other {# users}}';
+    expect(formatMessage(message, {})).toBe('{count} users');
+    expect(formatMessage(message, { count: 'many' })).toBe('— users');
+    expect(t('console.users.count', {})).toBe('{count} users');
+  });
+
+  it('fails loudly on a broken catalogue entry', () => {
     expect(() => formatMessage('{n, plural, one {#}}', { n: 2 })).toThrow(/no matching option/);
     expect(() => formatMessage('{n, select, a {b}}', { n: 1 })).toThrow(/Unsupported/);
     expect(() => formatMessage('{open', {})).toThrow(/Unbalanced/);

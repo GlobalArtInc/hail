@@ -1,8 +1,10 @@
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { useState } from 'react';
+import { Route, RouterProvider, createBrowserRouter, createRoutesFromElements } from 'react-router';
 import type { AdminApi } from './api/adminApi';
 import { ApiProvider } from './app/ApiProvider';
 import { routerBasename } from './app/config';
 import { NotFoundPage, RedirectIfSignedIn, RequireSession } from './app/Guards';
+import { RouteError } from './app/RouteError';
 import { SessionProvider } from './app/SessionProvider';
 import { ThemeProvider } from './app/ThemeProvider';
 import { ToastProvider } from './components/Toast';
@@ -19,13 +21,13 @@ import { SipServersPage } from './pages/SipServersPage';
 import { UserPage } from './pages/UserPage';
 import { UsersPage } from './pages/UsersPage';
 
-export function AppRoutes() {
-  return (
-    <Routes>
-      <Route element={<RedirectIfSignedIn />}>
-        <Route path="/login" element={<LoginPage />} />
-      </Route>
-      <Route element={<RequireSession />}>
+export const appRoutes = createRoutesFromElements(
+  <Route errorElement={<RouteError standalone />}>
+    <Route element={<RedirectIfSignedIn />}>
+      <Route path="/login" element={<LoginPage />} />
+    </Route>
+    <Route element={<RequireSession />}>
+      <Route errorElement={<RouteError />}>
         <Route index element={<OverviewPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="users/:id" element={<UserPage />} />
@@ -42,23 +44,22 @@ export function AppRoutes() {
         <Route path="audit" element={<AuditPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
-  );
-}
+    </Route>
+  </Route>,
+);
 
 export interface AppProps {
   api: AdminApi;
 }
 
 export function App({ api }: AppProps) {
+  const [router] = useState(() => createBrowserRouter(appRoutes, { basename: routerBasename }));
   return (
     <ApiProvider api={api}>
       <ThemeProvider>
         <ToastProvider>
           <SessionProvider>
-            <BrowserRouter basename={routerBasename}>
-              <AppRoutes />
-            </BrowserRouter>
+            <RouterProvider router={router} />
           </SessionProvider>
         </ToastProvider>
       </ThemeProvider>

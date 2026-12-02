@@ -1,10 +1,11 @@
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router';
 import axe from 'axe-core';
 import { expect } from 'vitest';
-import { AppRoutes } from '../App';
+import { appRoutes } from '../App';
+import type { AdminApi } from '../api/adminApi';
 import { MockAdminApi } from '../api/mock/MockAdminApi';
 import type { Scenario } from '../api/mock/MockAdminApi';
 import { ApiProvider } from '../app/ApiProvider';
@@ -48,23 +49,26 @@ export function createApi(options: RouteOptions = {}): Prepared {
   return { api, state };
 }
 
-export function renderRoute(path: string, options: RouteOptions = {}) {
-  const { api, state } = options.prepared ?? createApi(options);
+export function renderApp(path: string, api: AdminApi) {
   const user = userEvent.setup();
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   const view = render(
     <ApiProvider api={api}>
       <ThemeProvider>
         <ToastProvider>
           <SessionProvider>
-            <MemoryRouter initialEntries={[path]}>
-              <AppRoutes />
-            </MemoryRouter>
+            <RouterProvider router={router} />
           </SessionProvider>
         </ToastProvider>
       </ThemeProvider>
     </ApiProvider>,
   );
-  return { api, state, user, ...view };
+  return { user, router, ...view };
+}
+
+export function renderRoute(path: string, options: RouteOptions = {}) {
+  const { api, state } = options.prepared ?? createApi(options);
+  return { api, state, ...renderApp(path, api) };
 }
 
 export function renderElement(element: ReactElement) {
