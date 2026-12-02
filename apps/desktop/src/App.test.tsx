@@ -65,6 +65,21 @@ describe('dialer', () => {
   });
 });
 
+describe('compact layout', () => {
+  it('keeps the directory search and Do Not Disturb reachable', async () => {
+    const user = userEvent.setup();
+    setCompact(true);
+    const backend = renderApp('ready', '#/directory');
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'priya n');
+    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    expect(within(listbox).getAllByRole('option')).toHaveLength(1);
+    const dnd = screen.getByRole('button', { name: 'Do Not Disturb' });
+    await user.click(dnd);
+    expect(backend.getSnapshot().settings.doNotDisturb).toBe(true);
+    expect(dnd).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 describe('call screen', () => {
   it('toggles mute and hold with pressed state and ends the call', async () => {
     const user = userEvent.setup();

@@ -46,6 +46,7 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
           <div className="win-bar" data-tauri-drag-region>
             <span className="win-title titlebar-lead">{t('app.window.main')}</span>
             <span className="spacer" />
+            {dnd}
             <IconButton
               icon="voicemail"
               label={t('app.nav.voicemail')}
@@ -77,6 +78,9 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
             <span className="spacer" />
             <Icon name="chevron-right" size="sm" />
           </a>
+        ) : null}
+        {compact && toolbar !== undefined && toolbar !== null ? (
+          <div className="compact-toolbar">{toolbar}</div>
         ) : null}
         <div className={paneClassName}>
           <StatusBanners />

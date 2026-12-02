@@ -532,3 +532,16 @@ html.incoming-route body {
 .signin-shell .pane-banner {
   align-self: stretch;
 }
+
+.compact-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.compact-toolbar .input-search-compact {
+  flex: 1;
+  width: auto;
+}
