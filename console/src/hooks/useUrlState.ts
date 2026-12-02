@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { PagerState } from './useCursorPager';
 
@@ -80,6 +80,11 @@ export function useUrlText(name: string, delayMs = 250): [string, (value: string
   const fromUrl = params.get(name) ?? '';
   const [state, setState] = useState<TextState>({ text: fromUrl, written: fromUrl, generation: 0 });
   const timer = useRef<number | undefined>(undefined);
+  const latestSetParams = useRef(setParams);
+
+  useLayoutEffect(() => {
+    latestSetParams.current = setParams;
+  }, [setParams]);
 
   if (fromUrl !== state.written) {
     setState({ text: fromUrl, written: fromUrl, generation: state.generation + 1 });
@@ -98,14 +103,14 @@ export function useUrlText(name: string, delayMs = 250): [string, (value: string
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => {
         setState((current) => ({ ...current, written: value }));
-        setParams(
+        latestSetParams.current(
           (current) =>
             (current.get(name) ?? '') === value ? current : withChanges(current, { [name]: value }),
           { replace: true },
         );
       }, delayMs);
     },
-    [delayMs, name, setParams],
+    [delayMs, name],
   );
 
   return [state.text, update];

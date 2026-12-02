@@ -42,6 +42,16 @@ describe('users', () => {
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('active');
   });
 
+  it('keeps a filter chosen while the search is still being typed', async () => {
+    const { user, router } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search by name or e-mail' }), 'an');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'Active');
+    await waitFor(() => {
+      expect(router.state.location.search).toBe('?status=active&q=an');
+    });
+  });
+
   it('puts the page cursor in the address', async () => {
     const { user, router } = renderRoute('/users');
     await screen.findByRole('table', { name: 'Users' });
