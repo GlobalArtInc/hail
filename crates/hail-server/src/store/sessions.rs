@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::devices::DeviceStatus;
 use super::users::UserStatus;
-use super::{OrgScope, StoreError, column, found};
+use super::{OrgScope, StoreError, column, found, one_affected};
 
 macro_rules! columns {
     () => {
@@ -114,6 +114,60 @@ pub async fn find<'c>(
     .fetch_optional(db)
     .await?;
     row.as_ref().map(Session::from_row).transpose()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionAuthorization {
+    pub session: Session,
+    pub user_active: bool,
+    pub device_active: Option<bool>,
+}
+
+pub async fn authorization<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<SessionAuthorization>, StoreError> {
+    let row = sqlx::query(
+        "select s.id, s.user_id, s.device_id, s.client_id, s.created_at, s.expires_at, \
+         s.revoked_at, u.status as user_status, d.status as device_status from session s \
+         join app_user u on u.org_id = s.org_id and u.id = s.user_id \
+         left join device d on d.org_id = s.org_id and d.id = s.device_id \
+         where s.org_id = $1 and s.id = $2",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let user_status: String = column(&row, "user_status")?;
+    let device_status: Option<String> = column(&row, "device_status")?;
+    Ok(Some(SessionAuthorization {
+        session: Session::from_row(&row)?,
+        user_active: UserStatus::parse(&user_status) == Some(UserStatus::Active),
+        device_active: device_status
+            .map(|status| DeviceStatus::parse(&status) == Some(DeviceStatus::Active)),
+    }))
+}
+
+pub async fn extend<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    until: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let result = sqlx::query(
+        "update session set expires_at = greatest(expires_at, $3) \
+         where org_id = $1 and id = $2 and revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(until)
+    .execute(db)
+    .await?;
+    one_affected(result)
 }
 
 pub async fn list_for_user<'c>(

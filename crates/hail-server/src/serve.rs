@@ -12,20 +12,25 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use tokio::task::{JoinError, JoinSet};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
+use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
-use crate::http::{self, AppState, Readiness};
+use crate::http::{self, AppState, PeerAddr, Readiness};
 use crate::metrics::Metrics;
+use crate::oauth::{OAuthLimits, OAuthState};
 use crate::secrets::{KekUsage, Keyring, PgSecretStore, SecretStore};
 use crate::store::{self, auth_methods, organisations};
+use crate::tokens::keys::KEY_SET_MAX_AGE;
+use crate::tokens::{CLEANUP_INTERVAL, SystemClock, TokenService, TokenSettings};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
+const KEY_MAINTENANCE_INTERVAL: Duration = KEY_SET_MAX_AGE;
 
 #[derive(Debug, thiserror::Error)]
 #[error("shutdown forced by a second signal")]
@@ -84,6 +89,13 @@ pub async fn serve(mut config: Config) -> Result<()> {
     let secrets = Arc::new(PgSecretStore::new(pool.clone(), Arc::new(keyring)));
     let shared_secrets: Arc<dyn SecretStore> = secrets.clone();
     let readiness = Arc::new(Readiness::new());
+    let tokens = TokenService::new(
+        pool.clone(),
+        TokenSettings::new(&discovery_config.issuer, &config.tokens),
+        Arc::new(SystemClock),
+        shared_secrets.clone(),
+    )
+    .context("cannot create the token metrics")?;
     let state = AppState {
         pool: pool.clone(),
         metrics: Arc::new(Metrics::new().context("cannot create metrics registry")?),
@@ -98,12 +110,17 @@ pub async fn serve(mut config: Config) -> Result<()> {
 
     let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
-    let main_router = http::main_router(state.clone(), config.server.metrics_listen.is_none())
-        .layer(Extension(shared_secrets));
+    let oauth = OAuthState::new(
+        tokens.clone(),
+        OAuthLimits::new(&config.tokens, config.server.trusted_proxies.clone()),
+    );
+    let main_router =
+        http::app_router(state.clone(), oauth, config.server.metrics_listen.is_none())
+            .layer(Extension(shared_secrets));
     servers.spawn(main_listener, main_router);
     if let Some(addr) = config.server.metrics_listen {
         let listener = bind("server.metrics_listen", addr).await?;
-        servers.spawn(listener, http::metrics_router(state));
+        servers.spawn(listener, http::app_metrics_router(state, tokens.metrics()));
     }
 
     log_target(config)?;
@@ -136,22 +153,30 @@ pub async fn serve(mut config: Config) -> Result<()> {
         other => other,
     };
     let (stop, drain) = match startup {
-        Ok(Migration::Done) => match check_secrets(&secrets, &mut signals, &mut servers).await {
-            Some(stop) => (stop, Duration::ZERO),
-            None => {
-                readiness.set_serving();
-                tracing::info!("migrations are up to date, serving");
-                let stop = tokio::select! {
-                    () = signals.recv() => Stop::Signal,
-                    error = servers.stopped_unexpectedly() => Stop::Failed(error),
-                };
-                let drain = match stop {
-                    Stop::Signal => config.server.drain,
-                    Stop::Failed(_) => Duration::ZERO,
-                };
-                (stop, drain)
+        Ok(Migration::Done) => {
+            let checked = match check_secrets(&secrets, &mut signals, &mut servers).await {
+                Some(stop) => Some(stop),
+                None => prepare_tokens(&tokens, &mut signals, &mut servers).await,
+            };
+            match checked {
+                Some(stop) => (stop, Duration::ZERO),
+                None => {
+                    readiness.set_serving();
+                    tracing::info!("migrations are up to date, serving");
+                    let background = Background::start(&tokens);
+                    let stop = tokio::select! {
+                        () = signals.recv() => Stop::Signal,
+                        error = servers.stopped_unexpectedly() => Stop::Failed(error),
+                    };
+                    background.stop();
+                    let drain = match stop {
+                        Stop::Signal => config.server.drain,
+                        Stop::Failed(_) => Duration::ZERO,
+                    };
+                    (stop, drain)
+                }
             }
-        },
+        }
         Ok(Migration::Interrupted) => (
             reason.take().unwrap_or_else(|| {
                 Stop::Failed(anyhow::anyhow!("startup stopped without a reason"))
@@ -286,6 +311,75 @@ async fn bootstrap(
         );
     }
     Ok(())
+}
+
+async fn prepare_tokens(
+    tokens: &TokenService,
+    signals: &mut Signals,
+    servers: &mut Servers,
+) -> Option<Stop> {
+    let prepared = tokio::select! {
+        prepared = tokens.prepare() => prepared,
+        () = signals.recv() => {
+            tracing::info!("shutdown requested during startup");
+            return Some(Stop::Signal);
+        }
+        error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+    };
+    prepared.err().map(|error| {
+        Stop::Failed(anyhow::Error::from(error).context("cannot prepare the signing keys"))
+    })
+}
+
+struct Background {
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Background {
+    fn start(tokens: &TokenService) -> Background {
+        let maintained = tokens.clone();
+        let cleaned = tokens.clone();
+        Background {
+            tasks: vec![
+                tokio::spawn(every(KEY_MAINTENANCE_INTERVAL, move || {
+                    let tokens = maintained.clone();
+                    async move {
+                        if let Err(error) = tokens.maintain().await {
+                            tracing::warn!(%error, "signing key maintenance failed");
+                        }
+                    }
+                })),
+                tokio::spawn(every(CLEANUP_INTERVAL, move || {
+                    let tokens = cleaned.clone();
+                    async move {
+                        if let Err(error) = tokens.clean_up().await {
+                            tracing::warn!(%error, "token cleanup failed");
+                        }
+                    }
+                })),
+            ],
+        }
+    }
+
+    fn stop(self) {
+        for task in self.tasks {
+            task.abort();
+        }
+    }
+}
+
+async fn every<F, T>(period: Duration, mut run: F)
+where
+    F: FnMut() -> T,
+    T: Future<Output = ()>,
+{
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        run().await;
+    }
 }
 
 async fn check_secrets(
@@ -475,10 +569,11 @@ async fn accept_loop(
         tokio::select! {
             () = stop_requested(&mut stop) => break,
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
                     connections.spawn(serve_connection(
                         builder.clone(),
                         stream,
+                        peer,
                         router.clone(),
                         stop.clone(),
                         limits.idle_close_grace,
@@ -531,13 +626,15 @@ async fn idle_for_grace(idle: &mut watch::Receiver<usize>, grace: Duration) {
 async fn serve_connection(
     builder: http1::Builder,
     stream: TcpStream,
+    peer: SocketAddr,
     router: Router,
     mut stop: watch::Receiver<bool>,
     idle_close_grace: Duration,
 ) {
     let counter = Arc::new(watch::Sender::new(0_usize));
     let mut idle = counter.subscribe();
-    let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+    let service = hyper::service::service_fn(move |mut request: hyper::Request<Incoming>| {
+        request.extensions_mut().insert(PeerAddr(peer));
         let guard = InFlight::enter(&counter);
         let response = router.clone().oneshot(request);
         async move {
