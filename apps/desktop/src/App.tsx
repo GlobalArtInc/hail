@@ -1,0 +1,161 @@
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { BackendProvider, useBackend, useSnapshot } from './backend/react';
+import type { HailBackend } from './backend/types';
+import { I18nProvider } from './i18n/react';
+import { useNavigate, useRoute } from './router/route';
+import type { RouteName } from './router/route';
+import { CallScreen } from './screens/call/CallScreen';
+import { DevPanel } from './screens/devtools/DevPanel';
+import { MenuBarPreview } from './screens/devtools/MenuBarPreview';
+import { DiagnosticsScreen } from './screens/diagnostics/DiagnosticsScreen';
+import { IncomingStack } from './screens/incoming/IncomingStack';
+import { IncomingWindow } from './screens/incoming/IncomingWindow';
+import { Dialer } from './screens/main/Dialer';
+import { Directory } from './screens/main/Directory';
+import { Favourites } from './screens/main/Favourites';
+import { Recents } from './screens/main/Recents';
+import { Voicemail } from './screens/main/Voicemail';
+import { AboutTab } from './screens/settings/AboutTab';
+import { AccountsTab } from './screens/settings/AccountsTab';
+import { AudioTab } from './screens/settings/AudioTab';
+import { SignInScreen } from './screens/signin/SignInScreen';
+import { ThemeProvider } from './theme/ThemeProvider';
+
+interface AppProps {
+  readonly backend: HailBackend;
+  readonly showDevTools: boolean;
+}
+
+const SHORTCUTS: Readonly<Record<string, RouteName>> = {
+  '1': 'keypad',
+  '2': 'favourites',
+  '3': 'recents',
+  '4': 'directory',
+  ',': 'settings-accounts',
+};
+
+const OPEN_ROUTES: readonly RouteName[] = [
+  'settings-accounts',
+  'settings-audio',
+  'settings-about',
+  'diagnostics',
+];
+
+interface ScreenProps {
+  readonly route: RouteName;
+}
+
+interface LocalizedProps {
+  readonly children: ReactNode;
+}
+
+function Screen({ route }: ScreenProps) {
+  switch (route) {
+    case 'keypad':
+      return <Dialer />;
+    case 'favourites':
+      return <Favourites />;
+    case 'recents':
+      return <Recents />;
+    case 'directory':
+      return <Directory />;
+    case 'voicemail':
+      return <Voicemail />;
+    case 'call':
+      return <CallScreen />;
+    case 'settings-accounts':
+      return <AccountsTab />;
+    case 'settings-audio':
+      return <AudioTab />;
+    case 'settings-about':
+      return <AboutTab />;
+    case 'diagnostics':
+      return <DiagnosticsScreen />;
+    case 'signin':
+      return <SignInScreen />;
+    case 'incoming':
+      return <IncomingWindow />;
+    case 'menubar':
+      return <MenuBarPreview />;
+  }
+}
+
+function Routes() {
+  const route = useRoute();
+  const navigate = useNavigate();
+  const backend = useBackend();
+  const snapshot = useSnapshot();
+  const previousCalls = useRef(snapshot.calls.length);
+  const callCount = snapshot.calls.length;
+
+  useEffect(() => {
+    if (callCount > previousCalls.current) {
+      navigate('call');
+    } else if (callCount === 0 && route === 'call') {
+      navigate('keypad');
+    }
+    previousCalls.current = callCount;
+  }, [callCount, route, navigate]);
+
+  useEffect(() => {
+    if (
+      route === 'signin' &&
+      snapshot.session !== 'needs-sign-in' &&
+      snapshot.signIn.step === 'address'
+    ) {
+      navigate('keypad');
+    }
+  }, [route, snapshot.session, snapshot.signIn.step, navigate]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.metaKey || event.altKey || event.ctrlKey) {
+        return;
+      }
+      const target = SHORTCUTS[event.key];
+      if (target !== undefined) {
+        event.preventDefault();
+        navigate(target);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [navigate]);
+
+  if (route === 'incoming') {
+    return <IncomingWindow />;
+  }
+  const showSignIn =
+    route === 'signin' || (snapshot.session === 'needs-sign-in' && !OPEN_ROUTES.includes(route));
+  return (
+    <div className="app">
+      <Screen route={showSignIn ? 'signin' : route} />
+      {backend.kind === 'mock' && !showSignIn ? (
+        <div className="incoming-overlay">
+          <IncomingStack />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Localized({ children }: LocalizedProps) {
+  const snapshot = useSnapshot();
+  return <I18nProvider preference={snapshot.settings.language}>{children}</I18nProvider>;
+}
+
+export function App({ backend, showDevTools }: AppProps) {
+  return (
+    <ThemeProvider>
+      <BackendProvider backend={backend}>
+        <Localized>
+          <Routes />
+          {showDevTools ? <DevPanel /> : null}
+        </Localized>
+      </BackendProvider>
+    </ThemeProvider>
+  );
+}
