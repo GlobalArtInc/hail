@@ -224,7 +224,7 @@ fn account_line_is_built_from_validated_parts() {
     let prepared = prepare_account(&account).expect("valid account");
     assert_eq!(
         prepared.line.to_str().expect("utf-8"),
-        "<sip:1001@asterisk.lab:5061;transport=tls>;regint=600;answermode=manual;mwi=no;call_transfer=no;audio_codecs=PCMU/8000/1,opus/48000/2;outbound=\"sip:proxy.lab:5070;transport=tls\";mediaenc=srtp;medianat=stun;stunserver=\"stun:stun.lab\""
+        "<sip:1001@asterisk.lab:5061;transport=tls>;regint=600;answermode=manual;mwi=no;call_transfer=yes;dtmfmode=auto;audio_codecs=PCMU/8000/1,opus/48000/2;outbound=\"sip:proxy.lab:5070;transport=tls\";mediaenc=srtp;medianat=stun;stunserver=\"stun:stun.lab\""
     );
     assert_eq!(&prepared.password[..], format!("{PASSWORD}\0").as_bytes());
 }

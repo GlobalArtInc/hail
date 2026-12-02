@@ -27,6 +27,8 @@ pub enum EngineError {
     UnknownAccount,
     #[error("unknown call")]
     UnknownCall,
+    #[error("unknown transfer request")]
+    UnknownTransfer,
     #[error("the call is not in a state that allows this operation")]
     InvalidState,
     #[error("engine start failed at {stage} (error {code})")]
@@ -46,6 +48,8 @@ pub enum Limit {
     Calls,
     UriLength,
     FieldLength,
+    DtmfDigits,
+    DtmfQueue,
 }
 
 impl fmt::Display for Limit {
@@ -55,6 +59,8 @@ impl fmt::Display for Limit {
             Limit::Calls => "too many calls",
             Limit::UriLength => "URI too long",
             Limit::FieldLength => "field too long",
+            Limit::DtmfDigits => "too many DTMF digits",
+            Limit::DtmfQueue => "too many DTMF digits waiting to be sent",
         })
     }
 }
@@ -97,6 +103,10 @@ pub enum Operation {
     Register,
     Connect,
     Answer,
+    Hold,
+    Resume,
+    Dtmf,
+    Transfer,
 }
 
 impl fmt::Display for Operation {
@@ -107,6 +117,10 @@ impl fmt::Display for Operation {
             Operation::Register => "registration",
             Operation::Connect => "call setup",
             Operation::Answer => "answering the call",
+            Operation::Hold => "putting the call on hold",
+            Operation::Resume => "resuming the call",
+            Operation::Dtmf => "sending DTMF",
+            Operation::Transfer => "transferring the call",
         })
     }
 }

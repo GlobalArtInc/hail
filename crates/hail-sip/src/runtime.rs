@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell, UnsafeCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs;
 use std::io::{self, Write as _};
@@ -9,20 +9,22 @@ use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use hail_sip_sys::{EngineLease, INSTANCE_MODULE, LeaseError, ffi};
 use tokio::sync::{broadcast, watch};
 
 use crate::config::{
-    Instance, MAX_ACCOUNTS, MAX_CALLS, PreparedAccount, PreparedEngine, TlsTrust, reject_status,
+    DtmfMode, Instance, MAX_ACCOUNTS, MAX_CALLS, MAX_PENDING_TRANSFERS, PreparedAccount,
+    PreparedEngine, TlsTrust, dtmf_digit, prepare_refer_target, reject_status, status_phrase,
 };
-use crate::engine::{AccountId, CallId, Command, Shared, StopKind, Waker, answer};
+use crate::engine::{AccountId, CallId, Command, Shared, StopKind, TransferId, Waker, answer};
 use crate::error::{EngineError, Limit, Operation, Stage, check, check_start};
 use crate::event::{
     AccountSummary, CallDirection, CallPhase, CallState, CallSummary, EngineEvent,
-    RegistrationState, Snapshot, StopReason, TerminationReason,
+    RegistrationState, Snapshot, StopReason, TerminationReason, TransferRequestSummary,
+    TransferState,
 };
 use crate::reason;
 
@@ -32,6 +34,11 @@ const MAX_COMMANDS_PER_WAKE: usize = 64;
 const MAX_LIST_WALK: usize = 4_096;
 const TIMER_TAG: &CStr = c"hail-sip";
 const PROBE_WAIT: Duration = Duration::from_secs(5);
+const DTMF_STEP_MS: u64 = 120;
+const MAX_QUEUED_DIGITS: usize = 64;
+const TRANSFERRED_TEXT: &str = "Call transfered";
+const NOTIFY_FORMAT: &CStr = c"%s";
+const TRANSFERRED_HANGUP_DELAY: Duration = Duration::from_secs(1);
 
 thread_local! {
     static ENGINE_THREAD: Cell<bool> = const { Cell::new(false) };
@@ -57,6 +64,7 @@ pub(crate) enum Callback {
     Event = 2,
     Exit = 3,
     Timer = 4,
+    Dtmf = 5,
 }
 
 pub(crate) fn run(setup: Setup) {
@@ -106,7 +114,12 @@ fn run_engine(
         }
     };
     let _thread = ThreadMark::enter();
-    let ctx = Box::new(EngineCtx::new(shared, commands, events));
+    let ctx = Box::new(EngineCtx::new(
+        shared,
+        commands,
+        events,
+        prepared.transfer_request_timeout,
+    ));
     let reason = {
         let mut runtime = Runtime::new(&ctx, &lease);
         if let Err(error) = runtime.start(prepared) {
@@ -204,6 +217,36 @@ struct AccountEntry {
     registration: Option<RegistrationState>,
     aor: String,
     tls: bool,
+    dtmf_mode: DtmfMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DtmfStep {
+    Idle,
+    Pressed(DtmfMode),
+    Cooling,
+}
+
+struct DtmfQueue {
+    pending: VecDeque<(u8, DtmfMode)>,
+    step: DtmfStep,
+}
+
+impl DtmfQueue {
+    fn active(&self) -> bool {
+        self.step != DtmfStep::Idle || !self.pending.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.pending.clear();
+        self.step = DtmfStep::Idle;
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TransferLink {
+    original: CallId,
+    ringing: bool,
 }
 
 struct CallEntry {
@@ -214,6 +257,19 @@ struct CallEntry {
     direction: CallDirection,
     peer: String,
     started: SystemTime,
+    local_hold: bool,
+    remote_hold: bool,
+    dtmf: DtmfQueue,
+    transferring: bool,
+    replacement: Option<CallId>,
+    transfer_of: Option<TransferLink>,
+    hangup_at: Option<Instant>,
+}
+
+struct PendingTransfer {
+    call: CallId,
+    target: CString,
+    deadline: Instant,
 }
 
 impl CallEntry {
@@ -232,6 +288,16 @@ impl CallEntry {
             direction,
             peer,
             started: SystemTime::now(),
+            local_hold: false,
+            remote_hold: false,
+            dtmf: DtmfQueue {
+                pending: VecDeque::new(),
+                step: DtmfStep::Idle,
+            },
+            transferring: false,
+            replacement: None,
+            transfer_of: None,
+            hangup_at: None,
         }
     }
 }
@@ -250,6 +316,7 @@ struct State {
     accounts: BTreeMap<AccountId, AccountEntry>,
     calls: BTreeMap<CallId, CallEntry>,
     connecting: Option<Connecting>,
+    transfers: BTreeMap<TransferId, PendingTransfer>,
 }
 
 impl State {
@@ -282,6 +349,9 @@ pub(crate) struct EngineCtx {
     fault: Cell<bool>,
     backstop: UnsafeCell<ffi::Tmr>,
     deadline: UnsafeCell<ffi::Tmr>,
+    dtmf: UnsafeCell<ffi::Tmr>,
+    dtmf_armed: Cell<bool>,
+    transfer_timeout: Duration,
 }
 
 impl EngineCtx {
@@ -289,6 +359,7 @@ impl EngineCtx {
         shared: Arc<Shared>,
         commands: Receiver<Command>,
         events: broadcast::Sender<EngineEvent>,
+        transfer_timeout: Duration,
     ) -> EngineCtx {
         EngineCtx {
             shared,
@@ -299,6 +370,9 @@ impl EngineCtx {
             fault: Cell::new(false),
             backstop: UnsafeCell::new(ffi::Tmr::zeroed()),
             deadline: UnsafeCell::new(ffi::Tmr::zeroed()),
+            dtmf: UnsafeCell::new(ffi::Tmr::zeroed()),
+            dtmf_armed: Cell::new(false),
+            transfer_timeout,
         }
     }
 
@@ -329,6 +403,7 @@ impl EngineCtx {
         unsafe {
             ffi::tmr_init(self.backstop.get());
             ffi::tmr_init(self.deadline.get());
+            ffi::tmr_init(self.dtmf.get());
         }
         self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
     }
@@ -337,7 +412,9 @@ impl EngineCtx {
         unsafe {
             ffi::tmr_cancel(self.backstop.get());
             ffi::tmr_cancel(self.deadline.get());
+            ffi::tmr_cancel(self.dtmf.get());
         }
+        self.dtmf_armed.set(false);
     }
 
     fn start_timer(&self, timer: &UnsafeCell<ffi::Tmr>, delay_ms: u64, handler: ffi::TmrH) {
@@ -360,6 +437,8 @@ impl EngineCtx {
 
     fn on_backstop(&self) {
         self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
+        self.expire_transfer_requests();
+        self.hang_up_transferred_calls();
         self.shared.clear_wake();
         self.service();
     }
@@ -453,6 +532,43 @@ impl EngineCtx {
             Command::Hangup { call, reply } => {
                 answer(reply, self.hangup_call(call));
             }
+            Command::Hold { call, hold, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.hold_call(call, hold));
+                }
+            }
+            Command::SendDtmf {
+                call,
+                digits,
+                mode,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    answer(reply, self.queue_dtmf(call, &digits, mode));
+                }
+            }
+            Command::TransferBlind {
+                call,
+                target,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    answer(reply, self.transfer_blind(call, &target));
+                }
+            }
+            Command::TransferAttended { call, other, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.transfer_attended(call, other));
+                }
+            }
+            Command::AcceptTransfer { id, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.accept_transfer(id));
+                }
+            }
+            Command::RejectTransfer { id, status, reply } => {
+                answer(reply, self.reject_transfer(id, status));
+            }
             Command::Snapshot { reply } => {
                 if !reply.is_closed() {
                     answer(reply, Ok(self.snapshot()));
@@ -478,6 +594,7 @@ impl EngineCtx {
                     registration: None,
                     aor: prepared.aor.clone(),
                     tls: prepared.tls,
+                    dtmf_mode: prepared.dtmf_mode,
                 },
             );
             account
@@ -525,6 +642,7 @@ impl EngineCtx {
             entry.registration = None;
             entry.aor.clone_from(&prepared.aor);
             entry.tls = prepared.tls;
+            entry.dtmf_mode = prepared.dtmf_mode;
             std::mem::replace(&mut entry.ua, fresh)
         };
         destroy_user_agent(previous);
@@ -736,7 +854,7 @@ impl EngineCtx {
     fn forget_call(&self, call: CallId) {
         let removed = self.state.borrow_mut().calls.remove(&call);
         if let Some(entry) = removed {
-            let ending = entry.ending.unwrap_or(Ending {
+            let ending = entry.ending.clone().unwrap_or(Ending {
                 reason: TerminationReason::Failed,
                 sip_status: None,
             });
@@ -746,7 +864,321 @@ impl EngineCtx {
                 ending.sip_status,
                 "the call no longer exists".to_owned(),
             );
+            self.call_removed(call, &entry, ending.sip_status);
         }
+    }
+
+    fn call_removed(&self, call: CallId, entry: &CallEntry, status: Option<u16>) {
+        self.withdraw_transfer_request(call);
+        if let Some(link) = entry.transfer_of {
+            let status = status.filter(|status| *status >= 300).unwrap_or(503);
+            self.transfer_failed(link.original, status);
+        }
+    }
+
+    fn established_call(
+        &self,
+        call: CallId,
+    ) -> Result<(NonNull<ffi::Call>, NonNull<ffi::Ua>), EngineError> {
+        let (handle, ua, phase) = self.call_target(call)?;
+        if phase != Phase::Established {
+            return Err(EngineError::InvalidState);
+        }
+        if !call_is_live(ua, handle) {
+            self.forget_call(call);
+            return Err(EngineError::UnknownCall);
+        }
+        Ok((handle, ua))
+    }
+
+    fn hold_call(&self, call: CallId, hold: bool) -> Result<(), EngineError> {
+        let (handle, _) = self.established_call(call)?;
+        if unsafe { ffi::call_is_onhold(handle.as_ptr()) } == hold {
+            self.update_hold(call, Some(hold), None);
+            return Ok(());
+        }
+        if !unsafe { ffi::call_refresh_allowed(handle.as_ptr()) } {
+            return Err(EngineError::InvalidState);
+        }
+        let code = unsafe { ffi::call_hold(handle.as_ptr(), hold) };
+        let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
+        self.update_hold(call, Some(held), None);
+        let operation = if hold {
+            Operation::Hold
+        } else {
+            Operation::Resume
+        };
+        check(code, operation)
+    }
+
+    fn update_hold(&self, call: CallId, local: Option<bool>, remote: Option<bool>) {
+        let state = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return;
+            };
+            let before = (entry.local_hold, entry.remote_hold);
+            if let Some(local) = local {
+                entry.local_hold = local;
+            }
+            if let Some(remote) = remote {
+                entry.remote_hold = remote;
+            }
+            if before == (entry.local_hold, entry.remote_hold) {
+                return;
+            }
+            hold_state(entry.local_hold, entry.remote_hold)
+        };
+        self.emit(EngineEvent::CallState { call, state });
+    }
+
+    fn queue_dtmf(
+        &self,
+        call: CallId,
+        digits: &[u8],
+        mode: Option<DtmfMode>,
+    ) -> Result<(), EngineError> {
+        self.established_call(call)?;
+        {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let entry = state.calls.get_mut(&call).ok_or(EngineError::UnknownCall)?;
+            let default = state
+                .accounts
+                .get(&entry.account)
+                .ok_or(EngineError::Internal)?
+                .dtmf_mode;
+            if entry.dtmf.pending.len() + digits.len() > MAX_QUEUED_DIGITS {
+                return Err(EngineError::LimitExceeded(Limit::DtmfQueue));
+            }
+            let mode = mode.unwrap_or(default);
+            entry
+                .dtmf
+                .pending
+                .extend(digits.iter().map(|digit| (*digit, mode)));
+        }
+        if !self.dtmf_armed.get() {
+            self.arm_dtmf(0);
+        }
+        Ok(())
+    }
+
+    fn arm_dtmf(&self, delay_ms: u64) {
+        self.dtmf_armed.set(true);
+        self.start_timer(&self.dtmf, delay_ms, on_dtmf_timer);
+    }
+
+    fn on_dtmf(&self) {
+        self.dtmf_armed.set(false);
+        let calls: Vec<CallId> = self
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|(_, entry)| entry.dtmf.active())
+            .map(|(call, _)| *call)
+            .collect();
+        let mut active = false;
+        for call in calls {
+            active |= self.step_dtmf(call);
+        }
+        if active {
+            self.arm_dtmf(DTMF_STEP_MS);
+        }
+    }
+
+    fn step_dtmf(&self, call: CallId) -> bool {
+        let (handle, account, action) = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return false;
+            };
+            let action = match entry.dtmf.step {
+                DtmfStep::Pressed(mode) => {
+                    entry.dtmf.step = DtmfStep::Cooling;
+                    Some((ffi::KEYCODE_REL, mode))
+                }
+                DtmfStep::Idle | DtmfStep::Cooling => match entry.dtmf.pending.pop_front() {
+                    Some((digit, mode)) => {
+                        entry.dtmf.step = DtmfStep::Pressed(mode);
+                        c_char::try_from(digit).ok().map(|key| (key, mode))
+                    }
+                    None => {
+                        entry.dtmf.step = DtmfStep::Idle;
+                        None
+                    }
+                },
+            };
+            let account = state
+                .accounts
+                .get(&entry.account)
+                .map(|account| (account.ua, account.dtmf_mode));
+            (entry.call, account, action)
+        };
+        let Some((key, mode)) = action else {
+            return false;
+        };
+        let sent = match account {
+            Some((ua, default)) if call_is_live(ua, handle) => {
+                send_digit(ua, handle, key, mode, default) == 0
+            }
+            _ => false,
+        };
+        if !sent && let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.dtmf.clear();
+        }
+        sent
+    }
+
+    fn transfer_blind(&self, call: CallId, target: &CStr) -> Result<(), EngineError> {
+        let (handle, _) = self.established_call(call)?;
+        check(
+            unsafe { ffi::call_transfer(handle.as_ptr(), target.as_ptr()) },
+            Operation::Transfer,
+        )?;
+        self.transfer_started(call);
+        Ok(())
+    }
+
+    fn transfer_attended(&self, call: CallId, other: CallId) -> Result<(), EngineError> {
+        let (handle, _) = self.established_call(call)?;
+        let (source, _) = self.established_call(other)?;
+        check(
+            unsafe { ffi::call_replace_transfer(handle.as_ptr(), source.as_ptr()) },
+            Operation::Transfer,
+        )?;
+        self.transfer_started(call);
+        Ok(())
+    }
+
+    fn transfer_started(&self, call: CallId) {
+        if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.transferring = true;
+        }
+        self.emit(EngineEvent::TransferProgress {
+            call,
+            state: TransferState::Trying,
+        });
+    }
+
+    fn accept_transfer(&self, id: TransferId) -> Result<CallId, EngineError> {
+        let request = self
+            .state
+            .borrow_mut()
+            .transfers
+            .remove(&id)
+            .ok_or(EngineError::UnknownTransfer)?;
+        let original = request.call;
+        let account = self
+            .state
+            .borrow()
+            .calls
+            .get(&original)
+            .map(|entry| entry.account)
+            .ok_or(EngineError::UnknownTransfer)?;
+        match self.place_call(account, &request.target) {
+            Ok(replacement) => {
+                let mut state = self.state.borrow_mut();
+                if let Some(entry) = state.calls.get_mut(&replacement) {
+                    entry.transfer_of = Some(TransferLink {
+                        original,
+                        ringing: false,
+                    });
+                }
+                if let Some(entry) = state.calls.get_mut(&original) {
+                    entry.replacement = Some(replacement);
+                }
+                Ok(replacement)
+            }
+            Err(error) => {
+                self.transfer_failed(original, 503);
+                Err(error)
+            }
+        }
+    }
+
+    fn reject_transfer(&self, id: TransferId, status: u16) -> Result<(), EngineError> {
+        let request = self
+            .state
+            .borrow_mut()
+            .transfers
+            .remove(&id)
+            .ok_or(EngineError::UnknownTransfer)?;
+        let (handle, ua, _) = self.call_target(request.call)?;
+        if !call_is_live(ua, handle) {
+            self.forget_call(request.call);
+            return Err(EngineError::UnknownCall);
+        }
+        check(notify_transfer(handle, status), Operation::Transfer)
+    }
+
+    fn hang_up_transferred_calls(&self) {
+        let now = Instant::now();
+        let due: Vec<CallId> = self
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|(_, entry)| entry.hangup_at.is_some_and(|at| at <= now))
+            .map(|(call, _)| *call)
+            .collect();
+        for call in due {
+            let Ok((handle, ua, _)) = self.call_target(call) else {
+                continue;
+            };
+            let ending = Ending {
+                reason: TerminationReason::Transferred,
+                sip_status: None,
+            };
+            self.end_call(call, handle, ua, ending, 0, ptr::null());
+        }
+    }
+
+    fn expire_transfer_requests(&self) {
+        let now = Instant::now();
+        let expired: Vec<CallId> = {
+            let mut state = self.state.borrow_mut();
+            let ids: Vec<TransferId> = state
+                .transfers
+                .iter()
+                .filter(|(_, request)| request.deadline <= now)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter()
+                .filter_map(|id| state.transfers.remove(id))
+                .map(|request| request.call)
+                .collect()
+        };
+        for call in expired {
+            self.transfer_failed(call, 603);
+        }
+    }
+
+    fn transfer_failed(&self, original: CallId, status: u16) {
+        let target = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let Some(entry) = state.calls.get_mut(&original) else {
+                return;
+            };
+            entry.replacement = None;
+            state
+                .accounts
+                .get(&entry.account)
+                .map(|account| (entry.call, account.ua))
+        };
+        if let Some((handle, ua)) = target
+            && call_is_live(ua, handle)
+        {
+            notify_transfer(handle, status);
+        }
+        self.emit(EngineEvent::TransferProgress {
+            call: original,
+            state: TransferState::Failed {
+                status: Some(status),
+            },
+        });
     }
 
     fn emit_terminated(
@@ -788,6 +1220,17 @@ impl EngineCtx {
                     phase: entry.phase.public(),
                     peer: entry.peer.clone(),
                     started: entry.started,
+                    local_hold: entry.local_hold,
+                    remote_hold: entry.remote_hold,
+                })
+                .collect(),
+            transfer_requests: state
+                .transfers
+                .iter()
+                .map(|(id, request)| TransferRequestSummary {
+                    id: *id,
+                    call: request.call,
+                    target: request.target.to_string_lossy().into_owned(),
                 })
                 .collect(),
         }
@@ -814,8 +1257,155 @@ impl EngineCtx {
             ffi::BEVENT_CALL_PROGRESS => self.on_progress(event, Phase::Early),
             ffi::BEVENT_CALL_ESTABLISHED => self.on_progress(event, Phase::Established),
             ffi::BEVENT_CALL_CLOSED => self.on_closed(event),
+            ffi::BEVENT_CALL_REMOTE_SDP => self.on_remote_sdp(event),
+            ffi::BEVENT_CALL_DTMF_START => self.on_dtmf_received(event),
+            ffi::BEVENT_CALL_TRANSFER => self.on_transfer_request(event),
+            ffi::BEVENT_CALL_TRANSFER_FAILED => self.on_transfer_failed(event),
             _ => {}
         }
+    }
+
+    fn on_remote_sdp(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let offer = match unsafe { event_text(event) }.as_str() {
+            "offer" => true,
+            "answer" => false,
+            _ => return,
+        };
+        let Some(direction) = remote_direction(handle) else {
+            return;
+        };
+        let held = matches!(direction, ffi::SDP_RECVONLY | ffi::SDP_INACTIVE);
+        let (call, remote) = {
+            let state = self.state.borrow();
+            let Some(call) = state.call_by_ptr(handle) else {
+                return;
+            };
+            let Some(entry) = state.calls.get(&call) else {
+                return;
+            };
+            if entry.phase != Phase::Established {
+                return;
+            }
+            let remote = if offer {
+                held
+            } else {
+                entry.remote_hold && held
+            };
+            (call, remote)
+        };
+        self.update_hold(call, None, Some(remote));
+    }
+
+    fn on_dtmf_received(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let text = unsafe { event_text(event) };
+        let [digit] = text.as_bytes() else {
+            return;
+        };
+        let digit = digit.to_ascii_uppercase();
+        if !dtmf_digit(digit) {
+            return;
+        }
+        let Some(call) = self.state.borrow().call_by_ptr(handle) else {
+            return;
+        };
+        self.emit(EngineEvent::DtmfReceived {
+            call,
+            digit: char::from(digit),
+        });
+    }
+
+    fn on_transfer_failed(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let text = unsafe { event_text(event) };
+        let call = {
+            let mut state = self.state.borrow_mut();
+            let Some(call) = state.call_by_ptr(handle) else {
+                return;
+            };
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return;
+            };
+            if !entry.transferring {
+                return;
+            }
+            entry.transferring = false;
+            call
+        };
+        let status = reason::status_code(&text).filter(|status| *status >= 300);
+        self.emit(EngineEvent::TransferProgress {
+            call,
+            state: TransferState::Failed { status },
+        });
+    }
+
+    fn on_transfer_request(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let target = unsafe { raw_event_text(event) }
+            .ok_or(EngineError::InvalidArgument("target must be sip:user@host"))
+            .and_then(|text| prepare_refer_target(&text));
+        let call = self.state.borrow().call_by_ptr(handle);
+        let superseded = call.is_some_and(|call| self.withdraw_transfer_request(call));
+        match self.admit_transfer_request(call, target) {
+            Ok((call, id, target)) => {
+                self.emit(EngineEvent::TransferRequested { call, target, id });
+            }
+            Err(status) => {
+                notify_transfer(handle, status);
+                if let (Some(call), true) = (call, superseded) {
+                    self.emit(EngineEvent::TransferProgress {
+                        call,
+                        state: TransferState::Failed {
+                            status: Some(status),
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    fn withdraw_transfer_request(&self, call: CallId) -> bool {
+        let mut state = self.state.borrow_mut();
+        let before = state.transfers.len();
+        state.transfers.retain(|_, request| request.call != call);
+        state.transfers.len() != before
+    }
+
+    fn admit_transfer_request(
+        &self,
+        call: Option<CallId>,
+        target: Result<CString, EngineError>,
+    ) -> Result<(CallId, TransferId, String), u16> {
+        let mut state = self.state.borrow_mut();
+        let call = call.ok_or(481u16)?;
+        let entry = state.calls.get(&call).ok_or(481u16)?;
+        if entry.phase != Phase::Established || entry.replacement.is_some() {
+            return Err(403);
+        }
+        let target = target.map_err(|_| 400u16)?;
+        if state.transfers.len() >= MAX_PENDING_TRANSFERS {
+            return Err(503);
+        }
+        let id = TransferId(state.allocate_id());
+        let shown = target.to_string_lossy().into_owned();
+        state.transfers.insert(
+            id,
+            PendingTransfer {
+                call,
+                target,
+                deadline: Instant::now() + self.transfer_timeout,
+            },
+        );
+        Ok((call, id, shown))
     }
 
     fn on_registration(
@@ -924,6 +1514,67 @@ impl EngineCtx {
         if let Some(state) = phase.state() {
             self.emit(EngineEvent::CallState { call, state });
         }
+        self.advance_transfer(call, phase);
+    }
+
+    fn advance_transfer(&self, replacement: CallId, phase: Phase) {
+        let (original, status) = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state.calls.get_mut(&replacement) else {
+                return;
+            };
+            let Some(link) = entry.transfer_of.as_mut() else {
+                return;
+            };
+            match phase {
+                Phase::Established => {
+                    let original = link.original;
+                    entry.transfer_of = None;
+                    (original, 200)
+                }
+                Phase::Ringing | Phase::Early if !link.ringing => {
+                    link.ringing = true;
+                    (link.original, 180)
+                }
+                _ => return,
+            }
+        };
+        let target = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            let Some(entry) = state.calls.get_mut(&original) else {
+                return;
+            };
+            if status == 200 {
+                entry.replacement = None;
+                entry.ending = Some(Ending {
+                    reason: TerminationReason::Transferred,
+                    sip_status: None,
+                });
+                entry.hangup_at = Some(Instant::now() + TRANSFERRED_HANGUP_DELAY);
+            }
+            state
+                .accounts
+                .get(&entry.account)
+                .map(|account| (entry.call, account.ua))
+        };
+        let Some((handle, ua)) = target else {
+            return;
+        };
+        if call_is_live(ua, handle) {
+            notify_transfer(handle, status);
+        }
+        if status == 200 {
+            self.emit(EngineEvent::TransferProgress {
+                call: original,
+                state: TransferState::Succeeded,
+            });
+        } else {
+            self.emit(EngineEvent::TransferProgress {
+                call: original,
+                state: TransferState::Ringing,
+            });
+        }
     }
 
     fn on_closed(&self, event: *mut ffi::Bevent) {
@@ -948,11 +1599,26 @@ impl EngineCtx {
             (call, entry)
         };
         let sip_status = (status != 0).then_some(status);
-        let ending = entry.ending.unwrap_or_else(|| Ending {
-            reason: reason::termination(&text, sip_status),
-            sip_status,
-        });
+        let transferred = entry.transferring && text == TRANSFERRED_TEXT;
+        let ending = match (&entry.ending, transferred) {
+            (Some(ending), _) => ending.clone(),
+            (None, true) => Ending {
+                reason: TerminationReason::Transferred,
+                sip_status: None,
+            },
+            (None, false) => Ending {
+                reason: reason::termination(&text, sip_status),
+                sip_status,
+            },
+        };
+        if transferred {
+            self.emit(EngineEvent::TransferProgress {
+                call,
+                state: TransferState::Succeeded,
+            });
+        }
         self.emit_terminated(call, ending.reason, ending.sip_status, text);
+        self.call_removed(call, &entry, sip_status);
     }
 
     fn prepare_teardown(&self) {
@@ -974,6 +1640,7 @@ impl EngineCtx {
         }
         let (calls, accounts) = {
             let mut state = self.state.borrow_mut();
+            state.transfers.clear();
             let calls = std::mem::take(&mut state.calls);
             let accounts = std::mem::take(&mut state.accounts);
             (calls, accounts)
@@ -1070,6 +1737,82 @@ unsafe fn event_text(event: *mut ffi::Bevent) -> String {
     unsafe { copy_text(ffi::bevent_get_text(event)) }.unwrap_or_default()
 }
 
+unsafe fn raw_event_text(event: *mut ffi::Bevent) -> Option<String> {
+    let text = unsafe { ffi::bevent_get_text(event) };
+    if text.is_null() {
+        return None;
+    }
+    let raw = unsafe { CStr::from_ptr(text) }.to_bytes();
+    if raw.len() > MAX_TEXT_CHARS {
+        return None;
+    }
+    std::str::from_utf8(raw).ok().map(str::to_owned)
+}
+
+fn hold_state(local: bool, remote: bool) -> CallState {
+    if local || remote {
+        CallState::Held { local, remote }
+    } else {
+        CallState::Established
+    }
+}
+
+fn dtmf_mode_value(mode: DtmfMode) -> c_int {
+    match mode {
+        DtmfMode::Rfc4733 => ffi::DTMFMODE_RTP_EVENT,
+        DtmfMode::SipInfo => ffi::DTMFMODE_SIP_INFO,
+        DtmfMode::Auto => ffi::DTMFMODE_AUTO,
+    }
+}
+
+fn send_digit(
+    ua: NonNull<ffi::Ua>,
+    call: NonNull<ffi::Call>,
+    key: c_char,
+    mode: DtmfMode,
+    default: DtmfMode,
+) -> c_int {
+    let account = unsafe { ffi::ua_account(ua.as_ptr()) };
+    if account.is_null() {
+        return libc::EINVAL;
+    }
+    let selected = unsafe { ffi::account_set_dtmfmode(account, dtmf_mode_value(mode)) };
+    if selected != 0 {
+        return selected;
+    }
+    let sent = unsafe { ffi::call_send_digit(call.as_ptr(), key) };
+    let restored = unsafe { ffi::account_set_dtmfmode(account, dtmf_mode_value(default)) };
+    if sent != 0 { sent } else { restored }
+}
+
+fn notify_transfer(call: NonNull<ffi::Call>, status: u16) -> c_int {
+    let phrase = status_phrase(status);
+    unsafe {
+        ffi::call_notify_sipfrag(
+            call.as_ptr(),
+            status,
+            NOTIFY_FORMAT.as_ptr(),
+            phrase.as_ptr(),
+        )
+    }
+}
+
+fn remote_direction(call: NonNull<ffi::Call>) -> Option<c_int> {
+    let audio = unsafe { ffi::call_audio(call.as_ptr()) };
+    if audio.is_null() {
+        return None;
+    }
+    let stream = unsafe { ffi::audio_strm(audio) };
+    if stream.is_null() {
+        return None;
+    }
+    let media = unsafe { ffi::stream_sdpmedia(stream) };
+    if media.is_null() {
+        return None;
+    }
+    Some(unsafe { ffi::sdp_media_rdir(media) })
+}
+
 unsafe fn dispatch(arg: *mut c_void, callback: Callback, handler: impl FnOnce(&EngineCtx)) {
     if arg.is_null() || !on_engine_thread() {
         return;
@@ -1102,6 +1845,10 @@ unsafe extern "C" fn on_backstop(arg: *mut c_void) {
 
 unsafe extern "C" fn on_deadline(arg: *mut c_void) {
     unsafe { dispatch(arg, Callback::Timer, EngineCtx::on_deadline) };
+}
+
+unsafe extern "C" fn on_dtmf_timer(arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Dtmf, EngineCtx::on_dtmf) };
 }
 
 struct Runtime<'a> {

@@ -15,14 +15,15 @@ mod tests;
 pub use uuid::Uuid;
 
 pub use crate::config::{
-    AccountConfig, AudioConfig, Codec, EngineConfig, MAX_ACCOUNTS, MAX_CALLS, SrtpMode, TlsPolicy,
-    TlsTrust, Transport,
+    AccountConfig, AudioConfig, Codec, DtmfMode, EngineConfig, MAX_ACCOUNTS, MAX_CALLS,
+    MAX_DTMF_DIGITS, MAX_PENDING_TRANSFERS, SrtpMode, TlsPolicy, TlsTrust, Transport,
 };
-pub use crate::engine::{AccountId, CallId, Reply, SipEngine};
+pub use crate::engine::{AccountId, CallId, Reply, SipEngine, TransferId};
 pub use crate::error::{EngineError, Limit, Operation, Stage};
 pub use crate::event::{
     AccountSummary, CallDirection, CallPhase, CallState, CallSummary, EngineEvent, EventStream,
     RegistrationFailure, RegistrationState, Snapshot, StopReason, TerminationReason,
+    TransferRequestSummary, TransferState,
 };
 pub use crate::secret::Secret;
 pub use crate::uri::MAX_URI_LEN;
