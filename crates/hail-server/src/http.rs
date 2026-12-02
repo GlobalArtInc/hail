@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{MatchedPath, Request, State};
+use axum::extract::{FromRef, MatchedPath, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -11,6 +11,7 @@ use axum::routing::get;
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
+use crate::discovery::{self, DiscoveryState};
 use crate::metrics::Metrics;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -70,12 +71,20 @@ pub struct AppState {
     pub pool: PgPool,
     pub metrics: Arc<Metrics>,
     pub readiness: Arc<Readiness>,
+    pub discovery: DiscoveryState,
+}
+
+impl FromRef<AppState> for DiscoveryState {
+    fn from_ref(state: &AppState) -> DiscoveryState {
+        state.discovery.clone()
+    }
 }
 
 pub fn main_router(state: AppState, serve_metrics: bool) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz));
+        .route("/readyz", get(readyz))
+        .route(discovery::DISCOVERY_PATH, get(discovery::discovery));
     if serve_metrics {
         router = router.route("/metrics", get(metrics));
     }
