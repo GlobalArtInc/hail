@@ -228,7 +228,7 @@ export function DiagnosticsScreen() {
                   {t('app.diag.call_with', { name: stats.partyName })}
                 </h2>
                 <p className="hint">
-                  {formatDuration(stats.elapsedSeconds)} {'·'} {stats.accountLabel}
+                  {formatDuration(stats.elapsedSeconds, locale)} {'·'} {stats.accountLabel}
                 </p>
               </div>
               <Button size="sm" icon="copy">

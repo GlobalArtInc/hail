@@ -1,7 +1,7 @@
 import { useSnapshot } from '../backend/react';
 import { Avatar, Counter, Icon, IconButton, SidebarItem, StatusDot } from '../design';
 import { formatDuration } from '../i18n';
-import { useT } from '../i18n/react';
+import { useLocale, useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
 import type { RouteName } from '../router/route';
 import { ACCOUNT_STATUS_KEYS, dotFor } from './status';
@@ -12,6 +12,7 @@ interface SidebarProps {
 
 export function Sidebar({ route }: SidebarProps) {
   const t = useT();
+  const locale = useLocale();
   const snapshot = useSnapshot();
   const navigate = useNavigate();
   const focused = snapshot.calls.find((call) => call.id === snapshot.focusedCallId);
@@ -23,7 +24,7 @@ export function Sidebar({ route }: SidebarProps) {
         <a className="side-oncall" href={hrefFor('call')}>
           <Icon name="phone-filled" />
           <span>{t('app.sidebar.on_call')}</span>
-          <span className="num">{formatDuration(focused?.elapsedSeconds ?? 0)}</span>
+          <span className="num">{formatDuration(focused?.elapsedSeconds ?? 0, locale)}</span>
         </a>
       ) : null}
       <div className="side-nav">

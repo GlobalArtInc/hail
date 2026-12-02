@@ -150,8 +150,9 @@ export function DevBadge() {
 
 export function Counter({ count, label, neutral = false }: CounterProps) {
   return (
-    <span className={`counter${neutral ? ' counter-neutral' : ''}`} aria-label={label}>
-      {count}
+    <span className={`counter${neutral ? ' counter-neutral' : ''}`}>
+      <span aria-hidden="true">{count}</span>
+      <span className="visually-hidden">{label}</span>
     </span>
   );
 }

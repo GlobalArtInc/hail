@@ -54,7 +54,8 @@ describe('catalog', () => {
   });
 
   it('formats durations', () => {
-    expect(formatDuration(252)).toBe('04:12');
-    expect(formatDuration(-3)).toBe('00:00');
+    expect(formatDuration(252, 'en')).toBe('04:12');
+    expect(formatDuration(-3, 'en')).toBe('00:00');
+    expect(formatDuration(6005, 'en')).toBe('100:05');
   });
 });

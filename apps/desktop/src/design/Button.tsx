@@ -83,13 +83,7 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   return (
-    <button
-      {...rest}
-      type={type}
-      className={classes(variant, size, wide, true)}
-      aria-label={label}
-      title={label}
-    >
+    <button {...rest} type={type} className={classes(variant, size, wide, true)} title={label}>
       <Icon name={icon} size={size === 'sm' ? 'sm' : 'md'} />
     </button>
   );

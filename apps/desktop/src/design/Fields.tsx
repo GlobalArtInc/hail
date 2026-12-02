@@ -219,7 +219,7 @@ export function SecretField({
             setShown((current) => !current);
           }}
         >
-          {shown ? t('app.signin.hide') : t('app.signin.show')}
+          {t('app.signin.show')}
         </button>
       </div>
     </FieldChrome>

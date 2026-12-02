@@ -116,6 +116,9 @@ function Routes() {
       if (!event.metaKey || event.altKey || event.ctrlKey) {
         return;
       }
+      if (document.querySelector('[aria-modal="true"]') !== null) {
+        return;
+      }
       const target = SHORTCUTS[event.key];
       if (target !== undefined) {
         event.preventDefault();

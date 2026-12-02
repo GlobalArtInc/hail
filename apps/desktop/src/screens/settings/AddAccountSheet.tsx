@@ -16,6 +16,7 @@ export function AddAccountSheet({ onClose }: AddAccountSheetProps) {
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState(false);
   const invalid = touched && !ADDRESS_PATTERN.test(address.trim());
+  const passwordMissing = touched && password === '';
 
   const submit = () => {
     setTouched(true);
@@ -55,6 +56,7 @@ export function AddAccountSheet({ onClose }: AddAccountSheetProps) {
         label={t('app.settings.accounts.password')}
         value={password}
         autoComplete="off"
+        error={passwordMissing ? t('app.settings.accounts.password.required') : undefined}
         onChange={(event) => {
           setPassword(event.target.value);
         }}

@@ -197,7 +197,7 @@ function RecentRow({ entry, accountLabel, callable, onCall }: RecentRowProps) {
       ? t('app.recents.missed')
       : entry.outcome === 'no-answer'
         ? t('app.recents.no_answer')
-        : formatDuration(entry.durationSeconds);
+        : formatDuration(entry.durationSeconds, locale);
   const directionLabel =
     entry.outcome === 'missed'
       ? t('app.recents.missed')

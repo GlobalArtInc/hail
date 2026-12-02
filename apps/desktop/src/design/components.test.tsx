@@ -6,6 +6,7 @@ import {
   Banner,
   Button,
   Checkbox,
+  Counter,
   IconButton,
   LevelMeter,
   SecretField,
@@ -27,6 +28,8 @@ describe('buttons', () => {
     const onClick = vi.fn();
     wrap(<IconButton icon="settings" label="Settings" onClick={onClick} />);
     const button = screen.getByRole('button', { name: 'Settings' });
+    expect(button).toHaveAttribute('title', 'Settings');
+    expect(button).not.toHaveAttribute('aria-label');
     await userEvent.tab();
     expect(button).toHaveFocus();
     await userEvent.keyboard('{Enter}');
@@ -69,9 +72,11 @@ describe('form controls', () => {
     wrap(<SecretField label="Password" defaultValue="hunter2" />);
     const input = screen.getByLabelText('Password');
     expect(input).toHaveAttribute('type', 'password');
-    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    const toggle = screen.getByRole('button', { name: 'Show' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(toggle);
     expect(input).toHaveAttribute('type', 'text');
-    expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Show' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('exposes a level meter with its value clamped', () => {
@@ -143,5 +148,41 @@ describe('tooltip', () => {
     expect(host).toHaveAttribute('aria-disabled', 'true');
     const described = document.getElementById(host.getAttribute('aria-describedby') ?? '');
     expect(described).toHaveTextContent("Managed accounts can't be removed");
+  });
+});
+
+describe('counter and inert background', () => {
+  it('adds the count label to the name of the control it sits in', () => {
+    wrap(
+      <a href="#/recents">
+        <span>Recents</span>
+        <Counter count={3} label="3 new" />
+      </a>,
+    );
+    expect(screen.getByRole('link', { name: /^Recents\s*3 new$/ })).toBeInTheDocument();
+  });
+
+  it('makes everything behind a sheet inert and restores it on close', () => {
+    function Host({ open }: HostProps) {
+      return (
+        <I18nProvider preference="en">
+          <main>
+            <button type="button">Trigger</button>
+          </main>
+          <aside>
+            <button type="button">Side</button>
+          </aside>
+          {open ? <Sheet title="Sheet" footer={<Button>Close</Button>} /> : null}
+        </I18nProvider>
+      );
+    }
+    const { rerender } = render(<Host open={false} />);
+    rerender(<Host open />);
+    expect(document.querySelector('main')).toHaveAttribute('inert');
+    expect(document.querySelector('aside')).toHaveAttribute('inert');
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('inert');
+    rerender(<Host open={false} />);
+    expect(document.querySelector('main')).not.toHaveAttribute('inert');
+    expect(document.querySelector('aside')).not.toHaveAttribute('inert');
   });
 });

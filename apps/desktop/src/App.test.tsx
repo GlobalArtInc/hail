@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -65,12 +65,49 @@ describe('dialer', () => {
   });
 });
 
+describe('global shortcuts', () => {
+  it('stops listening once the app unmounts', () => {
+    window.location.hash = '#/keypad';
+    const backend = new MockBackend('ready');
+    const { unmount } = render(<App backend={backend} showDevTools={false} />);
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    expect(window.location.hash).toBe('#/favourites');
+    unmount();
+    fireEvent.keyDown(window, { key: '3', metaKey: true });
+    expect(window.location.hash).toBe('#/favourites');
+  });
+
+  it('does not navigate while a sheet is open', async () => {
+    const user = userEvent.setup();
+    renderApp('ready', '#/settings/accounts');
+    await user.click(screen.getByRole('button', { name: 'Add personal account' }));
+    fireEvent.keyDown(window, { key: '3', metaKey: true });
+    expect(window.location.hash).toBe('#/settings/accounts');
+  });
+});
+
+describe('status region', () => {
+  it('exists before a status appears so the change is announced', () => {
+    const backend = renderApp('ready', '#/keypad');
+    const region = screen.getByRole('status');
+    expect(region).toBeEmptyDOMElement();
+    act(() => {
+      backend.dev.applyScenario('offline');
+    });
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('No network connection');
+  });
+});
+
 describe('compact layout', () => {
   it('keeps the directory search and Do Not Disturb reachable', async () => {
     const user = userEvent.setup();
     setCompact(true);
     const backend = renderApp('ready', '#/directory');
-    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'priya n');
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search people and numbers' }),
+      'priya n',
+    );
     const listbox = screen.getByRole('listbox', { name: 'Directory' });
     expect(within(listbox).getAllByRole('option')).toHaveLength(1);
     const dnd = screen.getByRole('button', { name: 'Do Not Disturb' });
@@ -117,6 +154,10 @@ describe('call screen', () => {
     const pad = screen.getByRole('group', { name: 'Keypad' });
     await user.click(within(pad).getByRole('button', { name: '5 JKL' }));
     expect(backend.getSnapshot().calls[0]?.dtmfSent).toBe('5');
+    fireEvent.keyDown(window, { key: '7', repeat: true });
+    expect(backend.getSnapshot().calls[0]?.dtmfSent).toBe('5');
+    fireEvent.keyDown(window, { key: '7' });
+    expect(backend.getSnapshot().calls[0]?.dtmfSent).toBe('57');
   });
 });
 
@@ -193,6 +234,18 @@ describe('secondary screens', () => {
     await user.type(within(dialog).getByLabelText('SIP address'), 'ana@sip.example.net');
     await user.click(within(dialog).getByRole('button', { name: 'Add and register' }));
     expect(backend.getSnapshot().accounts).toHaveLength(4);
+  });
+
+  it('flags an empty password instead of ignoring the submit', async () => {
+    const user = userEvent.setup();
+    const backend = renderApp('ready', '#/settings/accounts');
+    await user.click(screen.getByRole('button', { name: 'Add personal account' }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText('SIP address'), 'ana@sip.example.net');
+    await user.click(within(dialog).getByRole('button', { name: 'Add and register' }));
+    expect(within(dialog).getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter the account password.');
+    expect(backend.getSnapshot().accounts).toHaveLength(3);
   });
 
   it('explains the denied microphone permission', () => {

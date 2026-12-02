@@ -122,11 +122,14 @@ export function createTranslate(locale: Locale): Translate {
   return (key, params = {}) => formatMessage(messages[key], params, locale);
 }
 
-export function formatDuration(totalSeconds: number): string {
+export function formatDuration(totalSeconds: number, locale: Locale): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  const digits = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false });
+  return formatMessage(
+    catalogs[locale]['common.duration'],
+    { minutes: digits.format(Math.floor(seconds / 60)), seconds: digits.format(seconds % 60) },
+    locale,
+  );
 }
 
 export function formatClock(epochMs: number, locale: Locale): string {

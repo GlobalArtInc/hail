@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ThemePreference } from '../backend/types';
 
@@ -37,7 +37,7 @@ export function applyTheme(preference: ThemePreference): void {
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const [preference, setPreferenceState] = useState<ThemePreference>(readStoredTheme);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyTheme(preference);
   }, [preference]);
 

@@ -90,6 +90,32 @@ const AVATAR_CLASS: Readonly<Record<AvatarSize, string>> = {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+function inertBackground(scrim: HTMLElement): () => void {
+  const marked: Element[] = [];
+  let node: HTMLElement = scrim;
+  while (node.parentElement !== null && node.parentElement !== document.body) {
+    const parent: HTMLElement = node.parentElement;
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling !== node && !sibling.hasAttribute('inert')) {
+        sibling.setAttribute('inert', '');
+        marked.push(sibling);
+      }
+    }
+    node = parent;
+  }
+  for (const sibling of Array.from(document.body.children)) {
+    if (sibling !== node && !sibling.hasAttribute('inert')) {
+      sibling.setAttribute('inert', '');
+      marked.push(sibling);
+    }
+  }
+  return () => {
+    for (const element of marked) {
+      element.removeAttribute('inert');
+    }
+  };
+}
+
 export function initialsOf(name: string | null): string {
   if (name === null || name.trim() === '') {
     return '#';
@@ -277,6 +303,12 @@ export function Sheet({
   const titleId = useId();
   const descriptionId = useId();
   const containerRef = useRef<HTMLFormElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scrim = scrimRef.current;
+    return scrim === null ? undefined : inertBackground(scrim);
+  }, []);
+
   useEffect(() => {
     const container = containerRef.current;
     if (container === null) {
@@ -326,7 +358,7 @@ export function Sheet({
   }, [onClose]);
 
   return (
-    <div className="sheet-scrim">
+    <div className="sheet-scrim" ref={scrimRef}>
       <form
         ref={containerRef}
         className="sheet"

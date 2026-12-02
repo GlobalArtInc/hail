@@ -14,8 +14,8 @@ import {
 } from '../../design';
 import type { IconName } from '../../design';
 import { formatDuration } from '../../i18n';
-import { useT } from '../../i18n/react';
-import type { Translate, TranslationKey } from '../../i18n';
+import { useLocale, useT } from '../../i18n/react';
+import type { Locale, Translate, TranslationKey } from '../../i18n';
 import { hrefFor, useNavigate } from '../../router/route';
 import { MainFrame } from '../../shell/MainFrame';
 import { useCompact } from '../../shell/useCompact';
@@ -76,7 +76,7 @@ function Control({ icon, label, pressed, disabled, end, onClick }: ControlProps)
   );
 }
 
-function lineStatus(call: Call, t: Translate): string {
+function lineStatus(call: Call, t: Translate, locale: Locale): string {
   if (call.reconnecting) {
     return t('app.call.reconnecting');
   }
@@ -84,9 +84,9 @@ function lineStatus(call: Call, t: Translate): string {
     case 'ringing':
       return t('app.call.calling');
     case 'talking':
-      return t('app.call.talking', { time: formatDuration(call.elapsedSeconds) });
+      return t('app.call.talking', { time: formatDuration(call.elapsedSeconds, locale) });
     case 'held':
-      return t('app.call.on_hold', { time: formatDuration(call.heldSeconds) });
+      return t('app.call.on_hold', { time: formatDuration(call.heldSeconds, locale) });
     case 'consult-waiting':
       return t('app.transfer.waiting');
   }
@@ -94,6 +94,7 @@ function lineStatus(call: Call, t: Translate): string {
 
 export function CallScreen() {
   const t = useT();
+  const locale = useLocale();
   const snapshot = useSnapshot();
   const actions = useActions();
   const navigate = useNavigate();
@@ -105,13 +106,13 @@ export function CallScreen() {
   const focusedId = focused?.id ?? null;
 
   useEffect(() => {
-    if (!keypadOpen || focusedId === null) {
+    if (!keypadOpen || transferOpen || focusedId === null) {
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-      if (!typing && DTMF_PATTERN.test(event.key)) {
+      if (!event.repeat && !typing && DTMF_PATTERN.test(event.key)) {
         actions.sendDtmf(focusedId, event.key);
       }
     };
@@ -119,7 +120,7 @@ export function CallScreen() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [keypadOpen, focusedId, actions]);
+  }, [keypadOpen, transferOpen, focusedId, actions]);
 
   if (focused === undefined) {
     return null;
@@ -179,7 +180,7 @@ export function CallScreen() {
                     : undefined
                 }
               >
-                {lineStatus(call, t)}
+                {lineStatus(call, t, locale)}
               </span>
             </div>
             {call.phase === 'held' || call.phase === 'consult-waiting' ? (
@@ -217,7 +218,7 @@ export function CallScreen() {
         <h2 className="call-name">{name}</h2>
         <p className="call-sub">{t('app.call.via', { number, account: account?.label ?? '' })}</p>
         <p className="call-timer" role="timer">
-          {ringing ? t('app.call.ringing') : formatDuration(focused.elapsedSeconds)}
+          {ringing ? t('app.call.ringing') : formatDuration(focused.elapsedSeconds, locale)}
         </p>
         <div className="call-meta">
           {focused.encrypted ? (
