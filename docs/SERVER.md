@@ -34,12 +34,15 @@ does not outweigh shared types. Microservices: no load that justifies them.
 
 ### S-ADR-2. API style: REST + JSON + OpenAPI, WebSocket for events
 
-**Decision.** REST over HTTPS with JSON bodies, described by an OpenAPI 3.1 document generated from
-Rust types (`utoipa`). Server-to-client notifications over one WebSocket per client
-(`/api/v1/events`). The admin console uses a TypeScript client generated from the same OpenAPI.
+**Decision.** REST over HTTPS, described by an OpenAPI 3.1 document generated from Rust types
+(`utoipa`). `/api/v1/*` uses JSON request and response bodies; `/oauth/*` follows OAuth encoding
+(form-encoded requests, JSON responses), see §12 C-1. Server-to-client notifications over one
+WebSocket per client (`/api/v1/events`). The admin console uses a TypeScript client generated from the
+same OpenAPI.
 
 **Why.** Every platform has a good HTTP client; easy to debug with curl; proxies and WAFs understand
-it; the admin console needs it anyway.
+it; the admin console needs it anyway. Keeping `/oauth/*` OAuth-shaped lets standard OAuth libraries
+and proxies work unchanged.
 
 **Rejected.** gRPC (browser console would need grpc-web and a proxy; poorer debuggability for
 self-hosters); GraphQL (per-field authorisation and caching complexity for a small, stable API).
@@ -47,12 +50,12 @@ self-hosters); GraphQL (per-field authorisation and caching complexity for a sma
 **Versioning and compatibility.**
 - Major version in the path (`/api/v1`). Within a major version changes are additive only; clients
   ignore unknown fields. A new major runs alongside the old one for at least 12 months.
-- Clients send `Hail-Client: <app>/<version> core/<version> caps=<list>`; capabilities are short tokens
-  (`ice`, `video`, `dtls-srtp`, `edge`, `flow-negotiate`).
+- Clients send a `Hail-Client` structured header with app, versions, platform and capabilities (§12
+  C-6); capabilities are short tokens (`ice`, `video`, `dtls-srtp`, `edge`, `flow-negotiate`).
 - Discovery advertises supported API majors and `min_client_version`. Below the minimum the client shows
   "update required" and keeps calling with its cached profile (DESIGN principle 1).
 - Each provisioned account carries `requires` capability tokens. A client lacking one shows that account
-  as "needs update" instead of applying a half-understood configuration.
+  as "needs update" instead of applying a half-understood configuration (§12 C-10).
 
 ## 3. Discovery
 
@@ -64,7 +67,9 @@ The user types a server address (`hail.example.com`, a full URL) or a work e-mai
 3. Pre-set by MDM / managed app config, QR code or `hail://connect?server=...` link (stage 3).
 
 The discovery document is public, cacheable for 5 minutes, and contains no secrets. Its shape is final
-from stage 1; a stage 1 server lists only `local`. Example of a stage 3 server:
+from stage 1; a stage 1 server lists only `local`. Hail servers always emit `dev_mode`. Endpoints are
+paths resolved against `issuer` and must be same-origin with it (§12 C-11); methods are parsed one by
+one (§12 C-10). Example of a stage 3 server:
 
 ```json
 { "issuer": "https://hail.example.com", "name": "Example Corp", "api": [1], "min_client_version": "1.0.0",
@@ -73,7 +78,7 @@ from stage 1; a stage 1 server lists only `local`. Example of a stage 3 server:
     { "id": "local", "type": "password", "label": "Hail account", "flow": "challenge" },
     { "id": "corp-sso", "type": "oidc", "label": "Example SSO", "flow": "browser" },
     { "id": "ad", "type": "kerberos", "label": "Windows sign-in", "flow": "negotiate", "spn": "HTTP/hail.example.com" } ],
-  "endpoints": { "authorize": "/oauth/authorize", "token": "/oauth/token", "challenge": "/oauth/challenge" },
+  "endpoints": { "authorize": "/oauth/authorize", "token": "/oauth/token", "challenge": "/oauth/challenge", "revoke": "/oauth/revoke" },
   "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" } }
 ```
 
@@ -81,12 +86,13 @@ from stage 1; a stage 1 server lists only `local`. Example of a stage 3 server:
 
 ### S-ADR-3. The Hail server is the OAuth authorisation server for its own clients
 
-**Decision.** Every sign-in ends at the Hail server's `/oauth/token`, which issues Hail tokens. Identity
-sources are plug-in **methods** behind it. Clients implement **flows**, not methods (DESIGN §4):
+**Decision.** Every sign-in ends at the Hail server's `/oauth/token`, which issues Hail tokens in
+exchange for an authorization code bound by PKCE. Identity sources are plug-in **methods** behind it.
+Clients implement **flows**, not methods (DESIGN §4):
 
 | Flow | Methods using it | Client support |
 |---|---|---|
-| `challenge` | Local password (stage 1); LDAP bind, TOTP step (stage 3) | Stage 1: generic step loop on `/oauth/challenge`, fields described by the server (modelled on draft-ietf-oauth-first-party-apps) |
+| `challenge` | Local password (stage 1); LDAP bind, TOTP step (stage 3) | Stage 1: generic step loop on `/oauth/challenge`, fields described by the server, ends in a code (modelled on draft-ietf-oauth-first-party-apps; §12 C-2 to C-4) |
 | `browser` | Server-hosted password page (stage 1, used by the console); OIDC, SAML via broker (stage 3) | Stage 1: system browser, authorization code + PKCE to the Hail server, which brokers to any IdP |
 | `negotiate` | Kerberos / SPNEGO | Stage 3, needs a client update (OS GSSAPI/SSPI) |
 | `device` | Any `browser` method, completed on another device (RFC 8628) | Stage 3, needs a client update |
@@ -94,22 +100,24 @@ sources are plug-in **methods** behind it. Clients implement **flows**, not meth
 **Why.** Upstream IdPs register exactly one redirect URI (the Hail server's callback), not per-platform
 app URIs; the client knows one protocol; claim mapping and just-in-time user creation live in one
 place. With both generic flows in clients from stage 1, adding OIDC, LDAP or TOTP to a server is a
-server change only. Okta, Entra ID and Google are OIDC presets, not separate code.
+server change only. One token-issuing path (code + PKCE at `/oauth/token`) for every flow keeps device
+binding, refresh rotation and DPoP in one place. Okta, Entra ID and Google are OIDC presets, not
+separate code.
 
 **Rejected.** Clients talking to IdPs directly (every IdP must know every client redirect, claim mapping
 duplicated in every app); OAuth password grant (removed in OAuth 2.1; the challenge endpoint gives the
-same native UX with room for MFA steps); native SAML (Rust SAML libraries depend on xmlsec FFI and
-signature-wrapping bugs are a known attack class; Keycloak/Authentik broker SAML to OIDC today).
+same native UX with room for MFA steps); tokens returned directly by `/oauth/challenge` (second
+token-issuing path, no PKCE protection of the result); native SAML (Rust SAML libraries depend on
+xmlsec FFI and signature-wrapping bugs are a known attack class; Keycloak/Authentik broker SAML to OIDC
+today).
 
 Method plug-in contract: a Rust trait with `describe()` (discovery entry), and either
 `begin_browser()/finish_callback()` or `challenge(step, input)`; result is a verified identity
 (method id, subject, claims) that the identity-mapping layer turns into a Hail user. The stage 1
 password method is implemented through this trait, not beside it.
 
-Challenge protocol: the client posts `{method, auth_session?, inputs}`; the server answers either with
-the next step (`auth_session`, step id, field list with `name`, `kind`, `label`) or with an
-authorization code for `/oauth/token`. A stage 1 client that meets an unknown field `kind` stops with
-"requires a newer version of the app".
+The challenge protocol (parameters, PKCE, `status` discriminator, errors, `auth_session`) is fixed in
+§12 C-2 to C-4.
 
 **Method scope.**
 
@@ -154,24 +162,25 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   takes effect immediately there.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute lifetime
-  from policy (default 180 days).
-- Device: created at first sign-in (platform, app version, model). Stage 2 adds the device's HPKE key
+  from policy (default 180 days). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+- Device: created or reused when tokens are issued for an app client; `device_id` returned in the token
+  response; mutable data through `PUT /api/v1/me/device` (§12 C-5). Stage 2 adds the device's HPKE key
   and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
-  available) and DPoP (RFC 9449) on refresh, so a copied refresh token is useless elsewhere.
+  available) and DPoP (RFC 9449), so a copied refresh token is useless elsewhere (§12 C-2).
 
 ### Flow: browser sign-in (stage 1 hosted page, stage 3 OIDC)
 
 1. Client reads discovery, user picks a `browser` method.
 2. Client creates PKCE verifier and `state`, opens a listener on `127.0.0.1:<random port>` (RFC 8252
    §7.3) on macOS, and opens the system browser at
-   `/oauth/authorize?client_id=hail-desktop&method=<id>&redirect_uri=http://127.0.0.1:<port>/cb&code_challenge=...`.
+   `/oauth/authorize?response_type=code&client_id=hail-desktop&method=<id>&redirect_uri=http://127.0.0.1:<port>/cb&state=...&code_challenge=...&code_challenge_method=S256&device_id=<stored id, if any>`.
    iOS uses `ASWebAuthenticationSession` with a callback scheme; Android (stage 3) Custom Tabs with a
    verified App Link (`https://<server>/app/callback`).
 3. Stage 1: the server shows its own password page. Stage 3 OIDC: the server, as confidential relying
    party, redirects to the IdP with its own PKCE and nonce; the IdP returns to
    `/oauth/callback/<id>`; the server validates the ID token and maps the identity.
 4. The server redirects to the loopback URI with a one-time Hail code; the client exchanges code +
-   verifier at `/oauth/token`.
+   verifier at `/oauth/token` (form-encoded) and stores the returned `device_id`.
 
 Risks: endpoint-security software blocking loopback listeners (device code fallback in stage 3); IdP
 sessions in a browser other than the user's default; phishing servers offering a fake SSO (client shows
@@ -185,9 +194,9 @@ Desktop (silent SSO):
 2. Client asks the OS for a Negotiate token for that SPN using the logged-in user's ticket: Windows SSPI
    (`InitializeSecurityContext`, Negotiate package), macOS GSS.framework, Linux system GSSAPI via
    `dlopen` (ticket cache from SSSD or `kinit`).
-3. Client posts it to `/oauth/challenge` (`method=ad`); the server accepts it with its keytab, rejects
-   NTLM tokens inside Negotiate, maps `user@REALM` to a Hail user (identity link or directory attribute),
-   and returns tokens. Mutual-auth token is checked by the client.
+3. Client posts it to `/oauth/challenge` (`method=ad`, with PKCE as in §12 C-2); the server accepts it
+   with its keytab, rejects NTLM tokens inside Negotiate, maps `user@REALM` to a Hail user (identity
+   link or directory attribute), and returns a code. Mutual-auth token is checked by the client.
 
 Mobile: iOS only through Apple's Kerberos SSO extension configured by MDM; the client then uses the
 browser flow against `/oauth/authorize?method=ad`, which answers `WWW-Authenticate: Negotiate`. Android
@@ -212,13 +221,13 @@ several identity links (local password + SSO).
 | Group | id, name, source (local / claim / LDAP) | Many-to-many with users |
 | IdentityLink | user_id, method_id, subject | Unique per method + subject |
 | AuthMethod | id, type, config (jsonb, secrets encrypted), order, enabled | One row per discovery entry |
-| SipServer | id, label, domain, port (null = SRV/NAPTR), registrar, outbound_proxy, force_outbound_proxy, register (on/off), register_expires, transport (auto / udp / tcp / tls), srtp (off / optional / required), allow_self_signed, ca_pin, rport, keepalive, nat (none / stun / ice / turn, urls, credential ref), custom_dns[2], port_ranges (sip, rtp_audio, rtp_video), dial_plan, voicemail number, pai, dtmf, codecs | PBX connection profile. Field set checked against the Bria Solo dashboard, see 6.1 |
+| SipServer | id, label, domain, port (null = SRV/NAPTR), registrar, outbound_proxy, force_outbound_proxy, register (on/off), register_expires, transport (auto / udp / tcp / tls), srtp (off / optional / required), allow_self_signed, ca_pins, rport, keepalive, nat (none / stun / ice / turn, urls, credential ref), custom_dns[2], port_ranges (sip, rtp_audio, rtp_video), dial_plan, voicemail number, pai, dtmf, codecs | PBX connection profile. Field set checked against the Bria Solo dashboard, see 6.1 |
 | SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, edge on/off, unique_user_per_registration | Concrete line |
 | AccountTemplate (stage 3) | sip_server_id, AOR/auth patterns with `${attr}` | Generates accounts from user attributes |
 | Assignment | account_id, user_id or group_id, order | Group assignment = shared line |
 | Policy | scope (org / group / user), settings (jsonb), locked keys | Merge: org < group < user; locked keys cannot be overridden lower |
-| Device | id, user_id, platform, app/core versions, model, push handle (stage 2), HPKE public key (stage 2), edge credential (stage 2), signing key (stage 3), last_seen, status | Revocable |
-| Session | id, device_id, refresh family, expiry, revoked_at | |
+| Device | id, user_id, client_id, platform, app/core versions, model, os_version, push handle (stage 2), HPKE public key and suite (stage 2), edge credential (stage 2), signing key (stage 3), last_seen, status | One per app installation; revocable, never reactivated (§12 C-5) |
+| Session | id, device_id (null for console sessions), client_id, refresh family, expiry, revoked_at | |
 | RelayRegistration (stage 2) | relay URL, server_id, key ref, status, last_ok, last_error | One row; console shows its health |
 | DirectorySource (stage 3) | type (internal / LDAP / CardDAV), config, schedule | Synced into DirectoryEntry |
 | DirectoryEntry | name, numbers, email, department, photo ref, source | Trigram index for search |
@@ -252,16 +261,18 @@ unscoped query compiles) until stage 4 adds real tenants.
 ## 6. Provisioning
 
 - `GET /api/v1/me/profile` returns the merged profile with an ETag; the client polls on start, on
-  WebSocket `profile_changed`, and every 6 hours.
+  WebSocket `profile_changed` or `resync`, and every 6 hours.
 - Profile content: schema version, organisation name and branding, merged policy, accounts (SIP server
-  settings inlined, `requires`, credential mode, never the secret), directory and voicemail settings,
-  update channel and allowed version range; stage 2 adds `push` (enabled, relay `server_id`).
-- Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials`. That keeps the
-  profile safe to cache and log, and makes every secret delivery a distinct audited event.
+  settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts, never the secret),
+  directory and voicemail settings, update channel and allowed version range; stage 2 adds `push`
+  (enabled, relay `server_id`). Required fields, defaults and per-account tolerant parsing: §12 C-10.
+- Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials` (response shape: §12
+  C-8). That keeps the profile safe to cache and log, and makes every secret delivery a distinct
+  audited event.
 - Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
   always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
 - WebSocket events: `profile_changed`, `session_revoked`, `device_revoked`, `directory_changed`,
-  `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id.
+  `resync`, `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id (§12 C-9).
 
 ### 6.1 SIP profile field reference (from the Bria Solo dashboard)
 
@@ -283,7 +294,7 @@ are Hail's own. Phases are expressed as ROADMAP stages.
 | Register with domain and receive calls | `register` | Stage 1 | Off means an outbound-only line |
 | Transport: automatic / UDP / TCP / TLS | `transport` | Stage 1 | Automatic follows NAPTR priority |
 | SRTP | `srtp` | Stage 1 | Policy `srtp_required` overrides |
-| Self-signed certificate support | `allow_self_signed` | Stage 1 | Admin-only and off by default; `ca_pin` is the preferred way |
+| Self-signed certificate support | `allow_self_signed` | Stage 1 | Admin-only and off by default; `ca_pins` is the preferred way (§12 C-7) |
 | Registration time (3600) | `register_expires` | Stage 1 | |
 | rport, keep-alive | `rport`, `keepalive` | Stage 1 | See DESIGN §5 for the defaults |
 | Voicemail number | `voicemail_number` | Stage 1 | MWI works without it |
@@ -358,13 +369,14 @@ credentials exist only there.
 - **Device handles.** The app obtains its PushKit (or FCM) token and sends it to the relay
   (`POST /v1/handles`) together with the `server_id` from its profile. The relay returns an opaque
   handle: the token, platform, app ID, `server_id` and issue date sealed with the relay's own AEAD key.
-  The relay keeps no handle table. The app gives the handle and its HPKE public key to its Hail server.
-  A handle is valid only in requests signed by the `server_id` sealed inside it, so a server cannot use
-  another server's devices. The app refreshes the handle when the token changes and at least monthly;
-  handles older than 90 days are rejected.
+  The relay keeps no handle table. The app gives the handle and its HPKE public key to its Hail server
+  (`PUT /api/v1/me/device`, §12 C-5). A handle is valid only in requests signed by the `server_id`
+  sealed inside it, so a server cannot use another server's devices. The app refreshes the handle when
+  the token changes and at least monthly; handles older than 90 days are rejected.
 - **Notifications.** `POST /v1/notify` carries handle, kind (`call`, `cancel`, `update`), TTL, collapse
-  ID and a ciphertext of at most 3 KB, HPKE-encrypted (RFC 9180) by the Hail server to the device key.
-  Only `call` becomes a VoIP push. The app decrypts caller name and number on the device.
+  ID and a ciphertext of at most 3 KB, HPKE-encrypted (RFC 9180, suite in §12 C-7) by the Hail server
+  to the device key. Only `call` becomes a VoIP push. The app decrypts caller name and number on the
+  device.
 - **Limits and abuse.** Defaults: 20 call pushes per handle per hour; 300 pushes per minute and 50,000
   per day per server; 10 % of that during a server's first 7 days; 429 with `Retry-After` above the
   limit. A server whose requests produce more than 20 % invalid-token errors from APNs/FCM is suspended
@@ -459,12 +471,12 @@ support, no history or multi-device sync); an own chat service.
 
 React + TypeScript SPA embedded in the server. Signs in through the same OAuth server (browser flow,
 client `hail-console`), keeps the session in an HttpOnly, Secure, SameSite=Strict cookie with a CSRF
-token; strict CSP. Stage 1 role: `admin`. Stage 1 screens: users and groups, SIP servers, SIP accounts
-and assignments, sign-in methods (password settings; list ready for more), policies, devices, audit
-log; dev-mode banner. Stage 2: push and relay registration, relay health, edge status, per-device push
-state with "test push". Stage 3: `helpdesk` and `auditor` roles, method configuration for OIDC, LDAP,
-Kerberos with a "test sign-in" button, directory sources, quality, account templates. Strings through
-OwnLate.
+token; strict CSP. Console sessions create no Device. Stage 1 role: `admin`. Stage 1 screens: users and
+groups, SIP servers, SIP accounts and assignments, sign-in methods (password settings; list ready for
+more), policies, devices, audit log; dev-mode banner. Stage 2: push and relay registration, relay
+health, edge status, per-device push state with "test push". Stage 3: `helpdesk` and `auditor` roles,
+method configuration for OIDC, LDAP, Kerberos with a "test sign-in" button, directory sources, quality,
+account templates. Strings through OwnLate.
 
 ## 10. Deployment
 
@@ -507,3 +519,178 @@ OwnLate.
   with rotation.
 - `cargo deny` (advisories, licences with the no-GPL-linking allow-list from DESIGN ADR-2),
   `cargo audit`, SBOM and Sigstore provenance on releases; fuzzing of JSON inputs to public endpoints.
+
+## 12. API contract decisions
+
+Fixed on 2026-12-02 for `hail-proto` (ROADMAP F2), before any client ships. Where earlier wording in
+this file differed, this section wins.
+
+### C-1. Encoding by path
+
+- `/oauth/token`, `/oauth/challenge`, `/oauth/revoke`: `POST` with `application/x-www-form-urlencoded`
+  bodies (RFC 6749 §4.1.3 and §6, draft-ietf-oauth-first-party-apps §4.1, RFC 7009).
+  `/oauth/authorize`: browser `GET` with query parameters. All `/oauth/*` responses are
+  `application/json`; errors are RFC 6749 §5.2 objects `{error, error_description?, error_uri?}`,
+  plus `auth_session` where C-3 says so.
+- `/api/v1/*`: JSON request and response bodies. Errors are RFC 9457 problem details
+  (`application/problem+json`: `type`, `title`, `status`, `detail`, plus `code`, a stable snake_case
+  string). Invalid or expired access tokens: 401 with `WWW-Authenticate: Bearer error="invalid_token"`
+  (RFC 6750).
+- `/.well-known/hail`: JSON.
+- The OpenAPI document declares the media type per operation. In `hail-proto`, request types for
+  `/oauth/*` are serialised with `serde_urlencoded`, never JSON; their fixtures are `.form` files.
+
+### C-2. Clients, codes and PKCE
+
+- Public client IDs, no secrets: `hail-desktop`, `hail-ios`, `hail-android`, `hail-cli`,
+  `hail-console`.
+- PKCE with `S256` is mandatory for every flow that ends in an authorization code, `challenge`
+  included, from stage 1. The first `/oauth/challenge` request (no `auth_session`) carries
+  `code_challenge` and `code_challenge_method=S256`; the server binds them to the new `auth_session`;
+  later requests of the session may omit them, and a different value is `invalid_request`. A first
+  request without `code_challenge` is `invalid_request`.
+- `/oauth/challenge` never returns tokens. Its final answer is an `authorization_code`, which the client
+  exchanges at `/oauth/token` with `grant_type=authorization_code`, `client_id`, `code`,
+  `code_verifier`, and `redirect_uri` only for browser-flow codes.
+- Authorization codes: single use, 60 s lifetime, bound to client ID, PKCE challenge, the requested
+  `device_id` and, for browser flows, `redirect_uri`. A reused code revokes the tokens issued for it.
+- DPoP (stage 3): discovery adds `dpop_signing_alg_values_supported`. When present, the client sends a
+  DPoP proof header (RFC 9449) on the first `/oauth/challenge` request and on every `/oauth/token`
+  request; the server binds `auth_session`, the code and the refresh family to the key thumbprint
+  (header binding, not `dpop_jkt`), and returns `token_type=DPoP`. Stage 1 clients never send DPoP;
+  stage 1 servers ignore the header. A server requires DPoP only for client versions that support it.
+
+### C-3. Challenge request and response
+
+Request parameters (form): `client_id`, `response_type=code`, `method` (discovery method ID, Hail
+extension), `auth_session` (after the first response), `code_challenge`, `code_challenge_method`,
+`device_id` (optional, C-5), then the current step's inputs as top-level parameters named by its
+fields. These protocol names are reserved; field names match `^[a-z][a-z0-9_]{0,63}$` and must not be
+reserved, which the server checks for every method at start-up.
+
+Response: JSON with a mandatory `status` discriminator.
+
+| `status` | HTTP | Members | Stage 1 client |
+|---|---|---|---|
+| `step` | 200 | `auth_session`, `step`, `fields`, `message`?, `error`? `{code, message}` | Renders the fields |
+| `code` | 200 | `authorization_code` | Exchanges it at `/oauth/token` |
+| anything else (reserved: `wait`, `redirect_to_web`) | 200 | Defined when introduced | Shows "this sign-in step needs a newer version of Hail", does not crash, returns to the method list |
+
+In `hail-proto` this is an internally tagged enum on `status` with a catch-all unit variant
+(`#[serde(other)]`). No untagged enums anywhere in the crate.
+
+Errors:
+- Correctable input (wrong password, wrong one-time code): `status: step`, same `step`, with
+  `error.code` (`invalid_credentials`, `invalid_code`, extensible) and a localised `error.message`; the
+  same answer for an unknown user and a wrong password; `auth_session` stays valid.
+- Terminal: OAuth error object. `invalid_request` 400; `invalid_client` 401; `invalid_session` 400
+  (unknown, expired or finished session: start again without `auth_session`); `access_denied` 403
+  (account disabled or locked, `error_description` shown to the user); `temporarily_unavailable` 429 or
+  503 with `Retry-After` (rate limit, maintenance). Unknown error codes: generic failure showing
+  `error_description`.
+- `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last
+  request; ends when a code is issued, on a terminal error, and after 5 failed inputs; bound to client
+  ID, PKCE challenge and, from stage 3, the DPoP key. Handled as a secret (`Secret` type, redacted in
+  logs); the client discards it on cancel.
+- Labels and messages are localised by the server from `Accept-Language`.
+
+### C-4. Challenge fields
+
+Executor's proposal approved with these rules. `ChallengeField {name, kind, label, required, options}`:
+`required` defaults to true; `kind` is `text`, `secret`, `otp` or `choice` (open enum; an unknown kind
+takes the same "newer version" path as an unknown status); `options` (`{value, label}`) is required and
+non-empty for `choice` and absent otherwise. `step` is a stable machine ID used by tests and logs, never
+shown; `message` is optional display text.
+
+### C-5. Devices
+
+- A Device is one installation of a Hail app (client IDs `hail-desktop`, `hail-ios`, `hail-android`,
+  `hail-cli`). Console sessions have no Device.
+- The server creates or reuses the Device when `/oauth/token` exchanges an authorization code, and
+  returns `device_id` in the token response (an RFC 6749 §5.1 extension member). Platform, app and core
+  versions come from the `Hail-Client` header (C-6), which is required for the app client IDs on all
+  `/oauth/*` and `/api/*` requests (`invalid_request` / 400 without it).
+- Reuse: the client keeps `device_id` in the OS secret store and sends it as `device_id` in the first
+  `/oauth/challenge` request or in the `/oauth/authorize` query. The server reuses the Device when it
+  belongs to the signed-in user and is `active`, and revokes that Device's earlier sessions (one live
+  session per Device). Otherwise (unknown, another user's, revoked) it creates a new Device. A revoked
+  Device is never reactivated: revocation signs that installation out; blocking a person means
+  disabling the user.
+- Mutable data: `PUT /api/v1/me/device` with JSON `{model?, os_version?, push?}`, where `push` is
+  `{handle, hpke_public_key, hpke_suite}` or `null` (unregister). Full replacement of these fields; sent
+  after every sign-in and whenever a value changes. `GET /api/v1/me/device` returns the Device. Versions
+  and `last_seen` are updated from the header on every request, not from the body.
+- Sessions belong to a Device; revoking the Device revokes its sessions; the next refresh gets
+  `invalid_grant` and the client wipes provisioned secrets (DESIGN §3).
+- Device representation approved: `{id, platform, app_version, core_version, model?, os_version?,
+  status, last_seen, push_registered}`. `status` is `active` or `revoked` (open enum; clients treat an
+  unknown value as revoked). `push_registered` is read-only: true when a handle is stored and the last
+  relay delivery for it did not fail.
+
+### C-6. `Hail-Client` header
+
+An RFC 9651 Structured Field Dictionary, parsed with a structured-field library, never by hand:
+`Hail-Client: app="hail-desktop", version="1.0.0", core="1.0.0", platform=macos, caps=(ice video)`.
+`caps` is an inner list of tokens (space-separated, per RFC 9651); unknown keys and tokens are ignored.
+
+### C-7. Time and value formats
+
+- Timestamps: RFC 3339 strings in UTC with `Z`, at most millisecond precision when emitted; JSON Schema
+  `format: date-time`. Clients accept any RFC 3339 offset and normalise to UTC. Durations are integer
+  seconds or the unit named in the field (`expires_in`, `offline_grace_days`).
+- Rust: the `time` crate with its RFC 3339 serde support. `chrono` is not used (RUSTSEC-2026-0543).
+- `ca_pins` (renamed from `ca_pin`; a list so pins can rotate): each item is
+  `sha256:<standard base64, padded, of SHA-256 over the DER SubjectPublicKeyInfo>`. A TLS chain is
+  accepted when the host name matches and any certificate in the presented chain matches any pin; with
+  pins set, the OS trust store is not consulted. The MDM server pin (DESIGN §3) uses the same format.
+- HPKE: suite `x25519-sha256-chacha20poly1305` (RFC 9180 KEM 0x0020, KDF 0x0001, AEAD 0x0003, base
+  mode). `hpke_public_key` is the 32-byte raw public key in base64url without padding; `hpke_suite` names
+  the suite and has only this value in stages 2 and 3.
+- IDs are opaque strings; clients never parse them.
+- Discovery `dev_mode`: Hail servers always emit it; a missing field means false (older or third-party
+  servers).
+
+### C-8. Credentials response
+
+`{account_id, mode, auth_user, password, realm?, expires_at?}`. `auth_user` is required in every mode,
+because edge and ephemeral user names differ from the AOR. `password` is the digest password in every
+mode (PBX password, per-device edge password, HMAC-derived password). `expires_at` is required for
+`ephemeral` and absent otherwise. In the profile, the account's `edge: bool` becomes an optional object
+`edge {uri}`; `credential_mode = edge` exactly when `edge` is present, and such accounts always list
+`edge` in `requires`, so a stage 1 client shows them as "needs update".
+
+### C-9. Events
+
+- `GET /api/v1/events?last_event_id=<id>` upgraded to WebSocket, with `Authorization: Bearer`.
+  Envelope `{id, type, time, data?}` approved; `id` is opaque and ordered per user; the server keeps
+  events for 24 hours. An unknown or expired `last_event_id` makes the server send `resync` first, and
+  the client refetches profile, directory and history. Unknown event types are ignored. `data` never
+  carries secrets.
+- Close codes: 4001 access token expired (refresh, reconnect with `last_event_id`); 4003 session
+  revoked (sent after the `session_revoked` event).
+
+### C-10. Tolerant parsing of the profile and discovery
+
+- Required in the profile: `schema_version`, `organisation.name`, `policy` (may be empty), `accounts`
+  (may be empty). Required per account: `id`, `aor`, `credential_mode`, `sip_server.id`,
+  `sip_server.domain`. Every other field is optional with a default: `label` = domain, `register` =
+  true, `transport` = auto, `srtp` = optional, `rport` = true, `register_expires` = 3600, `keepalive` =
+  30 s on TCP/TLS and 25 s on UDP, `dtmf` = rfc2833, `nat` = none, other booleans false, lists empty.
+- `accounts` is parsed element by element. An element that fails to parse, lists a `requires` token the
+  client does not support, or contains an unknown enum value is kept as "needs update" (with its `id`
+  and label when readable) and never registered; the rest of the profile applies. Discovery
+  `auth_methods` are parsed the same way.
+- Unknown policy values fall back per key: `manual_accounts` → deny, `recording` → off; unknown codec
+  names are dropped from lists, and an empty list means the client's defaults. The settings screen then
+  shows "some settings need an app update".
+- Server rule: any field or enum value added after schema version 1 that a client must understand to use
+  an account correctly ships with a capability token in that account's `requires`. `schema_version`
+  changes only for breaking changes; a client that does not know the version keeps its cached profile
+  and shows "update required".
+- The client caches the profile as received JSON and re-parses it on start with the same rules.
+
+### C-11. Discovery endpoints
+
+`endpoints` contains `authorize`, `token`, `challenge` and `revoke`. All are paths resolved against
+`issuer` and must be same-origin with it; the client rejects a discovery document that violates this.
+Sign-out sends the refresh token to `/oauth/revoke` (form, RFC 7009), which revokes the session.
