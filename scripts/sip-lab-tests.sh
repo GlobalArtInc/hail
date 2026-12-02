@@ -6,10 +6,12 @@ interop="$repo/interop"
 fixtures="$repo/crates/hail-sip/tests/fixtures"
 builder_image="localhost/hail-sip-lab-builder:local"
 runner_image="localhost/hail-interop-sipp:local"
-target_volume="hail-sip-lab-target"
-registry_volume="hail-sip-lab-registry"
+target_volume="${SIP_LAB_TARGET_VOLUME:-hail-sip-lab-target}"
+registry_volume="${SIP_LAB_REGISTRY_VOLUME:-hail-sip-lab-registry}"
 network="hail-interop_lab"
 asterisk="hail-interop-asterisk"
+far_end="hail-interop-baresip"
+far_end_user="1003"
 toolchain="1.99.1"
 wait_seconds="${SIP_LAB_WAIT_SECONDS:-180}"
 state_dir="${TMPDIR:-/tmp}/hail-sip-lab-$(id -u)"
@@ -26,11 +28,15 @@ usage() {
 usage: sip-lab-tests.sh [up|run|down|clean]
 
   (none)  bring the lab up, run the hail-sip lab tests, always bring the lab down
-  up      generate certificates, start Asterisk, build the SIPp and builder images
+  up      generate certificates, start Asterisk and the baresip far end (user 1003),
+          build the SIPp and builder images
   run     build the lab tests for Linux and run them inside the lab network;
           extra arguments go to the test binary (for example a test name filter)
   down    remove the container and network that 'up' created, nothing else
   clean   remove the build cache volumes and the builder image
+
+SIP_LAB_TARGET_VOLUME and SIP_LAB_REGISTRY_VOLUME name other build cache volumes,
+for example to build a modified copy of the tree without touching the shared cache.
 USAGE
 }
 
@@ -83,6 +89,30 @@ wait_asterisk() {
     done
 }
 
+far_end_state() {
+    podman inspect --format '{{.State.Status}}' "$far_end" 2>/dev/null || echo "missing"
+}
+
+wait_far_end() {
+    local deadline=$((SECONDS + wait_seconds))
+    while :; do
+        if [ "$(far_end_state)" != "running" ]; then
+            echo "the baresip far end is not running ($(far_end_state))" >&2
+            compose --profile baresip logs --tail 40 baresip >&2 || true
+            return 1
+        fi
+        if podman exec "$asterisk" asterisk -rx "pjsip show contacts" 2>/dev/null | grep -q "Contact: *$far_end_user/"; then
+            return 0
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "timed out after ${wait_seconds}s waiting for $far_end_user to register" >&2
+            compose --profile baresip logs --tail 40 baresip >&2 || true
+            return 1
+        fi
+        sleep 2
+    done
+}
+
 remember() {
     if ! grep -qx "$1" "$owned_file" 2>/dev/null; then
         echo "$1" >>"$owned_file"
@@ -97,9 +127,14 @@ cmd_up() {
     if ! podman container exists "$asterisk"; then
         remember asterisk
     fi
+    if ! podman container exists "$far_end"; then
+        remember baresip
+    fi
     "$interop/certs/gen.sh"
     compose up -d asterisk
     wait_asterisk
+    compose --profile baresip up -d baresip
+    wait_far_end
     compose --profile tools build sipp
     podman build -t "$builder_image" -f "$fixtures/Containerfile.builder" "$fixtures"
 }
@@ -112,6 +147,10 @@ cmd_run() {
     fi
     if [ "$(asterisk_state)" != "running healthy" ]; then
         echo "asterisk is not up; run 'sip-lab-tests.sh up' first" >&2
+        return 2
+    fi
+    if [ "$(far_end_state)" != "running" ]; then
+        echo "the baresip far end is not up; run 'sip-lab-tests.sh up' first" >&2
         return 2
     fi
     executable="$(podman run --rm \
@@ -144,6 +183,9 @@ cmd_run() {
 
 cmd_down() {
     local attached
+    if grep -qx baresip "$owned_file" 2>/dev/null; then
+        compose --profile baresip rm -s -f baresip
+    fi
     if grep -qx asterisk "$owned_file" 2>/dev/null; then
         compose rm -s -f asterisk
     fi

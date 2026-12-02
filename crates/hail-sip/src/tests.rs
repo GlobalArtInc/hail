@@ -9,6 +9,9 @@ use crate::config::{prepare_account, prepare_engine, prepare_target, render_engi
 use crate::runtime::{Callback, inject, pem_certificate};
 use crate::*;
 
+mod features;
+mod peer;
+
 static ENGINE_TESTS: Mutex<()> = Mutex::new(());
 static UNIQUE: AtomicUsize = AtomicUsize::new(0);
 
@@ -227,6 +230,16 @@ fn account_line_is_built_from_validated_parts() {
         "<sip:1001@asterisk.lab:5061;transport=tls>;regint=600;answermode=manual;mwi=no;call_transfer=yes;dtmfmode=auto;audio_codecs=PCMU/8000/1,opus/48000/2;outbound=\"sip:proxy.lab:5070;transport=tls\";mediaenc=srtp;medianat=stun;stunserver=\"stun:stun.lab\""
     );
     assert_eq!(&prepared.password[..], format!("{PASSWORD}\0").as_bytes());
+    for (mode, param) in [
+        (DtmfMode::Rfc4733, "dtmfmode=rtpevent;"),
+        (DtmfMode::SipInfo, "dtmfmode=info;"),
+        (DtmfMode::Auto, "dtmfmode=auto;"),
+    ] {
+        account.dtmf_mode = mode;
+        let prepared = prepare_account(&account).expect("valid account");
+        let line = prepared.line.to_str().expect("utf-8");
+        assert!(line.contains(param), "{line}");
+    }
 }
 
 #[test]
@@ -468,6 +481,20 @@ fn engine_configuration_is_validated() {
             }),
             EngineError::InvalidConfig(
                 "audio file path must be absolute without whitespace, commas or semicolons",
+            ),
+        ),
+        (
+            "transfer timeout zero",
+            Box::new(|c| c.transfer_request_timeout = Duration::ZERO),
+            EngineError::InvalidConfig(
+                "transfer_request_timeout must be between 1 and 300 seconds",
+            ),
+        ),
+        (
+            "transfer timeout long",
+            Box::new(|c| c.transfer_request_timeout = Duration::from_secs(301)),
+            EngineError::InvalidConfig(
+                "transfer_request_timeout must be between 1 and 300 seconds",
             ),
         ),
     ];

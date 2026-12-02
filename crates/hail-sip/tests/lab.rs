@@ -1,16 +1,17 @@
 use std::collections::BTreeSet;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hail_sip::{
-    AccountConfig, AccountId, AudioConfig, CallId, CallState, EngineConfig, EngineError,
-    EngineEvent, EventStream, Limit, RegistrationFailure, RegistrationState, Secret, SipEngine,
-    SrtpMode, StopReason, TerminationReason, TlsPolicy, TlsTrust, Transport, Uuid,
+    AccountConfig, AccountId, AudioConfig, CallId, CallState, DtmfMode, EngineConfig, EngineError,
+    EngineEvent, EventStream, Limit, MAX_PENDING_TRANSFERS, RegistrationFailure, RegistrationState,
+    Secret, SipEngine, SrtpMode, StopReason, TerminationReason, TlsPolicy, TlsTrust, TransferId,
+    TransferState, Transport, Uuid,
 };
 
 static LAB: Mutex<()> = Mutex::new(());
@@ -20,6 +21,9 @@ const OWNER: &str = "1001";
 const OWNER_PASSWORD: &str = "test-1001";
 const EVENT_WAIT: Duration = Duration::from_secs(40);
 const SIPP_PORT: &str = "15060";
+const UAS_PORT: u16 = 15070;
+const FAR_END: &str = "1003";
+const UAS_START: Duration = Duration::from_secs(10);
 
 struct Lab {
     host: String,
@@ -136,6 +140,54 @@ impl Lab {
         }
     }
 
+    fn sipp_uas(&self, scenario: &str, calls: usize, keys: &[(&str, &str)]) -> FarEnd {
+        let run = self
+            .work
+            .join(format!("sipp-{}", UNIQUE.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&run).expect("sipp directory");
+        let ip = runner_ip(self);
+        let mut command = Command::new(&self.sipp);
+        command
+            .current_dir(&run)
+            .arg("-sf")
+            .arg(self.fixture(scenario))
+            .args(["-s", "far", "-i", &ip.to_string(), "-mi", &ip.to_string()])
+            .args(["-p", &UAS_PORT.to_string(), "-t", "u1"])
+            .args(["-m", &calls.to_string()])
+            .args([
+                "-timeout",
+                "90s",
+                "-timeout_error",
+                "-nostdin",
+                "-trace_err",
+                "-trace_msg",
+            ]);
+        for (key, value) in keys {
+            command.args(["-key", key, value]);
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = command.spawn().expect("sipp starts");
+        let sipp = Sipp {
+            handle: std::thread::spawn(move || child.wait_with_output()),
+            run,
+        };
+        let deadline = Instant::now() + UAS_START;
+        while !udp_listening(UAS_PORT) {
+            if sipp.handle.is_finished() || Instant::now() >= deadline {
+                let report = sipp.finish().err().unwrap_or_default();
+                panic!("the SIPp far end did not start listening: {report}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        FarEnd {
+            sipp,
+            uri: format!("sip:far@{ip}:{UAS_PORT}"),
+        }
+    }
+
     fn scenario(&self, name: &str) -> PathBuf {
         self.scenarios.join(name)
     }
@@ -156,6 +208,52 @@ impl Drop for Lab {
 struct Sipp {
     handle: JoinHandle<std::io::Result<Output>>,
     run: PathBuf,
+}
+
+struct FarEnd {
+    sipp: Sipp,
+    uri: String,
+}
+
+impl FarEnd {
+    fn trace(self) -> (Result<(), String>, String) {
+        let run = self.sipp.run.clone();
+        let outcome = self.sipp.finish();
+        (outcome, messages(&run))
+    }
+
+    fn complete(self) -> String {
+        let (outcome, trace) = self.trace();
+        outcome.unwrap_or_else(|report| panic!("the SIPp far end failed: {report}"));
+        trace
+    }
+}
+
+fn udp_listening(port: u16) -> bool {
+    let suffix = format!(":{port:04X}");
+    ["/proc/net/udp", "/proc/net/udp6"].iter().any(|table| {
+        std::fs::read_to_string(table).is_ok_and(|text| {
+            text.lines().skip(1).any(|line| {
+                line.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|local| local.ends_with(&suffix))
+            })
+        })
+    })
+}
+
+fn messages(run: &Path) -> String {
+    std::fs::read_dir(run)
+        .expect("sipp directory")
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with("_messages.log")
+        })
+        .map(|entry| std::fs::read_to_string(entry.path()).expect("sipp message log"))
+        .collect()
 }
 
 impl Sipp {
@@ -252,8 +350,9 @@ async fn until(
 ) -> Vec<EngineEvent> {
     let mut seen = Vec::new();
     loop {
-        let event = next_event(events)
+        let event = tokio::time::timeout(EVENT_WAIT, events.recv())
             .await
+            .unwrap_or_else(|_| panic!("timed out waiting for an engine event; saw {seen:?}"))
             .unwrap_or_else(|| panic!("event stream ended; saw {seen:?}"));
         let done = wanted(&event);
         seen.push(event);
@@ -505,6 +604,14 @@ fn an_outbound_account_registers_with_an_instance_id() {
         assert!(register.contains(&instance), "{register}");
         assert!(register.contains("reg-id=1"), "{register}");
     }
+}
+
+fn runner_ip(lab: &Lab) -> IpAddr {
+    let probe = UdpSocket::bind("0.0.0.0:0").expect("probe socket");
+    probe
+        .connect(lab_address(lab, 5060))
+        .expect("route to the lab");
+    probe.local_addr().expect("local address").ip()
 }
 
 fn lab_address(lab: &Lab, port: u16) -> SocketAddr {
@@ -872,4 +979,579 @@ fn parallel_calls_and_hangups_leave_the_engine_healthy() {
         );
         engine.shutdown().await;
     });
+}
+
+fn held(call: CallId, local: bool, remote: bool) -> impl Fn(&EngineEvent) -> bool {
+    move |event| {
+        matches!(
+            event,
+            EngineEvent::CallState {
+                call: id,
+                state: CallState::Held { local: l, remote: r, .. },
+            } if *id == call && *l == local && *r == remote
+        )
+    }
+}
+
+async fn change_hold(engine: &SipEngine, call: CallId, hold: bool) {
+    let deadline = Instant::now() + EVENT_WAIT;
+    loop {
+        let reply = if hold {
+            engine.hold(call)
+        } else {
+            engine.resume(call)
+        };
+        match reply.expect("queued").await {
+            Ok(()) => return,
+            Err(EngineError::InvalidState) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => panic!("hold {hold}: {error}"),
+        }
+    }
+}
+
+fn transfer_progress(events: &[EngineEvent], call: CallId) -> Vec<TransferState> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::TransferProgress {
+                call: id, state, ..
+            } if *id == call => Some(*state),
+            _ => None,
+        })
+        .collect()
+}
+
+fn requests(events: &[EngineEvent]) -> Vec<(CallId, TransferId, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::TransferRequested {
+                call, id, target, ..
+            } => Some((*call, *id, target.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn declined(state: &TransferState) -> bool {
+    matches!(
+        state,
+        TransferState::Failed {
+            status: Some(603),
+            ..
+        }
+    )
+}
+
+async fn connect(
+    engine: &SipEngine,
+    events: &mut EventStream,
+    account: AccountId,
+    uri: &str,
+) -> (CallId, Vec<EngineEvent>) {
+    let call = engine
+        .call(account, uri)
+        .expect("queued")
+        .await
+        .expect("calling");
+    let seen = until(
+        events,
+        call_state(call, |state| established(state) || terminated(state)),
+    )
+    .await;
+    assert!(
+        matches!(
+            seen.last(),
+            Some(EngineEvent::CallState {
+                state: CallState::Established,
+                ..
+            })
+        ),
+        "{seen:?}"
+    );
+    (call, seen)
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn hold_resume_and_dtmf_reach_a_sipp_far_end_and_come_back() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Udp)).await;
+        let far = lab.sipp_uas("uas_hold_dtmf.xml", 1, &[]);
+        let (call, _) = connect(&engine, &mut events, account, &far.uri).await;
+        change_hold(&engine, call, true).await;
+        until(&mut events, held(call, true, false)).await;
+        change_hold(&engine, call, false).await;
+        until(&mut events, call_state(call, established)).await;
+        engine
+            .send_dtmf(call, "5", DtmfMode::SipInfo)
+            .expect("queued")
+            .await
+            .expect("digits queued");
+        let seen = until(
+            &mut events,
+            |event| matches!(event, EngineEvent::DtmfReceived { call: id, .. } if *id == call),
+        )
+        .await;
+        let remote_hold = seen
+            .iter()
+            .position(held(call, false, true))
+            .unwrap_or_else(|| panic!("no remote hold in {seen:?}"));
+        assert!(
+            seen[remote_hold..]
+                .iter()
+                .any(call_state(call, established)),
+            "{seen:?}"
+        );
+        assert!(
+            matches!(
+                seen.last(),
+                Some(EngineEvent::DtmfReceived { digit: '9', .. })
+            ),
+            "{seen:?}"
+        );
+        engine.hangup(call).expect("queued").await.expect("hung up");
+        let trace = far.complete();
+        assert!(trace.contains("a=sendonly"), "{trace}");
+        assert!(trace.contains("Signal=5"), "{trace}");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn dtmf_in_every_mode_is_echoed_back_by_asterisk() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Tls)).await;
+        let (call, _) = connect(
+            &engine,
+            &mut events,
+            account,
+            &lab.target("9196", Transport::Tls),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (digits, mode) in [
+            ("12", DtmfMode::Rfc4733),
+            ("34", DtmfMode::SipInfo),
+            ("56", DtmfMode::Auto),
+        ] {
+            engine
+                .send_dtmf(call, digits, mode)
+                .expect("queued")
+                .await
+                .expect("digits queued");
+            let mut echoed = String::new();
+            while echoed.len() < digits.len() {
+                match next_event(&mut events).await {
+                    Some(EngineEvent::DtmfReceived {
+                        call: id, digit, ..
+                    }) if id == call => {
+                        echoed.push(digit);
+                    }
+                    Some(EngineEvent::CallState {
+                        state: CallState::Terminated { .. },
+                        ..
+                    }) => panic!("the echo call ended while waiting for {digits} ({mode:?})"),
+                    Some(_) => {}
+                    None => panic!("event stream ended"),
+                }
+            }
+            assert_eq!(echoed, digits, "{mode:?}");
+        }
+        engine.hangup(call).expect("queued").await.expect("hung up");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn a_blind_transfer_through_asterisk_ends_the_call_as_transferred() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Tls)).await;
+        let caller = lab.sipp(&lab.fixture("uac_long_call.xml"), "caller.csv", OWNER);
+        let (call, _) = incoming(&mut events, account).await;
+        engine
+            .answer(call)
+            .expect("queued")
+            .await
+            .expect("answered");
+        until(&mut events, call_state(call, established)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        engine
+            .transfer_blind(call, &lab.target(FAR_END, Transport::Tls))
+            .expect("queued")
+            .await
+            .expect("referred");
+        let seen = until(&mut events, call_state(call, terminated)).await;
+        assert_eq!(
+            transfer_progress(&seen, call),
+            [TransferState::Trying, TransferState::Succeeded],
+            "{seen:?}"
+        );
+        assert_eq!(
+            termination(&seen, call),
+            (TerminationReason::Transferred, None)
+        );
+        caller
+            .finish()
+            .unwrap_or_else(|report| panic!("the transferred caller failed: {report}"));
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn an_attended_transfer_through_asterisk_replaces_the_consultation_call() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Tls)).await;
+        let caller = lab.sipp(&lab.fixture("uac_long_call.xml"), "caller.csv", OWNER);
+        let (call, _) = incoming(&mut events, account).await;
+        engine
+            .answer(call)
+            .expect("queued")
+            .await
+            .expect("answered");
+        until(&mut events, call_state(call, established)).await;
+        change_hold(&engine, call, true).await;
+        let (consultation, _) = connect(
+            &engine,
+            &mut events,
+            account,
+            &lab.target("9198", Transport::Tls),
+        )
+        .await;
+        engine
+            .transfer_attended(call, consultation)
+            .expect("queued")
+            .await
+            .expect("referred");
+        let mut seen = until(&mut events, call_state(call, terminated)).await;
+        assert_eq!(
+            transfer_progress(&seen, call),
+            [TransferState::Trying, TransferState::Succeeded],
+            "{seen:?}"
+        );
+        assert_eq!(
+            termination(&seen, call),
+            (TerminationReason::Transferred, None)
+        );
+        if !seen.iter().any(call_state(consultation, terminated)) {
+            seen = until(&mut events, call_state(consultation, terminated)).await;
+        }
+        let (reason, _) = termination(&seen, consultation);
+        assert_eq!(reason, TerminationReason::RemoteHangup);
+        caller
+            .finish()
+            .unwrap_or_else(|report| panic!("the transferred caller failed: {report}"));
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn an_incoming_refer_from_sipp_is_accepted_and_the_target_is_called() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Udp)).await;
+        let target = lab.target("9196", Transport::Udp);
+        let far = lab.sipp_uas("uas_refer.xml", 1, &[("target", &target)]);
+        let (call, _) = connect(&engine, &mut events, account, &far.uri).await;
+        let seen = until(&mut events, |event| {
+            matches!(event, EngineEvent::TransferRequested { .. })
+        })
+        .await;
+        let found = requests(&seen);
+        let [(asked, id, ref requested)] = found[..] else {
+            panic!("{seen:?}");
+        };
+        assert_eq!((asked, requested.as_str()), (call, target.as_str()));
+        let replacement = engine
+            .accept_transfer(id)
+            .expect("queued")
+            .await
+            .expect("calling the target");
+        assert_eq!(
+            engine.accept_transfer(id).expect("queued").await,
+            Err(EngineError::UnknownTransfer)
+        );
+        let seen = until(&mut events, call_state(call, terminated)).await;
+        assert!(
+            seen.iter().any(call_state(replacement, established)),
+            "{seen:?}"
+        );
+        assert_eq!(
+            transfer_progress(&seen, call).last(),
+            Some(&TransferState::Succeeded),
+            "{seen:?}"
+        );
+        assert_eq!(
+            termination(&seen, call),
+            (TerminationReason::Transferred, None)
+        );
+        let trace = far.complete();
+        assert!(trace.contains("message/sipfrag"), "{trace}");
+        assert!(trace.contains("Subscription-State: terminated"), "{trace}");
+        engine
+            .hangup(replacement)
+            .expect("queued")
+            .await
+            .expect("hung up");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn an_incoming_refer_is_declined_on_request_and_after_the_timeout() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let mut config = lab.trusted();
+    config.transfer_request_timeout = Duration::from_secs(2);
+    let (engine, mut events) = SipEngine::start(config).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Udp)).await;
+        let target = lab.target("9196", Transport::Udp);
+        let far = lab.sipp_uas("uas_refer.xml", 2, &[("target", &target)]);
+
+        let (call, _) = connect(&engine, &mut events, account, &far.uri).await;
+        let seen = until(&mut events, |event| {
+            matches!(event, EngineEvent::TransferRequested { .. })
+        })
+        .await;
+        let [(_, id, _)] = requests(&seen)[..] else {
+            panic!("{seen:?}");
+        };
+        engine
+            .reject_transfer(id, 603)
+            .expect("queued")
+            .await
+            .expect("declined");
+        assert_eq!(
+            engine.reject_transfer(id, 603).expect("queued").await,
+            Err(EngineError::UnknownTransfer)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        engine.hangup(call).expect("queued").await.expect("hung up");
+
+        let (call, _) = connect(&engine, &mut events, account, &far.uri).await;
+        let seen = until(&mut events, |event| {
+            matches!(event, EngineEvent::TransferRequested { .. })
+        })
+        .await;
+        let [(_, id, _)] = requests(&seen)[..] else {
+            panic!("{seen:?}");
+        };
+        let asked = Instant::now();
+        let seen = until(&mut events, |event| {
+            matches!(event, EngineEvent::TransferProgress { call: c, state, .. } if *c == call && declined(state))
+        })
+        .await;
+        let waited = asked.elapsed();
+        assert!(
+            (Duration::from_millis(1_800)..Duration::from_secs(4)).contains(&waited),
+            "{waited:?} {seen:?}"
+        );
+        assert_eq!(
+            engine.accept_transfer(id).expect("queued").await,
+            Err(EngineError::UnknownTransfer)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        engine.hangup(call).expect("queued").await.expect("hung up");
+        let trace = far.complete();
+        assert_eq!(trace.matches("SIP/2.0 603 Decline").count(), 2, "{trace}");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn a_refer_flood_from_five_calls_leaves_four_requests_pending() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let mut config = lab.trusted();
+    config.transfer_request_timeout = Duration::from_secs(5);
+    let (engine, mut events) = SipEngine::start(config).expect("engine start");
+    let flood = MAX_PENDING_TRANSFERS + 1;
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Udp)).await;
+        let target = lab.target("9196", Transport::Udp);
+        let far = lab.sipp_uas("uas_refer.xml", flood, &[("target", &target)]);
+        let mut log = Vec::new();
+        let mut calls = Vec::new();
+        for _ in 0..flood {
+            let (call, seen) = connect(&engine, &mut events, account, &far.uri).await;
+            log.extend(seen);
+            calls.push(call);
+        }
+        while requests(&log).len() < MAX_PENDING_TRANSFERS {
+            log.extend(next_event(&mut events).await);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let snapshot = engine.snapshot().expect("queued").await.expect("snapshot");
+        assert_eq!(snapshot.transfer_requests.len(), MAX_PENDING_TRANSFERS);
+        let declined_count = |log: &[EngineEvent]| {
+            calls
+                .iter()
+                .filter(|call| transfer_progress(log, **call).iter().any(declined))
+                .count()
+        };
+        while declined_count(&log) < MAX_PENDING_TRANSFERS {
+            log.extend(next_event(&mut events).await);
+        }
+        assert_eq!(requests(&log).len(), MAX_PENDING_TRANSFERS, "{log:?}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for call in calls {
+            engine.hangup(call).expect("queued").await.expect("hung up");
+        }
+        let trace = far.complete();
+        assert_eq!(
+            trace.matches("SIP/2.0 503 Service Unavailable").count(),
+            1,
+            "{trace}"
+        );
+        assert_eq!(
+            trace.matches("SIP/2.0 603 Decline").count(),
+            MAX_PENDING_TRANSFERS,
+            "{trace}"
+        );
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn twenty_parallel_hold_and_resume_requests_leave_the_call_consistent() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    let engine = Arc::new(engine);
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Tls)).await;
+        let (call, _) = connect(
+            &engine,
+            &mut events,
+            account,
+            &lab.target("9198", Transport::Tls),
+        )
+        .await;
+        let tasks: Vec<_> = (0..20u64)
+            .map(|n| {
+                let engine = Arc::clone(&engine);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(n * 30)).await;
+                    let reply = if n % 2 == 0 {
+                        engine.hold(call)
+                    } else {
+                        engine.resume(call)
+                    };
+                    match reply {
+                        Ok(reply) => reply.await,
+                        Err(error) => Err(error),
+                    }
+                })
+            })
+            .collect();
+        let mut applied = 0;
+        for task in tasks {
+            match task.await.expect("task") {
+                Ok(()) => applied += 1,
+                Err(EngineError::InvalidState | EngineError::Busy) => {}
+                Err(other) => panic!("{other}"),
+            }
+        }
+        assert!(applied >= 1);
+        change_hold(&engine, call, false).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let snapshot = engine.snapshot().expect("queued").await.expect("snapshot");
+        let summary = snapshot
+            .calls
+            .iter()
+            .find(|summary| summary.call == call)
+            .expect("the call survived");
+        assert!(!summary.local_hold && !summary.remote_hold, "{summary:?}");
+        change_hold(&engine, call, true).await;
+        engine.hangup(call).expect("queued").await.expect("hung up");
+        let seen = until(&mut events, call_state(call, terminated)).await;
+        assert_eq!(
+            termination(&seen, call),
+            (TerminationReason::LocalHangup, None)
+        );
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn shutdown_with_a_held_call_a_pending_transfer_and_queued_digits_releases_everything() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    #[cfg(debug_assertions)]
+    let blocks = || {
+        let lease = hail_sip_sys::EngineLease::try_acquire().expect("no engine is running");
+        hail_sip_sys::allocated_blocks(&lease)
+    };
+    #[cfg(debug_assertions)]
+    let baseline = blocks();
+
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        let account = register(&engine, &mut events, lab.account(Transport::Udp)).await;
+        let (held_call, _) = connect(
+            &engine,
+            &mut events,
+            account,
+            &lab.target("9198", Transport::Udp),
+        )
+        .await;
+        change_hold(&engine, held_call, true).await;
+        engine
+            .send_dtmf(held_call, &"1".repeat(32), DtmfMode::SipInfo)
+            .expect("queued")
+            .await
+            .expect("digits queued");
+        let target = lab.target("9196", Transport::Udp);
+        let far = lab.sipp_uas("uas_refer.xml", 1, &[("target", &target)]);
+        let (referred, _) = connect(&engine, &mut events, account, &far.uri).await;
+        until(&mut events, |event| {
+            matches!(event, EngineEvent::TransferRequested { call, .. } if *call == referred)
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        engine.shutdown().await;
+        let seen = until(&mut events, |event| {
+            matches!(event, EngineEvent::EngineStopped { .. })
+        })
+        .await;
+        for call in [held_call, referred] {
+            assert_eq!(
+                termination(&seen, call),
+                (TerminationReason::EngineShutdown, None)
+            );
+        }
+        let (_, trace) = far.trace();
+        let notified = trace
+            .find("SIP/2.0 487 Request Terminated")
+            .unwrap_or_else(|| panic!("no final NOTIFY: {trace}"));
+        assert!(trace[notified..].contains("BYE sip:"), "{trace}");
+    });
+    drop(engine);
+    #[cfg(debug_assertions)]
+    assert_eq!(blocks(), baseline);
 }
