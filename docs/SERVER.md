@@ -549,6 +549,20 @@ account templates. Strings through OwnLate.
   organisation and the `local` password sign-in method on first start; later starts change nothing, and a
   method an administrator disabled stays disabled. A `local` method deleted by hand is created again at the
   next start.
+- **Credential delivery limits.** `[credentials] per_minute` (default 30, 1 to 10 000,
+  `HAIL_CREDENTIALS_PER_MINUTE`) caps deliveries per session; `per_user_per_minute` (default 120, 1 to
+  100 000, `HAIL_CREDENTIALS_PER_USER_PER_MINUTE`) is one budget shared by all sessions and devices of a
+  user; `audited_denials_per_minute` (default 10, 1 to 10 000,
+  `HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE`) caps how many refused requests per session are written
+  to the audit log, the rest are only counted in `hail_credentials_unaudited_denials_total`. The windows
+  are fixed one-minute windows kept in the memory of each replica: with N replicas a client spread over
+  them gets up to N times each limit, and a restart starts the windows afresh. Each replica tracks at
+  most 10 000 sessions, 10 000 users and 10 000 sessions with refused requests at a time. Ended windows
+  are dropped first; while the table is still full, a request from a session or user that is not tracked
+  yet gets 429 with `Retry-After` until the oldest window ends, and a refusal beyond the table is not
+  audited. A tracked window is never dropped before it ends, so a crowded table never resets a user's
+  count. `hail_credentials_delivered_total`, `hail_credentials_refused_total{reason}` and the unaudited
+  counter are served with the other metrics.
 - **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
   encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
   `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the
@@ -716,6 +730,34 @@ mode (PBX password, per-device edge password, HMAC-derived password). `expires_a
 `ephemeral` and absent otherwise. In the profile, the account's `edge: bool` becomes an optional object
 `edge {uri}`; `credential_mode = edge` exactly when `edge` is present, and such accounts always list
 `edge` in `requires`, so a stage 1 client shows them as "needs update".
+
+Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
+
+- Only app sessions with a device receive credentials; a console session gets 403 `console_forbidden`.
+  The body is empty or `{}`; anything else is 400 `invalid_body`, a non-JSON media type 415
+  `unsupported_media_type`, more than 1 KiB 413 `body_too_large`, a body not received within 10 s 408
+  `body_timeout`.
+- An unknown, foreign, malformed or unassigned account id gets the same 404 `account_not_found`.
+  Assignment is read on every request, directly or through a group the user belongs to at that moment,
+  so leaving a group stops delivery with the next request. `edge` or `ephemeral` accounts, accounts
+  without a stored password and accounts the profile delivers as "needs update" get 409
+  `credential_mode_unsupported`, `no_credentials` or `account_unusable`.
+- 429 `rate_limited` carries `Retry-After` (§10, credential delivery limits). 503 `unavailable` with
+  `Retry-After: 5` means the database, the secret store or the audit log did not answer within 5 s, or
+  the server was already reading too many request bodies. 500
+  is `internal`, as on the other `/api/v1/me` endpoints.
+- Every delivery is written to the audit log as `credentials_delivered` before the response is sent;
+  if that row cannot be written, the password is withheld with 503. The event means the server released
+  the password, not that the client received it: the connection can still fail afterwards. Refusals
+  with a known account or a console session are audited as `credentials_denied` with an internal
+  `reason` in the details (`console_session`, `invalid_account_id`, `account_not_found`, `not_assigned`,
+  `credential_mode_unsupported`, `no_credentials`, `account_unusable`); the client sees only the public
+  code, so `not_assigned` and `account_not_found` look the same to it.
+- The token, session, device and user are checked when the request arrives; the lookup, the secret read
+  and the audit row follow without checking the session again, normally within milliseconds and at most
+  within the 5 s store timeouts. A session revoked
+  inside that window can still receive the password once. This is accepted: a static password the device
+  has already copied stays valid until it is changed at the PBX anyway (S-ADR-4).
 
 ### C-9. Events
 
