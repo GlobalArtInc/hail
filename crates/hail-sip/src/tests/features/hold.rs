@@ -20,7 +20,7 @@ fn hold_and_resume_send_reinvites_and_repeating_them_is_harmless() {
         assert!(reinvite.body().contains("a=sendonly"), "{}", reinvite.text);
         assert_eq!(
             bench.engine.resume(call).expect("queued").await,
-            Err(EngineError::InvalidState)
+            Err(EngineError::Busy)
         );
         let answer = peer.sdp(&reinvite, "recvonly", true);
         peer.reply(&reinvite, 200, "OK", "", Some(("application/sdp", &answer)));

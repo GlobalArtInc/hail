@@ -9,7 +9,7 @@ pub enum EngineError {
     InvalidArgument(&'static str),
     #[error("limit exceeded: {0}")]
     LimitExceeded(Limit),
-    #[error("the engine command queue is full")]
+    #[error("the engine or the call is busy with an earlier request; retry later")]
     Busy,
     #[error("the engine is stopped")]
     Stopped,

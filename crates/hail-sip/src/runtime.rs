@@ -898,7 +898,7 @@ impl EngineCtx {
             return Ok(());
         }
         if !unsafe { ffi::call_refresh_allowed(handle.as_ptr()) } {
-            return Err(EngineError::InvalidState);
+            return Err(EngineError::Busy);
         }
         let code = unsafe { ffi::call_hold(handle.as_ptr(), hold) };
         let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };

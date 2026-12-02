@@ -148,7 +148,7 @@ fn twenty_parallel_hold_and_resume_requests_leave_the_call_consistent() {
         for task in tasks {
             match task.await.expect("task") {
                 Ok(()) => applied += 1,
-                Err(EngineError::InvalidState | EngineError::Busy) => {}
+                Err(EngineError::Busy) => {}
                 Err(other) => panic!("{other}"),
             }
         }

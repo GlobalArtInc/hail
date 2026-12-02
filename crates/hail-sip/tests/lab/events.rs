@@ -200,7 +200,7 @@ pub(crate) async fn change_hold(engine: &SipEngine, call: CallId, hold: bool) {
         };
         match reply.expect("queued").await {
             Ok(()) => return,
-            Err(EngineError::InvalidState) if Instant::now() < deadline => {
+            Err(EngineError::Busy) if Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(error) => panic!("hold {hold}: {error}"),
