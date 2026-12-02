@@ -12,9 +12,10 @@ use hail_server::passwords::HashSettings;
 use hail_server::passwords::{PolicyCheck, Reset};
 use hail_server::store::audit::AuditActor;
 use hail_server::store::users;
+use signin_support::gate::{gate, wait};
 use signin_support::{
     FAST_HASH, Options, PASSWORD, SigninHarness, Started, assert_oauth_error, assert_step, code_of,
-    gate, next_form, wait,
+    next_form,
 };
 use sqlx::PgConnection;
 use time::Duration;

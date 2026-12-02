@@ -14,9 +14,10 @@ use hail_server::passwords::{
 use hail_server::signin::SigninService;
 use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, signin_keys};
+use signin_support::gate::recorder;
 use signin_support::{
     FAST_HASH, Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of,
-    next_form, recorder,
+    next_form,
 };
 use tokens_support::{DESKTOP_CLIENT, assert_invalid_grant, assert_invalid_token};
 use uuid::Uuid;

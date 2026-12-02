@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 
+mod counters;
+pub mod gate;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use hail_proto::Secret;
@@ -11,19 +13,14 @@ use hail_proto::auth::{ChallengeRequest, ClientId, FormBody};
 use hail_server::discovery::PluginRegistry;
 use hail_server::http::{self, PeerAddr};
 use hail_server::oauth::OAuthState;
-use hail_server::passwords::{
-    self, HashCall, HashHook, HashSettings, PasswordError, PasswordHasher, PasswordReset, Reset,
-};
+use hail_server::passwords::{self, HashHook, HashSettings, PasswordHasher};
 use hail_server::secrets::SecretStore;
-use hail_server::signin::{LockoutPolicy, NetworkGroup, SigninService, SigninSettings};
-use hail_server::store::refresh_families::TokenHash;
-use hail_server::store::signin_failures::{self, FailureState};
+use hail_server::signin::{LockoutPolicy, SigninService, SigninSettings};
 use hail_server::store::{self, OrgScope, auth_methods, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{ManualClock, TokenService};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::common::TestDb;
@@ -49,44 +46,6 @@ pub struct Options {
     pub challenge_failures: u32,
     pub connections: u32,
     pub hook: Option<HashHook>,
-}
-
-pub struct Gate {
-    pub armed: AtomicBool,
-    pub entered: Barrier,
-    pub release: Barrier,
-}
-
-pub fn gate() -> (Arc<Gate>, HashHook) {
-    let gate = Arc::new(Gate {
-        armed: AtomicBool::new(false),
-        entered: Barrier::new(2),
-        release: Barrier::new(2),
-    });
-    let held = gate.clone();
-    let hook: HashHook = Arc::new(move |_| {
-        if held.armed.swap(false, Ordering::SeqCst) {
-            held.entered.wait();
-            held.release.wait();
-        }
-    });
-    (gate, hook)
-}
-
-pub async fn wait(gate: &Arc<Gate>, pick: fn(&Gate) -> &Barrier) {
-    let gate = gate.clone();
-    tokio::task::spawn_blocking(move || {
-        pick(&gate).wait();
-    })
-    .await
-    .unwrap();
-}
-
-pub fn recorder() -> (Arc<Mutex<Vec<HashCall>>>, HashHook) {
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let recorded = calls.clone();
-    let hook: HashHook = Arc::new(move |call| recorded.lock().unwrap().push(call));
-    (calls, hook)
 }
 
 impl Default for Options {
@@ -244,41 +203,6 @@ impl SigninHarness {
             secrets,
             router,
         }
-    }
-
-    pub async fn name_key(&self, username: &str) -> TokenHash {
-        let key = self.signin.failure_key(&self.scope).await.unwrap();
-        key.name(&self.scope, username)
-    }
-
-    pub async fn network_key(&self, username: &str, peer: Option<&str>) -> TokenHash {
-        let key = self.signin.failure_key(&self.scope).await.unwrap();
-        let address = peer.map(|peer| peer.parse::<SocketAddr>().unwrap().ip());
-        key.network(&self.scope, username, &NetworkGroup::of(address))
-    }
-
-    pub async fn reset(&self, reset: Reset<'_>) -> Result<PasswordReset, PasswordError> {
-        let key = self.signin.failure_key(&self.scope).await.unwrap();
-        passwords::reset_password(&self.pool, &self.scope, self.signin.hasher(), &key, reset).await
-    }
-
-    pub async fn known_since(&self, username: &str, peer: &str) -> Option<OffsetDateTime> {
-        let key = self.signin.failure_key(&self.scope).await.unwrap();
-        let address = peer.parse::<SocketAddr>().unwrap().ip();
-        let known = key
-            .known_network(&self.scope, username, &NetworkGroup::of(Some(address)))
-            .unwrap();
-        sqlx::query_scalar("select last_success_at from known_network where network_key = $1")
-            .bind(known.as_slice())
-            .fetch_optional(&self.pool)
-            .await
-            .unwrap()
-    }
-
-    pub async fn failures(&self, key: &TokenHash) -> Option<FailureState> {
-        signin_failures::state(&self.pool, &self.scope, key)
-            .await
-            .unwrap()
     }
 
     pub async fn user(&self, email: &str, password: Option<&str>, must_change: bool) -> Uuid {

@@ -9,9 +9,10 @@ use hail_server::passwords::{PolicyCheck, Reset};
 use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, user_passwords, users};
 use serde_json::json;
+use signin_support::gate::{gate, wait};
 use signin_support::{
-    Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, first_form, gate,
-    next_form, wait,
+    Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, first_form,
+    next_form,
 };
 use tokens_support::{DESKTOP_CLIENT, assert_invalid_grant, verifier};
 
