@@ -29,6 +29,8 @@ pub enum EngineError {
     UnknownCall,
     #[error("unknown transfer request")]
     UnknownTransfer,
+    #[error("the transfer target cannot be referred safely")]
+    InvalidTarget,
     #[error("the call is not in a state that allows this operation")]
     InvalidState,
     #[error("engine start failed at {stage} (error {code})")]

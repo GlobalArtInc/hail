@@ -263,6 +263,7 @@ unsafe extern "C" {
 
     pub fn call_peeruri(call: *const Call) -> *const c_char;
     pub fn call_peername(call: *const Call) -> *const c_char;
+    pub fn call_id(call: *const Call) -> *const c_char;
     pub fn call_scode(call: *const Call) -> u16;
     pub fn call_hold(call: *mut Call, hold: bool) -> c_int;
     pub fn call_is_onhold(call: *const Call) -> bool;

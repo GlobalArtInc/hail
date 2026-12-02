@@ -17,7 +17,8 @@ use tokio::sync::{broadcast, watch};
 
 use crate::config::{
     DtmfMode, Instance, MAX_ACCOUNTS, MAX_CALLS, MAX_PENDING_TRANSFERS, PreparedAccount,
-    PreparedEngine, TlsTrust, dtmf_digit, prepare_refer_target, reject_status, status_phrase,
+    PreparedEngine, TlsTrust, dtmf_digit, prepare_refer_target, prepare_target, reject_status,
+    status_phrase,
 };
 use crate::engine::{AccountId, CallId, Command, Shared, StopKind, TransferId, Waker, answer};
 use crate::error::{EngineError, Limit, Operation, Stage, check, check_start};
@@ -27,6 +28,7 @@ use crate::event::{
     TransferState,
 };
 use crate::reason;
+use crate::uri::MAX_URI_LEN;
 
 const BACKSTOP_MS: u64 = 1_000;
 const MAX_TEXT_CHARS: usize = 256;
@@ -1131,6 +1133,7 @@ impl EngineCtx {
         let (handle, _) = self.established_call(call)?;
         let (source, _) = self.established_call(other)?;
         self.ensure_no_referral(call)?;
+        check_replaces_source(source)?;
         check(
             unsafe { ffi::call_replace_transfer(handle.as_ptr(), source.as_ptr()) },
             Operation::Transfer,
@@ -1898,6 +1901,50 @@ unsafe fn raw_event_text(event: *mut ffi::Bevent) -> Option<String> {
         return None;
     }
     std::str::from_utf8(raw).ok().map(str::to_owned)
+}
+
+unsafe fn bounded_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    let raw = unsafe { CStr::from_ptr(text) }.to_bytes();
+    if raw.len() > MAX_URI_LEN {
+        return None;
+    }
+    std::str::from_utf8(raw).ok().map(str::to_owned)
+}
+
+fn check_replaces_source(call: NonNull<ffi::Call>) -> Result<(), EngineError> {
+    let peer = unsafe { bounded_text(ffi::call_peeruri(call.as_ptr())) };
+    let id = unsafe { bounded_text(ffi::call_id(call.as_ptr())) };
+    let safe_peer = peer.as_deref().is_some_and(safe_peer_uri);
+    let safe_id = id.is_some_and(|id| !id.is_empty() && id.bytes().all(call_id_byte));
+    if safe_peer && safe_id {
+        Ok(())
+    } else {
+        Err(EngineError::InvalidTarget)
+    }
+}
+
+fn safe_peer_uri(peer: &str) -> bool {
+    let (base, params) = peer.split_once(';').unwrap_or((peer, ""));
+    prepare_target(base).is_ok()
+        && (params.is_empty()
+            || params
+                .split(';')
+                .all(|param| !param.is_empty() && param.bytes().all(uri_param_byte)))
+}
+
+fn uri_param_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'+' | b'=' | b':' | b'[' | b']'
+        )
+}
+
+fn call_id_byte(b: u8) -> bool {
+    (uri_param_byte(b) && b != b'=') || matches!(b, b'(' | b')' | b'@' | b'/' | b'$')
 }
 
 fn hold_state(local: bool, remote: bool) -> CallState {

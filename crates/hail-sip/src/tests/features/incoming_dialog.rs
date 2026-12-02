@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::support::{QUIET, bench, engine_contact, sipfrag};
+use super::support::{QUIET, bench, connect, engine_contact, sipfrag};
 use crate::tests::peer::Peer;
 use crate::tests::{Seen, block_on, exclusive, seen, until};
 use crate::*;
@@ -76,6 +76,63 @@ fn a_refer_in_the_early_dialog_leaves_the_call_ringing_and_unanswerable() {
             events.last().map(seen),
             Some(Seen::Ended(call, TerminationReason::LocalReject, Some(486)))
         );
+        bench.engine.shutdown().await;
+    });
+}
+
+#[test]
+fn an_attended_transfer_refuses_a_dialog_whose_values_would_break_the_refer_to() {
+    let _guard = exclusive();
+    let mut bench = bench(|_, _| {});
+    let mut transferee = Peer::new("2002");
+    block_on(async {
+        let (held, _) = connect(&mut bench, &mut transferee, true).await;
+        let (engine, contact) = engine_contact(&bench.registrar);
+        for (n, (call_id, params)) in [
+            ("abc>;evil=1@peer", ""),
+            ("abc@peer", ";x=1?Replaces=forged"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut caller = Peer::new(&format!("400{n}"));
+            let from = format!("{}{params}", caller.uri());
+            caller.call_in(engine, &contact, call_id, &from, "peer400");
+            let other = incoming(&mut bench.events).await;
+            bench
+                .engine
+                .answer(other)
+                .expect("queued")
+                .await
+                .expect("answered");
+            caller.next(|message| message.answers("INVITE") && message.status() == Some(200));
+            caller.request("ACK", Some(1), "", None);
+            until(&mut bench.events, |event| {
+                *event
+                    == EngineEvent::CallState {
+                        call: other,
+                        state: CallState::Established,
+                    }
+            })
+            .await;
+            let outcome = bench
+                .engine
+                .transfer_attended(held, other)
+                .expect("queued")
+                .await;
+            transferee.quiet(QUIET, |message| message.is("REFER"));
+            assert_eq!(
+                outcome,
+                Err(EngineError::InvalidTarget),
+                "{call_id} {params}"
+            );
+            bench
+                .engine
+                .hangup(other)
+                .expect("queued")
+                .await
+                .expect("hung up");
+        }
         bench.engine.shutdown().await;
     });
 }
