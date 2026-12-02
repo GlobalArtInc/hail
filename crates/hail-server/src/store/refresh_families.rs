@@ -165,6 +165,23 @@ pub async fn find<'c>(
     row.as_ref().map(RefreshFamily::from_row).transpose()
 }
 
+pub async fn find_by_token<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    hash: &TokenHash,
+) -> Result<Option<RefreshFamily>, StoreError> {
+    let row = sqlx::query(
+        "select f.id, f.session_id, f.created_at, f.last_rotated_at, f.revoked_at \
+         from refresh_token t join refresh_family f on f.org_id = t.org_id and f.id = t.family_id \
+         where t.org_id = $1 and t.hash = $2",
+    )
+    .bind(scope.org_id())
+    .bind(hash.as_slice())
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(RefreshFamily::from_row).transpose()
+}
+
 pub async fn tokens<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,

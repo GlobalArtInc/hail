@@ -8,7 +8,7 @@ use super::{OrgScope, StoreError, column, found, parsed, sessions};
 macro_rules! columns {
     () => {
         "id, user_id, client_id, platform, app_version, core_version, model, os_version, status, \
-         created_at, last_seen, revoked_at"
+         created_at, last_seen, revoked_at, push_handle, hpke_public_key, hpke_suite"
     };
 }
 
@@ -49,6 +49,38 @@ pub struct Device {
     pub created_at: OffsetDateTime,
     pub last_seen: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
+    pub push: Option<DevicePush>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePush {
+    pub handle: String,
+    pub hpke_public_key: [u8; 32],
+    pub hpke_suite: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceDetails {
+    pub model: Option<String>,
+    pub os_version: Option<String>,
+    pub push: Option<DevicePush>,
+}
+
+fn push_from_row(row: &PgRow) -> Result<Option<DevicePush>, StoreError> {
+    let handle: Option<String> = column(row, "push_handle")?;
+    let key: Option<Vec<u8>> = column(row, "hpke_public_key")?;
+    let suite: Option<String> = column(row, "hpke_suite")?;
+    match (handle, key, suite) {
+        (None, None, None) => Ok(None),
+        (Some(handle), Some(key), Some(hpke_suite)) => Ok(Some(DevicePush {
+            handle,
+            hpke_public_key: key
+                .try_into()
+                .map_err(|_| StoreError::Malformed("hpke_public_key"))?,
+            hpke_suite,
+        })),
+        _ => Err(StoreError::Malformed("push_handle")),
+    }
 }
 
 impl Device {
@@ -66,6 +98,7 @@ impl Device {
             created_at: column(row, "created_at")?,
             last_seen: column(row, "last_seen")?,
             revoked_at: column(row, "revoked_at")?,
+            push: push_from_row(row)?,
         })
     }
 }
@@ -156,6 +189,33 @@ pub async fn touch<'c>(
     .bind(id)
     .bind(app_version)
     .bind(core_version)
+    .fetch_optional(db)
+    .await?;
+    Device::from_row(&found(row)?)
+}
+
+pub async fn update_details<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    user_id: Uuid,
+    details: &DeviceDetails,
+) -> Result<Device, StoreError> {
+    let push = details.push.as_ref();
+    let row = sqlx::query(concat!(
+        "update device set model = $4, os_version = $5, push_handle = $6, hpke_public_key = $7, ",
+        "hpke_suite = $8 where org_id = $1 and id = $2 and user_id = $3 and status = 'active' ",
+        "returning ",
+        columns!()
+    ))
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(user_id)
+    .bind(&details.model)
+    .bind(&details.os_version)
+    .bind(push.map(|push| push.handle.as_str()))
+    .bind(push.map(|push| push.hpke_public_key.as_slice()))
+    .bind(push.map(|push| push.hpke_suite.as_str()))
     .fetch_optional(db)
     .await?;
     Device::from_row(&found(row)?)
