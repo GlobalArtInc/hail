@@ -186,7 +186,7 @@ async fn a_server_without_the_private_key_refuses_to_issue_but_still_verifies() 
     )
     .unwrap();
     let error = stranger.prepare().await.unwrap_err().to_string();
-    assert!(error.contains("cannot be used"), "{error}");
+    assert!(error.contains("cannot read the private part"), "{error}");
     stranger
         .verify_access_token(&signed_in.access)
         .await

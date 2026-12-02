@@ -5,13 +5,17 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::http::StatusCode;
+use common::secrets::{KEK_A, store};
+use hail_proto::Secret;
+use hail_proto::auth::{AuthorizationCodeGrant, ClientId};
+use hail_proto::client::ClientInfo;
 use hail_server::store::devices;
 use hail_server::tokens::keys::SECRET_TIMEOUT;
-use hail_server::tokens::{ManualClock, SESSION_LIFETIME};
+use hail_server::tokens::{Clock, GrantError, ManualClock, ROTATED_TOKEN_MARGIN, SESSION_LIFETIME};
 use time::Duration;
 use tokens_support::{
-    DESKTOP_CLIENT, HangingStore, Harness, assert_invalid_grant, assert_invalid_token, count,
-    form_request, issued, limits, refresh_form, router, send, service_with,
+    DESKTOP_CLIENT, FlakyStore, HangingStore, Harness, assert_invalid_grant, assert_invalid_token,
+    code_form, count, form_request, issued, limits, refresh_form, router, send, service_with,
 };
 use uuid::Uuid;
 
@@ -20,6 +24,7 @@ use uuid::Uuid;
 async fn each_refresh_slides_the_session_until_the_absolute_limit() {
     let harness = Harness::new(4).await;
     let ada = harness.user("ada@own.test").await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let mut current = harness.sign_in(ada, None).await;
     let mut elapsed = Duration::ZERO;
     for step in [20, 20, 29, 29, 29, 29, 18] {
@@ -38,7 +43,13 @@ async fn each_refresh_slides_the_session_until_the_absolute_limit() {
     assert_eq!(elapsed, Duration::days(174));
     harness
         .clock
-        .advance(SESSION_LIFETIME - elapsed + Duration::seconds(1));
+        .advance(SESSION_LIFETIME - elapsed - Duration::minutes(1));
+    let last = harness.refresh(&current.refresh).await;
+    assert_eq!(last.status, StatusCode::OK, "{}", last.text);
+    current = issued(&last);
+    harness
+        .clock
+        .advance(Duration::minutes(1) + Duration::seconds(1));
     assert_invalid_grant(&harness.refresh(&current.refresh).await);
     assert_invalid_token(&harness.device(&current.access).await);
     harness.finish().await;
@@ -78,6 +89,10 @@ async fn a_disabled_user_cannot_refresh_and_the_token_is_not_rotated() {
     harness.finish().await;
 }
 
+fn device_of(issued: &tokens_support::Issued) -> Uuid {
+    Uuid::parse_str(issued.device_id.as_deref().unwrap()).unwrap()
+}
+
 async fn new_device(harness: &Harness, user_id: Uuid, client: &str) -> Uuid {
     devices::create(
         &harness.pool,
@@ -103,38 +118,54 @@ async fn an_access_token_must_match_the_user_device_and_client_of_its_session() 
     let harness = Harness::new(4).await;
     let ada = harness.user("ada@own.test").await;
     let bob = harness.user("bob@own.test").await;
-    let moves = [
-        (
-            ada,
-            new_device(&harness, ada, "hail-desktop").await,
-            "hail-desktop",
-        ),
-        (
-            bob,
-            new_device(&harness, bob, "hail-desktop").await,
-            "hail-desktop",
-        ),
-        (ada, new_device(&harness, ada, "hail-cli").await, "hail-cli"),
-    ];
-    for (user_id, device_id, client_id) in moves {
-        let signed_in = harness.sign_in(ada, None).await;
-        assert_eq!(
-            harness.device(&signed_in.access).await.status,
-            StatusCode::OK
-        );
-        sqlx::query(
-            "update session set user_id = $1, device_id = $2, client_id = $3 \
-             where device_id = $4 and revoked_at is null",
-        )
-        .bind(user_id)
-        .bind(device_id)
-        .bind(client_id)
-        .bind(Uuid::parse_str(signed_in.device_id.as_deref().unwrap()).unwrap())
+
+    let signed_in = harness.sign_in(ada, None).await;
+    let other_device = new_device(&harness, ada, "hail-desktop").await;
+    sqlx::query("update session set device_id = $1 where device_id = $2 and revoked_at is null")
+        .bind(other_device)
+        .bind(device_of(&signed_in))
         .execute(&harness.pool)
         .await
         .unwrap();
-        assert_invalid_token(&harness.device(&signed_in.access).await);
-    }
+    assert_invalid_token(&harness.device(&signed_in.access).await);
+
+    let (code, verifier) = harness.code(ada, "hail-console", None, None).await;
+    let console = harness
+        .post(
+            "/oauth/token",
+            &code_form("hail-console", &code, &verifier, None),
+            None,
+        )
+        .await;
+    let console = issued(&console);
+    assert_eq!(
+        harness.device(&console.access).await.status,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "update session set user_id = $1 where client_id = 'hail-console' and revoked_at is null",
+    )
+    .bind(bob)
+    .execute(&harness.pool)
+    .await
+    .unwrap();
+    assert_invalid_token(&harness.device(&console.access).await);
+
+    let signed_in = harness.sign_in(ada, None).await;
+    assert_eq!(
+        harness.device(&signed_in.access).await.status,
+        StatusCode::OK
+    );
+    sqlx::query(
+        "with moved as (update device set client_id = 'hail-cli' where id = $1 returning id) \
+         update session set client_id = 'hail-cli' \
+         where device_id = (select id from moved) and revoked_at is null",
+    )
+    .bind(device_of(&signed_in))
+    .execute(&harness.pool)
+    .await
+    .unwrap();
+    assert_invalid_token(&harness.device(&signed_in.access).await);
     harness.finish().await;
 }
 
@@ -161,38 +192,60 @@ async fn the_database_refuses_a_second_active_signing_key() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn cleanup_removes_old_rotated_tokens_and_codes_but_keeps_current_ones() {
+async fn cleanup_keeps_rows_inside_the_margin_and_removes_older_ones() {
     let harness = Harness::new(4).await;
     let ada = harness.user("ada@own.test").await;
     let signed_in = harness.sign_in(ada, None).await;
-    issued(&harness.refresh(&signed_in.refresh).await);
+    let second = issued(&harness.refresh(&signed_in.refresh).await);
+    issued(&harness.refresh(&second.refresh).await);
     harness.code(ada, "hail-desktop", None, None).await;
 
-    let early = harness.tokens.clean_up().await.unwrap();
-    assert!(early.ran);
-    assert_eq!((early.refresh_tokens, early.codes), (0, 0));
+    let now = harness.clock.now();
+    let window = harness.tokens.settings().refresh_ttl + ROTATED_TOKEN_MARGIN;
+    for (generation, rotated_at) in [
+        (0, now - window - Duration::hours(1)),
+        (1, now - window + Duration::hours(1)),
+    ] {
+        sqlx::query("update refresh_token set rotated_at = $1 where generation = $2")
+            .bind(rotated_at)
+            .bind(generation)
+            .execute(&harness.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "update authorization_code set created_at = $1 - interval '1 minute', expires_at = $1 \
+         where id = (select id from authorization_code where consumed_at is null limit 1)",
+    )
+    .bind(now - Duration::hours(2))
+    .execute(&harness.pool)
+    .await
+    .unwrap();
 
-    harness
-        .clock
-        .advance(harness.tokens.settings().refresh_ttl + Duration::days(1) + Duration::minutes(1));
-    let late = harness.tokens.clean_up().await.unwrap();
-    assert_eq!((late.refresh_tokens, late.codes), (1, 2));
-    let left = count(
+    let cleanup = harness.tokens.clean_up().await.unwrap();
+    assert!(cleanup.ran);
+    assert_eq!((cleanup.refresh_tokens, cleanup.codes), (1, 1));
+    let rotated = count(
+        &harness.pool,
+        "select count(*) from refresh_token where status = 'rotated'",
+    )
+    .await;
+    let current = count(
         &harness.pool,
         "select count(*) from refresh_token where status = 'current'",
     )
     .await;
-    assert_eq!(left, 1);
+    assert_eq!((rotated, current), (1, 1));
     assert_eq!(
         count(&harness.pool, "select count(*) from authorization_code").await,
-        0
+        1
     );
     harness.finish().await;
 }
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn a_hanging_secret_store_fails_within_its_timeout() {
+async fn a_hanging_secret_store_blocks_neither_start_up_forever_nor_verification() {
     let harness = Harness::new(4).await;
     let ada = harness.user("ada@own.test").await;
     let signed_in = harness.sign_in(ada, None).await;
@@ -201,11 +254,100 @@ async fn a_hanging_secret_store_fails_within_its_timeout() {
         Arc::new(ManualClock::starting_now()),
         Arc::new(HangingStore),
     );
+    let (code, verifier) = harness.code(ada, "hail-desktop", None, None).await;
+    let grant = AuthorizationCodeGrant {
+        client_id: ClientId::Desktop,
+        code,
+        code_verifier: Secret::new(verifier),
+        redirect_uri: None,
+    };
+    let info = ClientInfo::parse(DESKTOP_CLIENT).unwrap();
+    let issuing = {
+        let stuck = stuck.clone();
+        tokio::spawn(async move { stuck.exchange_code(&grant, Some(&info)).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let started = Instant::now();
-    let error = stuck.prepare().await.unwrap_err().to_string();
-    assert!(started.elapsed() < SECRET_TIMEOUT + std::time::Duration::from_secs(3));
-    assert!(error.contains("cannot be used"), "{error}");
     stuck.verify_access_token(&signed_in.access).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(matches!(
+        issuing.await.unwrap(),
+        Err(GrantError::Failed(error)) if error.is_unavailable()
+    ));
+
+    let started = Instant::now();
+    let error = stuck.prepare().await.unwrap_err();
+    assert!(started.elapsed() < SECRET_TIMEOUT + std::time::Duration::from_secs(3));
+    assert!(error.is_unavailable(), "{error}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn issuing_recovers_within_two_seconds_after_the_secret_store_returns() {
+    let harness = Harness::new(4).await;
+    let ada = harness.user("ada@own.test").await;
+    harness.sign_in(ada, None).await;
+    let flaky = Arc::new(FlakyStore::new(store(&harness.pool, KEK_A, &[])));
+    flaky.set_down(true);
+    let service = service_with(
+        &harness.pool,
+        Arc::new(ManualClock::starting_now()),
+        flaky.clone(),
+    );
+    let (code, verifier) = harness.code(ada, "hail-desktop", None, None).await;
+    let grant = AuthorizationCodeGrant {
+        client_id: ClientId::Desktop,
+        code,
+        code_verifier: Secret::new(verifier),
+        redirect_uri: None,
+    };
+    let info = ClientInfo::parse(DESKTOP_CLIENT).unwrap();
+    assert!(service.exchange_code(&grant, Some(&info)).await.is_err());
+    flaky.set_down(false);
+    let started = Instant::now();
+    loop {
+        match service.exchange_code(&grant, Some(&info)).await {
+            Ok(_) => break,
+            Err(error) => assert!(
+                started.elapsed() < std::time::Duration::from_secs(2),
+                "issuing has not recovered: {error}"
+            ),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_secret_store_timeout_answers_503_with_retry_after() {
+    let harness = Harness::new(4).await;
+    let ada = harness.user("ada@own.test").await;
+    harness.sign_in(ada, None).await;
+    let stuck = service_with(
+        &harness.pool,
+        Arc::new(ManualClock::starting_now()),
+        Arc::new(HangingStore),
+    );
+    let stuck_router = router(harness.pool.clone(), stuck, limits(10_000, 100_000));
+    let (code, verifier) = harness.code(ada, "hail-desktop", None, None).await;
+    let form = code_form("hail-desktop", &code, &verifier, None);
+    for _ in 0..2 {
+        let reply = send(
+            &stuck_router,
+            form_request("/oauth/token", &form, Some(DESKTOP_CLIENT)),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            reply.text
+        );
+        assert_eq!(reply.body["error"], "temporarily_unavailable");
+        assert!(reply.headers.contains_key(axum::http::header::RETRY_AFTER));
+    }
     harness.finish().await;
 }
 

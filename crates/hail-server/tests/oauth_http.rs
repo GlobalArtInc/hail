@@ -286,3 +286,59 @@ async fn the_separate_metrics_listener_also_reports_token_metrics() {
     );
     assert!(reply.text.contains("hail_db_pool_connections"));
 }
+
+#[tokio::test]
+async fn an_address_blocked_for_failures_is_refused_before_its_body_is_read() {
+    let router = router_with(limits(1, 10_000));
+    let garbage = token(&router, "not a form", None, "127.0.0.1:9").await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+    let (address, mut servers) = serve_router(router).await;
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(
+            b"POST /oauth/token HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 100\r\n\r\ngrant_type=",
+        )
+        .await
+        .unwrap();
+    let mut response = vec![0; 1024];
+    let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut response))
+        .await
+        .expect("the blocked client was kept waiting for its body")
+        .unwrap();
+    let text = String::from_utf8_lossy(&response[..read]).to_string();
+    assert!(text.starts_with("HTTP/1.1 429"), "{text}");
+    servers.shut_down(Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn body_reads_beyond_the_concurrency_limit_get_503() {
+    let router = router_with(OAuthLimits {
+        concurrent_bodies: 1,
+        ..limits(10_000, 10_000)
+    });
+    let (address, mut servers) = serve_router(router.clone()).await;
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(
+            b"POST /oauth/token HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 100\r\n\r\ngrant_type=",
+        )
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        let reply = token(&router, FAILING, None, "192.0.2.50:1").await;
+        if reply.status == StatusCode::SERVICE_UNAVAILABLE {
+            assert_eq!(reply.body["error"], "temporarily_unavailable");
+            assert!(reply.headers.contains_key(header::RETRY_AFTER));
+            break;
+        }
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the slow body did not hold its slot"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(stream);
+    servers.shut_down(Duration::from_secs(1)).await;
+}

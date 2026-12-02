@@ -17,7 +17,7 @@ use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use hail_server::oauth::{OAuthLimits, OAuthState};
-use hail_server::secrets::{PgSecretStore, SecretFuture, SecretRef, SecretStore};
+use hail_server::secrets::{PgSecretStore, SecretError, SecretFuture, SecretRef, SecretStore};
 use hail_server::store::{self, OrgScope, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{CodeParams, ManualClock, TokenService, TokenSettings};
@@ -57,6 +57,7 @@ pub fn limits(failed_attempts_per_minute: u32, requests_per_minute: u32) -> OAut
         failed_attempts_per_minute,
         requests_per_minute,
         trusted_proxies: TrustedProxies::default(),
+        concurrent_bodies: http::MAX_CONCURRENT_BODIES,
     }
 }
 
@@ -381,5 +382,69 @@ impl SecretStore for HangingStore {
 
     fn delete<'a>(&'a self, _: &'a OrgScope, _: &'a str, _: &'a SecretRef) -> SecretFuture<'a, ()> {
         Box::pin(std::future::pending())
+    }
+}
+
+pub struct FlakyStore {
+    inner: PgSecretStore,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl FlakyStore {
+    pub fn new(inner: PgSecretStore) -> FlakyStore {
+        FlakyStore {
+            inner,
+            down: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_down(&self) -> bool {
+        self.down.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl SecretStore for FlakyStore {
+    fn put<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        plaintext: &'a [u8],
+    ) -> SecretFuture<'a, SecretRef> {
+        self.inner.put(scope, purpose, plaintext)
+    }
+
+    fn get<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, Zeroizing<Vec<u8>>> {
+        if self.is_down() {
+            return Box::pin(std::future::ready(Err(SecretError::NotFound)));
+        }
+        self.inner.get(scope, purpose, reference)
+    }
+
+    fn replace<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+        plaintext: &'a [u8],
+    ) -> SecretFuture<'a, ()> {
+        self.inner.replace(scope, purpose, reference, plaintext)
+    }
+
+    fn delete<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, ()> {
+        self.inner.delete(scope, purpose, reference)
     }
 }
