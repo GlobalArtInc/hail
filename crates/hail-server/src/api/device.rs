@@ -1,12 +1,14 @@
-use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hail_proto::Timestamp;
 use hail_proto::device::{Device, DeviceStatus, DeviceUpdate, HpkeSuite, Platform};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::auth::{self, AuthContext, problem};
+use crate::http::{self, BodyError};
+use crate::store::audit::{self, NewAuditEvent};
 use crate::store::devices::{self, DeviceDetails, DevicePush};
 use crate::store::{OrgScope, StoreError, devices::Device as StoredDevice};
 use crate::tokens::TokenService;
@@ -17,6 +19,7 @@ const MAX_OS_VERSION_CHARS: usize = 64;
 const MAX_HANDLE_CHARS: usize = 4096;
 const JSON: &str = "application/json";
 const HPKE_SUITE: &str = "x25519-sha256-chacha20poly1305";
+const UPDATED_ACTION: &str = "device_updated";
 
 fn representation(device: &StoredDevice) -> Device {
     Device {
@@ -80,8 +83,8 @@ fn store_failure(error: &StoreError) -> Response {
 
 fn own_device(context: &AuthContext) -> Option<(&OrgScope, Uuid, Uuid)> {
     context
-        .device_id
-        .map(|device_id| (&context.scope, device_id, context.user_id))
+        .device_id()
+        .map(|device_id| (context.scope(), device_id, context.user_id()))
 }
 
 pub async fn show(State(tokens): State<TokenService>, context: AuthContext) -> Response {
@@ -158,12 +161,22 @@ pub async fn replace(
             "The request body must be application/json",
         );
     }
-    let Ok(bytes) = to_bytes(body, MAX_BODY_BYTES).await else {
-        return problem(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "body_too_large",
-            "The request body is too large",
-        );
+    let bytes = match http::read_body(body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(BodyError::Timeout) => {
+            return problem(
+                StatusCode::REQUEST_TIMEOUT,
+                "body_timeout",
+                "The request body was not received in time",
+            );
+        }
+        Err(BodyError::Unreadable) => {
+            return problem(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body_too_large",
+                "The request body is too large or unreadable",
+            );
+        }
     };
     let Ok(update) = serde_json::from_slice::<DeviceUpdate>(&bytes) else {
         return invalid_body("The request body is not a device update");
@@ -171,9 +184,37 @@ pub async fn replace(
     let Ok(details) = details(update) else {
         return invalid_body("A device field is too long or contains control characters");
     };
-    match devices::update_details(tokens.pool(), scope, device_id, user_id, &details).await {
+    match store_update(&tokens, scope, device_id, user_id, &details).await {
         Ok(device) => json(StatusCode::OK, &device),
         Err(StoreError::NotFound) => no_device(),
         Err(error) => store_failure(&error),
     }
+}
+
+async fn store_update(
+    tokens: &TokenService,
+    scope: &OrgScope,
+    device_id: Uuid,
+    user_id: Uuid,
+    details: &DeviceDetails,
+) -> Result<StoredDevice, StoreError> {
+    let mut tx = tokens.pool().begin().await?;
+    let device = devices::update_details(&mut *tx, scope, device_id, user_id, details).await?;
+    audit::append(
+        &mut *tx,
+        scope,
+        &NewAuditEvent {
+            actor: format!("user:{user_id}"),
+            action: UPDATED_ACTION.to_owned(),
+            target: Some(format!("device:{device_id}")),
+            details: json!({
+                "model": device.model,
+                "os_version": device.os_version,
+                "push_registered": device.push.is_some(),
+            }),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(device)
 }

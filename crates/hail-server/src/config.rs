@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
@@ -29,12 +30,15 @@ const MAX_SLUG_CHARS: usize = 63;
 const DEFAULT_ACCESS_TTL_SECS: u64 = 600;
 const DEFAULT_REFRESH_TTL_SECS: u64 = 30 * 24 * 3600;
 const DEFAULT_SIGNING_KEY_ROTATION_DAYS: u64 = 30;
-const DEFAULT_RATE_LIMIT_PER_MINUTE: u32 = 60;
-const ACCESS_TTL_SECS: std::ops::RangeInclusive<u64> = 60..=3600;
-const REFRESH_TTL_SECS: std::ops::RangeInclusive<u64> = 3600..=180 * 24 * 3600;
-const SIGNING_KEY_ROTATION_DAYS: std::ops::RangeInclusive<u64> = 1..=365;
-const RATE_LIMIT_PER_MINUTE: std::ops::RangeInclusive<u32> = 1..=100_000;
+const DEFAULT_FAILED_ATTEMPTS_PER_MINUTE: u32 = 30;
+const DEFAULT_REQUESTS_PER_MINUTE: u32 = 600;
+const ACCESS_TTL_SECS: RangeInclusive<u64> = 60..=3600;
+const REFRESH_TTL_SECS: RangeInclusive<u64> = 3600..=180 * 24 * 3600;
+const SIGNING_KEY_ROTATION_DAYS: RangeInclusive<u64> = 1..=365;
+const FAILED_ATTEMPTS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
+const REQUESTS_PER_MINUTE: RangeInclusive<u32> = 1..=1_000_000;
 const SECONDS_PER_DAY: u64 = 24 * 3600;
+const MAX_TRUSTED_PROXIES: usize = 64;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -56,10 +60,12 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SECRETS_KEK",
     "HAIL_SECRETS_KEK_FILE",
     "HAIL_SECRETS_PREVIOUS_KEKS_FILES",
+    "HAIL_SERVER_TRUSTED_PROXIES",
     "HAIL_TOKENS_ACCESS_TTL_SECS",
     "HAIL_TOKENS_REFRESH_TTL_SECS",
     "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
-    "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE",
+    "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE",
+    "HAIL_TOKENS_REQUESTS_PER_MINUTE",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -136,7 +142,8 @@ pub struct TokenConfig {
     pub access_ttl: Duration,
     pub refresh_ttl: Duration,
     pub signing_key_rotation: Duration,
-    pub rate_limit_per_minute: u32,
+    pub failed_attempts_per_minute: u32,
+    pub requests_per_minute: u32,
 }
 
 impl Default for TokenConfig {
@@ -147,8 +154,86 @@ impl Default for TokenConfig {
             signing_key_rotation: Duration::from_secs(
                 DEFAULT_SIGNING_KEY_ROTATION_DAYS * SECONDS_PER_DAY,
             ),
-            rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
+            failed_attempts_per_minute: DEFAULT_FAILED_ATTEMPTS_PER_MINUTE,
+            requests_per_minute: DEFAULT_REQUESTS_PER_MINUTE,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpNetwork {
+    address: IpAddr,
+    prefix: u8,
+}
+
+fn canonical(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+        IpAddr::V4(_) => address,
+    }
+}
+
+fn masked(address: IpAddr, prefix: u8) -> IpAddr {
+    match address {
+        IpAddr::V4(v4) => {
+            let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
+            IpAddr::V4(Ipv4Addr::from(u32::from(v4) & mask))
+        }
+        IpAddr::V6(v6) => {
+            let mask = u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0);
+            IpAddr::V6(Ipv6Addr::from(u128::from(v6) & mask))
+        }
+    }
+}
+
+impl IpNetwork {
+    pub fn contains(&self, address: IpAddr) -> bool {
+        let address = canonical(address);
+        address.is_ipv4() == self.address.is_ipv4() && masked(address, self.prefix) == self.address
+    }
+}
+
+impl FromStr for IpNetwork {
+    type Err = ConfigError;
+
+    fn from_str(text: &str) -> Result<IpNetwork, ConfigError> {
+        let invalid = || {
+            ConfigError::Invalid(format!(
+                "server.trusted_proxies entry `{text}` must be an address or a network like 10.0.0.0/8 without host bits"
+            ))
+        };
+        let text = text.trim();
+        let (address, prefix) = match text.split_once('/') {
+            Some((address, prefix)) => (address, Some(prefix)),
+            None => (text, None),
+        };
+        let address = canonical(address.parse::<IpAddr>().map_err(|_| invalid())?);
+        let width = if address.is_ipv4() { 32 } else { 128 };
+        let prefix = match prefix {
+            Some(prefix) => prefix.parse::<u8>().map_err(|_| invalid())?,
+            None => width,
+        };
+        if prefix > width || masked(address, prefix) != address {
+            return Err(invalid());
+        }
+        Ok(IpNetwork { address, prefix })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedProxies(Vec<IpNetwork>);
+
+impl TrustedProxies {
+    pub fn new(networks: Vec<IpNetwork>) -> TrustedProxies {
+        TrustedProxies(networks)
+    }
+
+    pub fn contains(&self, address: IpAddr) -> bool {
+        self.0.iter().any(|network| network.contains(address))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -159,6 +244,7 @@ pub struct ServerConfig {
     pub shutdown_timeout: Duration,
     pub drain: Duration,
     pub public_url: Option<Issuer>,
+    pub trusted_proxies: TrustedProxies,
 }
 
 #[derive(Debug, Clone)]
@@ -212,7 +298,8 @@ struct RawTokens {
     access_ttl_secs: Option<u64>,
     refresh_ttl_secs: Option<u64>,
     signing_key_rotation_days: Option<u64>,
-    rate_limit_per_minute: Option<u32>,
+    failed_attempts_per_minute: Option<u32>,
+    requests_per_minute: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -223,6 +310,7 @@ struct RawServer {
     shutdown_timeout_secs: Option<u64>,
     drain_secs: Option<u64>,
     public_url: Option<String>,
+    trusted_proxies: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -325,6 +413,7 @@ impl RawConfig {
                     .or(self.server.shutdown_timeout_secs),
                 drain_secs: top.server.drain_secs.or(self.server.drain_secs),
                 public_url: top.server.public_url.or(self.server.public_url),
+                trusted_proxies: top.server.trusted_proxies.or(self.server.trusted_proxies),
             },
             discovery: RawDiscovery {
                 min_client_version: top
@@ -360,10 +449,14 @@ impl RawConfig {
                     .tokens
                     .signing_key_rotation_days
                     .or(self.tokens.signing_key_rotation_days),
-                rate_limit_per_minute: top
+                failed_attempts_per_minute: top
                     .tokens
-                    .rate_limit_per_minute
-                    .or(self.tokens.rate_limit_per_minute),
+                    .failed_attempts_per_minute
+                    .or(self.tokens.failed_attempts_per_minute),
+                requests_per_minute: top
+                    .tokens
+                    .requests_per_minute
+                    .or(self.tokens.requests_per_minute),
             },
         }
     }
@@ -459,6 +552,14 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             shutdown_timeout_secs: env_number(env, "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS")?,
             drain_secs: env_number(env, "HAIL_SERVER_DRAIN_SECS")?,
             public_url: text("HAIL_SERVER_PUBLIC_URL"),
+            trusted_proxies: env.get("HAIL_SERVER_TRUSTED_PROXIES").map(|value| {
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            }),
         },
         discovery: RawDiscovery {
             min_client_version: text("HAIL_DISCOVERY_MIN_CLIENT_VERSION"),
@@ -489,7 +590,8 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             access_ttl_secs: env_number(env, "HAIL_TOKENS_ACCESS_TTL_SECS")?,
             refresh_ttl_secs: env_number(env, "HAIL_TOKENS_REFRESH_TTL_SECS")?,
             signing_key_rotation_days: env_number(env, "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS")?,
-            rate_limit_per_minute: env_number(env, "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE")?,
+            failed_attempts_per_minute: env_number(env, "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE")?,
+            requests_per_minute: env_number(env, "HAIL_TOKENS_REQUESTS_PER_MINUTE")?,
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
@@ -737,7 +839,7 @@ fn within<T>(
     key: &str,
     value: Option<T>,
     default: T,
-    range: &std::ops::RangeInclusive<T>,
+    range: &RangeInclusive<T>,
 ) -> Result<T, ConfigError>
 where
     T: PartialOrd + fmt::Display + Copy,
@@ -773,11 +875,17 @@ fn parse_tokens(raw: &RawTokens) -> Result<TokenConfig, ConfigError> {
         DEFAULT_SIGNING_KEY_ROTATION_DAYS,
         &SIGNING_KEY_ROTATION_DAYS,
     )?;
-    let rate_limit_per_minute = within(
-        "tokens.rate_limit_per_minute",
-        raw.rate_limit_per_minute,
-        DEFAULT_RATE_LIMIT_PER_MINUTE,
-        &RATE_LIMIT_PER_MINUTE,
+    let failed_attempts_per_minute = within(
+        "tokens.failed_attempts_per_minute",
+        raw.failed_attempts_per_minute,
+        DEFAULT_FAILED_ATTEMPTS_PER_MINUTE,
+        &FAILED_ATTEMPTS_PER_MINUTE,
+    )?;
+    let requests_per_minute = within(
+        "tokens.requests_per_minute",
+        raw.requests_per_minute,
+        DEFAULT_REQUESTS_PER_MINUTE,
+        &REQUESTS_PER_MINUTE,
     )?;
     if refresh_ttl <= access_ttl {
         return Err(ConfigError::Invalid(
@@ -788,8 +896,23 @@ fn parse_tokens(raw: &RawTokens) -> Result<TokenConfig, ConfigError> {
         access_ttl: Duration::from_secs(access_ttl),
         refresh_ttl: Duration::from_secs(refresh_ttl),
         signing_key_rotation: Duration::from_secs(rotation_days * SECONDS_PER_DAY),
-        rate_limit_per_minute,
+        failed_attempts_per_minute,
+        requests_per_minute,
     })
+}
+
+fn parse_trusted_proxies(entries: Option<&[String]>) -> Result<TrustedProxies, ConfigError> {
+    let entries = entries.unwrap_or_default();
+    if entries.len() > MAX_TRUSTED_PROXIES {
+        return Err(ConfigError::Invalid(format!(
+            "server.trusted_proxies lists more than {MAX_TRUSTED_PROXIES} networks"
+        )));
+    }
+    entries
+        .iter()
+        .map(|entry| entry.parse())
+        .collect::<Result<Vec<_>, _>>()
+        .map(TrustedProxies::new)
 }
 
 fn parse_format(value: &str) -> Result<LogFormat, ConfigError> {
@@ -913,6 +1036,7 @@ impl Config {
         };
         let secrets = resolve_secrets(raw.secrets)?;
         let tokens = parse_tokens(&raw.tokens)?;
+        let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
             server: ServerConfig {
@@ -921,6 +1045,7 @@ impl Config {
                 shutdown_timeout,
                 drain,
                 public_url,
+                trusted_proxies,
             },
             discovery,
             organisation,
@@ -1313,19 +1438,22 @@ mod tests {
         assert_eq!(defaults.tokens, TokenConfig::default());
         assert_eq!(defaults.tokens.access_ttl, Duration::from_secs(600));
         assert_eq!(defaults.tokens.refresh_ttl, Duration::from_secs(2_592_000));
-        assert_eq!(defaults.tokens.rate_limit_per_minute, 60);
+        assert_eq!(defaults.tokens.failed_attempts_per_minute, 30);
+        assert_eq!(defaults.tokens.requests_per_minute, 600);
+        assert!(defaults.server.trusted_proxies.is_empty());
 
         let dir = tempfile::tempdir().unwrap();
         let path = write(
             &dir,
             "hail.toml",
-            "[tokens]\naccess_ttl_secs = 300\nsigning_key_rotation_days = 7\nrate_limit_per_minute = 10\n",
+            "[server]\ntrusted_proxies = [\"10.0.0.0/8\"]\n[tokens]\naccess_ttl_secs = 300\nsigning_key_rotation_days = 7\nfailed_attempts_per_minute = 10\n",
         );
         let config = Config::load(
             Some(&path),
             &env(&[
                 ("HAIL_DATABASE_URL", ENV_URL),
-                ("HAIL_TOKENS_RATE_LIMIT_PER_MINUTE", "20"),
+                ("HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE", "20"),
+                ("HAIL_TOKENS_REQUESTS_PER_MINUTE", "900"),
                 ("HAIL_TOKENS_REFRESH_TTL_SECS", "7200"),
             ]),
         )
@@ -1336,7 +1464,20 @@ mod tests {
             config.tokens.signing_key_rotation,
             Duration::from_secs(7 * 86_400)
         );
-        assert_eq!(config.tokens.rate_limit_per_minute, 20);
+        assert_eq!(config.tokens.failed_attempts_per_minute, 20);
+        assert_eq!(config.tokens.requests_per_minute, 900);
+        assert!(
+            config
+                .server
+                .trusted_proxies
+                .contains("10.1.2.3".parse().unwrap())
+        );
+        assert!(
+            !config
+                .server
+                .trusted_proxies
+                .contains("11.1.2.3".parse().unwrap())
+        );
     }
 
     #[test]
@@ -1375,9 +1516,14 @@ mod tests {
                 "tokens.signing_key_rotation_days",
             ),
             (
-                "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE",
+                "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE",
                 "0",
-                "tokens.rate_limit_per_minute",
+                "tokens.failed_attempts_per_minute",
+            ),
+            (
+                "HAIL_TOKENS_REQUESTS_PER_MINUTE",
+                "0",
+                "tokens.requests_per_minute",
             ),
         ] {
             let error = load(&[(key, value)]).unwrap_err().to_string();
@@ -1390,6 +1536,31 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("longer than"));
+    }
+
+    #[test]
+    fn trusted_proxies_are_networks_without_host_bits() {
+        let proxies = |value: &str| {
+            Config::load(
+                None,
+                &env(&[
+                    ("HAIL_DATABASE_URL", ENV_URL),
+                    ("HAIL_SERVER_TRUSTED_PROXIES", value),
+                ]),
+            )
+            .map(|config| config.server.trusted_proxies)
+        };
+        let parsed = proxies("10.0.0.0/8, 2001:db8::/32 ,192.0.2.7").unwrap();
+        assert!(parsed.contains("10.255.0.1".parse().unwrap()));
+        assert!(parsed.contains("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(parsed.contains("2001:db8:1::1".parse().unwrap()));
+        assert!(parsed.contains("192.0.2.7".parse().unwrap()));
+        assert!(!parsed.contains("192.0.2.8".parse().unwrap()));
+        assert!(proxies("").unwrap().is_empty());
+        for bad in ["10.0.0.1/8", "10.0.0.0/33", "proxy.local", "::/129"] {
+            let error = proxies(bad).unwrap_err().to_string();
+            assert!(error.contains("server.trusted_proxies"), "{bad}: {error}");
+        }
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub struct AccessClaims {
     pub iat: i64,
     pub jti: String,
     pub sid: String,
-    pub cid: String,
+    pub client_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub did: Option<String>,
 }
@@ -179,7 +179,7 @@ fn check(
         return Err(Rejection::Expired);
     }
     let uuid = |text: &str| Uuid::parse_str(text).map_err(|_| Rejection::Claims);
-    let client_id = ClientId::from(claims.cid.as_str());
+    let client_id = ClientId::from(claims.client_id.as_str());
     let device_id = claims.did.as_deref().map(uuid).transpose()?;
     if !client_id.is_known() || client_id.has_device() != device_id.is_some() {
         return Err(Rejection::Claims);
@@ -213,7 +213,7 @@ mod tests {
             iat,
             jti: Uuid::now_v7().to_string(),
             sid: Uuid::now_v7().to_string(),
-            cid: "hail-desktop".to_owned(),
+            client_id: "hail-desktop".to_owned(),
             did: Some(Uuid::now_v7().to_string()),
         }
     }
@@ -422,7 +422,7 @@ mod tests {
             Rejection::Claims
         );
         let console_with_device = AccessClaims {
-            cid: "hail-console".to_owned(),
+            client_id: "hail-console".to_owned(),
             ..claims(now)
         };
         assert_eq!(
@@ -430,7 +430,7 @@ mod tests {
             Rejection::Claims
         );
         let unknown_client = AccessClaims {
-            cid: "hail-tv".to_owned(),
+            client_id: "hail-tv".to_owned(),
             ..claims(now)
         };
         assert_eq!(

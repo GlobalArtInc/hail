@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::store::{OrgScope, StoreError};
 use crate::tokens::client::{self, ClientHeaderError};
 use crate::tokens::metrics::ENDPOINT_API;
-use crate::tokens::{AccessError, TokenService};
+use crate::tokens::{AccessError, AuthorizedSession, TokenService};
 
 const BEARER: &str = "Bearer";
 const CHALLENGE: &str = "Bearer";
@@ -18,11 +18,43 @@ const INVALID_TOKEN_CHALLENGE: &str = r#"Bearer error="invalid_token""#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthContext {
-    pub scope: OrgScope,
-    pub user_id: Uuid,
-    pub session_id: Uuid,
-    pub device_id: Option<Uuid>,
-    pub client_id: ClientId,
+    scope: OrgScope,
+    user_id: Uuid,
+    session_id: Uuid,
+    device_id: Option<Uuid>,
+    client_id: ClientId,
+}
+
+impl AuthContext {
+    fn new(session: AuthorizedSession) -> AuthContext {
+        AuthContext {
+            scope: session.scope,
+            user_id: session.user_id,
+            session_id: session.session_id,
+            device_id: session.device_id,
+            client_id: session.client_id,
+        }
+    }
+
+    pub fn scope(&self) -> &OrgScope {
+        &self.scope
+    }
+
+    pub fn user_id(&self) -> Uuid {
+        self.user_id
+    }
+
+    pub fn session_id(&self) -> Uuid {
+        self.session_id
+    }
+
+    pub fn device_id(&self) -> Option<Uuid> {
+        self.device_id
+    }
+
+    pub fn client_id(&self) -> &ClientId {
+        &self.client_id
+    }
 }
 
 pub fn problem(status: StatusCode, code: &str, title: &str) -> Response {
@@ -178,13 +210,7 @@ pub async fn require(
             }
         }
     }
-    request.extensions_mut().insert(AuthContext {
-        scope: session.scope,
-        user_id: session.user_id,
-        session_id: session.session_id,
-        device_id: session.device_id,
-        client_id: session.client_id,
-    });
+    request.extensions_mut().insert(AuthContext::new(session));
     next.run(request).await
 }
 
