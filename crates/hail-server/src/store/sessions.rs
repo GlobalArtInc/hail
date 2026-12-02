@@ -1,0 +1,187 @@
+use sqlx::postgres::PgRow;
+use sqlx::{Acquire, PgConnection, PgExecutor, Postgres};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::devices::DeviceStatus;
+use super::{OrgScope, StoreError, column, found};
+
+macro_rules! columns {
+    () => {
+        "id, user_id, device_id, client_id, created_at, expires_at, revoked_at"
+    };
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub device_id: Option<Uuid>,
+    pub client_id: String,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+impl Session {
+    pub fn is_live(&self, now: OffsetDateTime) -> bool {
+        self.revoked_at.is_none() && now < self.expires_at
+    }
+
+    fn from_row(row: &PgRow) -> Result<Session, StoreError> {
+        Ok(Session {
+            id: column(row, "id")?,
+            user_id: column(row, "user_id")?,
+            device_id: column(row, "device_id")?,
+            client_id: column(row, "client_id")?,
+            created_at: column(row, "created_at")?,
+            expires_at: column(row, "expires_at")?,
+            revoked_at: column(row, "revoked_at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewSession {
+    pub user_id: Uuid,
+    pub device_id: Option<Uuid>,
+    pub client_id: String,
+    pub expires_at: OffsetDateTime,
+}
+
+pub async fn create<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    session: &NewSession,
+) -> Result<Session, StoreError> {
+    let mut tx = db.begin().await?;
+    if let Some(device_id) = session.device_id {
+        let status: Option<String> = sqlx::query_scalar(
+            "select status from device where org_id = $1 and id = $2 and user_id = $3 for update",
+        )
+        .bind(scope.org_id())
+        .bind(device_id)
+        .bind(session.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(status) = status {
+            if DeviceStatus::parse(&status) != Some(DeviceStatus::Active) {
+                return Err(StoreError::Inactive);
+            }
+            revoke_device_sessions(&mut tx, scope, device_id).await?;
+        }
+    }
+    let row = sqlx::query(concat!(
+        "insert into session (id, org_id, user_id, device_id, client_id, expires_at) ",
+        "values ($1, $2, $3, $4, $5, $6) returning ",
+        columns!()
+    ))
+    .bind(Uuid::now_v7())
+    .bind(scope.org_id())
+    .bind(session.user_id)
+    .bind(session.device_id)
+    .bind(&session.client_id)
+    .bind(session.expires_at)
+    .fetch_one(&mut *tx)
+    .await?;
+    let session = Session::from_row(&row)?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+pub async fn find<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<Session>, StoreError> {
+    let row = sqlx::query(concat!(
+        "select ",
+        columns!(),
+        " from session where org_id = $1 and id = $2"
+    ))
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(Session::from_row).transpose()
+}
+
+pub async fn list_for_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Vec<Session>, StoreError> {
+    let rows = sqlx::query(concat!(
+        "select ",
+        columns!(),
+        " from session where org_id = $1 and user_id = $2 order by created_at desc, id"
+    ))
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(Session::from_row).collect()
+}
+
+pub async fn revoke<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    let mut tx = db.begin().await?;
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "update session set revoked_at = coalesce(revoked_at, now()) \
+         where org_id = $1 and id = $2 returning id",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    found(exists)?;
+    sqlx::query(
+        "update refresh_family set revoked_at = now() \
+         where org_id = $1 and session_id = $2 and revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn revoke_for_device<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    device_id: Uuid,
+) -> Result<u64, StoreError> {
+    let mut tx = db.begin().await?;
+    let revoked = revoke_device_sessions(&mut tx, scope, device_id).await?;
+    tx.commit().await?;
+    Ok(revoked)
+}
+
+pub(super) async fn revoke_device_sessions(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    device_id: Uuid,
+) -> Result<u64, StoreError> {
+    let result = sqlx::query(
+        "update session set revoked_at = now() \
+         where org_id = $1 and device_id = $2 and revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(device_id)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(
+        "update refresh_family f set revoked_at = now() from session s \
+         where f.org_id = $1 and s.org_id = $1 and s.id = f.session_id \
+         and s.device_id = $2 and f.revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(device_id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(result.rows_affected())
+}

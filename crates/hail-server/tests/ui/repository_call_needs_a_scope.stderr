@@ -1,0 +1,15 @@
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+ --> tests/ui/repository_call_needs_a_scope.rs:4:13
+  |
+4 |     let _ = users::find_by_id(&pool, uuid::Uuid::nil()).await;
+  |             ^^^^^^^^^^^^^^^^^        ----------------- argument #2 of type `&OrgScope` is missing
+  |
+note: function defined here
+ --> src/store/users.rs
+  |
+  | pub async fn find_by_id<'c>(
+  |              ^^^^^^^^^^
+help: provide the argument
+  |
+4 |     let _ = users::find_by_id(&pool, /* &OrgScope */, uuid::Uuid::nil()).await;
+  |                                      ++++++++++++++++

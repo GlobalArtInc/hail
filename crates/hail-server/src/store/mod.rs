@@ -1,0 +1,49 @@
+pub mod admin_roles;
+pub mod assignments;
+pub mod audit;
+pub mod auth_methods;
+pub mod devices;
+mod error;
+pub mod groups;
+pub mod identity_links;
+pub mod organisations;
+pub mod policies;
+pub mod refresh_families;
+mod scope;
+pub mod sessions;
+pub mod sip_accounts;
+pub mod sip_servers;
+pub mod users;
+
+use sqlx::postgres::{PgQueryResult, PgRow};
+use sqlx::{Decode, Postgres, Row, Type};
+
+pub use error::StoreError;
+pub use scope::{OrgScope, ensure_single_organisation};
+
+fn column<'r, T>(row: &'r PgRow, name: &'static str) -> Result<T, StoreError>
+where
+    T: Decode<'r, Postgres> + Type<Postgres>,
+{
+    row.try_get(name).map_err(|_| StoreError::Malformed(name))
+}
+
+fn parsed<T>(
+    row: &PgRow,
+    name: &'static str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, StoreError> {
+    let text: String = column(row, name)?;
+    parse(&text).ok_or(StoreError::Malformed(name))
+}
+
+fn found<T>(value: Option<T>) -> Result<T, StoreError> {
+    value.ok_or(StoreError::NotFound)
+}
+
+fn one_affected(result: PgQueryResult) -> Result<(), StoreError> {
+    match result.rows_affected() {
+        0 => Err(StoreError::NotFound),
+        _ => Ok(()),
+    }
+}
