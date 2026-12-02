@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
 use std::str::FromStr;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration as StdDuration, Instant};
@@ -17,16 +18,18 @@ use super::clock::Clock;
 use super::opaque::sha256;
 use crate::secrets::{PURPOSE_SIGNING_KEY, SecretError, SecretRef, SecretStore};
 use crate::store::audit::{self, NewAuditEvent};
-use crate::store::signing_keys::{self, NewSigningKey, SigningKey, SigningKeyStatus};
+use crate::store::signing_keys::{self, NewSigningKey, RemovedKey, SigningKey, SigningKeyStatus};
 use crate::store::{OrgScope, StoreError};
 
 pub const RETIRED_KEY_GRACE: Duration = Duration::minutes(5);
 pub const KEY_SET_MAX_AGE: StdDuration = StdDuration::from_secs(60);
+pub const SECRET_TIMEOUT: StdDuration = StdDuration::from_secs(5);
 const MISSING_KID_RELOAD: StdDuration = StdDuration::from_secs(1);
 const SIGNING_KEY_LOCK: i64 = 0x6861_696c_5f6b_6579;
 const SYSTEM_ACTOR: &str = "system";
 const ROTATED_ACTION: &str = "signing_key_rotated";
 const ROTATION_REQUESTED_ACTION: &str = "signing_key_rotation_requested";
+const PURGED_ACTION: &str = "signing_keys_purged";
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -38,6 +41,8 @@ pub enum KeyError {
         #[source]
         source: SecretError,
     },
+    #[error("the secret store did not answer within {} seconds", SECRET_TIMEOUT.as_secs())]
+    SecretTimeout,
     #[error("cannot store a new signing key in the secret store: {0}")]
     StoreSecret(#[source] SecretError),
     #[error("signing key {kid} is corrupt or does not match its public key")]
@@ -48,12 +53,22 @@ pub enum KeyError {
     NoActiveKey,
     #[error("the private part of active signing key {kid} cannot be used")]
     Unusable { kid: String },
+    #[error("the signing key task stopped unexpectedly")]
+    Task,
 }
 
 impl From<sqlx::Error> for KeyError {
     fn from(error: sqlx::Error) -> KeyError {
         KeyError::Store(error.into())
     }
+}
+
+async fn bounded<T>(
+    operation: impl Future<Output = Result<T, SecretError>>,
+) -> Result<Result<T, SecretError>, KeyError> {
+    tokio::time::timeout(SECRET_TIMEOUT, operation)
+        .await
+        .map_err(|_| KeyError::SecretTimeout)
 }
 
 pub struct Signer {
@@ -177,6 +192,13 @@ pub struct Rotation {
     pub kid: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purge {
+    pub kid: String,
+    pub removed: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
 enum Reason {
     Initial,
     Scheduled,
@@ -184,13 +206,18 @@ enum Reason {
 }
 
 impl Reason {
-    fn as_str(&self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Reason::Initial => "initial",
             Reason::Scheduled => "scheduled",
             Reason::Manual => "manual",
         }
     }
+}
+
+enum Staged<T> {
+    Done(T),
+    Skipped,
 }
 
 pub struct KeyRing {
@@ -211,7 +238,7 @@ async fn lock(connection: &mut PgConnection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn rotated_event(rotation: &Rotation, reason: &Reason) -> NewAuditEvent {
+fn rotated_event(rotation: &Rotation, reason: Reason) -> NewAuditEvent {
     NewAuditEvent {
         actor: SYSTEM_ACTOR.to_owned(),
         action: ROTATED_ACTION.to_owned(),
@@ -281,10 +308,8 @@ impl KeyRing {
         let reference = SecretRef::from_str(&key.secret_ref).map_err(|_| KeyError::Corrupt {
             kid: key.kid.clone(),
         })?;
-        let pkcs8 = self
-            .secrets
-            .get(scope, PURPOSE_SIGNING_KEY, &reference)
-            .await
+        let pkcs8 = bounded(self.secrets.get(scope, PURPOSE_SIGNING_KEY, &reference))
+            .await?
             .map_err(|source| KeyError::Secret {
                 kid: key.kid.clone(),
                 source,
@@ -370,12 +395,12 @@ impl KeyRing {
         Ok(set)
     }
 
-    pub async fn prepare(&self, scope: &OrgScope) -> Result<(), KeyError> {
+    pub async fn prepare(self: &Arc<Self>, scope: &OrgScope) -> Result<(), KeyError> {
         self.ensure_active(scope).await?;
         self.reload(scope).await?.usable_signer().map(drop)
     }
 
-    pub async fn signer(&self, scope: &OrgScope) -> Result<Arc<Signer>, KeyError> {
+    pub async fn signer(self: &Arc<Self>, scope: &OrgScope) -> Result<Arc<Signer>, KeyError> {
         match self.fresh(scope).await?.usable_signer() {
             Err(KeyError::NoActiveKey) => {}
             usable => return usable,
@@ -400,40 +425,94 @@ impl KeyRing {
         Ok(self.reload_after_miss(scope).await?.lookup(kid, now))
     }
 
-    async fn discard(&self, scope: &OrgScope, reference: &SecretRef) {
-        if let Err(error) = self
-            .secrets
-            .delete(scope, PURPOSE_SIGNING_KEY, reference)
+    async fn detached<T, F, W>(self: &Arc<Self>, scope: &OrgScope, work: W) -> Result<T, KeyError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, KeyError>> + Send + 'static,
+        W: FnOnce(Arc<KeyRing>, OrgScope) -> F,
+    {
+        tokio::spawn(work(Arc::clone(self), scope.clone()))
             .await
-        {
-            tracing::warn!(
-                secret_ref = %reference,
-                %error,
-                "cannot delete an unused signing key secret"
-            );
-        }
+            .map_err(|_| KeyError::Task)?
+    }
+
+    async fn delete_secret(&self, scope: &OrgScope, reference: &SecretRef, kid: Option<&str>) {
+        let deleted = bounded(self.secrets.delete(scope, PURPOSE_SIGNING_KEY, reference)).await;
+        let failure = match deleted {
+            Ok(Ok(())) | Ok(Err(SecretError::NotFound)) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.to_string(),
+        };
+        tracing::warn!(
+            kid = ?kid,
+            secret_ref = %reference,
+            error = %failure,
+            "cannot delete the private part of a signing key"
+        );
     }
 
     async fn stage(&self, scope: &OrgScope) -> Result<(Candidate, SecretRef), KeyError> {
         let candidate = Candidate::generate()?;
-        let reference = self
-            .secrets
-            .put(scope, PURPOSE_SIGNING_KEY, &candidate.pkcs8)
-            .await
-            .map_err(KeyError::StoreSecret)?;
+        let reference = bounded(
+            self.secrets
+                .put(scope, PURPOSE_SIGNING_KEY, &candidate.pkcs8),
+        )
+        .await?
+        .map_err(KeyError::StoreSecret)?;
         Ok((candidate, reference))
     }
 
-    pub async fn ensure_active(&self, scope: &OrgScope) -> Result<Option<Rotation>, KeyError> {
+    async fn staged<T>(
+        &self,
+        scope: &OrgScope,
+        reference: &SecretRef,
+        tx: sqlx::Transaction<'static, sqlx::Postgres>,
+        outcome: Result<Staged<T>, KeyError>,
+    ) -> Result<Option<T>, KeyError> {
+        match outcome {
+            Ok(Staged::Done(value)) => match tx.commit().await {
+                Ok(()) => Ok(Some(value)),
+                Err(error) => {
+                    tracing::warn!(
+                        secret_ref = %reference,
+                        "the outcome of a signing key change is unknown; its private part is kept"
+                    );
+                    Err(error.into())
+                }
+            },
+            Ok(Staged::Skipped) => {
+                let rolled_back = tx.rollback().await;
+                self.delete_secret(scope, reference, None).await;
+                rolled_back.map(|()| None).map_err(KeyError::from)
+            }
+            Err(error) => {
+                drop(tx);
+                self.delete_secret(scope, reference, None).await;
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn ensure_active(
+        self: &Arc<Self>,
+        scope: &OrgScope,
+    ) -> Result<Option<Rotation>, KeyError> {
         if signing_keys::active(&self.pool, scope).await?.is_some() {
             return Ok(None);
         }
+        self.detached(scope, |ring, scope| async move {
+            ring.create_first(&scope).await
+        })
+        .await
+    }
+
+    async fn create_first(&self, scope: &OrgScope) -> Result<Option<Rotation>, KeyError> {
         let (candidate, reference) = self.stage(scope).await?;
         let mut tx = self.pool.begin().await?;
-        let staged = async {
+        let outcome = async {
             lock(&mut tx).await?;
             if signing_keys::active(&mut *tx, scope).await?.is_some() {
-                return Ok(None);
+                return Ok(Staged::Skipped);
             }
             let rotation = self
                 .insert(
@@ -445,33 +524,43 @@ impl KeyRing {
                     Reason::Initial,
                 )
                 .await?;
-            Ok::<_, KeyError>(Some(rotation))
+            Ok(Staged::Done(rotation))
         }
         .await;
-        self.finish(tx, scope, &reference, staged).await
+        let rotation = self.staged(scope, &reference, tx, outcome).await?;
+        self.announce(scope, rotation.as_ref()).await?;
+        Ok(rotation)
     }
 
-    pub async fn rotate_if_due(&self, scope: &OrgScope) -> Result<Option<Rotation>, KeyError> {
+    pub async fn rotate_if_due(
+        self: &Arc<Self>,
+        scope: &OrgScope,
+    ) -> Result<Option<Rotation>, KeyError> {
         let Some(active) = signing_keys::active(&self.pool, scope).await? else {
             return self.ensure_active(scope).await;
         };
         if active.retire_after > self.clock.now() {
             return Ok(None);
         }
-        self.rotate_from(scope, &active.kid, Reason::Scheduled)
-            .await
+        self.detached(scope, move |ring, scope| async move {
+            ring.rotate_from(&scope, &active.kid, Reason::Scheduled)
+                .await
+        })
+        .await
     }
 
-    pub async fn rotate_now(&self, scope: &OrgScope) -> Result<Rotation, KeyError> {
+    pub async fn rotate_now(self: &Arc<Self>, scope: &OrgScope) -> Result<Rotation, KeyError> {
         let Some(active) = signing_keys::active(&self.pool, scope).await? else {
             return self
                 .ensure_active(scope)
                 .await?
                 .ok_or(KeyError::NoActiveKey);
         };
-        self.rotate_from(scope, &active.kid, Reason::Manual)
-            .await?
-            .ok_or(KeyError::NoActiveKey)
+        self.detached(scope, move |ring, scope| async move {
+            ring.rotate_from(&scope, &active.kid, Reason::Manual).await
+        })
+        .await?
+        .ok_or(KeyError::NoActiveKey)
     }
 
     async fn rotate_from(
@@ -482,16 +571,16 @@ impl KeyRing {
     ) -> Result<Option<Rotation>, KeyError> {
         let (candidate, reference) = self.stage(scope).await?;
         let mut tx = self.pool.begin().await?;
-        let staged = async {
+        let outcome = async {
             lock(&mut tx).await?;
             let current = signing_keys::active(&mut *tx, scope).await?;
             let Some(current) = current.filter(|current| current.kid == observed) else {
-                return Ok(None);
+                return Ok(Staged::Skipped);
             };
-            if matches!(reason, Reason::Scheduled) && current.retire_after > self.clock.now() {
-                return Ok(None);
-            }
             let now = self.clock.now();
+            if matches!(reason, Reason::Scheduled) && current.retire_after > now {
+                return Ok(Staged::Skipped);
+            }
             let delete_after = now + self.access_ttl + RETIRED_KEY_GRACE;
             signing_keys::retire(&mut *tx, scope, &current.kid, now, delete_after).await?;
             let rotation = self
@@ -504,10 +593,87 @@ impl KeyRing {
                     reason,
                 )
                 .await?;
-            Ok::<_, KeyError>(Some(rotation))
+            Ok(Staged::Done(rotation))
         }
         .await;
-        self.finish(tx, scope, &reference, staged).await
+        let rotation = self.staged(scope, &reference, tx, outcome).await?;
+        self.announce(scope, rotation.as_ref()).await?;
+        Ok(rotation)
+    }
+
+    pub async fn purge_previous(
+        self: &Arc<Self>,
+        scope: &OrgScope,
+        actor: &str,
+    ) -> Result<Purge, KeyError> {
+        let actor = actor.to_owned();
+        self.detached(scope, move |ring, scope| async move {
+            ring.replace_all(&scope, &actor).await
+        })
+        .await
+    }
+
+    async fn replace_all(&self, scope: &OrgScope, actor: &str) -> Result<Purge, KeyError> {
+        let (candidate, reference) = self.stage(scope).await?;
+        let mut tx = self.pool.begin().await?;
+        let outcome = async {
+            lock(&mut tx).await?;
+            let now = self.clock.now();
+            let previous = signing_keys::active(&mut *tx, scope).await?;
+            if let Some(previous) = &previous {
+                signing_keys::retire(&mut *tx, scope, &previous.kid, now, now).await?;
+            }
+            let removed = signing_keys::delete_retired(&mut *tx, scope).await?;
+            let rotation = self
+                .insert(
+                    &mut tx,
+                    scope,
+                    &candidate,
+                    &reference,
+                    previous.map(|key| key.kid),
+                    Reason::Manual,
+                )
+                .await?;
+            let kids: Vec<&str> = removed.iter().map(|key| key.kid.as_str()).collect();
+            audit::append(
+                &mut *tx,
+                scope,
+                &NewAuditEvent {
+                    actor: actor.to_owned(),
+                    action: PURGED_ACTION.to_owned(),
+                    target: Some(format!("signing_key:{}", rotation.kid)),
+                    details: json!({ "kid": rotation.kid, "removed": kids }),
+                },
+            )
+            .await?;
+            Ok(Staged::Done((rotation, removed)))
+        }
+        .await;
+        let Some((rotation, removed)) = self.staged(scope, &reference, tx, outcome).await? else {
+            return Err(KeyError::NoActiveKey);
+        };
+        self.delete_removed(scope, &removed).await;
+        self.announce(scope, Some(&rotation)).await?;
+        Ok(Purge {
+            kid: rotation.kid,
+            removed: removed.into_iter().map(|key| key.kid).collect(),
+        })
+    }
+
+    async fn announce(
+        &self,
+        scope: &OrgScope,
+        rotation: Option<&Rotation>,
+    ) -> Result<(), KeyError> {
+        if let Some(rotation) = rotation {
+            tracing::info!(
+                kid = %rotation.kid,
+                previous_kid = ?rotation.previous_kid,
+                "signing key activated"
+            );
+            self.reload(scope).await?;
+        }
+        Ok(())
     }
 
     async fn insert(
@@ -536,65 +702,26 @@ impl KeyRing {
             previous_kid,
             kid: candidate.kid.clone(),
         };
-        audit::append(&mut *connection, scope, &rotated_event(&rotation, &reason)).await?;
+        audit::append(&mut *connection, scope, &rotated_event(&rotation, reason)).await?;
         Ok(rotation)
     }
 
-    async fn finish(
-        &self,
-        tx: sqlx::Transaction<'static, sqlx::Postgres>,
-        scope: &OrgScope,
-        reference: &SecretRef,
-        staged: Result<Option<Rotation>, KeyError>,
-    ) -> Result<Option<Rotation>, KeyError> {
-        match staged {
-            Ok(Some(rotation)) => {
-                tx.commit().await?;
-                tracing::info!(
-                    kid = %rotation.kid,
-                    previous_kid = ?rotation.previous_kid,
-                    "signing key activated"
-                );
-                self.reload(scope).await?;
-                Ok(Some(rotation))
+    async fn delete_removed(&self, scope: &OrgScope, removed: &[RemovedKey]) {
+        for key in removed {
+            match SecretRef::from_str(&key.secret_ref) {
+                Ok(reference) => self.delete_secret(scope, &reference, Some(&key.kid)).await,
+                Err(_) => tracing::warn!(
+                    kid = %key.kid,
+                    "a removed signing key had a malformed secret reference"
+                ),
             }
-            Ok(None) => {
-                tx.rollback().await?;
-                self.discard(scope, reference).await;
-                Ok(None)
-            }
-            Err(error) => {
-                drop(tx);
-                self.discard(scope, reference).await;
-                Err(error)
-            }
+            tracing::info!(kid = %key.kid, "signing key removed");
         }
     }
 
     pub async fn purge(&self, scope: &OrgScope) -> Result<usize, KeyError> {
         let removed = signing_keys::delete_expired(&self.pool, scope, self.clock.now()).await?;
-        for key in &removed {
-            match SecretRef::from_str(&key.secret_ref) {
-                Ok(reference) => {
-                    if let Err(error) = self
-                        .secrets
-                        .delete(scope, PURPOSE_SIGNING_KEY, &reference)
-                        .await
-                    {
-                        tracing::warn!(
-                            kid = %key.kid,
-                            secret_ref = %reference,
-                            %error,
-                            "cannot delete the secret of a removed signing key"
-                        );
-                    }
-                }
-                Err(_) => {
-                    tracing::warn!(kid = %key.kid, "removed signing key had a malformed secret reference");
-                }
-            }
-            tracing::info!(kid = %key.kid, "retired signing key removed");
-        }
+        self.delete_removed(scope, &removed).await;
         if !removed.is_empty() {
             self.reload(scope).await?;
         }

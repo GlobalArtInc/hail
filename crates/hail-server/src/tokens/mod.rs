@@ -15,12 +15,12 @@ use crate::config::TokenConfig;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use codes::{CodeError, CodeParams};
-pub use keys::Rotation;
+pub use keys::{Purge, Rotation};
 pub use metrics::TokenMetrics;
 pub use opaque::RandomError;
 pub use service::{
-    AccessError, AccessRejection, AuthorizedSession, GrantError, IssuedTokens, RevokeOutcome,
-    TokenError, TokenService,
+    AccessError, AccessRejection, AuthorizedSession, CLEANUP_INTERVAL, Cleanup, GrantError,
+    IssuedTokens, RevokeOutcome, TokenError, TokenService,
 };
 
 pub const SESSION_LIFETIME: Duration = Duration::days(180);
@@ -42,6 +42,13 @@ impl TokenSettings {
     pub fn new(issuer: &Issuer, config: &TokenConfig) -> TokenSettings {
         TokenSettings {
             issuer: issuer.as_str().to_owned(),
+            ..TokenSettings::without_issuer(config)
+        }
+    }
+
+    pub fn without_issuer(config: &TokenConfig) -> TokenSettings {
+        TokenSettings {
+            issuer: String::new(),
             access_ttl: whole(config.access_ttl),
             refresh_ttl: whole(config.refresh_ttl),
             session_lifetime: SESSION_LIFETIME,

@@ -178,6 +178,22 @@ pub async fn request_rotation<'c>(
     row.as_ref().map(SigningKey::from_row).transpose()
 }
 
+pub async fn delete_retired<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+) -> Result<Vec<RemovedKey>, StoreError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "delete from signing_key where org_id = $1 and status = 'retired' returning kid, secret_ref",
+    )
+    .bind(scope.org_id())
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(kid, secret_ref)| RemovedKey { kid, secret_ref })
+        .collect())
+}
+
 pub async fn delete_expired<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,

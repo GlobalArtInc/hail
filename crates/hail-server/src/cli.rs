@@ -43,8 +43,20 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum TokensCommand {
-    #[command(about = "Retire the active signing key; servers switch to a new key within a minute")]
-    RotateKey,
+    #[command(
+        about = "Rotate the signing key: servers switch to a new key within a minute",
+        long_about = "Rotate the signing key. Without --purge-old the active key is retired and running servers switch to a new key within a minute; tokens it signed stay valid until they expire.\n\n\
+With --purge-old --yes a new key is activated at once and every other key is removed, so every access token signed before is refused within a minute: use it when a signing key may have leaked."
+    )]
+    RotateKey {
+        #[arg(
+            long,
+            help = "Remove every previous key at once; all access tokens they signed stop working"
+        )]
+        purge_old: bool,
+        #[arg(long, requires = "purge_old", help = "Confirm --purge-old")]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -95,8 +107,15 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Keys(KeysCommand::Status) => keys::status(start(path, &mut env)?).await,
         Command::Keys(KeysCommand::Check) => keys::check(start(path, &mut env)?).await,
         Command::Keys(KeysCommand::Rotate) => keys::rotate(start(path, &mut env)?).await,
-        Command::Tokens(TokensCommand::RotateKey) => {
-            tokens::admin::rotate_key(&start(path, &mut env)?).await
+        Command::Tokens(TokensCommand::RotateKey { purge_old, yes }) => {
+            let config = start(path, &mut env)?;
+            match (purge_old, yes) {
+                (false, _) => tokens::admin::rotate_key(&config).await,
+                (true, true) => tokens::admin::purge_keys(config).await,
+                (true, false) => Err(anyhow::anyhow!(
+                    "--purge-old signs out every client whose access token was signed by a previous key; add --yes to confirm"
+                )),
+            }
         }
     }
 }
