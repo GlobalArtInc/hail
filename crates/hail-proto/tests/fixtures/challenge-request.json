@@ -1,0 +1,5 @@
+{
+  "method": "local",
+  "auth_session": "sess-1",
+  "inputs": { "username": "alice", "password": "correct horse" }
+}

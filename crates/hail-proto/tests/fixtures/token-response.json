@@ -1,0 +1,7 @@
+{
+  "access_token": "access",
+  "token_type": "Bearer",
+  "expires_in": 600,
+  "refresh_token": "refresh",
+  "scope": "profile"
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "organisation": { "name": "Example Corp", "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" } },
+  "policy": {
+    "manual_accounts": "allow_domains",
+    "manual_account_domains": ["partner.example.com"],
+    "recording": "on_demand",
+    "offline_grace_days": 7,
+    "srtp_required": true,
+    "allowed_codecs": ["opus", "pcmu", "pcma"],
+    "auto_update": true,
+    "show_sip_domains": false,
+    "codecs": {
+      "desktop": { "audio": ["opus", "pcmu"], "video": ["h264"] },
+      "mobile_cellular": { "audio": ["opus", "pcmu"] }
+    },
+    "max_accounts": 5,
+    "max_devices": 3,
+    "device_unregister_cooldown_days": 14,
+    "locked": ["srtp_required"]
+  },
+  "accounts": [
+    {
+      "id": "acc-1",
+      "aor": "sip:1001@pbx.example.com",
+      "auth_user": "1001-auth",
+      "display_name": "Alice",
+      "call_display": "Example Corp",
+      "credential_mode": "static",
+      "requires": ["ice", "dtls-srtp"],
+      "edge": false,
+      "unique_user_per_registration": false,
+      "sip_server": {
+        "id": "srv-1",
+        "label": "Main PBX",
+        "domain": "pbx.example.com",
+        "port": 5061,
+        "registrar": "sip:reg.example.com",
+        "outbound_proxy": "sip:proxy.example.com",
+        "force_outbound_proxy": true,
+        "register": true,
+        "register_expires": 3600,
+        "transport": "tls",
+        "srtp": "required",
+        "allow_self_signed": false,
+        "ca_pin": "sha256:AAAA",
+        "rport": true,
+        "keepalive": 30,
+        "nat": { "mode": "stun", "urls": ["stun:stun.example.com:3478"] },
+        "custom_dns": ["10.0.0.53", "10.0.0.54"],
+        "port_ranges": { "sip": { "min": 5060, "max": 5080 }, "rtp_audio": { "min": 10000, "max": 20000 } },
+        "dial_plan": [ { "pattern": "9XXXXXXX", "replacement": "XXXXXXX", "action": "rewrite" } ],
+        "voicemail_number": "*97",
+        "pai": false,
+        "dtmf": "rfc2833"
+      }
+    }
+  ],
+  "directory": { "enabled": true },
+  "voicemail": { "enabled": true },
+  "update": { "channel": "stable", "min_version": "1.0.0", "max_version": "1.9.9" },
+  "push": { "enabled": true, "server_id": "srv-relay-1" }
+}

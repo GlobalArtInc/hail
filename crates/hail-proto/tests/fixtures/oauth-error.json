@@ -1,0 +1,5 @@
+{
+  "error": "invalid_grant",
+  "error_description": "The code has expired",
+  "error_uri": "https://hail.example.com/docs/errors#invalid_grant"
+}
