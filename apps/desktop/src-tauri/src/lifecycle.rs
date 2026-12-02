@@ -13,6 +13,8 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const FORCED_EXIT_GRACE: Duration = Duration::from_secs(10);
 #[cfg(unix)]
+const FORCED_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(unix)]
 const FORCED_EXIT_CODE: i32 = 1;
 
 const RUNNING: u8 = 0;
@@ -65,6 +67,21 @@ pub async fn shutdown_then_exit(
 }
 
 fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32>, api: &ExitRequestApi) {
+    let exiting = app.clone();
+    request_exit(
+        app,
+        SHUTDOWN_TIMEOUT,
+        || api.prevent_exit(),
+        move || exiting.exit(code.unwrap_or(0)),
+    );
+}
+
+fn request_exit<R: Runtime>(
+    app: &AppHandle<R>,
+    timeout: Duration,
+    prevent: impl FnOnce(),
+    exit: impl FnOnce() + Send + 'static,
+) {
     let (Some(bridge), Some(gate)) = (
         app.try_state::<SharedBridge>(),
         app.try_state::<Arc<ExitGate>>(),
@@ -77,31 +94,32 @@ fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32>, api: &Ex
     };
     match gate.on_request() {
         ExitDecision::BeginShutdown => {
-            api.prevent_exit();
+            prevent();
             let bridge = Arc::clone(&bridge);
             let gate = Arc::clone(&gate);
-            let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let exit_code = code.unwrap_or(0);
-                shutdown_then_exit(bridge, gate, SHUTDOWN_TIMEOUT, move || app.exit(exit_code))
-                    .await;
+                shutdown_then_exit(bridge, gate, timeout, exit).await;
             });
         }
-        ExitDecision::Wait => api.prevent_exit(),
+        ExitDecision::Wait => prevent(),
         ExitDecision::Proceed => {}
     }
 }
 
 fn on_exit<R: Runtime>(app: &AppHandle<R>) {
+    close_on_exit(app, SHUTDOWN_TIMEOUT);
+}
+
+fn close_on_exit<R: Runtime>(app: &AppHandle<R>, timeout: Duration) -> StopOutcome {
     let Some(bridge) = app.try_state::<SharedBridge>() else {
-        return;
+        return StopOutcome::NotRunning;
     };
     let bridge = Arc::clone(&bridge);
-    let outcome =
-        tauri::async_runtime::block_on(async move { bridge.close(SHUTDOWN_TIMEOUT).await });
+    let outcome = tauri::async_runtime::block_on(async move { bridge.close(timeout).await });
     if !matches!(outcome, StopOutcome::NotRunning | StopOutcome::Clean) {
         report("exit", &format_args!("core shutdown ended as {outcome:?}"));
     }
+    outcome
 }
 
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
@@ -127,11 +145,29 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 }
 
 #[cfg(unix)]
-async fn force_exit<R: Runtime>(app: &AppHandle<R>) {
-    report("exit", &"the app did not exit in time; forcing the exit");
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignalResponse {
+    RequestExit,
+    ForceExit { core_timeout: Duration },
+}
+
+#[cfg(unix)]
+fn signal_response(already_requested: bool) -> SignalResponse {
+    if already_requested {
+        SignalResponse::ForceExit {
+            core_timeout: FORCED_CLOSE_TIMEOUT,
+        }
+    } else {
+        SignalResponse::RequestExit
+    }
+}
+
+#[cfg(unix)]
+async fn force_exit<R: Runtime>(app: &AppHandle<R>, core_timeout: Duration) {
+    report("exit", &"forcing the exit");
     if let Some(bridge) = app.try_state::<SharedBridge>() {
         let bridge = Arc::clone(&bridge);
-        let outcome = bridge.close(SHUTDOWN_TIMEOUT).await;
+        let outcome = bridge.close(core_timeout).await;
         if !matches!(outcome, StopOutcome::NotRunning | StopOutcome::Clean) {
             report("exit", &format_args!("core shutdown ended as {outcome:?}"));
         }
@@ -164,16 +200,18 @@ pub fn watch_signals<R: Runtime>(app: AppHandle<R>) {
                 Some(()) = hangup.recv() => {}
                 else => return,
             }
-            if requested {
-                force_exit(&app).await;
+            match signal_response(requested) {
+                SignalResponse::ForceExit { core_timeout } => force_exit(&app, core_timeout).await,
+                SignalResponse::RequestExit => {
+                    requested = true;
+                    app.exit(0);
+                    let watchdog = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(FORCED_EXIT_GRACE).await;
+                        force_exit(&watchdog, FORCED_CLOSE_TIMEOUT).await;
+                    });
+                }
             }
-            requested = true;
-            app.exit(0);
-            let watchdog = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(FORCED_EXIT_GRACE).await;
-                force_exit(&watchdog).await;
-            });
         }
     });
 }
@@ -182,66 +220,4 @@ pub fn watch_signals<R: Runtime>(app: AppHandle<R>) {
 pub fn watch_signals<R: Runtime>(_app: AppHandle<R>) {}
 
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::AtomicUsize;
-
-    use super::*;
-    use crate::bridge::{Bridge, CoreEventPayload, CoreStatus, EventSink};
-
-    struct NullSink;
-
-    impl EventSink for NullSink {
-        fn emit(&self, _event: CoreEventPayload) {}
-    }
-
-    struct ScratchDir(PathBuf);
-
-    impl Drop for ScratchDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn only_the_first_exit_request_starts_a_shutdown() {
-        let gate = ExitGate::default();
-        assert_eq!(gate.on_request(), ExitDecision::BeginShutdown);
-        assert_eq!(gate.on_request(), ExitDecision::Wait);
-        assert_eq!(gate.on_request(), ExitDecision::Wait);
-        gate.finish();
-        assert_eq!(gate.on_request(), ExitDecision::Proceed);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn quitting_shuts_the_core_down_before_the_process_exits() {
-        let dir = ScratchDir(
-            std::env::temp_dir().join(format!("hail-desktop-lifecycle-{}", std::process::id())),
-        );
-        let bridge: SharedBridge = Arc::new(Bridge::new(Some(dir.0.clone()), Arc::new(NullSink)));
-        let gate = Arc::new(ExitGate::default());
-        bridge.start().await.unwrap();
-        assert!(dir.0.join("hail.db-wal").exists());
-        assert_eq!(gate.on_request(), ExitDecision::BeginShutdown);
-
-        let exits = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&exits);
-        let watched = Arc::clone(&bridge);
-        let outcome = shutdown_then_exit(
-            Arc::clone(&bridge),
-            Arc::clone(&gate),
-            SHUTDOWN_TIMEOUT,
-            move || {
-                assert_eq!(watched.status().status, CoreStatus::Stopped);
-                observed.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await;
-
-        assert_eq!(outcome, StopOutcome::Clean);
-        assert_eq!(exits.load(Ordering::SeqCst), 1);
-        assert!(!dir.0.join("hail.db-wal").exists());
-        assert_eq!(gate.on_request(), ExitDecision::Proceed);
-        assert!(bridge.start().await.is_err());
-    }
-}
+mod tests;
