@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::devices::DeviceStatus;
+use super::users::UserStatus;
 use super::{OrgScope, StoreError, column, found};
 
 macro_rules! columns {
@@ -55,8 +56,17 @@ pub async fn create<'c>(
     session: &NewSession,
 ) -> Result<Session, StoreError> {
     let mut tx = db.begin().await?;
+    let user_status: Option<String> =
+        sqlx::query_scalar("select status from app_user where org_id = $1 and id = $2 for share")
+            .bind(scope.org_id())
+            .bind(session.user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if UserStatus::parse(&found(user_status)?) != Some(UserStatus::Active) {
+        return Err(StoreError::Inactive);
+    }
     if let Some(device_id) = session.device_id {
-        let status: Option<String> = sqlx::query_scalar(
+        let device_status: Option<String> = sqlx::query_scalar(
             "select status from device where org_id = $1 and id = $2 and user_id = $3 for update",
         )
         .bind(scope.org_id())
@@ -64,7 +74,7 @@ pub async fn create<'c>(
         .bind(session.user_id)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(status) = status {
+        if let Some(status) = device_status {
             if DeviceStatus::parse(&status) != Some(DeviceStatus::Active) {
                 return Err(StoreError::Inactive);
             }
@@ -130,7 +140,7 @@ pub async fn revoke<'c>(
 ) -> Result<(), StoreError> {
     let mut tx = db.begin().await?;
     let exists: Option<Uuid> = sqlx::query_scalar(
-        "update session set revoked_at = coalesce(revoked_at, now()) \
+        "update session set revoked_at = coalesce(revoked_at, clock_timestamp()) \
          where org_id = $1 and id = $2 returning id",
     )
     .bind(scope.org_id())
@@ -139,7 +149,7 @@ pub async fn revoke<'c>(
     .await?;
     found(exists)?;
     sqlx::query(
-        "update refresh_family set revoked_at = now() \
+        "update refresh_family set revoked_at = clock_timestamp() \
          where org_id = $1 and session_id = $2 and revoked_at is null",
     )
     .bind(scope.org_id())
@@ -167,7 +177,7 @@ pub(super) async fn revoke_device_sessions(
     device_id: Uuid,
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
-        "update session set revoked_at = now() \
+        "update session set revoked_at = clock_timestamp() \
          where org_id = $1 and device_id = $2 and revoked_at is null",
     )
     .bind(scope.org_id())
@@ -175,12 +185,37 @@ pub(super) async fn revoke_device_sessions(
     .execute(&mut *connection)
     .await?;
     sqlx::query(
-        "update refresh_family f set revoked_at = now() from session s \
+        "update refresh_family f set revoked_at = clock_timestamp() from session s \
          where f.org_id = $1 and s.org_id = $1 and s.id = f.session_id \
          and s.device_id = $2 and f.revoked_at is null",
     )
     .bind(scope.org_id())
     .bind(device_id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub(super) async fn revoke_user_sessions(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<u64, StoreError> {
+    let result = sqlx::query(
+        "update session set revoked_at = clock_timestamp() \
+         where org_id = $1 and user_id = $2 and revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(
+        "update refresh_family f set revoked_at = clock_timestamp() from session s \
+         where f.org_id = $1 and s.org_id = $1 and s.id = f.session_id \
+         and s.user_id = $2 and f.revoked_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
     .execute(&mut *connection)
     .await?;
     Ok(result.rows_affected())

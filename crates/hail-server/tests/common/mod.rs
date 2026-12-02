@@ -53,6 +53,14 @@ impl TestDb {
             .unwrap()
     }
 
+    pub async fn wide_pool(&self, connections: u32) -> PgPool {
+        PgPoolOptions::new()
+            .max_connections(connections)
+            .connect(&self.url)
+            .await
+            .unwrap()
+    }
+
     pub async fn drop_database(&self) {
         let mut admin = PgConnection::connect(&admin_url()).await.unwrap();
         sqlx::query(AssertSqlSafe(format!(
