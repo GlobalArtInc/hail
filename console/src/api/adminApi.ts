@@ -46,6 +46,8 @@ import type {
 
 export type SignInMode = 'form' | 'redirect';
 
+export type IdempotencyKey = string;
+
 export interface SignInRequest {
   username: string;
   password: string;
@@ -77,7 +79,7 @@ export interface AdminApi {
   getOverview(): Promise<Overview>;
 
   listUsers(query: UserListQuery): Promise<Page<User>>;
-  createUser(request: CreateUserRequest): Promise<CreateUserResponse>;
+  createUser(request: CreateUserRequest, key: IdempotencyKey): Promise<CreateUserResponse>;
   getUser(id: Id): Promise<UserDetail>;
   updateUser(id: Id, request: UpdateUserRequest, etag: Etag): Promise<User>;
   disableUser(id: Id): Promise<User>;
@@ -86,7 +88,7 @@ export interface AdminApi {
   setUserAccountOrder(id: Id, request: UserAccountOrderRequest): Promise<UserDetail>;
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>>;
-  createGroup(request: CreateGroupRequest): Promise<Group>;
+  createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group>;
   getGroup(id: Id): Promise<Group>;
   updateGroup(id: Id, request: UpdateGroupRequest, etag: Etag): Promise<Group>;
   deleteGroup(id: Id, etag: Etag): Promise<void>;
@@ -95,17 +97,21 @@ export interface AdminApi {
   removeGroupMember(groupId: Id, userId: Id): Promise<void>;
 
   listSipServers(query: PageQuery): Promise<Page<SipServerSummary>>;
-  createSipServer(fields: SipServerFields): Promise<SipServer>;
+  createSipServer(fields: SipServerFields, key: IdempotencyKey): Promise<SipServer>;
   getSipServer(id: Id): Promise<SipServer>;
   updateSipServer(id: Id, fields: SipServerFields, etag: Etag): Promise<SipServer>;
   deleteSipServer(id: Id, etag: Etag): Promise<void>;
 
   listSipAccounts(query: SipAccountListQuery): Promise<Page<SipAccount>>;
-  createSipAccount(request: CreateSipAccountRequest): Promise<SipAccount>;
+  createSipAccount(request: CreateSipAccountRequest, key: IdempotencyKey): Promise<SipAccount>;
   getSipAccount(id: Id): Promise<SipAccount>;
   updateSipAccount(id: Id, request: UpdateSipAccountRequest, etag: Etag): Promise<SipAccount>;
   deleteSipAccount(id: Id, etag: Etag): Promise<void>;
-  createAssignment(accountId: Id, request: CreateAssignmentRequest): Promise<Assignment>;
+  createAssignment(
+    accountId: Id,
+    request: CreateAssignmentRequest,
+    key: IdempotencyKey,
+  ): Promise<Assignment>;
   updateAssignment(id: Id, request: UpdateAssignmentRequest, etag: Etag): Promise<Assignment>;
   deleteAssignment(id: Id, etag: Etag): Promise<void>;
 

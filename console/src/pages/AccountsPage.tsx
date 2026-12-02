@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type {
   Assignment,
+  CreateAssignmentRequest,
   FieldError,
   GroupSummary,
   SipAccount,
@@ -33,7 +34,7 @@ import type { Column } from '../components/Table';
 import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
 import { formatDateTime } from '../format';
-import { done, useAction } from '../hooks/useAction';
+import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
@@ -67,7 +68,9 @@ function AssignDialog({ account, onClose, onAssigned }: AssignDialogProps) {
   });
   const [type, setType] = useState<'user' | 'group'>('user');
   const [target, setTarget] = useState('');
-  const assign = useAction(api.createAssignment.bind(api));
+  const assign = useIdempotentAction((key, accountId: string, request: CreateAssignmentRequest) =>
+    api.createAssignment(accountId, request, key),
+  );
   const taken = new Set(
     account.assignments.map((item) => `${item.assignee.type}:${item.assignee.id}`),
   );
@@ -181,7 +184,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [dialog, setDialog] = useState<PanelDialog>(null);
 
-  const save = useAction(async () => {
+  const save = useIdempotentAction(async (key) => {
     const fields = {
       sip_server_id: serverId,
       user: user.trim(),
@@ -190,7 +193,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
       call_display: callDisplay.trim() === '' ? null : callDisplay.trim(),
     };
     if (account === null) {
-      return api.createSipAccount({ ...fields, password });
+      return api.createSipAccount({ ...fields, password }, key);
     }
     const updated = await api.updateSipAccount(
       account.id,

@@ -129,7 +129,7 @@ describe('SIP server form', () => {
 
   it('deletes a server that has no accounts after confirmation', async () => {
     const prepared = createApi();
-    const created = await prepared.api.createSipServer(NEW_SERVER);
+    const created = await prepared.api.createSipServer(NEW_SERVER, 'key-new-server');
     const { user } = renderRoute(`/sip-servers/${created.id}`, { prepared });
     await user.click(await screen.findByRole('button', { name: 'Delete SIP server' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Delete Spare PBX?' });

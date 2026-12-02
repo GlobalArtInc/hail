@@ -605,6 +605,7 @@
   "console.users.create.submit": "Add user",
   "console.users.create.title": "Add user",
   "console.users.created": "User added.",
+  "console.users.created_password_unavailable": "The user was already added by an earlier attempt. Its one-time password can't be shown again: reset the password to get a new one.",
   "console.users.created_with_password": "User added. Their one-time password is shown once.",
   "console.users.description": "People who sign in to the Hail app. Each user gets the SIP accounts assigned to them or to their groups.",
   "console.users.disabled": "User disabled.",

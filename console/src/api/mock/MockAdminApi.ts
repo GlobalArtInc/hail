@@ -1,5 +1,6 @@
 import type {
   AdminApi,
+  IdempotencyKey,
   PasswordChangeRequest,
   SignInInfo,
   SignInMode,
@@ -121,6 +122,49 @@ export interface MockOptions {
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
 
+interface Stored<T> {
+  fingerprint: string;
+  value: T;
+}
+
+interface ReplayStores {
+  users: Map<IdempotencyKey, Stored<CreateUserResponse>>;
+  groups: Map<IdempotencyKey, Stored<Group>>;
+  servers: Map<IdempotencyKey, Stored<SipServer>>;
+  accounts: Map<IdempotencyKey, Stored<SipAccount>>;
+  assignments: Map<IdempotencyKey, Stored<Assignment>>;
+}
+
+function emptyReplays(): ReplayStores {
+  return {
+    users: new Map(),
+    groups: new Map(),
+    servers: new Map(),
+    accounts: new Map(),
+    assignments: new Map(),
+  };
+}
+
+function once<T>(
+  store: Map<IdempotencyKey, Stored<T>>,
+  key: IdempotencyKey,
+  request: unknown,
+  create: () => T,
+  keep: (value: T) => T = (value) => value,
+): T {
+  const fingerprint = JSON.stringify(request);
+  const previous = store.get(key);
+  if (previous !== undefined) {
+    if (previous.fingerprint !== fingerprint) {
+      throw problem(409, 'idempotency_conflict', { request_id: REQUEST_ID });
+    }
+    return structuredClone(previous.value);
+  }
+  const value = create();
+  store.set(key, { fingerprint, value: structuredClone(keep(value)) });
+  return value;
+}
+
 const SIGNED_OUT = 'signed-out';
 const STORAGE_KEY = 'hail-console-mock-session';
 const DAY_MS = 24 * 3600 * 1000;
@@ -153,6 +197,7 @@ export class MockAdminApi implements AdminApi {
   private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   private seeded: MockData;
   private blank: MockData;
+  private replays: ReplayStores = emptyReplays();
   private signedIn = true;
 
   constructor(options: MockOptions = {}) {
@@ -168,6 +213,7 @@ export class MockAdminApi implements AdminApi {
   reset(): void {
     this.seeded = seededData();
     this.blank = emptyData();
+    this.replays = emptyReplays();
   }
 
   private current(): MockData {
@@ -405,56 +451,71 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
-  createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
-    return this.write((data) => {
-      const minLength = data.methods[0]?.settings.min_length ?? 12;
-      const errors = [
-        validateRequired(request.display_name, 'display_name'),
-        validateEmail(request.email),
-        request.password.mode === 'set' ? validateNewPassword(request.password.value) : null,
-      ].filter((error) => error !== null);
-      if (request.password.mode === 'set' && request.password.value.length < minLength) {
-        errors.push({ field: 'password', code: 'too_short' });
-      }
-      throwIfInvalid(errors);
-      const email = request.email.trim();
-      if (data.users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
-        throw problem(409, 'email_taken', {
-          request_id: REQUEST_ID,
-          errors: [{ field: 'email', code: 'taken' }],
-        });
-      }
-      const groups = request.group_ids.map((id) => findGroup(data, id));
-      const created = tick(data);
-      const id = nextId(data, 'usr');
-      data.users.push({
-        id,
-        email,
-        display_name: request.display_name.trim(),
-        status: 'active',
-        locked_until: null,
-        must_change_password: true,
-        attributes: request.attributes ?? {},
-        created_at: created,
-        password_changed_at: created,
-        failed_attempts: 0,
-        last_sign_in: null,
-        version: 1,
+  createUser(request: CreateUserRequest, key: IdempotencyKey): Promise<CreateUserResponse> {
+    return this.write((data) =>
+      once(
+        this.replays.users,
+        key,
+        request,
+        () => this.insertUser(data, request),
+        (response) => ({
+          ...response,
+          one_time_password: null,
+          password_unavailable: response.one_time_password !== null,
+        }),
+      ),
+    );
+  }
+
+  private insertUser(data: MockData, request: CreateUserRequest): CreateUserResponse {
+    const minLength = data.methods[0]?.settings.min_length ?? 12;
+    const errors = [
+      validateRequired(request.display_name, 'display_name'),
+      validateEmail(request.email),
+      request.password.mode === 'set' ? validateNewPassword(request.password.value) : null,
+    ].filter((error) => error !== null);
+    if (request.password.mode === 'set' && request.password.value.length < minLength) {
+      errors.push({ field: 'password', code: 'too_short' });
+    }
+    throwIfInvalid(errors);
+    const email = request.email.trim();
+    if (data.users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
+      throw problem(409, 'email_taken', {
+        request_id: REQUEST_ID,
+        errors: [{ field: 'email', code: 'taken' }],
       });
-      for (const group of groups) {
-        group.member_ids.push(id);
-      }
-      record(data, {
-        action: 'user.created',
-        target: request.display_name.trim(),
-        diff: [],
-      });
-      const user = toUser(data, findUser(data, id));
-      return {
-        user,
-        one_time_password: request.password.mode === 'generate' ? generatePassword() : null,
-      };
+    }
+    const groups = request.group_ids.map((id) => findGroup(data, id));
+    const created = tick(data);
+    const id = nextId(data, 'usr');
+    data.users.push({
+      id,
+      email,
+      display_name: request.display_name.trim(),
+      status: 'active',
+      locked_until: null,
+      must_change_password: true,
+      attributes: request.attributes ?? {},
+      created_at: created,
+      password_changed_at: created,
+      failed_attempts: 0,
+      last_sign_in: null,
+      version: 1,
     });
+    for (const group of groups) {
+      group.member_ids.push(id);
+    }
+    record(data, {
+      action: 'user.created',
+      target: request.display_name.trim(),
+      diff: [],
+    });
+    const user = toUser(data, findUser(data, id));
+    return {
+      user,
+      one_time_password: request.password.mode === 'generate' ? generatePassword() : null,
+      password_unavailable: false,
+    };
   }
 
   getUser(id: Id): Promise<UserDetail> {
@@ -663,20 +724,24 @@ export class MockAdminApi implements AdminApi {
     }
   }
 
-  createGroup(request: CreateGroupRequest): Promise<Group> {
-    return this.write((data) => {
-      this.groupNameErrors(data, request.name, null);
-      const group: GroupRecord = {
-        id: nextId(data, 'grp'),
-        name: request.name.trim(),
-        source: 'local',
-        member_ids: [],
-        version: 1,
-      };
-      data.groups.push(group);
-      record(data, { action: 'group.created', target: group.name });
-      return this.groupDetail(data, group);
-    });
+  createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group> {
+    return this.write((data) =>
+      once(this.replays.groups, key, request, () => this.insertGroup(data, request)),
+    );
+  }
+
+  private insertGroup(data: MockData, request: CreateGroupRequest): Group {
+    this.groupNameErrors(data, request.name, null);
+    const group: GroupRecord = {
+      id: nextId(data, 'grp'),
+      name: request.name.trim(),
+      source: 'local',
+      member_ids: [],
+      version: 1,
+    };
+    data.groups.push(group);
+    record(data, { action: 'group.created', target: group.name });
+    return this.groupDetail(data, group);
   }
 
   getGroup(id: Id): Promise<Group> {
@@ -790,21 +855,25 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
-  createSipServer(fields: SipServerFields): Promise<SipServer> {
-    return this.write((data) => {
-      throwIfInvalid(validateSipServerFields(fields));
-      const at = tick(data);
-      const server: ServerRecord = {
-        id: nextId(data, 'srv'),
-        fields: structuredClone(fields),
-        created_at: at,
-        updated_at: at,
-        version: 1,
-      };
-      data.servers.push(server);
-      record(data, { action: 'sip_server.created', target: fields.label });
-      return this.serverDetail(data, server);
-    });
+  createSipServer(fields: SipServerFields, key: IdempotencyKey): Promise<SipServer> {
+    return this.write((data) =>
+      once(this.replays.servers, key, fields, () => this.insertServer(data, fields)),
+    );
+  }
+
+  private insertServer(data: MockData, fields: SipServerFields): SipServer {
+    throwIfInvalid(validateSipServerFields(fields));
+    const at = tick(data);
+    const server: ServerRecord = {
+      id: nextId(data, 'srv'),
+      fields: structuredClone(fields),
+      created_at: at,
+      updated_at: at,
+      version: 1,
+    };
+    data.servers.push(server);
+    record(data, { action: 'sip_server.created', target: fields.label });
+    return this.serverDetail(data, server);
   }
 
   getSipServer(id: Id): Promise<SipServer> {
@@ -920,46 +989,50 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
-  createSipAccount(request: CreateSipAccountRequest): Promise<SipAccount> {
-    return this.write((data) => {
-      const errors = validateCreateAccount(request);
-      if (!errors.some((error) => error.field === 'sip_server_id')) {
-        findServer(data, request.sip_server_id);
-      }
-      throwIfInvalid(errors);
-      if (
-        data.accounts.some(
-          (account) =>
-            account.fields.sip_server_id === request.sip_server_id &&
-            account.fields.user === request.user,
-        )
-      ) {
-        throw problem(409, 'conflict', {
-          request_id: REQUEST_ID,
-          errors: [{ field: 'user', code: 'taken' }],
-        });
-      }
-      const at = tick(data);
-      const account: AccountRecord = {
-        id: nextId(data, 'acc'),
-        fields: {
-          sip_server_id: request.sip_server_id,
-          user: request.user,
-          auth_user: request.auth_user,
-          display_name: request.display_name.trim(),
-          call_display: request.call_display === '' ? null : request.call_display,
-        },
-        credential_mode: 'static',
-        password_set: true,
-        password_changed_at: at,
-        created_at: at,
-        updated_at: at,
-        version: 1,
-      };
-      data.accounts.push(account);
-      record(data, { action: 'account.created', target: account.fields.display_name });
-      return this.toAccount(data, account);
-    });
+  createSipAccount(request: CreateSipAccountRequest, key: IdempotencyKey): Promise<SipAccount> {
+    return this.write((data) =>
+      once(this.replays.accounts, key, request, () => this.insertAccount(data, request)),
+    );
+  }
+
+  private insertAccount(data: MockData, request: CreateSipAccountRequest): SipAccount {
+    const errors = validateCreateAccount(request);
+    if (!errors.some((error) => error.field === 'sip_server_id')) {
+      findServer(data, request.sip_server_id);
+    }
+    throwIfInvalid(errors);
+    if (
+      data.accounts.some(
+        (account) =>
+          account.fields.sip_server_id === request.sip_server_id &&
+          account.fields.user === request.user,
+      )
+    ) {
+      throw problem(409, 'conflict', {
+        request_id: REQUEST_ID,
+        errors: [{ field: 'user', code: 'taken' }],
+      });
+    }
+    const at = tick(data);
+    const account: AccountRecord = {
+      id: nextId(data, 'acc'),
+      fields: {
+        sip_server_id: request.sip_server_id,
+        user: request.user,
+        auth_user: request.auth_user,
+        display_name: request.display_name.trim(),
+        call_display: request.call_display === '' ? null : request.call_display,
+      },
+      credential_mode: 'static',
+      password_set: true,
+      password_changed_at: at,
+      created_at: at,
+      updated_at: at,
+      version: 1,
+    };
+    data.accounts.push(account);
+    record(data, { action: 'account.created', target: account.fields.display_name });
+    return this.toAccount(data, account);
   }
 
   getSipAccount(id: Id): Promise<SipAccount> {
@@ -1007,53 +1080,67 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
-  createAssignment(accountId: Id, request: CreateAssignmentRequest): Promise<Assignment> {
-    return this.write((data) => {
-      const account = findAccount(data, accountId);
-      if (!assigneeExists(data, request.assignee)) {
-        throw invalid([{ field: 'assignee', code: 'invalid' }]);
-      }
-      if (
-        data.assignments.some(
+  createAssignment(
+    accountId: Id,
+    request: CreateAssignmentRequest,
+    key: IdempotencyKey,
+  ): Promise<Assignment> {
+    return this.write((data) =>
+      once(this.replays.assignments, key, { accountId, request }, () =>
+        this.insertAssignment(data, accountId, request),
+      ),
+    );
+  }
+
+  private insertAssignment(
+    data: MockData,
+    accountId: Id,
+    request: CreateAssignmentRequest,
+  ): Assignment {
+    const account = findAccount(data, accountId);
+    if (!assigneeExists(data, request.assignee)) {
+      throw invalid([{ field: 'assignee', code: 'invalid' }]);
+    }
+    if (
+      data.assignments.some(
+        (item) =>
+          item.account_id === accountId &&
+          item.assignee.type === request.assignee.type &&
+          item.assignee.id === request.assignee.id,
+      )
+    ) {
+      throw problem(409, 'assignment_exists', { request_id: REQUEST_ID });
+    }
+    if (
+      request.position !== undefined &&
+      (!Number.isInteger(request.position) || request.position < 1)
+    ) {
+      throw invalid([{ field: 'position', code: 'out_of_range' }]);
+    }
+    const highest = Math.max(
+      0,
+      ...data.assignments
+        .filter(
           (item) =>
-            item.account_id === accountId &&
             item.assignee.type === request.assignee.type &&
             item.assignee.id === request.assignee.id,
         )
-      ) {
-        throw problem(409, 'assignment_exists', { request_id: REQUEST_ID });
-      }
-      if (
-        request.position !== undefined &&
-        (!Number.isInteger(request.position) || request.position < 1)
-      ) {
-        throw invalid([{ field: 'position', code: 'out_of_range' }]);
-      }
-      const highest = Math.max(
-        0,
-        ...data.assignments
-          .filter(
-            (item) =>
-              item.assignee.type === request.assignee.type &&
-              item.assignee.id === request.assignee.id,
-          )
-          .map((item) => item.position),
-      );
-      const created: AssignmentRecord = {
-        id: nextId(data, 'asg'),
-        account_id: accountId,
-        assignee: { ...request.assignee },
-        position: request.position ?? highest + 1,
-        version: 1,
-      };
-      data.assignments.push(created);
-      record(data, {
-        action: 'assignment.created',
-        target: account.fields.display_name,
-        params: { assignee: request.assignee.id },
-      });
-      return this.toAssignment(data, created);
+        .map((item) => item.position),
+    );
+    const created: AssignmentRecord = {
+      id: nextId(data, 'asg'),
+      account_id: accountId,
+      assignee: { ...request.assignee },
+      position: request.position ?? highest + 1,
+      version: 1,
+    };
+    data.assignments.push(created);
+    record(data, {
+      action: 'assignment.created',
+      target: account.fields.display_name,
+      params: { assignee: request.assignee.id },
     });
+    return this.toAssignment(data, created);
   }
 
   updateAssignment(id: Id, request: UpdateAssignmentRequest, etag: Etag): Promise<Assignment> {

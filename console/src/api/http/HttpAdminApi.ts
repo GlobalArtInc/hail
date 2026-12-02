@@ -1,4 +1,4 @@
-import type { AdminApi, SignInInfo, SignInMode } from '../adminApi';
+import type { AdminApi, IdempotencyKey, SignInInfo, SignInMode } from '../adminApi';
 import type {
   Assignment,
   AuditEntry,
@@ -58,7 +58,28 @@ interface RequestOptions {
   query?: object;
   body?: unknown;
   etag?: Etag;
-  idempotent?: boolean;
+  idempotencyKey?: IdempotencyKey;
+}
+
+interface EmptyBody {
+  kind: 'empty';
+}
+
+interface JsonBody {
+  kind: 'json';
+  value: unknown;
+}
+
+interface InvalidBody {
+  kind: 'invalid';
+}
+
+type ResponseBody = EmptyBody | JsonBody | InvalidBody;
+
+interface Received {
+  status: number;
+  ok: boolean;
+  body: ResponseBody;
 }
 
 interface DiscoveryDocument {
@@ -72,11 +93,22 @@ export interface HttpOptions {
   discoveryPath?: string;
   origin?: () => string;
   basePath?: string;
-  newKey?: () => string;
   navigate?: (url: string) => void;
 }
 
 const MUTATING: readonly Method[] = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
+function bodyValue(body: ResponseBody): unknown {
+  return body.kind === 'json' ? body.value : null;
+}
+
+function isCsrfRejection(method: Method, received: Received): boolean {
+  return (
+    MUTATING.includes(method) &&
+    received.status === 403 &&
+    parseProblem(bodyValue(received.body), received.status).code === 'csrf_invalid'
+  );
+}
 
 function queryString(query: object | undefined): string {
   if (query === undefined) {
@@ -111,7 +143,6 @@ export class HttpAdminApi implements AdminApi {
   private readonly basePath: string;
   private readonly discoveryPath: string;
   private readonly origin: () => string;
-  private readonly newKey: () => string;
   private readonly navigate: (url: string) => void;
   private csrfToken: string | null = null;
 
@@ -120,7 +151,6 @@ export class HttpAdminApi implements AdminApi {
     this.basePath = options.basePath ?? ADMIN_BASE_PATH;
     this.discoveryPath = options.discoveryPath ?? '/.well-known/hail';
     this.origin = options.origin ?? ((): string => window.location.origin);
-    this.newKey = options.newKey ?? ((): string => crypto.randomUUID());
     this.navigate =
       options.navigate ??
       ((url: string): void => {
@@ -145,8 +175,8 @@ export class HttpAdminApi implements AdminApi {
     if (options.etag !== undefined) {
       headers.set(IF_MATCH_HEADER, options.etag);
     }
-    if (options.idempotent === true) {
-      headers.set(IDEMPOTENCY_HEADER, this.newKey());
+    if (options.idempotencyKey !== undefined) {
+      headers.set(IDEMPOTENCY_HEADER, options.idempotencyKey);
     }
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (options.body !== undefined) {
@@ -159,21 +189,39 @@ export class HttpAdminApi implements AdminApi {
     }
   }
 
-  private async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+  private async receive(method: Method, path: string, options: RequestOptions): Promise<Received> {
     const response = await this.send(method, path, options);
+    const received = { status: response.status, ok: response.ok };
     if (response.status === 204) {
+      return { ...received, body: { kind: 'empty' } };
+    }
+    try {
+      const value: unknown = await response.json();
+      return { ...received, body: { kind: 'json', value } };
+    } catch {
+      return { ...received, body: { kind: 'invalid' } };
+    }
+  }
+
+  private async exchange(method: Method, path: string, options: RequestOptions): Promise<Received> {
+    const first = await this.receive(method, path, options);
+    if (!isCsrfRejection(method, first)) {
+      return first;
+    }
+    this.csrfToken = null;
+    await this.getSession();
+    return this.receive(method, path, options);
+  }
+
+  private async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+    const received = await this.exchange(method, path, options);
+    if (!received.ok) {
+      throw new ApiError(parseProblem(bodyValue(received.body), received.status));
+    }
+    if (received.body.kind === 'empty') {
       return undefined as T;
     }
-    let payload: unknown = null;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-    if (!response.ok) {
-      throw new ApiError(parseProblem(payload, response.status));
-    }
-    return payload as T;
+    return bodyValue(received.body) as T;
   }
 
   async getSignInInfo(): Promise<SignInInfo> {
@@ -194,7 +242,12 @@ export class HttpAdminApi implements AdminApi {
 
   async getSession(): Promise<Session> {
     const session = await this.request<Session>('GET', '/session');
-    this.csrfToken = session.csrf_token;
+    const token: unknown = session.csrf_token;
+    if (typeof token !== 'string' || token === '') {
+      this.csrfToken = null;
+      throw problem(502, 'invalid_response');
+    }
+    this.csrfToken = token;
     return session;
   }
 
@@ -255,8 +308,8 @@ export class HttpAdminApi implements AdminApi {
     return this.request('GET', '/users', { query });
   }
 
-  createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
-    return this.request('POST', '/users', { body: request, idempotent: true });
+  createUser(request: CreateUserRequest, key: IdempotencyKey): Promise<CreateUserResponse> {
+    return this.request('POST', '/users', { body: request, idempotencyKey: key });
   }
 
   getUser(id: Id): Promise<UserDetail> {
@@ -287,8 +340,8 @@ export class HttpAdminApi implements AdminApi {
     return this.request('GET', '/groups', { query });
   }
 
-  createGroup(request: CreateGroupRequest): Promise<Group> {
-    return this.request('POST', '/groups', { body: request, idempotent: true });
+  createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group> {
+    return this.request('POST', '/groups', { body: request, idempotencyKey: key });
   }
 
   getGroup(id: Id): Promise<Group> {
@@ -319,8 +372,8 @@ export class HttpAdminApi implements AdminApi {
     return this.request('GET', '/sip-servers', { query });
   }
 
-  createSipServer(fields: SipServerFields): Promise<SipServer> {
-    return this.request('POST', '/sip-servers', { body: fields, idempotent: true });
+  createSipServer(fields: SipServerFields, key: IdempotencyKey): Promise<SipServer> {
+    return this.request('POST', '/sip-servers', { body: fields, idempotencyKey: key });
   }
 
   getSipServer(id: Id): Promise<SipServer> {
@@ -339,8 +392,8 @@ export class HttpAdminApi implements AdminApi {
     return this.request('GET', '/sip-accounts', { query });
   }
 
-  createSipAccount(request: CreateSipAccountRequest): Promise<SipAccount> {
-    return this.request('POST', '/sip-accounts', { body: request, idempotent: true });
+  createSipAccount(request: CreateSipAccountRequest, key: IdempotencyKey): Promise<SipAccount> {
+    return this.request('POST', '/sip-accounts', { body: request, idempotencyKey: key });
   }
 
   getSipAccount(id: Id): Promise<SipAccount> {
@@ -355,10 +408,14 @@ export class HttpAdminApi implements AdminApi {
     return this.request('DELETE', `/sip-accounts/${segment(id)}`, { etag });
   }
 
-  createAssignment(accountId: Id, request: CreateAssignmentRequest): Promise<Assignment> {
+  createAssignment(
+    accountId: Id,
+    request: CreateAssignmentRequest,
+    key: IdempotencyKey,
+  ): Promise<Assignment> {
     return this.request('POST', `/sip-accounts/${segment(accountId)}/assignments`, {
       body: request,
-      idempotent: true,
+      idempotencyKey: key,
     });
   }
 

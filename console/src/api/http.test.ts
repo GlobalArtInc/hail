@@ -35,7 +35,7 @@ function build(respond: (request: Recorded) => Response | Promise<Response>) {
     return Promise.resolve(respond(recorded));
   });
   const navigate = vi.fn();
-  const api = new HttpAdminApi({ fetch: fetcher, newKey: () => 'key-1', navigate });
+  const api = new HttpAdminApi({ fetch: fetcher, navigate });
   return { api, calls, navigate };
 }
 
@@ -69,7 +69,7 @@ describe('HttpAdminApi requests', () => {
     const { api, calls } = build((request) =>
       request.url.endsWith('/session') ? json(200, SESSION) : json(200, {}),
     );
-    await api.createGroup({ name: 'N' });
+    await api.createGroup({ name: 'N' }, 'key-1');
     await api.updateSipServer('s1', {} as never, '"v3"');
     await api.revokeDevice('d1');
     const [, create, update, revoke] = calls;
@@ -162,9 +162,60 @@ describe('HttpAdminApi errors', () => {
     const { api, calls } = build(() =>
       json(401, { type: 'about:blank', status: 401, code: 'unauthenticated' }),
     );
-    const error = await api.createGroup({ name: 'x' }).catch((caught: unknown) => caught);
+    const error = await api.createGroup({ name: 'x' }, 'key-1').catch((caught: unknown) => caught);
     expect(isApiError(error) && error.code).toBe('unauthenticated');
     expect(calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+});
+
+describe('HttpAdminApi stale CSRF token', () => {
+  const CSRF_PROBLEM = { type: 'about:blank', status: 403, code: 'csrf_invalid' };
+
+  it('reads the session again and repeats the request once with the same key', async () => {
+    let sessions = 0;
+    let posts = 0;
+    const { api, calls } = build((request) => {
+      if (request.url.endsWith('/session')) {
+        sessions += 1;
+        return json(200, { ...SESSION, csrf_token: `csrf-${String(sessions)}` });
+      }
+      posts += 1;
+      return posts === 1 ? json(403, CSRF_PROBLEM) : json(201, { id: 'g1' });
+    });
+    await expect(api.createGroup({ name: 'N' }, 'key-7')).resolves.toEqual({ id: 'g1' });
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /api/v1/admin/session',
+      'POST /api/v1/admin/groups',
+      'GET /api/v1/admin/session',
+      'POST /api/v1/admin/groups',
+    ]);
+    expect(calls[1]?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+    expect(calls[3]?.headers.get('X-CSRF-Token')).toBe('csrf-2');
+    expect(calls[1]?.headers.get('Idempotency-Key')).toBe('key-7');
+    expect(calls[3]?.headers.get('Idempotency-Key')).toBe('key-7');
+    expect(calls[3]?.body).toBe(calls[1]?.body);
+  });
+
+  it('gives up after the second refusal', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : json(403, CSRF_PROBLEM),
+    );
+    const error = await api.createGroup({ name: 'N' }, 'key-8').catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.code).toBe('csrf_invalid');
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(2);
+  });
+
+  it('does not repeat a request refused for another reason', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session')
+        ? json(200, SESSION)
+        : json(403, { type: 'about:blank', status: 403, code: 'forbidden' }),
+    );
+    const error = await api
+      .updateGroup('g1', { name: 'N' }, '"e"')
+      .catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.code).toBe('forbidden');
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
   });
 });
 

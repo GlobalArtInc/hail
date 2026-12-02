@@ -15,7 +15,7 @@ import { Breadcrumb } from '../components/Panels';
 import { Select } from '../components/Select';
 import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
-import { done, useAction } from '../hooks/useAction';
+import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
@@ -146,10 +146,10 @@ function SipServerForm({ server }: SipServerFormProps) {
   );
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const save = useAction(async (state: SipFormState) => {
+  const save = useIdempotentAction(async (key, state: SipFormState) => {
     const { fields } = parseForm(state);
     return server === null
-      ? api.createSipServer(fields)
+      ? api.createSipServer(fields, key)
       : api.updateSipServer(server.id, fields, server.etag);
   });
   const remove = useAction(done(api.deleteSipServer.bind(api)));

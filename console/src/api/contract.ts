@@ -181,6 +181,7 @@ export interface CreateUserRequest {
 export interface CreateUserResponse {
   user: User;
   one_time_password: string | null;
+  password_unavailable: boolean;
 }
 
 export interface UpdateUserRequest {

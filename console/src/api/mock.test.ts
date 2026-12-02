@@ -3,6 +3,7 @@ import { isApiError } from './errors';
 import type {
   AuditEntry,
   CreateSipAccountRequest,
+  CreateUserRequest,
   Page,
   PolicyLayerInput,
   SipServerFields,
@@ -175,13 +176,13 @@ describe('scenarios', () => {
     const { api } = create('empty');
     expect((await api.listUsers({})).total).toBe(0);
     expect((await api.getOverview()).setup.sip_server).toBe(false);
-    await api.createSipServer(SERVER);
+    await api.createSipServer(SERVER, 'key-server');
     expect((await api.listSipServers({})).total).toBe(1);
   });
 
   it('fails writes in the save-error scenario with a conflict', async () => {
     const { api } = create('save_error');
-    const error = await rejection(api.createGroup({ name: 'X' }));
+    const error = await rejection(api.createGroup({ name: 'X' }, 'key-group'));
     expect(error.problem).toMatchObject({ status: 409, code: 'conflict' });
   });
 });
@@ -190,13 +191,16 @@ describe('validation and conflicts', () => {
   it('returns field errors for a bad SIP server', async () => {
     const { api } = create();
     const error = await rejection(
-      api.createSipServer({
-        ...SERVER,
-        domain: 'https://x',
-        port: 70000,
-        ca_pins: ['sha256:abc'],
-        register_expires: 5,
-      }),
+      api.createSipServer(
+        {
+          ...SERVER,
+          domain: 'https://x',
+          port: 70000,
+          ca_pins: ['sha256:abc'],
+          register_expires: 5,
+        },
+        'key-bad-server',
+      ),
     );
     expect(error.status).toBe(422);
     expect(error.code).toBe('validation_failed');
@@ -211,15 +215,18 @@ describe('validation and conflicts', () => {
   it('refuses a duplicate e-mail and a duplicate group name', async () => {
     const { api } = create();
     const email = await rejection(
-      api.createUser({
-        email: 'Ana.Ribeiro@example.com',
-        display_name: 'X',
-        group_ids: [],
-        password: { mode: 'generate' },
-      }),
+      api.createUser(
+        {
+          email: 'Ana.Ribeiro@example.com',
+          display_name: 'X',
+          group_ids: [],
+          password: { mode: 'generate' },
+        },
+        'key-dup-user',
+      ),
     );
     expect(email).toMatchObject({ status: 409, code: 'email_taken' });
-    const group = await rejection(api.createGroup({ name: 'SALES' }));
+    const group = await rejection(api.createGroup({ name: 'SALES' }, 'key-dup-group'));
     expect(group.code).toBe('group_name_taken');
   });
 
@@ -254,7 +261,11 @@ describe('validation and conflicts', () => {
     expect(
       (
         await rejection(
-          api.createAssignment('acc_ana', { assignee: { type: 'user', id: 'usr_ana' } }),
+          api.createAssignment(
+            'acc_ana',
+            { assignee: { type: 'user', id: 'usr_ana' } },
+            'key-assignment',
+          ),
         )
       ).code,
     ).toBe('assignment_exists');
@@ -287,18 +298,21 @@ describe('secrets', () => {
       call_display: null,
       password: secret,
     };
-    const account = await api.createSipAccount(request);
+    const account = await api.createSipAccount(request, 'key-account');
     const updated = await api.updateSipAccount(
       account.id,
       { ...request, password: `${secret}-2` },
       account.etag,
     );
-    const created = await api.createUser({
-      email: 'probe@example.com',
-      display_name: 'Probe User',
-      group_ids: [],
-      password: { mode: 'set', value: `${secret}-user` },
-    });
+    const created = await api.createUser(
+      {
+        email: 'probe@example.com',
+        display_name: 'Probe User',
+        group_ids: [],
+        password: { mode: 'set', value: `${secret}-user` },
+      },
+      'key-probe-user',
+    );
     const reset = await api.resetUserPassword(created.user.id, {
       password: { mode: 'set', value: `${secret}-reset` },
       must_change: true,
@@ -328,17 +342,48 @@ describe('secrets', () => {
 
   it('generates a one-time password once and only when asked', async () => {
     const { api } = create();
-    const generated = await api.createUser({
-      email: 'gen@example.com',
-      display_name: 'Gen',
-      group_ids: [],
-      password: { mode: 'generate' },
-    });
+    const generated = await api.createUser(
+      {
+        email: 'gen@example.com',
+        display_name: 'Gen',
+        group_ids: [],
+        password: { mode: 'generate' },
+      },
+      'key-generated',
+    );
     expect(generated.one_time_password).toMatch(/^\S{4}(-\S{4}){3}$/);
     expect(JSON.stringify(await api.getUser(generated.user.id))).not.toContain(
       generated.one_time_password ?? 'x',
     );
     expect(generated.user.must_change_password).toBe(true);
+  });
+});
+
+describe('idempotent creations', () => {
+  const REQUEST: CreateUserRequest = {
+    email: 'twice@example.com',
+    display_name: 'Twice',
+    group_ids: [],
+    password: { mode: 'generate' },
+  };
+
+  it('replays a repeated creation without the one-time password', async () => {
+    const { api } = create();
+    const first = await api.createUser(REQUEST, 'key-twice');
+    const again = await api.createUser(REQUEST, 'key-twice');
+    expect(first.one_time_password).not.toBeNull();
+    expect(first.password_unavailable).toBe(false);
+    expect(again.user.id).toBe(first.user.id);
+    expect(again.one_time_password).toBeNull();
+    expect(again.password_unavailable).toBe(true);
+    expect((await api.listUsers({ q: 'twice' })).total).toBe(1);
+  });
+
+  it('refuses the same key with another body', async () => {
+    const { api } = create();
+    await api.createGroup({ name: 'Once' }, 'key-once');
+    const error = await rejection(api.createGroup({ name: 'Other' }, 'key-once'));
+    expect(error).toMatchObject({ status: 409, code: 'idempotency_conflict' });
   });
 });
 
@@ -391,8 +436,8 @@ describe('policy merge', () => {
 
   it('orders groups by name byte by byte, so a lower-case name wins over an upper-case one', async () => {
     const { api } = create();
-    const alpha = await api.createGroup({ name: 'alpha' });
-    const zulu = await api.createGroup({ name: 'Zulu' });
+    const alpha = await api.createGroup({ name: 'alpha' }, 'key-alpha');
+    const zulu = await api.createGroup({ name: 'Zulu' }, 'key-zulu');
     for (const group of [alpha, zulu]) {
       await api.addGroupMember(group.id, 'usr_daniel');
     }

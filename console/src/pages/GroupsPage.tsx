@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { FieldError, Group, GroupSummary, UserRef } from '../api/contract';
+import type { CreateGroupRequest, FieldError, Group, GroupSummary, UserRef } from '../api/contract';
 import type { ApiError } from '../api/errors';
 import { useApi } from '../app/ApiProvider';
 import { Button, IconButton, LinkButton } from '../components/Button';
@@ -23,7 +23,7 @@ import { DataTable } from '../components/Table';
 import type { Column } from '../components/Table';
 import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
-import { done, useAction } from '../hooks/useAction';
+import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
@@ -406,7 +406,9 @@ export function GroupsPage() {
   const { id } = useParams();
   const [creating, setCreating] = useState(false);
   const groups = useResource('groups', () => api.listGroups({ limit: 100 }));
-  const create = useAction(api.createGroup.bind(api));
+  const create = useIdempotentAction((key, request: CreateGroupRequest) =>
+    api.createGroup(request, key),
+  );
   const items = groups.data?.items ?? [];
   const selected = items.find((group) => group.id === id) ?? items[0];
 

@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { FieldError, GroupSummary, User } from '../api/contract';
+import type {
+  CreateUserRequest,
+  CreateUserResponse,
+  FieldError,
+  GroupSummary,
+  User,
+} from '../api/contract';
 import { useApi } from '../app/ApiProvider';
 import {
   Avatar,
@@ -33,7 +39,7 @@ import {
 } from '../components/UserDialogs';
 import { UserStatusBadge } from '../components/UserStatusBadge';
 import { formatDateTime } from '../format';
-import { useAction } from '../hooks/useAction';
+import { useAction, useIdempotentAction } from '../hooks/useAction';
 import { useCursorPager } from '../hooks/useCursorPager';
 import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -58,7 +64,7 @@ const CREATE_MESSAGES: FieldMessages = {
 interface CreateUserDialogProps {
   groups: readonly GroupSummary[];
   onClose: () => void;
-  onCreated: (user: User, oneTimePassword: string | null) => void;
+  onCreated: (response: CreateUserResponse) => void;
 }
 
 function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps) {
@@ -70,7 +76,9 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
   const [groupId, setGroupId] = useState('');
   const [extension, setExtension] = useState('');
   const [errors, setErrors] = useState<FieldError[]>([]);
-  const create = useAction(api.createUser.bind(api));
+  const create = useIdempotentAction((key, request: CreateUserRequest) =>
+    api.createUser(request, key),
+  );
 
   const submit = (): void => {
     const local = [
@@ -93,7 +101,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
       })
       .then((result) => {
         if (result !== undefined) {
-          onCreated(result.user, result.one_time_password);
+          onCreated(result);
         }
       });
   };
@@ -466,15 +474,21 @@ export function UsersPage() {
           onClose={() => {
             setCreating(false);
           }}
-          onCreated={(user, password) => {
+          onCreated={(response) => {
             setCreating(false);
-            toast.show(
-              password === null
-                ? t('console.users.created')
-                : t('console.users.created_with_password'),
-            );
+            const password = response.one_time_password;
+            if (response.password_unavailable) {
+              toast.show(t('console.users.created_password_unavailable'));
+              setResetting(response.user);
+            } else {
+              toast.show(
+                password === null
+                  ? t('console.users.created')
+                  : t('console.users.created_with_password'),
+              );
+            }
             if (password !== null) {
-              setOneTime({ name: user.display_name, password });
+              setOneTime({ name: response.user.display_name, password });
             }
             users.reload();
           }}
