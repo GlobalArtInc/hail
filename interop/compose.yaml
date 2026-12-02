@@ -1,0 +1,112 @@
+name: hail-interop
+
+networks:
+  lab:
+    driver: bridge
+
+services:
+  asterisk:
+    image: docker.io/andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
+    container_name: hail-interop-asterisk
+    command: ["/usr/sbin/asterisk", "-vvvdddf", "-T", "-W", "-p"]
+    hostname: asterisk.lab
+    networks:
+      lab:
+        aliases:
+          - asterisk.lab
+    ports:
+      - "127.0.0.1:5060:5060/udp"
+      - "127.0.0.1:5060:5060/tcp"
+      - "127.0.0.1:5061:5061/tcp"
+      - "127.0.0.1:20000-20099:20000-20099/udp"
+    volumes:
+      - ./asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./asterisk/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./asterisk/logger.conf:/etc/asterisk/logger.conf:ro
+      - ./.generated/asterisk:/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5061"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  freeswitch:
+    image: docker.io/safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
+    container_name: hail-interop-freeswitch
+    hostname: freeswitch.lab
+    platform: linux/amd64
+    networks:
+      lab:
+        aliases:
+          - freeswitch.lab
+    ports:
+      - "127.0.0.1:5160:5160/udp"
+      - "127.0.0.1:5160:5160/tcp"
+      - "127.0.0.1:5062:5062/tcp"
+      - "127.0.0.1:20100-20199:20100-20199/udp"
+    volumes:
+      - ./freeswitch:/etc/freeswitch:ro
+      - ./.generated/freeswitch:/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "fs_cli -x 'sofia status' | grep -q 'lab.*(TLS)'"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+
+  kamailio:
+    image: ghcr.io/kamailio/kamailio:6.0.9-trixie@sha256:d8adf3853e23d58701a52ddc606443fb9eaf6b646143b40958a9080f8cdb39bf
+    container_name: hail-interop-kamailio
+    hostname: kamailio.lab
+    platform: linux/amd64
+    command: ["kamailio", "-DD", "-E", "-f", "/etc/kamailio/kamailio.cfg"]
+    networks:
+      lab:
+        aliases:
+          - kamailio.lab
+    ports:
+      - "127.0.0.1:5260:5260/udp"
+      - "127.0.0.1:5260:5260/tcp"
+      - "127.0.0.1:5063:5063/tcp"
+    volumes:
+      - ./kamailio/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
+      - ./kamailio/tls.cfg:/etc/kamailio/tls.cfg:ro
+      - ./.generated/kamailio:/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5063"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  sipp:
+    build:
+      context: ./sipp
+      dockerfile: Containerfile
+    image: hail-interop-sipp:local
+    profiles: ["tools"]
+    working_dir: /tmp
+    networks:
+      lab:
+        aliases:
+          - sipp.lab
+    volumes:
+      - ./sipp:/scenarios:ro
+      - ./.generated/ca.pem:/certs/ca.pem:ro
+      - ./.generated/sipp:/certs/client:ro
+
+  baresip:
+    build:
+      context: ./baresip
+      dockerfile: Containerfile
+    image: hail-interop-baresip:local
+    container_name: hail-interop-baresip
+    hostname: baresip.lab
+    profiles: ["baresip"]
+    networks:
+      lab:
+        aliases:
+          - baresip.lab
+    volumes:
+      - ./baresip/config:/etc/baresip/config:ro
+      - ./baresip/accounts:/etc/baresip/accounts:ro
+      - ./.generated/ca.pem:/certs/ca.pem:ro

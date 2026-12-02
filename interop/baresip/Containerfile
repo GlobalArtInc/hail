@@ -1,0 +1,44 @@
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
+
+ARG RE_VERSION=v4.13.0
+ARG BARESIP_VERSION=v4.13.0
+ARG RE_SHA256=3e62b66cb833f22561ec3351647efb3c488766978d72f56de1039a7e5ddf70a9
+ARG BARESIP_SHA256=688dbb92844340c2dd8dab7d93aaebccb3aa433af9215bb099ca598fafc0e0a2
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake pkg-config ca-certificates curl \
+        libssl-dev zlib1g-dev libopus-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+RUN mkdir re baresip \
+    && curl -fsSL -o re.tar.gz "https://github.com/baresip/re/archive/refs/tags/${RE_VERSION}.tar.gz" \
+    && curl -fsSL -o baresip.tar.gz "https://github.com/baresip/baresip/archive/refs/tags/${BARESIP_VERSION}.tar.gz" \
+    && echo "${RE_SHA256}  re.tar.gz" | sha256sum -c - \
+    && echo "${BARESIP_SHA256}  baresip.tar.gz" | sha256sum -c - \
+    && tar xzf re.tar.gz --strip-components=1 -C re \
+    && tar xzf baresip.tar.gz --strip-components=1 -C baresip \
+    && rm re.tar.gz baresip.tar.gz
+
+RUN cmake -S re -B re/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build re/build -j"$(nproc)" \
+    && cmake --install re/build \
+    && ldconfig
+
+RUN cmake -S baresip -B baresip/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build baresip/build -j"$(nproc)" \
+    && cmake --install baresip/build \
+    && ldconfig
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libssl3t64 zlib1g libopus0 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /usr/local /usr/local
+
+RUN ldconfig
+
+ENTRYPOINT ["baresip", "-f", "/etc/baresip"]

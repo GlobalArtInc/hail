@@ -1,0 +1,3 @@
+<sip:1003@asterisk.lab;transport=tls>;auth_pass=test-1003;outbound="sip:asterisk.lab:5061;transport=tls";regint=60;answermode=auto
+<sip:1003@freeswitch.lab;transport=tls>;auth_pass=test-1003;outbound="sip:freeswitch.lab:5062;transport=tls";regint=60;answermode=auto
+<sip:1003@kamailio.lab;transport=tls>;auth_pass=test-1003;outbound="sip:kamailio.lab:5063;transport=tls";regint=60;answermode=auto
