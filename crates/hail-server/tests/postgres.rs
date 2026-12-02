@@ -5,8 +5,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use hail_server::config::Config;
+use hail_server::config::{Config, DiscoveryConfig};
 use hail_server::db::{self, Migration};
+use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use sqlx::migrate::Migrator;
@@ -146,6 +147,7 @@ impl Instance {
             .env_clear()
             .env("HAIL_DATABASE_URL", database_url)
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
+            .env("HAIL_SERVER_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
             .env("HAIL_LOG_LEVEL", "info")
             .envs(extra_env.iter().copied())
             .stdout(File::create(&log).unwrap())
@@ -545,6 +547,9 @@ async fn readyz_caches_the_database_check_and_draining_wins() {
         pool: database.pool().await,
         metrics: std::sync::Arc::new(Metrics::new().unwrap()),
         readiness: std::sync::Arc::new(Readiness::new()),
+        discovery: DiscoveryState::without_methods(DiscoveryConfig::new(
+            "https://hail.example.com".parse().unwrap(),
+        )),
     };
     let router = http::main_router(state.clone(), true);
     state.readiness.set_serving();

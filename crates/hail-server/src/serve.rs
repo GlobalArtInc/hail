@@ -16,6 +16,7 @@ use tower::ServiceExt;
 
 use crate::config::Config;
 use crate::db::{self, Migration};
+use crate::discovery::{DevMode, DiscoveryState, NoMethods, PluginRegistry};
 use crate::http::{self, AppState, Readiness};
 use crate::metrics::Metrics;
 
@@ -70,6 +71,7 @@ pub async fn migrate(config: &Config) -> Result<()> {
 }
 
 pub async fn serve(config: &Config) -> Result<()> {
+    let discovery_config = config.discovery_config().context("invalid configuration")?;
     let mut signals = Signals::install().context("cannot install signal handlers")?;
     let pool = db::pool(&config.database)?;
     let readiness = Arc::new(Readiness::new());
@@ -77,6 +79,12 @@ pub async fn serve(config: &Config) -> Result<()> {
         pool: pool.clone(),
         metrics: Arc::new(Metrics::new().context("cannot create metrics registry")?),
         readiness: readiness.clone(),
+        discovery: DiscoveryState::new(
+            discovery_config,
+            Arc::new(NoMethods),
+            PluginRegistry::stage_one(),
+            DevMode::default(),
+        ),
     };
 
     let mut servers = Servers::new(ConnectionLimits::default());

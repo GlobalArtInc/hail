@@ -5,6 +5,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use hail_server::config::DiscoveryConfig;
+use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use hail_server::serve::{ConnectionLimits, Servers};
@@ -22,6 +24,9 @@ fn state_without_database() -> AppState {
         pool,
         metrics: Arc::new(Metrics::new().unwrap()),
         readiness: Arc::new(Readiness::new()),
+        discovery: DiscoveryState::without_methods(DiscoveryConfig::new(
+            "https://hail.example.com".parse().unwrap(),
+        )),
     }
 }
 
