@@ -89,7 +89,7 @@ describe('users', () => {
     const reveal = await screen.findByRole('dialog', { name: 'New one-time password' });
     const shown = within(reveal).getByLabelText<HTMLInputElement>('One-time password');
     expect(shown).toHaveAttribute('readonly');
-    expect(shown.value).toMatch(/^\S{4}(-\S{4}){3}$/);
+    expect(shown.value).toMatch(/^[a-z2-9]{4}(-[a-z2-9]{4}){6}$/);
     expect(shown.getAttribute('value')).toBeNull();
     expect(within(reveal).getByText(/^Give this password to Hana Test/)).toBeInTheDocument();
     await user.click(within(reveal).getByRole('checkbox', { name: 'I have copied the password' }));

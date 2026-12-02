@@ -297,11 +297,35 @@ export function buildSession(devMode: boolean): Session {
   };
 }
 
-const ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
+const PASSWORD_GROUPS = 7;
+const GROUP_LENGTH = 4;
 
 export function generatePassword(): string {
-  const bytes = new Uint8Array(16);
+  const bytes = new Uint8Array(PASSWORD_GROUPS * GROUP_LENGTH);
   crypto.getRandomValues(bytes);
   const chars = [...bytes].map((byte) => ALPHABET.charAt(byte % ALPHABET.length));
-  return [0, 4, 8, 12].map((start) => chars.slice(start, start + 4).join('')).join('-');
+  return Array.from({ length: PASSWORD_GROUPS }, (_, group) =>
+    chars.slice(group * GROUP_LENGTH, (group + 1) * GROUP_LENGTH).join(''),
+  ).join('-');
+}
+
+export type DisableRefusal = 'cannot_disable_self' | 'last_admin';
+
+export function disableRefusal(
+  users: readonly UserRecord[],
+  actorId: Id,
+  targetId: Id,
+): DisableRefusal | null {
+  if (actorId === targetId) {
+    return 'cannot_disable_self';
+  }
+  const target = users.find((user) => user.id === targetId);
+  if (target?.admin !== true || target.status === 'disabled') {
+    return null;
+  }
+  const others = users.filter(
+    (user) => user.admin && user.status === 'active' && user.id !== targetId,
+  );
+  return others.length === 0 ? 'last_admin' : null;
 }

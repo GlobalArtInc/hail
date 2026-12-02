@@ -4,7 +4,8 @@ import { useNavigate, useParams } from 'react-router';
 import type { Dtmf, FieldError, SipServer } from '../api/contract';
 import { useApi } from '../app/ApiProvider';
 import { Button, IconButton, LinkButton } from '../components/Button';
-import { SegmentedControl, Radio, Switch } from '../components/Controls';
+import { SegmentedControl, Switch } from '../components/Controls';
+import { CredentialModeChoice } from '../components/CredentialModeChoice';
 import { Banner, CardSkeleton, ErrorState } from '../components/Display';
 import { Dialog } from '../components/Dialog';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -528,17 +529,14 @@ function SipServerForm({ server }: SipServerFormProps) {
             title={t('console.sip.section.credentials')}
             description={t('console.sip.section.credentials.desc')}
           >
-            <Radio
+            <CredentialModeChoice
               name="sf-credentials"
-              checked
-              onSelect={() => undefined}
-              label={
-                <>
-                  <strong>{t('console.sip.credentials.static')}</strong>
-                  <br />
-                  <span className="hint">{t('console.sip.credentials.static.hint')}</span>
-                </>
-              }
+              legend={t('console.sip.credentials.default')}
+              hint={t('console.sip.credentials.default_note')}
+              value={form.credential_mode}
+              onValueChange={(mode) => {
+                patch({ credential_mode: mode });
+              }}
             />
           </Section>
         </div>

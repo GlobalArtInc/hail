@@ -146,6 +146,16 @@ describe('SIP server form', () => {
   });
 });
 
+describe('credential mode', () => {
+  it('offers only static credentials in stage 1 and shows the later modes disabled', async () => {
+    renderRoute('/sip-servers/srv_main');
+    const group = await screen.findByRole('group', { name: 'Credential mode for new accounts' });
+    expect(within(group).getByRole('radio', { name: /^Static password/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /^Edge credentials/ })).toBeDisabled();
+    expect(within(group).getByRole('radio', { name: /^Short-lived credentials/ })).toBeDisabled();
+  });
+});
+
 describe('unsaved changes', () => {
   it('asks before leaving an edited form and stays when told to', async () => {
     const { user, router } = renderRoute('/sip-servers/srv_main');

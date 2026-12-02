@@ -1,6 +1,7 @@
 import type {
   AuthMethod,
   CreateSipAccountRequest,
+  CredentialMode,
   FieldError,
   PasswordSettings,
   PolicySettings,
@@ -20,11 +21,19 @@ const VERSION_RANGE =
   /^\s*(?:(?:>=|<=|>|<|=)?\s*\d+(?:\.\d+){0,2})(?:\s*,\s*(?:>=|<=|>|<|=)?\s*\d+(?:\.\d+){0,2})*\s*$/;
 
 export const DEFAULT_MIN_PASSWORD_LENGTH = 12;
+export const CREDENTIAL_MODES: readonly CredentialMode[] = ['static', 'edge', 'ephemeral'];
+export const AVAILABLE_CREDENTIAL_MODES: readonly CredentialMode[] = ['static'];
 export const MIN_PASSWORD_LENGTH_FLOOR = 8;
 export const MIN_PASSWORD_LENGTH_CEILING = 128;
 
 function fieldError(field: string, code: FieldError['code']): FieldError {
   return { field, code };
+}
+
+function validateCredentialMode(value: CredentialMode): FieldError | null {
+  return AVAILABLE_CREDENTIAL_MODES.includes(value)
+    ? null
+    : fieldError('credential_mode', 'invalid');
 }
 
 function isWholeNumber(value: number): boolean {
@@ -99,6 +108,7 @@ export function validateSipServerFields(fields: SipServerFields): FieldError[] {
         : fieldError('voicemail_number', 'invalid')
       : null,
     ...fields.ca_pins.map((pin, index) => validatePin(pin, index)),
+    validateCredentialMode(fields.credential_mode),
   ];
   if (fields.nat.mode === 'stun') {
     if (fields.nat.urls.length === 0) {
@@ -118,6 +128,7 @@ export function validateAccountFields(fields: SipAccountFields): FieldError[] {
       : fieldError('user', fields.user === '' ? 'required' : 'invalid'),
     validateRequired(fields.auth_user, 'auth_user'),
     validateRequired(fields.display_name, 'display_name'),
+    validateCredentialMode(fields.credential_mode),
   ];
   return errors.filter((error): error is FieldError => error !== null);
 }
@@ -151,7 +162,7 @@ export function validatePolicySettings(settings: PolicySettings): FieldError[] {
       : validateRange(settings.offline_grace_days, 'offline_grace_days', 1, 365),
     settings.max_accounts === undefined
       ? null
-      : validateRange(settings.max_accounts, 'max_accounts', 1, 100),
+      : validateRange(settings.max_accounts, 'max_accounts', 0, 100),
     settings.session_lifetime_days === undefined
       ? null
       : validateRange(settings.session_lifetime_days, 'session_lifetime_days', 1, 365),

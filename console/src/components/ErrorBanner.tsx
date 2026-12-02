@@ -14,15 +14,19 @@ export function ErrorBanner({ error, title, className }: ErrorBannerProps) {
   const code = isApiError(error) ? error.code : '';
   const conflict = code === 'precondition_failed' || code === 'conflict';
   const forbidden = code === 'forbidden' || code === 'csrf_invalid';
-  return (
-    <Banner tone="danger" role="alert" title={title} className={className}>
-      <span>
-        {conflict
+  const message =
+    code === 'cannot_disable_self'
+      ? t('console.common.cannot_disable_self')
+      : code === 'last_admin'
+        ? t('console.common.last_admin')
+        : conflict
           ? t('console.common.conflict')
           : forbidden
             ? t('console.common.forbidden')
-            : t('console.common.error.body')}
-      </span>
+            : t('console.common.error.body');
+  return (
+    <Banner tone="danger" role="alert" title={title} className={className}>
+      <span>{message}</span>
       <span className="problem">
         {t('console.common.error.code', { code: summary.code, request: summary.request })}
       </span>

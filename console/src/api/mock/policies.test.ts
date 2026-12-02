@@ -89,6 +89,21 @@ describe('mock policy merge', () => {
     expect(error.fieldErrors).toEqual([{ field: 'offline_grace_days', code: 'out_of_range' }]);
   });
 
+  it('sets no limit on accounts as an explicit override of 0', async () => {
+    const { api } = createMock();
+    const layer = await api.getPolicy({ type: 'user', id: 'usr_ana' });
+    const saved = await api.putPolicy(
+      { type: 'user', id: 'usr_ana' },
+      { settings: { max_accounts: 0 }, locked_keys: [] },
+      layer.etag,
+    );
+    expect(saved.effective.max_accounts).toMatchObject({
+      value: 0,
+      source: { type: 'user', name: 'Ana Ribeiro' },
+    });
+    expect((await api.getPolicy({ type: 'org' })).effective.max_accounts.value).toBe(0);
+  });
+
   it('rejects a stale policy ETag', async () => {
     const { api } = createMock();
     const layer = await api.getPolicy({ type: 'org' });

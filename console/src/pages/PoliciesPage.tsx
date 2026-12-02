@@ -226,7 +226,7 @@ function RowView({ row, layerType, scope, draft, effective, onDraft, onValidity 
       <NumberCell
         key={numberKey}
         label={title}
-        value={value}
+        value={value === NO_ACCOUNT_LIMIT ? null : value}
         disabled={!editable}
         placeholder={t('console.policies.unlimited')}
         widthClass="w-120"
@@ -235,11 +235,7 @@ function RowView({ row, layerType, scope, draft, effective, onDraft, onValidity 
           onValidity(row.id, valid);
         }}
         onCommit={(next) => {
-          if (next === null) {
-            onDraft(withoutRow(row, draft));
-          } else {
-            setKey({ max_accounts: next });
-          }
+          setKey({ max_accounts: next ?? NO_ACCOUNT_LIMIT });
         }}
       />
     );
@@ -548,6 +544,7 @@ function PolicyEditor({ target, layerType, layer, emptyName, onSaved }: PolicyEd
 }
 
 const SUBJECT_PAGE = 100;
+const NO_ACCOUNT_LIMIT = 0;
 
 function nonEmpty(value: string | null): string | undefined {
   return value === null || value === '' ? undefined : value;

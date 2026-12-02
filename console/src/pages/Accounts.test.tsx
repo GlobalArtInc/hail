@@ -18,7 +18,7 @@ describe('SIP accounts', () => {
     renderRoute('/accounts/acc_queue');
     const panel = await screen.findByRole('region', { name: 'Sales queue' });
     expect(within(panel).getByText(/^Stored · changed/)).toBeInTheDocument();
-    expect(within(panel).queryByLabelText(/password/i)).not.toBeInTheDocument();
+    expect(within(panel).queryByLabelText('New password')).not.toBeInTheDocument();
     expect(panel.querySelectorAll('input[type="password"]')).toHaveLength(0);
   });
 

@@ -2,8 +2,8 @@
 
 Status: draft for the server slices S11a (admin guard, console session, CSRF) and S11b (admin CRUD). The
 console (`console/`, slices S13a and S13b) is written against this document and runs today on a mock
-implementation of it. Where this file and SERVER.md differ, SERVER.md wins until the difference is
-settled in the open questions at the end.
+implementation of it. Where this file and SERVER.md differ, SERVER.md wins unless §6 records a decision
+that changes it.
 
 Sources: SERVER §5 (data model), §6 and §6.1 (profile, SIP server fields, policy merge), §9 (admin
 console), §12 C-1 (encodings and problem details), C-5 (devices), C-7 (time and value formats);
@@ -21,28 +21,46 @@ console), §12 C-1 (encodings and problem details), C-5 (devices), C-7 (time and
   carry `Pragma: no-cache`.
 - Unknown request members are rejected with `422 validation_failed`; unknown response members must be
   ignored by the console.
+- The built console is served under `/console/`, with every unknown path below it answered by
+  `index.html` for client-side routes. Its responses carry a strict CSP (`default-src 'self'`,
+  `frame-ancestors 'none'`) and `X-Content-Type-Options: nosniff`; the build has no inline script or
+  style and loads no external resource (decision 20).
 
 ### 1.2 Session, role and CSRF
 
-- The console signs in through the OAuth server (client `hail-console`, browser flow). The result is a
-  session cookie: `HttpOnly; Secure; SameSite=Strict`. The cookie is the only credential of this API; there
-  is no bearer token and no `Authorization` header here. Console sessions create no Device (SERVER §9).
+Decisions 1 and 2 (§6) shape this section; both are to be confirmed by the security review in S11a.
+
+- The console signs in through the OAuth server (client `hail-console`, browser flow with PKCE). A
+  server-side callback holds the PKCE verifier, exchanges the code and sets the session cookie; the SPA
+  never sees the code or a token and only follows `sign_in_url`. The cookie name starts with `__Host-` and
+  the cookie is `HttpOnly; Secure; SameSite=Strict; Path=/`; its name and lifetime are server settings.
+- The cookie is the only credential of this API. Admin routes do not accept a bearer token or an
+  `Authorization` header, and the console session cookie is not accepted on `/api/v1/me/*`. Console
+  sessions create no Device (SERVER §9).
 - Stage 1 has one role, `admin`. Every route requires it. No session: `401 unauthenticated`. A session
   without the role: `403 forbidden`.
-- `GET /session` returns the current administrator and a CSRF token. Every request that is not `GET` or
-  `HEAD` must send it in `X-CSRF-Token`. A missing, wrong or stale token is `403 csrf_invalid`; the console
-  reads a new token with `GET /session` and may retry once.
-- `GET /session` without a session answers `401 unauthenticated` with the problem member
-  `sign_in_url` (the `/oauth/authorize` URL the console sends the browser to).
+- `GET /session` returns the current administrator and a CSRF token. The token is a synchroniser token
+  bound to the session: it does not change per request. Every request that is not `GET` or `HEAD` must
+  send it in `X-CSRF-Token`, and on these requests the server also checks that `Origin` is the console
+  origin and that `Sec-Fetch-Site`, when present, is `same-origin`. A missing, wrong or stale token, or a
+  failed origin check, is `403 csrf_invalid`.
+- On `403 csrf_invalid` the console reads `GET /session` again, keeps the new token in memory and repeats
+  the request exactly once, with the same body and the same `Idempotency-Key`. A second refusal is shown
+  as an error.
+- `GET /session` without a session answers `401 unauthenticated` with the problem member `sign_in_url`
+  (the `/oauth/authorize` URL the console sends the browser to). The console follows it only when it is an
+  `http` or `https` URL on the console's own origin whose path starts with exactly one `/` and contains no
+  `\`; it navigates to the absolute URL. Any other value is refused with an error on the sign-in page.
 
 ### 1.3 Secrets
 
 - SIP account passwords are write-only: accepted in `POST /sip-accounts` and `PUT /sip-accounts/{id}`,
-  never returned, never logged, never put in the audit log (a change shows as `changed`, §2.12).
+  never returned, never logged, never put in the audit log (a change shows as `changed`, §2.10).
   Responses carry only `password: {set, changed_at}`.
 - User passwords are write-only too. The only password a response ever carries is the one-time password
   the server generated (`one_time_password` in `POST /users` and `POST /users/{id}/reset-password`): shown
-  once, not stored in clear, not audited.
+  once, not stored in clear, not audited. It has at least 128 bits of entropy, is excluded from every log
+  and is never part of a stored idempotent response (§1.8).
 - No response, error or audit detail may contain a stored secret (S11b acceptance).
 
 ### 1.4 Errors
@@ -72,15 +90,25 @@ Status and `code` table:
 | 409 | `sip_server_in_use` | Deleting a SIP server that still has accounts |
 | 409 | `assignment_exists` | The account is already assigned to that user or group |
 | 409 | `last_auth_method` | Disabling the last enabled sign-in method |
+| 409 | `cannot_disable_self` | Disabling the administrator who sends the request |
+| 409 | `last_admin` | Disabling the last active administrator |
 | 409 | `idempotency_conflict` | `Idempotency-Key` reused with a different body |
 | 412 | `precondition_failed` | `If-Match` does not match the current ETag |
 | 422 | `validation_failed` | Body or query fails validation; `errors` lists the fields |
 | 428 | `precondition_required` | `If-Match` missing where required |
-| 429 | `rate_limited` | Too many requests |
+| 429 | `rate_limited` | Too many requests; sign-in and `reset-password` have limits of their own |
 | 503 | `service_unavailable` | Database or a dependency is unavailable; nothing was changed |
 | 500 | `internal_error` | Anything else; nothing was changed |
 
 Field error codes: `required`, `invalid`, `too_short`, `too_long`, `out_of_range`, `taken`, `unknown`.
+
+`429` always carries `Retry-After` and `retry_after_seconds`. Sign-in and `POST /users/{id}/reset-password`
+are counted separately from the other admin routes (decision 19).
+
+The console also produces codes of its own, with no server answer behind them: `network_error` (status
+`0`, the request did not complete), `invalid_response` (a success without the JSON body the route
+promises, or an unusable discovery document), `unparseable_error` (an error body that is not a problem) and
+`unsafe_sign_in_url` (§1.2).
 
 ### 1.5 Pagination
 
@@ -97,12 +125,19 @@ fields named per resource. There is no `sort` parameter in stage 1.
 ### 1.7 Optimistic concurrency
 
 - Every single-resource `GET` and every response that returns a resource carries `ETag` (a strong
-  validator, quoted) and the same value in the body member `etag`.
-- `PATCH`, `PUT` (replacement of a resource) and `DELETE` of a single resource require
-  `If-Match: <etag>`. Missing: `428 precondition_required`. Different: `412 precondition_failed`, and
-  nothing is changed. Exceptions without `If-Match`: state-setting actions (`disable`, `enable`,
-  `revoke`), group membership, `account-order`, `auth-methods/order`, and `POST` creations.
-- The console shows `412` as "Someone else changed this while you were editing" and offers a reload.
+  validator, quoted) and the same value in the body member `etag` (decision 3).
+- `PATCH`, `PUT` and `DELETE` of a single resource require `If-Match: <etag>`. Missing:
+  `428 precondition_required`. Different: `412 precondition_failed`, and nothing is changed.
+- Two routes change a list that belongs to another resource and take that resource's ETag:
+  `PUT /users/{id}/account-order` takes the user's ETag and `POST /sip-accounts/{id}/assignments` takes the
+  account's ETag. The user's ETag changes when its account order changes; the account's ETag changes when
+  one of its assignments is added, changed or removed.
+- Exceptions without `If-Match`: state-setting actions (`disable`, `enable`, `unlock`, `revoke`), group
+  membership, `auth-methods/order` and the other `POST` creations.
+- The console shows `412` as "Someone else changed this while you were editing" and offers a reload. A save
+  that takes more than one request (a SIP account and the positions of its assignments) keeps the version
+  each step returned, so a retry after a failed later step sends only the steps still pending with current
+  ETags.
 
 ### 1.8 Idempotency
 
@@ -113,6 +148,13 @@ fields named per resource. There is no `sort` parameter in stage 1.
   response for 24 hours per session. The same key with the same body replays the stored response
   (with `Idempotency-Replayed: true`); the same key with another body is `409 idempotency_conflict`.
   Without the key a retried `POST` creates twice (the second usually fails on uniqueness).
+- A stored response never holds a one-time password. A replay of `POST /users` returns the stored response
+  with `one_time_password: null` and `password_unavailable: true`; the console then says the password can
+  no longer be shown and offers a password reset. A first answer has `password_unavailable: false`.
+- The console makes one key per logical submission (one form or action) and keeps it while the outcome is
+  unknown: after a network error, `408`, `429` or `5xx` a retry sends the same key. It takes a new key after
+  a success, after any other final answer (for example `409` or `422`) and when the form is reset or
+  closed. The one repeat after `403 csrf_invalid` (§1.2) also sends the same key.
 - `POST /users/{id}/reset-password` with `mode: generate` is not idempotent by design: each call makes a
   new password.
 
@@ -152,22 +194,35 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | `POST /users` | `CreateUserRequest` | `201 CreateUserResponse` | `409 email_taken`, `422` |
 | `GET /users/{id}` | | `UserDetail` + `ETag` | `404` |
 | `PATCH /users/{id}` | `UpdateUserRequest` + `If-Match` | `User` | `404`, `409 email_taken`, `412`, `422`, `428` |
-| `POST /users/{id}/disable` | | `User` | `404` |
+| `POST /users/{id}/disable` | | `User` | `404`, `409 cannot_disable_self`, `409 last_admin` |
 | `POST /users/{id}/enable` | | `User` | `404` |
-| `POST /users/{id}/reset-password` | `ResetPasswordRequest` | `ResetPasswordResponse` | `404`, `422` |
-| `PUT /users/{id}/account-order` | `UserAccountOrderRequest` | `UserDetail` | `404`, `422` |
+| `POST /users/{id}/unlock` | | `User` | `404` |
+| `POST /users/{id}/reset-password` | `ResetPasswordRequest` | `ResetPasswordResponse` | `404`, `422`, `429` |
+| `PUT /users/{id}/account-order` | `UserAccountOrderRequest` + `If-Match` (user) | `UserDetail` | `404`, `412`, `422`, `428` |
 
 - `status` filter: `active` means not disabled and not locked, `disabled`, `locked` (active and locked
   out now). A user is shown as password-change-pending when `must_change_password` is true.
-- `disable` ends the user's console and app sessions and revokes their devices (see open question 8). It
-  is idempotent. It cannot stop a static PBX password already copied from a device: the console says so.
-- `enable` does not restore revoked devices (SERVER C-5).
+- `disable` ends the user's console and app sessions and revokes all of their devices (decision 8). The
+  revocation cannot be undone, so the console asks for confirmation. It is idempotent. It cannot stop a
+  static PBX password already copied from a device: the console says so.
+- Self-lockout protection: `disable` of the administrator who sends the request is
+  `409 cannot_disable_self`, and `disable` of the last active administrator is `409 last_admin`. Nothing
+  is changed in either case.
+- `enable` returns the user and restores nothing: revoked devices stay revoked (SERVER C-5) and the user
+  signs in again.
+- `unlock` clears a lockout and the failed-attempts counter without touching the password (decision 11).
+  It is idempotent and audited as `user.unlocked`.
 - `reset-password`: `password` is `{mode: generate}` or `{mode: set, value}`; `must_change` defaults to
-  true in the console; `sign_out_devices` ends all app sessions of the user. A reset also clears a lockout
-  and the failed-attempts counter. `value` must satisfy the password method's `min_length`.
+  true in the console. `sign_out_devices` ends all console and app sessions of the user; it does not revoke
+  devices, which sign in again with the new password (decision 9). A reset also clears a lockout and the
+  failed-attempts counter. `value` must satisfy the password method's `min_length` (§2.7); a generated
+  password follows §1.3.
 - `account-order`: `assignment_ids` must be exactly the assignment IDs of the accounts the user receives
-  (direct and through groups). The server renumbers their `position` to 1..n in that order. A line that
-  reaches the user through a group changes position for the whole group (open question 7).
+  (direct and through groups). The server renumbers their `position` to 1..n in that order and changes the
+  user's ETag. A line that reaches the user through a group has one `position` for every member, so moving
+  it on one user's card moves it for the whole group; the console warns about this. A per-user order is a
+  stage 3 item (decision 7).
+- Users are not deleted in stage 1, only disabled (decision 10).
 
 ### 2.4 Groups
 
@@ -198,7 +253,11 @@ stage 1; groups from other sources are read-only (`ldap`, `claim`; stage 3).
 `PUT` replaces every field; omitted nullable fields are not allowed (send `null`). Stage 1 fields of
 SERVER §6.1 only: label, domain, port, registrar, outbound proxy, register on/off and interval, transport,
 SRTP, self-signed, `ca_pins`, rport, keep-alive, NAT (`none` or `stun` with URLs), DTMF, voicemail number
-and credential mode (`static`). Stage 2 and 3 fields (TURN, ICE, custom DNS, port ranges, dial plan, PAI,
+and credential mode. On the server `credential_mode` is the mode new accounts of this server start with
+(S-ADR-4: the administrator chooses the mode on the SIP server); every account keeps its own (§2.6).
+`SipServerSummary` carries it so the account form can preset it. Stage 1 accepts only `static`; `edge`
+(stage 2) and `ephemeral` (stage 3) are `422 invalid` on `credential_mode`, and the console shows them
+disabled with a note. Stage 2 and 3 fields (TURN, ICE, custom DNS, port ranges, dial plan, PAI,
 forced proxy, unique user per registration) are added when their slices land; unknown members are
 rejected until then. Changes reach signed-in apps through `profile_changed`.
 
@@ -211,17 +270,23 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 | `GET /sip-accounts/{id}` | | `SipAccount` + `ETag` | `404` |
 | `PUT /sip-accounts/{id}` | `UpdateSipAccountRequest` + `If-Match` | `SipAccount` | `404`, `412`, `422`, `428` |
 | `DELETE /sip-accounts/{id}` | `If-Match` | `204` | `404`, `412`, `428` |
-| `POST /sip-accounts/{id}/assignments` | `CreateAssignmentRequest` | `201 Assignment` | `404`, `409 assignment_exists`, `422` |
+| `POST /sip-accounts/{id}/assignments` | `CreateAssignmentRequest` + `If-Match` (account) | `201 Assignment` | `404`, `409 assignment_exists`, `412`, `422`, `428` |
 | `PATCH /assignments/{id}` | `UpdateAssignmentRequest` + `If-Match` | `Assignment` | `404`, `412`, `422`, `428` |
 | `DELETE /assignments/{id}` | `If-Match` | `204` | `404`, `412`, `428` |
 
 - `user` is the user part of the address; the server builds `aor` as `sip:{user}@{domain}` from the server
   domain. `auth_user` defaults to `user` in the console, not on the server.
+- `credential_mode` is stored on the account, never null, default `static` (SERVER §5 and its migration
+  0003; decision 6). The account routes read and write the account's own mode; the console presets a new
+  account with the mode of its SIP server. Stage 1 accepts only `static`. There is no inherited or
+  read-only "effective" mode.
 - `password` on `PUT` is optional: omitted means unchanged; an empty string is `422 required`.
 - Assignments are listed on the account; the user card shows the same rows from the user's side
   (`UserDetail.accounts`). An assignment targets a user or a group (a group assignment is a shared line).
   `position` is a positive integer that orders the line in each recipient's account list; lower first.
   When `position` is omitted on create the server uses one more than the assignee's highest.
+- Creating, changing and deleting an assignment change the account's ETag (§1.7) and are audited as
+  `assignment.created`, `assignment.updated` and `assignment.deleted`.
 - Deleting an account deletes its assignments.
 
 ### 2.7 Sign-in methods
@@ -235,7 +300,13 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 Stage 1 has one method (`password`, ID `local`). `settings` is `null` for a method type this console does
 not know how to configure. Enabling a method restores access after "none enabled". The server refuses to
 disable the last enabled method. Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
-`lockout_minutes` 1 to 1440. The order is what apps list (discovery `auth_methods`).
+`lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
+(`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
+with 12 while it is unknown (decision 15).
+
+The order is what apps list (discovery `auth_methods`). It is fixed in stage 1: the console offers no way
+to change it (decision 18). `PUT /auth-methods/order` exists for later stages and is audited as
+`auth_method_order.updated`.
 
 ### 2.8 Policies
 
@@ -265,10 +336,15 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
   both).
 - Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`), `srtp_required` (boolean),
   `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`, `pcmu`, `pcma`;
-  at most 5), `max_accounts` (1 to 100; absent means unlimited), `auto_update` (`auto`, `ask`, `paused`),
+  at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
   `allowed_versions` (comma-separated version bounds such as `>=1.0.0, <2.0.0`), `session_lifetime_days`
-  (1 to 365). Defaults when no layer sets a key: `deny`, `false`, 7, `opus pcmu pcma`, unlimited, `ask`,
-  empty, 180.
+  (1 to 365). Defaults when no layer sets a key: `deny`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
+  `ask`, empty, 180.
+- An absent key, or a key set to `null`, inherits. "No limit" on `max_accounts` is the explicit value `0`,
+  so a lower layer can lift a limit an upper layer set unless that layer locked it (decision 5).
+- Policy key names are reconciled with SERVER §6 in S11a: SERVER §6 names `allowed_codecs` and
+  `recording` where this contract uses `codecs.desktop.audio` and has no recording key. The members this
+  contract adds to `hail-proto::Policy` reach `hail-proto` and the OpenAPI document in S11a (decision 4).
 - Overrides are counted per group in `GroupSummary.override_count` (the number of keys in its layer).
 
 ### 2.9 Devices
@@ -296,13 +372,16 @@ no secret, push handle or HPKE key.
 - `action` is a stable code; the console turns known codes into text and shows other codes as "Other event".
   Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `credentials.delivered`,
   `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`, `user.updated`, `user.disabled`,
-  `user.enabled`, `user.password_reset`, `group.created`, `group.updated`, `group.deleted`,
-  `group.member_added`, `group.member_removed`, `sip_server.created`, `sip_server.updated`,
-  `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`, `assignment.created`,
-  `assignment.deleted`, `method.updated`, `policy.updated`.
+  `user.enabled`, `user.unlocked`, `user.password_reset`, `account_order.updated`, `group.created`,
+  `group.updated`, `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`,
+  `sip_server.updated`, `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`,
+  `assignment.created`, `assignment.updated`, `assignment.deleted`, `method.updated`,
+  `auth_method_order.updated`, `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
   `user`, `value`).
+- The cursor is the pair `(time, id)`, so new events do not shift pages already read. Retention is a server
+  setting; export is a stage 3 item (decision 12).
 - Entries cannot be edited or deleted through this API.
 
 ## 3. TypeScript types
@@ -346,6 +425,8 @@ export type KnownErrorCode =
   | 'sip_server_in_use'
   | 'assignment_exists'
   | 'last_auth_method'
+  | 'last_admin'
+  | 'cannot_disable_self'
   | 'idempotency_conflict'
   | 'rate_limited'
   | 'service_unavailable'
@@ -557,7 +638,7 @@ export type Transport = 'auto' | 'udp' | 'tcp' | 'tls';
 export type Srtp = 'off' | 'optional' | 'required';
 export type Dtmf = 'rfc2833' | 'info' | 'inband';
 export type NatMode = 'none' | 'stun';
-export type CredentialMode = 'static';
+export type CredentialMode = 'static' | 'edge' | 'ephemeral';
 
 export interface Nat {
   mode: NatMode;
@@ -600,6 +681,7 @@ export interface SipServerSummary {
   transport: Transport;
   srtp: Srtp;
   register_expires: number;
+  credential_mode: CredentialMode;
   account_count: number;
   etag: Etag;
 }
@@ -648,6 +730,7 @@ export interface SipAccountFields {
   auth_user: string;
   display_name: string;
   call_display: string | null;
+  credential_mode: CredentialMode;
 }
 
 export interface SipAccount {
@@ -784,7 +867,7 @@ export interface EffectivePolicy {
   srtp_required: EffectiveEntry<boolean>;
   offline_grace_days: EffectiveEntry<number>;
   'codecs.desktop.audio': EffectiveEntry<Codec[]>;
-  max_accounts: EffectiveEntry<number | null>;
+  max_accounts: EffectiveEntry<number>;
   auto_update: EffectiveEntry<AutoUpdate>;
   allowed_versions: EffectiveEntry<string>;
   session_lifetime_days: EffectiveEntry<number>;
@@ -944,13 +1027,15 @@ export interface Overview {
 
 ## 4. Validation
 
-Limits the mock and the console enforce today (the server decides the final numbers):
+Starting limits the mock and the console enforce today; the final numbers are fixed in S11b
+(decision 14):
 
 | Field | Rule |
 |---|---|
 | e-mail | Required; one `@`, a dot in the domain; unique among users, ignoring case |
 | display name, label, group name, account name | Required after trimming |
-| password (set by an administrator) | At least the password method's `min_length` (default 12) |
+| password (set by an administrator) | At least the password method's `min_length` (8 to 128; 12 while unknown) |
+| one-time password (generated) | At least 128 bits of entropy; the mock uses 28 characters from 32 in groups of four |
 | SIP domain, registrar | Host name: letters, digits, dots and hyphens; no scheme, no path |
 | port | Empty (SRV and NAPTR) or 1 to 65535 |
 | registration interval | 60 to 86400 seconds |
@@ -961,6 +1046,8 @@ Limits the mock and the console enforce today (the server decides the final numb
 | voicemail number | Digits, `*` and `#` |
 | account user part | Letters, digits and `. _ + -`, 1 to 64 characters; unique per SIP server |
 | account auth user | Required |
+| credential mode | `static` in stage 1, on the SIP server and on the account |
+| `max_accounts` | `0` (no limit) or 1 to 100 |
 
 ## 5. Differences from SERVER.md and hail-proto
 
@@ -969,47 +1056,54 @@ Limits the mock and the console enforce today (the server decides the final numb
 - The policy keys `auto_update` (three modes), `allowed_versions` and `session_lifetime_days` do not exist in
   `hail-proto::Policy` (`auto_update` is a boolean there, the version range is `update.min_version` and
   `update.max_version`, the session lifetime is a constant in stage 1).
-- Credential mode is on the SIP server here; SERVER §5 puts it on the account.
+- Credential mode is stored on the account, as in SERVER §5; the SIP server holds the mode new accounts
+  start with (decision 6).
+- Policy key names differ from SERVER §6 (`allowed_codecs`, `recording`) until S11a reconciles them.
 - `Device` is the C-5 representation plus `user`, `revoked_at` and `revoked_by`.
 
-## 6. Open questions for the server slice (S11a/S11b)
+## 6. Decisions
 
-1. **Console sign-in and the cookie.** Which route turns the OAuth code of `hail-console` into the session
-   cookie (a server-side callback that holds the PKCE verifier, or the SPA)? This draft assumes the server
-   does it and the SPA only follows `sign_in_url`. Cookie names and lifetime are open.
-2. **CSRF token.** Synchroniser token returned by `GET /session` and sent in `X-CSRF-Token`. Rotation per
-   session or per request? Does a stale token on `403 csrf_invalid` mean "read `/session` again"?
-3. **ETag duplicated in the body (`etag`).** Kept so the SPA never reads headers for state; confirm the
-   server can emit both.
-4. **Problem members beyond hail-proto's `Problem`.** `request_id`, `errors`, `sign_in_url`,
-   `retry_after_seconds` need adding to `hail-proto` and the OpenAPI document.
-5. **Policy keys not in `hail-proto::Policy`.** `auto_update` as three modes, `allowed_versions`,
-   `session_lifetime_days`; flat `codecs.desktop.audio` instead of nested `codecs`; `recording` and
-   `show_sip_domains` are not exposed; `manual_accounts: allow_domains` needs a domain list (not drawn);
-   "unlimited" cannot be set as an override below a layer that set `max_accounts`.
-6. **Credential mode on server or account.** The form puts it on the server; the data model on the account.
-7. **Reordering a shared line.** A group assignment has one `position` for every member, so moving it on one
-   user's card moves it for the whole group. Alternative: a per-user order table.
-8. **Disabling a user.** The mock revokes all of the user's devices. SERVER C-5 says revocation is per device;
-   confirm what `disable` does to sessions and devices, and what `enable` brings back.
-9. **`sign_out_devices` on reset.** Ends sessions only, or revokes devices too?
-10. **No delete for users.** Stage 1 only disables. Is deletion (and the right to erasure) needed, and what
-    happens to audit rows that name the user?
-11. **Unlocking.** A locked user can be unlocked only by a password reset here. A separate
-    `POST /users/{id}/unlock` is not drawn in the mockups.
-12. **Audit.** `q` semantics and indexes; retention; export (stage 3); cursor stability while new events
-    arrive (this draft uses a `(time, id)` cursor).
-13. **Counting.** `total` on lists costs a `count(*)`; acceptable at stage 1 sizes? Audit omits it.
-14. **Validation numbers.** The limits in §4 are assumptions of this draft.
-15. **Password rules.** Is `min_length` of the password method the only rule for admin-set passwords?
-16. **One-time passwords.** Generated by the server, returned once, never stored in clear: confirm the entropy
-    (the mock shows 16 characters in four groups) and that they are excluded from every log.
-17. **Login page facts.** The console's sign-in screen needs the organisation name, `dev_mode`, the server
-    address and (optionally) the version before any session exists. Discovery has the first three; the
-    version is missing, so the footer line is hidden when it is unknown. Alternative: an unauthenticated
-    `GET /api/v1/admin/public`.
-18. **Sorting.** Fixed per list in stage 1; add `sort` later if wanted.
-19. **Rate limits** on admin routes (429) and per-session request limits are not specified.
-20. **Embedding.** The built console is served under `/console/` with a strict CSP (`default-src 'self'`);
-    the build has no inline script or style and loads no external resource. Confirm the path and the
-    fallback to `index.html` for client-side routes.
+The coordinator settled the questions of earlier drafts on the recommendations of the console review.
+Decisions 1 and 2 are to be confirmed by the security review in S11a.
+
+1. **Console session cookie** (to be confirmed by the security review in S11a). A server-side OAuth
+   callback holds the PKCE verifier, exchanges the code and sets the session cookie. The cookie is
+   `__Host-`-prefixed, `HttpOnly; Secure; SameSite=Strict; Path=/`. The SPA only follows `sign_in_url`.
+   Admin routes do not accept a bearer token, and the console cookie is not accepted on `/api/v1/me/*`
+   (§1.2).
+2. **CSRF** (to be confirmed by the security review in S11a). A synchroniser token bound to the session,
+   not to the request, plus an `Origin` and `Sec-Fetch-Site` check on every unsafe method. A stale token
+   is `403 csrf_invalid`; the console reads `/session` again and repeats the request once (§1.2).
+3. **ETag in header and body.** Both stay: the `ETag` header and the `etag` member carry the same value
+   (§1.7).
+4. **Members missing from hail-proto.** The problem members (`request_id`, `errors`, `sign_in_url`,
+   `retry_after_seconds`) and the policy members this contract adds are added to `hail-proto` and the
+   OpenAPI document in S11a (§2.8, §5).
+5. **"No limit" on `max_accounts`.** An explicit override `0` means no limit; an absent or `null` key
+   inherits (§2.8).
+6. **Credential mode.** Stored on the account, non-null, default `static` (SERVER §5, migration 0003). The
+   mode on the SIP server form is the default for new accounts of that server (S-ADR-4). The account API
+   reads and writes the account's own mode. Stage 1 allows only `static`; the console shows the other
+   modes disabled with a note. There is no nullable override and no read-only effective mode (§2.5, §2.6).
+7. **Shared lines.** One `position` per assignment, shared by every member of a group, with a warning in
+   the console; a per-user order is stage 3 (§2.3).
+8. **Disable.** Ends the user's sessions and revokes their devices; this cannot be undone and the console
+   asks for confirmation. `enable` restores nothing (§2.3).
+9. **Reset password.** `sign_out_devices` ends sessions only; devices are not revoked (§2.3).
+10. **Deleting users.** Not in stage 1. The right to erasure is a separate decision that comes with
+    anonymising the audit log.
+11. **Unlock.** `POST /users/{id}/unlock` is added (§2.3).
+12. **Audit.** Cursor on `(time, id)`; retention configurable; export in stage 3 (§2.10).
+13. **Counting.** Lists return `total`; the audit log returns `total: null` (§1.5).
+14. **Limits.** The numbers in §4 are starting values; S11b fixes the final ones.
+15. **Admin-set passwords.** Checked against `min_length` of the password method; the console reads it from
+    the method (§2.7).
+16. **One-time passwords.** At least 128 bits of entropy, excluded from every log and from idempotent
+    replays (§1.3, §1.8).
+17. **Sign-in page facts.** No separate public version route; the console hides the version line while the
+    version is unknown.
+18. **Order of sign-in methods.** Fixed in stage 1 (§2.7).
+19. **Rate limits.** Separate limits for sign-in and for `reset-password`, answered with `429` and
+    `Retry-After` (§1.4).
+20. **Serving the console.** Under `/console/` with a fallback to `index.html`, a strict CSP with
+    `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` (§1.1).

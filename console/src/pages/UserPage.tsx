@@ -231,7 +231,7 @@ function UserContent({ user, reload }: UserContentProps) {
     }
     ids[index] = other;
     ids[target] = current;
-    void reorder.run(user.id, { assignment_ids: ids }).then((result) => {
+    void reorder.run(user.id, { assignment_ids: ids }, user.etag).then((result) => {
       if (result !== undefined) {
         toast.show(t('console.user.accounts.moved'));
         reload();

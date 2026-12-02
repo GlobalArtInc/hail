@@ -1,4 +1,12 @@
-import type { Dtmf, FieldError, NatMode, SipServerFields, Srtp, Transport } from '../api/contract';
+import type {
+  CredentialMode,
+  Dtmf,
+  FieldError,
+  NatMode,
+  SipServerFields,
+  Srtp,
+  Transport,
+} from '../api/contract';
 import { validateSipServerFields } from '../validation/rules';
 
 export interface SipFormState {
@@ -18,6 +26,7 @@ export interface SipFormState {
   nat_mode: NatMode;
   stun_urls: string;
   dtmf: Dtmf;
+  credential_mode: CredentialMode;
   voicemail_number: string;
 }
 
@@ -39,6 +48,7 @@ export function emptyForm(): SipFormState {
     nat_mode: 'none',
     stun_urls: '',
     dtmf: 'rfc2833',
+    credential_mode: 'static',
     voicemail_number: '',
   };
 }
@@ -61,6 +71,7 @@ export function toForm(fields: SipServerFields): SipFormState {
     nat_mode: fields.nat.mode,
     stun_urls: fields.nat.urls.join(', '),
     dtmf: fields.dtmf,
+    credential_mode: fields.credential_mode,
     voicemail_number: fields.voicemail_number ?? '',
   };
 }
@@ -110,7 +121,7 @@ export function parseForm(state: SipFormState): ParsedForm {
     },
     dtmf: state.dtmf,
     voicemail_number: optionalText(state.voicemail_number),
-    credential_mode: 'static',
+    credential_mode: state.credential_mode,
   };
   errors.push(...validateSipServerFields(fields));
   return { fields, errors };

@@ -75,6 +75,7 @@ import {
   assigneeExists,
   buildSession,
   byteCompare,
+  disableRefusal,
   etagOf,
   findAccount,
   findGroup,
@@ -518,6 +519,7 @@ export class MockAdminApi implements AdminApi {
       password_changed_at: created,
       failed_attempts: 0,
       last_sign_in: null,
+      admin: false,
       version: 1,
     });
     for (const group of groups) {
@@ -615,6 +617,10 @@ export class MockAdminApi implements AdminApi {
   disableUser(id: Id): Promise<User> {
     return this.write((data) => {
       const user = findUser(data, id);
+      const refusal = disableRefusal(data.users, ADMIN_ID, id);
+      if (refusal !== null) {
+        throw problem(409, refusal, { request_id: REQUEST_ID });
+      }
       if (user.status !== 'disabled') {
         user.status = 'disabled';
         user.version += 1;
@@ -652,6 +658,19 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
+  unlockUser(id: Id): Promise<User> {
+    return this.write((data) => {
+      const user = findUser(data, id);
+      if (user.locked_until !== null || user.failed_attempts > 0) {
+        user.locked_until = null;
+        user.failed_attempts = 0;
+        user.version += 1;
+        record(data, { action: 'user.unlocked', target: user.display_name });
+      }
+      return toUser(data, user);
+    });
+  }
+
   resetUserPassword(id: Id, request: ResetPasswordRequest): Promise<ResetPasswordResponse> {
     return this.write((data) => {
       const user = findUser(data, id);
@@ -676,9 +695,10 @@ export class MockAdminApi implements AdminApi {
     });
   }
 
-  setUserAccountOrder(id: Id, request: UserAccountOrderRequest): Promise<UserDetail> {
+  setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail> {
     return this.write((data) => {
-      findUser(data, id);
+      const user = findUser(data, id);
+      requireMatch(etagOf('user', user.id, user.version), etag);
       const entries = accountEntries(data, id);
       const known = new Set(entries.map((entry) => entry.assignment_id));
       const requested = new Set(request.assignment_ids);
@@ -696,6 +716,8 @@ export class MockAdminApi implements AdminApi {
           assignment.version += 1;
         }
       });
+      user.version += 1;
+      record(data, { action: 'account_order.updated', target: user.display_name });
       return this.userDetail(data, id);
     });
   }
@@ -846,6 +868,7 @@ export class MockAdminApi implements AdminApi {
       transport: server.fields.transport,
       srtp: server.fields.srtp,
       register_expires: server.fields.register_expires,
+      credential_mode: server.fields.credential_mode,
       account_count: data.accounts.filter((account) => account.fields.sip_server_id === server.id)
         .length,
       etag: etagOf('server', server.id, server.version),
@@ -964,7 +987,7 @@ export class MockAdminApi implements AdminApi {
       auth_user: account.fields.auth_user,
       display_name: account.fields.display_name,
       call_display: account.fields.call_display,
-      credential_mode: account.credential_mode,
+      credential_mode: account.fields.credential_mode,
       password: { set: account.password_set, changed_at: account.password_changed_at },
       assignments: data.assignments
         .filter((item) => item.account_id === account.id)
@@ -1037,8 +1060,8 @@ export class MockAdminApi implements AdminApi {
         auth_user: request.auth_user,
         display_name: request.display_name.trim(),
         call_display: request.call_display === '' ? null : request.call_display,
+        credential_mode: request.credential_mode,
       },
-      credential_mode: 'static',
       password_set: true,
       password_changed_at: at,
       created_at: at,
@@ -1071,6 +1094,7 @@ export class MockAdminApi implements AdminApi {
         auth_user: request.auth_user,
         display_name: request.display_name.trim(),
         call_display: request.call_display === '' ? null : request.call_display,
+        credential_mode: request.credential_mode,
       };
       const diff = diffOf(before, account.fields);
       account.updated_at = tick(data);
@@ -1099,10 +1123,11 @@ export class MockAdminApi implements AdminApi {
     accountId: Id,
     request: CreateAssignmentRequest,
     key: IdempotencyKey,
+    etag: Etag,
   ): Promise<Assignment> {
     return this.write((data) =>
       once(this.replays.assignments, key, { accountId, request }, () =>
-        this.insertAssignment(data, accountId, request),
+        this.insertAssignment(data, accountId, request, etag),
       ),
     );
   }
@@ -1111,8 +1136,10 @@ export class MockAdminApi implements AdminApi {
     data: MockData,
     accountId: Id,
     request: CreateAssignmentRequest,
+    etag: Etag,
   ): Assignment {
     const account = findAccount(data, accountId);
+    requireMatch(etagOf('account', account.id, account.version), etag);
     if (!assigneeExists(data, request.assignee)) {
       throw invalid([{ field: 'assignee', code: 'invalid' }]);
     }
@@ -1150,6 +1177,7 @@ export class MockAdminApi implements AdminApi {
       version: 1,
     };
     data.assignments.push(created);
+    account.version += 1;
     record(data, {
       action: 'assignment.created',
       target: account.fields.display_name,
@@ -1170,6 +1198,15 @@ export class MockAdminApi implements AdminApi {
       }
       item.position = request.position;
       item.version += 1;
+      const account = data.accounts.find((entry) => entry.id === item.account_id);
+      if (account !== undefined) {
+        account.version += 1;
+      }
+      record(data, {
+        action: 'assignment.updated',
+        target: account?.fields.display_name ?? null,
+        diff: [{ field: 'position', before: null, after: request.position }],
+      });
       return this.toAssignment(data, item);
     });
   }
@@ -1182,11 +1219,13 @@ export class MockAdminApi implements AdminApi {
       }
       requireMatch(etagOf('assignment', item.id, item.version), etag);
       data.assignments = data.assignments.filter((assignment) => assignment.id !== id);
+      const account = data.accounts.find((entry) => entry.id === item.account_id);
+      if (account !== undefined) {
+        account.version += 1;
+      }
       record(data, {
         action: 'assignment.deleted',
-        target:
-          data.accounts.find((account) => account.id === item.account_id)?.fields.display_name ??
-          null,
+        target: account?.fields.display_name ?? null,
       });
     });
   }
@@ -1275,6 +1314,7 @@ export class MockAdminApi implements AdminApi {
           method.version += 1;
         }
       });
+      record(data, { action: 'auth_method_order.updated', target: null });
       return this.methodList(data);
     });
   }

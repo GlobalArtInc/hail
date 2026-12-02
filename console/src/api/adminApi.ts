@@ -84,8 +84,9 @@ export interface AdminApi {
   updateUser(id: Id, request: UpdateUserRequest, etag: Etag): Promise<User>;
   disableUser(id: Id): Promise<User>;
   enableUser(id: Id): Promise<User>;
+  unlockUser(id: Id): Promise<User>;
   resetUserPassword(id: Id, request: ResetPasswordRequest): Promise<ResetPasswordResponse>;
-  setUserAccountOrder(id: Id, request: UserAccountOrderRequest): Promise<UserDetail>;
+  setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail>;
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>>;
   createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group>;
@@ -111,6 +112,7 @@ export interface AdminApi {
     accountId: Id,
     request: CreateAssignmentRequest,
     key: IdempotencyKey,
+    etag: Etag,
   ): Promise<Assignment>;
   updateAssignment(id: Id, request: UpdateAssignmentRequest, etag: Etag): Promise<Assignment>;
   deleteAssignment(id: Id, etag: Etag): Promise<void>;

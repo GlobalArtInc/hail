@@ -52,10 +52,48 @@ describe('mock SIP accounts', () => {
     expect((await api.listSipAccounts({ sip_server_id: 'srv_lab' })).total).toBe(1);
   });
 
+  it('keeps every account static in stage 1', async () => {
+    const { api } = createMock();
+    const account = await api.getSipAccount('acc_ana');
+    const error = await rejection(
+      api.updateSipAccount(
+        account.id,
+        {
+          sip_server_id: account.sip_server.id,
+          user: account.user,
+          auth_user: account.auth_user,
+          display_name: account.display_name,
+          call_display: account.call_display,
+          credential_mode: 'edge',
+        },
+        account.etag,
+      ),
+    );
+    expect(error.fieldErrors).toEqual([{ field: 'credential_mode', code: 'invalid' }]);
+  });
+
+  it('checks the account ETag when an assignment is added', async () => {
+    const { api } = createMock();
+    const error = await rejection(
+      api.createAssignment(
+        'acc_lisbon',
+        { assignee: { type: 'user', id: 'usr_elena' } },
+        'key-stale',
+        '"stale"',
+      ),
+    );
+    expect(error.status).toBe(412);
+  });
+
   it('refuses a duplicate assignment', async () => {
     const { api } = createMock();
     const error = await rejection(
-      api.createAssignment('acc_ana', { assignee: { type: 'user', id: 'usr_ana' } }, 'key-a'),
+      api.createAssignment(
+        'acc_ana',
+        { assignee: { type: 'user', id: 'usr_ana' } },
+        'key-a',
+        (await api.getSipAccount('acc_ana')).etag,
+      ),
     );
     expect(error.code).toBe('assignment_exists');
   });
@@ -69,6 +107,7 @@ describe('mock SIP accounts', () => {
       auth_user: '9100',
       display_name: 'Probe',
       call_display: null,
+      credential_mode: 'static',
       password: secret,
     };
     const account = await api.createSipAccount(request, 'key-account');

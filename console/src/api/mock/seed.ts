@@ -156,6 +156,7 @@ function users(): UserRecord[] {
     password_changed_at: seed.changed,
     failed_attempts: seed.locked === true ? 5 : 0,
     last_sign_in: seed.last,
+    admin: seed.id === ADMIN_ID,
     version: 1,
   }));
 }
@@ -284,8 +285,8 @@ function accounts(): AccountRecord[] {
       auth_user: seed.user,
       display_name: seed.name,
       call_display: seed.display ?? null,
+      credential_mode: 'static',
     },
-    credential_mode: 'static',
     password_set: seed.passwordSet !== false,
     password_changed_at: seed.passwordSet === false ? null : '2026-11-30T09:30:00Z',
     created_at: '2026-11-12T11:30:00Z',

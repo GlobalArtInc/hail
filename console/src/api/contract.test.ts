@@ -22,6 +22,7 @@ const OPERATIONS = [
   'updateUser',
   'disableUser',
   'enableUser',
+  'unlockUser',
   'resetUserPassword',
   'setUserAccountOrder',
   'listGroups',

@@ -377,12 +377,16 @@ export class HttpAdminApi implements AdminApi {
     return this.request('POST', `/users/${segment(id)}/enable`);
   }
 
+  unlockUser(id: Id): Promise<User> {
+    return this.request('POST', `/users/${segment(id)}/unlock`);
+  }
+
   resetUserPassword(id: Id, request: ResetPasswordRequest): Promise<ResetPasswordResponse> {
     return this.request('POST', `/users/${segment(id)}/reset-password`, { body: request });
   }
 
-  setUserAccountOrder(id: Id, request: UserAccountOrderRequest): Promise<UserDetail> {
-    return this.request('PUT', `/users/${segment(id)}/account-order`, { body: request });
+  setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail> {
+    return this.request('PUT', `/users/${segment(id)}/account-order`, { body: request, etag });
   }
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>> {
@@ -461,10 +465,12 @@ export class HttpAdminApi implements AdminApi {
     accountId: Id,
     request: CreateAssignmentRequest,
     key: IdempotencyKey,
+    etag: Etag,
   ): Promise<Assignment> {
     return this.request('POST', `/sip-accounts/${segment(accountId)}/assignments`, {
       body: request,
       idempotencyKey: key,
+      etag,
     });
   }
 

@@ -31,6 +31,8 @@ export type KnownErrorCode =
   | 'sip_server_in_use'
   | 'assignment_exists'
   | 'last_auth_method'
+  | 'last_admin'
+  | 'cannot_disable_self'
   | 'idempotency_conflict'
   | 'rate_limited'
   | 'service_unavailable'
@@ -242,7 +244,7 @@ export type Transport = 'auto' | 'udp' | 'tcp' | 'tls';
 export type Srtp = 'off' | 'optional' | 'required';
 export type Dtmf = 'rfc2833' | 'info' | 'inband';
 export type NatMode = 'none' | 'stun';
-export type CredentialMode = 'static';
+export type CredentialMode = 'static' | 'edge' | 'ephemeral';
 
 export interface Nat {
   mode: NatMode;
@@ -285,6 +287,7 @@ export interface SipServerSummary {
   transport: Transport;
   srtp: Srtp;
   register_expires: number;
+  credential_mode: CredentialMode;
   account_count: number;
   etag: Etag;
 }
@@ -333,6 +336,7 @@ export interface SipAccountFields {
   auth_user: string;
   display_name: string;
   call_display: string | null;
+  credential_mode: CredentialMode;
 }
 
 export interface SipAccount {
@@ -469,7 +473,7 @@ export interface EffectivePolicy {
   srtp_required: EffectiveEntry<boolean>;
   offline_grace_days: EffectiveEntry<number>;
   'codecs.desktop.audio': EffectiveEntry<Codec[]>;
-  max_accounts: EffectiveEntry<number | null>;
+  max_accounts: EffectiveEntry<number>;
   auto_update: EffectiveEntry<AutoUpdate>;
   allowed_versions: EffectiveEntry<string>;
   session_lifetime_days: EffectiveEntry<number>;

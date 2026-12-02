@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import type {
   Assignment,
   CreateAssignmentRequest,
+  CredentialMode,
   FieldError,
   GroupSummary,
   SipAccount,
@@ -13,6 +14,7 @@ import type {
 import { useApi } from '../app/ApiProvider';
 import { Button, IconButton, LinkButton } from '../components/Button';
 import { Checkbox, Radio } from '../components/Controls';
+import { CredentialModeChoice } from '../components/CredentialModeChoice';
 import { Dialog } from '../components/Dialog';
 import {
   Badge,
@@ -70,8 +72,9 @@ function AssignDialog({ account, onClose, onAssigned }: AssignDialogProps) {
   });
   const [type, setType] = useState<'user' | 'group'>('user');
   const [target, setTarget] = useState('');
-  const assign = useIdempotentAction((key, accountId: string, request: CreateAssignmentRequest) =>
-    api.createAssignment(accountId, request, key),
+  const assign = useIdempotentAction(
+    (key, accountId: string, request: CreateAssignmentRequest, etag: string) =>
+      api.createAssignment(accountId, request, key, etag),
   );
   const taken = new Set(
     account.assignments.map((item) => `${item.assignee.type}:${item.assignee.id}`),
@@ -94,7 +97,7 @@ function AssignDialog({ account, onClose, onAssigned }: AssignDialogProps) {
     if (chosen === '') {
       return;
     }
-    void assign.run(account.id, { assignee: { type, id: chosen } }).then((result) => {
+    void assign.run(account.id, { assignee: { type, id: chosen } }, account.etag).then((result) => {
       if (result !== undefined) {
         toast.show(t('console.accounts.assigned'));
         onAssigned();
@@ -172,6 +175,7 @@ interface AccountDraft {
   authEdited: boolean;
   displayName: string;
   callDisplay: string;
+  credentialMode: CredentialMode;
   positions: Readonly<Record<string, string>>;
 }
 
@@ -183,6 +187,7 @@ function draftOf(account: SipAccount | null, servers: readonly SipServerSummary[
     authEdited: account !== null,
     displayName: account?.display_name ?? '',
     callDisplay: account?.call_display ?? '',
+    credentialMode: account?.credential_mode ?? servers[0]?.credential_mode ?? 'static',
     positions: Object.fromEntries(
       (account?.assignments ?? []).map((item) => [item.id, String(item.position)]),
     ),
@@ -197,6 +202,7 @@ function draftFields(draft: AccountDraft): SipAccountFields {
     auth_user: draft.authUser.trim(),
     display_name: draft.displayName.trim(),
     call_display: callDisplay === '' ? null : callDisplay,
+    credential_mode: draft.credentialMode,
   };
 }
 
@@ -207,6 +213,7 @@ function storedFields(account: SipAccount): SipAccountFields {
     auth_user: account.auth_user,
     display_name: account.display_name,
     call_display: account.call_display,
+    credential_mode: account.credential_mode,
   };
 }
 
@@ -216,7 +223,8 @@ function sameFields(left: SipAccountFields, right: SipAccountFields): boolean {
     left.user === right.user &&
     left.auth_user === right.auth_user &&
     left.display_name === right.display_name &&
-    left.call_display === right.call_display
+    left.call_display === right.call_display &&
+    left.credential_mode === right.credential_mode
   );
 }
 
@@ -240,6 +248,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
   const [replacing, setReplacing] = useState(false);
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [dialog, setDialog] = useState<PanelDialog>(null);
+  const [ownChange, setOwnChange] = useState(false);
   const creating = base === null;
 
   const dirty =
@@ -253,11 +262,19 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
 
   if (seen !== account) {
     setSeen(account);
-    if (!dirty) {
+    if (!dirty || ownChange) {
       setBase(account);
+      setOwnChange(false);
+    }
+    if (!dirty) {
       setDraft(draftOf(account, servers));
     }
   }
+
+  const changedHere = (): void => {
+    setOwnChange(true);
+    onChanged();
+  };
 
   const patch = (changes: Partial<AccountDraft>): void => {
     setDraft((current) => ({ ...current, ...changes }));
@@ -270,6 +287,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
       return api.createSipAccount({ ...fields, password }, key);
     }
     let current = base;
+    let moved = false;
     if (replacing || !sameFields(fields, storedFields(current))) {
       current = await api.updateSipAccount(
         current.id,
@@ -292,7 +310,12 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
         );
         current = { ...current, assignments };
         setBase(current);
+        moved = true;
       }
+    }
+    if (moved) {
+      current = await api.getSipAccount(current.id);
+      setBase(current);
     }
     return current;
   });
@@ -373,7 +396,13 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           value={draft.serverId}
           error={messages.sip_server_id}
           onChange={(event) => {
-            patch({ serverId: event.target.value });
+            const serverId = event.target.value;
+            const chosen = servers.find((item) => item.id === serverId);
+            patch(
+              base === null && chosen !== undefined
+                ? { serverId, credentialMode: chosen.credential_mode }
+                : { serverId },
+            );
           }}
           options={servers.map((item) => ({
             value: item.id,
@@ -438,6 +467,14 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           value={draft.callDisplay}
           onChange={(event) => {
             patch({ callDisplay: event.target.value });
+          }}
+        />
+        <CredentialModeChoice
+          name="ac-credentials"
+          legend={t('console.accounts.field.credentials')}
+          value={draft.credentialMode}
+          onValueChange={(mode) => {
+            patch({ credentialMode: mode });
           }}
         />
         <div className="field">
@@ -551,7 +588,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                         void unassign.run(item.id, item.etag).then((result) => {
                           if (result !== undefined) {
                             toast.show(t('console.accounts.unassigned_toast'));
-                            onChanged();
+                            changedHere();
                           }
                         });
                       }}
@@ -582,7 +619,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           }}
           onAssigned={() => {
             setDialog(null);
-            onChanged();
+            changedHere();
           }}
         />
       ) : null}

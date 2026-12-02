@@ -1,7 +1,6 @@
 import type {
   AssigneeKey,
   AuditEntry,
-  CredentialMode,
   GroupSource,
   Id,
   PasswordSettings,
@@ -26,6 +25,7 @@ export interface UserRecord {
   password_changed_at: Timestamp | null;
   failed_attempts: number;
   last_sign_in: Timestamp | null;
+  admin: boolean;
   version: number;
 }
 
@@ -48,7 +48,6 @@ export interface ServerRecord {
 export interface AccountRecord {
   id: Id;
   fields: SipAccountFields;
-  credential_mode: CredentialMode;
   password_set: boolean;
   password_changed_at: Timestamp | null;
   created_at: Timestamp;

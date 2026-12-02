@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import type { CreateUserRequest } from '../contract';
 import { allAudit, createMock, rejection } from '../../test/mockApi';
+import { disableRefusal } from './engine';
+import type { UserRecord } from './records';
+
+function account(id: string, admin: boolean, status: UserRecord['status']): UserRecord {
+  return {
+    id,
+    email: `${id}@example.com`,
+    display_name: id,
+    status,
+    locked_until: null,
+    must_change_password: false,
+    attributes: {},
+    created_at: '2026-11-12T10:15:00Z',
+    password_changed_at: null,
+    failed_attempts: 0,
+    last_sign_in: null,
+    admin,
+    version: 1,
+  };
+}
 
 describe('mock users', () => {
   it('searches by name and filters by status and group', async () => {
@@ -38,13 +58,22 @@ describe('mock users', () => {
     const detail = await api.getUser('usr_ana');
     const ids = detail.accounts.map((entry) => entry.assignment_id);
     expect(
-      (await rejection(api.setUserAccountOrder('usr_ana', { assignment_ids: ids.slice(0, 1) })))
-        .status,
+      (
+        await rejection(
+          api.setUserAccountOrder('usr_ana', { assignment_ids: ids.slice(0, 1) }, detail.etag),
+        )
+      ).status,
     ).toBe(422);
-    const reordered = await api.setUserAccountOrder('usr_ana', {
-      assignment_ids: [...ids].reverse(),
-    });
+    const reordered = await api.setUserAccountOrder(
+      'usr_ana',
+      { assignment_ids: [...ids].reverse() },
+      detail.etag,
+    );
     expect(reordered.accounts.map((entry) => entry.assignment_id)).toEqual([...ids].reverse());
+    expect(
+      (await rejection(api.setUserAccountOrder('usr_ana', { assignment_ids: ids }, detail.etag)))
+        .status,
+    ).toBe(412);
   });
 
   it('never returns an admin-set user password anywhere', async () => {
@@ -86,7 +115,7 @@ describe('mock users', () => {
       },
       'key-generated',
     );
-    expect(generated.one_time_password).toMatch(/^\S{4}(-\S{4}){3}$/);
+    expect(generated.one_time_password).toMatch(/^[a-z2-9]{4}(-[a-z2-9]{4}){6}$/);
     expect(JSON.stringify(await api.getUser(generated.user.id))).not.toContain(
       generated.one_time_password ?? 'x',
     );
@@ -102,6 +131,36 @@ describe('mock users', () => {
     const third = await api.revokeDevice('dev_ana_mbp');
     expect(third.revoked_at).toBe(again.revoked_at);
     expect(JSON.stringify((await api.getUser('usr_ana')).status)).toBe('"disabled"');
+  });
+});
+
+describe('mock self-lockout protection', () => {
+  it('refuses to disable the signed-in administrator', async () => {
+    const { api } = createMock();
+    const error = await rejection(api.disableUser('usr_rui'));
+    expect(error).toMatchObject({ status: 409, code: 'cannot_disable_self' });
+    expect((await api.getUser('usr_rui')).status).toBe('active');
+  });
+
+  it('refuses to disable the last active administrator', () => {
+    const users = [
+      account('actor', false, 'active'),
+      account('last', true, 'active'),
+      account('gone', true, 'disabled'),
+    ];
+    expect(disableRefusal(users, 'actor', 'last')).toBe('last_admin');
+    expect(disableRefusal([...users, account('other', true, 'active')], 'actor', 'last')).toBe(
+      null,
+    );
+    expect(disableRefusal(users, 'actor', 'gone')).toBe(null);
+  });
+
+  it('unlocks a locked user without a password reset', async () => {
+    const { api } = createMock();
+    const unlocked = await api.unlockUser('usr_lena');
+    expect(unlocked.locked_until).toBeNull();
+    expect(unlocked.failed_attempts).toBe(0);
+    expect((await api.listUsers({ status: 'locked' })).total).toBe(0);
   });
 });
 

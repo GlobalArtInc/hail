@@ -35,7 +35,7 @@ function defaults(): EffectivePolicy {
     srtp_required: { value: false, source, locked_by: null },
     offline_grace_days: { value: 7, source, locked_by: null },
     'codecs.desktop.audio': { value: ['opus', 'pcmu', 'pcma'], source, locked_by: null },
-    max_accounts: { value: null, source, locked_by: null },
+    max_accounts: { value: 0, source, locked_by: null },
     auto_update: { value: 'ask', source, locked_by: null },
     allowed_versions: { value: '', source, locked_by: null },
     session_lifetime_days: { value: 180, source, locked_by: null },

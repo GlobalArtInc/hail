@@ -66,6 +66,18 @@ describe('user card', () => {
     expect(within(dialog).getByText('Use at least 12 characters.')).toBeInTheDocument();
   });
 
+  it('explains why the signed-in administrator cannot disable themselves', async () => {
+    const { user } = renderRoute('/users/usr_rui');
+    await user.click(await screen.findByRole('button', { name: 'Disable user' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Disable user' }));
+    expect(
+      await within(dialog).findByText(
+        "You can't disable your own account. Ask another administrator to do it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('asks for the minimum length the password method sets', async () => {
     const prepared = createApi();
     const [method] = (await prepared.api.listAuthMethods()).items;

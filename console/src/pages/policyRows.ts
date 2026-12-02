@@ -114,13 +114,7 @@ export function withEffectiveOverride(
 ): PolicyLayerInput {
   const settings: PolicySettings = { ...input.settings };
   for (const key of row.keys) {
-    const value = effective[key].value;
-    if (value !== null) {
-      Object.assign(settings, { [key]: value });
-    }
-  }
-  if (row.id === 'max' && settings.max_accounts === undefined) {
-    settings.max_accounts = 1;
+    Object.assign(settings, { [key]: effective[key].value });
   }
   if (row.id === 'update' && settings.allowed_versions === undefined) {
     settings.allowed_versions = '';

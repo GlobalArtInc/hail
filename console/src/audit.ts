@@ -16,6 +16,8 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'user.disabled': 'console.audit.action.user_disabled',
   'user.enabled': 'console.audit.action.user_enabled',
   'user.password_reset': 'console.audit.action.password_reset',
+  'user.unlocked': 'console.audit.action.user_unlocked',
+  'account_order.updated': 'console.audit.action.account_order',
   'group.created': 'console.audit.action.group_changed',
   'group.updated': 'console.audit.action.group_changed',
   'group.deleted': 'console.audit.action.group_changed',
@@ -28,8 +30,10 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'account.updated': 'console.audit.action.account_changed',
   'account.deleted': 'console.audit.action.account_changed',
   'assignment.created': 'console.audit.action.assignment_changed',
+  'assignment.updated': 'console.audit.action.assignment_changed',
   'assignment.deleted': 'console.audit.action.assignment_changed',
   'method.updated': 'console.audit.action.method_changed',
+  'auth_method_order.updated': 'console.audit.action.method_order',
   'policy.updated': 'console.audit.action.policy_updated',
 };
 
