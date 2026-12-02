@@ -1,3 +1,5 @@
+use std::fmt;
+
 use hail_proto::profile::CredentialMode;
 use serde_json::Value;
 use sqlx::PgExecutor;
@@ -161,11 +163,21 @@ impl ProfileAccountRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CredentialAccount {
     pub account: ProfileAccountRow,
     pub secret_ref: Option<String>,
     pub assigned: bool,
+}
+
+impl fmt::Debug for CredentialAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CredentialAccount")
+            .field("account", &self.account)
+            .field("has_secret", &self.secret_ref.is_some())
+            .field("assigned", &self.assigned)
+            .finish()
+    }
 }
 
 pub async fn credential_account<'c>(
@@ -223,4 +235,39 @@ pub async fn profile_accounts_for_user<'c>(
     .fetch_all(db)
     .await?;
     rows.iter().map(ProfileAccountRow::from_row).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_account_never_prints_its_secret_reference() {
+        let reference = "0193c2a4-77aa-7c1e-9f00-5e1c90aa1234";
+        let found = CredentialAccount {
+            account: ProfileAccountRow {
+                id: Uuid::now_v7(),
+                aor: "sip:1001@pbx.example".to_owned(),
+                auth_user: None,
+                display_name: None,
+                call_display: None,
+                credential_mode: CredentialMode::Static,
+                unique_user_per_registration: false,
+                server: ProfileServerRow {
+                    id: Uuid::now_v7(),
+                    domain: "pbx.example".to_owned(),
+                    label: None,
+                    port: None,
+                    settings: Value::Null,
+                },
+            },
+            secret_ref: Some(reference.to_owned()),
+            assigned: true,
+        };
+        let shown = format!("{found:?} {found:#?}");
+        assert!(!shown.contains(reference));
+        assert!(!shown.contains("5e1c90aa"));
+        assert!(shown.contains("has_secret: true"));
+        assert!(shown.contains("sip:1001@pbx.example"));
+    }
 }
