@@ -6,6 +6,10 @@ use sqlx::postgres::PgRow;
 
 use super::{OrgScope, StoreError, column, found, one_affected};
 
+pub const DEFAULT_METHOD_ID: &str = "local";
+pub const DEFAULT_METHOD_KIND: &str = "password";
+pub const DEFAULT_METHOD_LABEL: &str = "Hail account";
+
 #[derive(Clone, PartialEq)]
 pub struct MethodRow {
     pub id: String,
@@ -107,6 +111,23 @@ pub async fn create<'c>(
     .fetch_one(db)
     .await?;
     MethodRow::from_row(&row)
+}
+
+pub async fn ensure_default_password_method<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query(
+        "insert into auth_method (org_id, id, kind, label, enabled, position, config) \
+         values ($1, $2, $3, $4, true, 0, '{}') on conflict (org_id, id) do nothing",
+    )
+    .bind(scope.org_id())
+    .bind(DEFAULT_METHOD_ID)
+    .bind(DEFAULT_METHOD_KIND)
+    .bind(DEFAULT_METHOD_LABEL)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn update<'c>(

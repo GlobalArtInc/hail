@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,19 +9,22 @@ use axum::Router;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tower::ServiceExt;
 
-use crate::config::Config;
+use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
-use crate::discovery::{DevMode, DiscoveryState, NoMethods, PluginRegistry};
+use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
 use crate::http::{self, AppState, Readiness};
 use crate::metrics::Metrics;
+use crate::store::{self, auth_methods, organisations};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
+const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(10);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 #[error("shutdown forced by a second signal")]
@@ -81,7 +85,7 @@ pub async fn serve(config: &Config) -> Result<()> {
         readiness: readiness.clone(),
         discovery: DiscoveryState::new(
             discovery_config,
-            Arc::new(NoMethods),
+            Arc::new(PgMethodSource::new(pool.clone())),
             PluginRegistry::stage_one(),
             DevMode::default(),
         ),
@@ -109,6 +113,22 @@ pub async fn serve(config: &Config) -> Result<()> {
         reason.set(Some(stop));
     })
     .await;
+    let startup = match startup {
+        Ok(Migration::Done) => {
+            bootstrap_until(&pool, &config.organisation, BOOTSTRAP_TIMEOUT, async {
+                let stop = tokio::select! {
+                    () = signals.recv() => {
+                        tracing::info!("shutdown requested during bootstrap");
+                        Stop::Signal
+                    }
+                    error = servers.stopped_unexpectedly() => Stop::Failed(error),
+                };
+                reason.set(Some(stop));
+            })
+            .await
+        }
+        other => other,
+    };
     let (stop, drain) = match startup {
         Ok(Migration::Done) => {
             readiness.set_serving();
@@ -146,6 +166,117 @@ pub async fn serve(config: &Config) -> Result<()> {
         Stop::Signal => Ok(()),
         Stop::Failed(error) => Err(error),
     }
+}
+
+pub async fn bootstrap_until(
+    pool: &PgPool,
+    organisation: &OrganisationConfig,
+    timeout: Duration,
+    interrupt: impl Future<Output = ()>,
+) -> Result<Migration> {
+    let backend = Cell::new(None);
+    let outcome = tokio::select! {
+        result = tokio::time::timeout(timeout, bootstrap(pool, organisation, &backend)) => match result {
+            Ok(Ok(())) => return Ok(Migration::Done),
+            Ok(Err(error)) => return Err(error),
+            Err(_) => Err(anyhow::anyhow!("bootstrap timed out after {}s", timeout.as_secs())),
+        },
+        () = interrupt => Ok(Migration::Interrupted),
+    };
+    if let Some(backend) = backend.get() {
+        cancel_backend(pool, backend).await;
+    }
+    outcome
+}
+
+async fn cancel_backend(pool: &PgPool, backend: i32) {
+    let attempt = async {
+        let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
+        let cancelled: bool = sqlx::query_scalar("select pg_cancel_backend($1)")
+            .bind(backend)
+            .fetch_one(&mut connection)
+            .await?;
+        connection.close().await?;
+        Ok::<bool, sqlx::Error>(cancelled)
+    };
+    match tokio::time::timeout(CANCEL_TIMEOUT, attempt).await {
+        Ok(Ok(cancelled)) => {
+            tracing::info!(
+                backend,
+                cancelled,
+                "asked the database to cancel the interrupted bootstrap"
+            );
+        }
+        Ok(Err(error)) => tracing::warn!(%error, "cannot cancel the interrupted bootstrap"),
+        Err(_) => tracing::warn!(
+            timeout_secs = CANCEL_TIMEOUT.as_secs(),
+            "cannot cancel the interrupted bootstrap in time"
+        ),
+    }
+}
+
+async fn bootstrap(
+    pool: &PgPool,
+    organisation: &OrganisationConfig,
+    backend: &Cell<Option<i32>>,
+) -> Result<()> {
+    let mut connection = pool
+        .acquire()
+        .await
+        .context("cannot get a bootstrap connection")?;
+    let pid: i32 = sqlx::query_scalar("select pg_backend_pid()")
+        .fetch_one(&mut *connection)
+        .await
+        .context("cannot read the bootstrap backend id")?;
+    backend.set(Some(pid));
+    let mut tx = connection
+        .begin()
+        .await
+        .context("cannot start the bootstrap transaction")?;
+    let (scope, organisation_created) =
+        store::ensure_single_organisation_in(&mut tx, &organisation.name, &organisation.slug)
+            .await
+            .context("cannot ensure the organisation exists")?;
+    let existing = if organisation_created {
+        None
+    } else {
+        Some(
+            organisations::get(&mut *tx, &scope)
+                .await
+                .context("cannot read the organisation")?,
+        )
+    };
+    let method_created = auth_methods::ensure_default_password_method(&mut *tx, &scope)
+        .await
+        .context("cannot ensure the default sign-in method exists")?;
+    tx.commit()
+        .await
+        .context("cannot commit the bootstrap transaction")?;
+    if organisation_created {
+        tracing::info!(
+            name = %organisation.name,
+            slug = %organisation.slug,
+            "created the organisation"
+        );
+    }
+    if let Some(existing) = existing
+        && (existing.name != organisation.name || existing.slug != organisation.slug)
+    {
+        tracing::warn!(
+            configured_name = %organisation.name,
+            configured_slug = %organisation.slug,
+            stored_name = %existing.name,
+            stored_slug = %existing.slug,
+            "the configured organisation differs from the stored one, keeping the stored one"
+        );
+    }
+    if method_created {
+        tracing::info!(
+            method_id = auth_methods::DEFAULT_METHOD_ID,
+            "created the default sign-in method"
+        );
+    }
+    Ok(())
 }
 
 struct Shutdown<'a> {
