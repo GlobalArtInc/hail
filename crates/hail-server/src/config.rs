@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
+use hail_proto::discovery::Issuer;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, de};
 use sqlx::postgres::PgConnectOptions;
 use tracing::level_filters::LevelFilter;
+use url::Url;
 
 pub const ENV_PREFIX: &str = "HAIL_";
 
@@ -17,6 +19,10 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_DRAIN_SECS: u64 = 5;
+const DEFAULT_MIN_CLIENT_VERSION: &str = "1.0.0";
+const DEFAULT_SERVER_NAME: &str = "Hail";
+const MAX_NAME_CHARS: usize = 100;
+const MAX_LOGO_CHARS: usize = 2048;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -24,6 +30,10 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SERVER_METRICS_LISTEN",
     "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS",
     "HAIL_SERVER_DRAIN_SECS",
+    "HAIL_SERVER_PUBLIC_URL",
+    "HAIL_DISCOVERY_MIN_CLIENT_VERSION",
+    "HAIL_DISCOVERY_BRANDING_NAME",
+    "HAIL_DISCOVERY_BRANDING_LOGO",
     "HAIL_DATABASE_URL",
     "HAIL_DATABASE_URL_FILE",
     "HAIL_DATABASE_MAX_CONNECTIONS",
@@ -71,6 +81,7 @@ pub enum LogFormat {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server: ServerConfig,
+    pub discovery: DiscoverySettings,
     pub database: DatabaseConfig,
     pub log: LogConfig,
 }
@@ -81,6 +92,22 @@ pub struct ServerConfig {
     pub metrics_listen: Option<SocketAddr>,
     pub shutdown_timeout: Duration,
     pub drain: Duration,
+    pub public_url: Option<Issuer>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoverySettings {
+    pub name: String,
+    pub min_client_version: String,
+    pub logo: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveryConfig {
+    pub issuer: Issuer,
+    pub name: String,
+    pub min_client_version: String,
+    pub logo: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +126,7 @@ pub struct LogConfig {
 #[serde(deny_unknown_fields, default)]
 struct RawConfig {
     server: RawServer,
+    discovery: RawDiscovery,
     database: RawDatabase,
     log: RawLog,
 }
@@ -110,6 +138,21 @@ struct RawServer {
     metrics_listen: Option<String>,
     shutdown_timeout_secs: Option<u64>,
     drain_secs: Option<u64>,
+    public_url: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawDiscovery {
+    min_client_version: Option<String>,
+    branding: RawBranding,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawBranding {
+    name: Option<String>,
+    logo: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -169,6 +212,17 @@ impl RawConfig {
                     .shutdown_timeout_secs
                     .or(self.server.shutdown_timeout_secs),
                 drain_secs: top.server.drain_secs.or(self.server.drain_secs),
+                public_url: top.server.public_url.or(self.server.public_url),
+            },
+            discovery: RawDiscovery {
+                min_client_version: top
+                    .discovery
+                    .min_client_version
+                    .or(self.discovery.min_client_version),
+                branding: RawBranding {
+                    name: top.discovery.branding.name.or(self.discovery.branding.name),
+                    logo: top.discovery.branding.logo.or(self.discovery.branding.logo),
+                },
             },
             database,
             log: RawLog {
@@ -234,6 +288,14 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             metrics_listen: text("HAIL_SERVER_METRICS_LISTEN"),
             shutdown_timeout_secs: env_number(env, "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS")?,
             drain_secs: env_number(env, "HAIL_SERVER_DRAIN_SECS")?,
+            public_url: text("HAIL_SERVER_PUBLIC_URL"),
+        },
+        discovery: RawDiscovery {
+            min_client_version: text("HAIL_DISCOVERY_MIN_CLIENT_VERSION"),
+            branding: RawBranding {
+                name: text("HAIL_DISCOVERY_BRANDING_NAME"),
+                logo: text("HAIL_DISCOVERY_BRANDING_LOGO"),
+            },
         },
         database: RawDatabase {
             url: text("HAIL_DATABASE_URL"),
@@ -345,6 +407,77 @@ fn resolve_database_url(database: &RawDatabase) -> Result<Secret, ConfigError> {
     Ok(Secret(value))
 }
 
+fn parse_public_url(value: &str) -> Result<Issuer, ConfigError> {
+    value.trim().parse().map_err(|_| {
+        ConfigError::Invalid(
+            "server.public_url must be an https URL like https://hail.example.com (http only for localhost or loopback addresses) without credentials, query or fragment"
+                .to_owned(),
+        )
+    })
+}
+
+fn has_unsafe_char(value: &str) -> bool {
+    value.chars().any(char::is_control)
+}
+
+fn parse_name(value: &str) -> Result<String, ConfigError> {
+    let name = value.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS || has_unsafe_char(name) {
+        return Err(ConfigError::Invalid(format!(
+            "discovery.branding.name must be 1 to {MAX_NAME_CHARS} characters without control characters"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+fn parse_min_client_version(value: &str) -> Result<String, ConfigError> {
+    let version = value.trim();
+    let parts: Vec<&str> = version.split('.').collect();
+    let numeric = parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.len() <= 9 && part.bytes().all(|b| b.is_ascii_digit())
+        });
+    if !numeric {
+        return Err(ConfigError::Invalid(
+            "discovery.min_client_version must look like 1.0.0".to_owned(),
+        ));
+    }
+    Ok(version.to_owned())
+}
+
+fn parse_logo(value: &str) -> Result<String, ConfigError> {
+    let logo = value.trim();
+    let invalid = || {
+        ConfigError::Invalid(
+            "discovery.branding.logo must be an absolute https URL or a path starting with a single `/`"
+                .to_owned(),
+        )
+    };
+    if logo.is_empty()
+        || logo.len() > MAX_LOGO_CHARS
+        || logo.chars().any(|c| c.is_whitespace() || c == '\\')
+        || has_unsafe_char(logo)
+    {
+        return Err(invalid());
+    }
+    if let Some(rest) = logo.strip_prefix('/') {
+        if rest.starts_with('/') {
+            return Err(invalid());
+        }
+        return Ok(logo.to_owned());
+    }
+    let url = Url::parse(logo).map_err(|_| invalid())?;
+    let acceptable = url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none();
+    if acceptable {
+        Ok(logo.to_owned())
+    } else {
+        Err(invalid())
+    }
+}
+
 fn parse_format(value: &str) -> Result<LogFormat, ConfigError> {
     match value.trim() {
         "json" => Ok(LogFormat::Json),
@@ -355,7 +488,33 @@ fn parse_format(value: &str) -> Result<LogFormat, ConfigError> {
     }
 }
 
+impl DiscoveryConfig {
+    pub fn new(issuer: Issuer) -> DiscoveryConfig {
+        DiscoveryConfig {
+            issuer,
+            name: DEFAULT_SERVER_NAME.to_owned(),
+            min_client_version: DEFAULT_MIN_CLIENT_VERSION.to_owned(),
+            logo: None,
+        }
+    }
+}
+
 impl Config {
+    pub fn discovery_config(&self) -> Result<DiscoveryConfig, ConfigError> {
+        let issuer = self.server.public_url.clone().ok_or_else(|| {
+            ConfigError::Invalid(
+                "server.public_url (HAIL_SERVER_PUBLIC_URL) is required, for example https://hail.example.com"
+                    .to_owned(),
+            )
+        })?;
+        Ok(DiscoveryConfig {
+            issuer,
+            name: self.discovery.name.clone(),
+            min_client_version: self.discovery.min_client_version.clone(),
+            logo: self.discovery.logo.clone(),
+        })
+    }
+
     pub fn load(
         path: Option<&Path>,
         env: &BTreeMap<String, String>,
@@ -389,6 +548,30 @@ impl Config {
         );
         let drain = Duration::from_secs(raw.server.drain_secs.unwrap_or(DEFAULT_DRAIN_SECS));
 
+        let public_url = raw
+            .server
+            .public_url
+            .as_deref()
+            .map(parse_public_url)
+            .transpose()?;
+        let discovery = DiscoverySettings {
+            name: match raw.discovery.branding.name.as_deref() {
+                Some(value) => parse_name(value)?,
+                None => DEFAULT_SERVER_NAME.to_owned(),
+            },
+            min_client_version: match raw.discovery.min_client_version.as_deref() {
+                Some(value) => parse_min_client_version(value)?,
+                None => DEFAULT_MIN_CLIENT_VERSION.to_owned(),
+            },
+            logo: raw
+                .discovery
+                .branding
+                .logo
+                .as_deref()
+                .map(parse_logo)
+                .transpose()?,
+        };
+
         let max_connections = raw
             .database
             .max_connections
@@ -419,7 +602,9 @@ impl Config {
                 metrics_listen,
                 shutdown_timeout,
                 drain,
+                public_url,
             },
+            discovery,
             database: DatabaseConfig {
                 url,
                 max_connections,
@@ -620,6 +805,91 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(unknown.contains("unknown field"));
+    }
+
+    #[test]
+    fn discovery_keys_load_from_file_and_env_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[server]\npublic_url = \"https://hail.example.com/\"\n[discovery]\nmin_client_version = \"1.2.3\"\n[discovery.branding]\nname = \"Example Corp\"\nlogo = \"/branding/logo.svg\"\n",
+        );
+        let config = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                (
+                    "HAIL_DISCOVERY_BRANDING_LOGO",
+                    "https://cdn.example.com/logo.svg",
+                ),
+            ]),
+        )
+        .unwrap();
+        let discovery = config.discovery_config().unwrap();
+        assert_eq!(discovery.issuer.as_str(), "https://hail.example.com");
+        assert_eq!(discovery.name, "Example Corp");
+        assert_eq!(discovery.min_client_version, "1.2.3");
+        assert_eq!(
+            discovery.logo.as_deref(),
+            Some("https://cdn.example.com/logo.svg")
+        );
+
+        let defaults = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SERVER_PUBLIC_URL", "http://localhost:8080"),
+            ]),
+        )
+        .unwrap()
+        .discovery_config()
+        .unwrap();
+        assert_eq!(defaults.name, "Hail");
+        assert_eq!(defaults.min_client_version, "1.0.0");
+        assert_eq!(defaults.logo, None);
+    }
+
+    #[test]
+    fn public_url_is_needed_only_by_the_discovery_config() {
+        let config = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert!(config.server.public_url.is_none());
+        let error = config.discovery_config().unwrap_err().to_string();
+        assert!(error.contains("server.public_url") && error.contains("required"));
+    }
+
+    #[test]
+    fn invalid_public_url_and_discovery_values_are_rejected_clearly() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all)).unwrap_err().to_string()
+        };
+        for bad in [
+            "http://hail.example.com",
+            "ftp://hail.example.com",
+            "https://user:hunter2@hail.example.com",
+            "https://hail.example.com/?x=1",
+            "hail.example.com",
+        ] {
+            let error = load(&[("HAIL_SERVER_PUBLIC_URL", bad)]);
+            assert!(error.contains("server.public_url"), "{bad}: {error}");
+            assert!(!error.contains("hunter2"));
+        }
+        assert!(
+            load(&[("HAIL_DISCOVERY_MIN_CLIENT_VERSION", "1.0")]).contains("min_client_version")
+        );
+        assert!(load(&[("HAIL_DISCOVERY_BRANDING_NAME", "  ")]).contains("branding.name"));
+        for bad in [
+            "http://cdn.example.com/l.svg",
+            "//cdn.example.com/l.svg",
+            "logo.svg",
+        ] {
+            assert!(
+                load(&[("HAIL_DISCOVERY_BRANDING_LOGO", bad)]).contains("branding.logo"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
