@@ -150,6 +150,46 @@ jobs:
       - name: build
         run: pnpm --filter @hail/desktop build
 
+  desktop-native:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+      - uses: taiki-e/install-action@v2.90.12
+        with:
+          tool: cargo-deny@0.20.2
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: install
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+      - name: frontend build
+        working-directory: .
+        run: pnpm --filter @hail/desktop build
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: test
+        run: cargo test --locked
+      - name: deny
+        run: cargo deny check
+      - name: bundle (debug)
+        working-directory: apps/desktop
+        run: pnpm tauri build --debug --bundles app
+
   dco:
     runs-on: ubuntu-latest
     steps:
