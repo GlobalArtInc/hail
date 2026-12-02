@@ -10,6 +10,7 @@ create table authorization_code (
     created_at timestamptz not null,
     expires_at timestamptz not null,
     consumed_at timestamptz,
+    failed_attempts integer not null default 0 check (failed_attempts between 0 and 100),
     session_id uuid,
     unique (org_id, id),
     unique (org_id, hash),

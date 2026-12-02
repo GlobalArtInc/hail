@@ -17,7 +17,7 @@ use super::TokenSettings;
 use super::clock::Clock;
 use super::codes::{self, CodeError, CodeGrant, CodeParams, CodeRejection, ExchangeError};
 use super::jwt::{self, AUDIENCE, AccessClaims, EncodeError, Rejection, VerifiedAccess};
-use super::keys::{KeyError, KeyRing, Rotation, Signer};
+use super::keys::{KeyError, KeyRing, Purge, Rotation, Signer};
 use super::metrics::{GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN, TokenMetrics};
 use super::opaque::{self, RandomError};
 use crate::secrets::SecretStore;
@@ -30,7 +30,10 @@ use crate::store::{OrgScope, StoreError, authorization_codes};
 
 const TOUCH_INTERVAL: StdDuration = StdDuration::from_secs(60);
 const MAX_TOUCH_ENTRIES: usize = 100_000;
-const CODE_RETENTION: Duration = Duration::days(1);
+const CODE_RETENTION: Duration = Duration::hours(1);
+const ROTATED_TOKEN_MARGIN: Duration = Duration::days(1);
+const CLEANUP_LOCK: i64 = 0x6861_696c_5f67_6321;
+pub const CLEANUP_INTERVAL: StdDuration = StdDuration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum TokenError {
@@ -163,6 +166,14 @@ pub struct AuthorizedSession {
     pub client_id: ClientId,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cleanup {
+    pub ran: bool,
+    pub refresh_tokens: u64,
+    pub codes: u64,
+    pub keys: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevokeOutcome {
     Revoked,
@@ -225,7 +236,7 @@ struct Inner {
     pool: PgPool,
     settings: TokenSettings,
     clock: Arc<dyn Clock>,
-    keys: KeyRing,
+    keys: Arc<KeyRing>,
     metrics: Arc<TokenMetrics>,
     scope: OnceCell<OrgScope>,
     touches: DeviceTouches,
@@ -252,13 +263,13 @@ impl TokenService {
         clock: Arc<dyn Clock>,
         secrets: Arc<dyn SecretStore>,
     ) -> Result<TokenService, prometheus::Error> {
-        let keys = KeyRing::new(
+        let keys = Arc::new(KeyRing::new(
             pool.clone(),
             secrets,
             clock.clone(),
             settings.signing_key_rotation,
             settings.access_ttl,
-        );
+        ));
         Ok(TokenService {
             inner: Arc::new(Inner {
                 pool,
@@ -332,11 +343,44 @@ impl TokenService {
         };
         let rotation = self.inner.keys.rotate_if_due(&scope).await?;
         self.count_rotation(rotation);
-        self.inner.keys.purge(&scope).await?;
-        authorization_codes::delete_expired(&self.inner.pool, &scope, self.now() - CODE_RETENTION)
-            .await?;
         self.inner.keys.signer(&scope).await?;
         Ok(())
+    }
+
+    pub async fn clean_up(&self) -> Result<Cleanup, TokenError> {
+        let Some(scope) = self.scope_if_any().await? else {
+            return Ok(Cleanup::default());
+        };
+        let now = self.now();
+        let mut tx = self.inner.pool.begin().await?;
+        let locked: bool = sqlx::query_scalar("select pg_try_advisory_xact_lock($1)")
+            .bind(CLEANUP_LOCK)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !locked {
+            tx.rollback().await?;
+            return Ok(Cleanup::default());
+        }
+        let rotated_before = now - self.inner.settings.refresh_ttl - ROTATED_TOKEN_MARGIN;
+        let refresh_tokens =
+            refresh_families::delete_rotated_before(&mut *tx, &scope, rotated_before).await?;
+        let codes =
+            authorization_codes::delete_expired(&mut *tx, &scope, now - CODE_RETENTION).await?;
+        tx.commit().await?;
+        let keys = self.inner.keys.purge(&scope).await?;
+        Ok(Cleanup {
+            ran: true,
+            refresh_tokens,
+            codes,
+            keys,
+        })
+    }
+
+    pub async fn purge_signing_keys(&self, actor: &str) -> Result<Purge, TokenError> {
+        let scope = self.scope().await?;
+        let purge = self.inner.keys.purge_previous(&scope, actor).await?;
+        self.inner.metrics.key_rotated();
+        Ok(purge)
     }
 
     pub async fn rotate_signing_key(&self) -> Result<Rotation, TokenError> {
@@ -366,7 +410,7 @@ impl TokenService {
             iat: issued_at,
             jti: Uuid::now_v7().to_string(),
             sid: session.id.to_string(),
-            cid: session.client_id.clone(),
+            client_id: session.client_id.clone(),
             did: session.device_id.map(|id| id.to_string()),
         };
         jwt::encode(signer, &claims)
@@ -377,6 +421,17 @@ impl TokenService {
             .settings
             .refresh_ttl
             .min(self.inner.settings.session_lifetime)
+    }
+
+    fn sliding_expiry(&self, created_at: OffsetDateTime, now: OffsetDateTime) -> OffsetDateTime {
+        let deadline = created_at + self.inner.settings.session_lifetime;
+        (now + self.inner.settings.refresh_ttl).min(deadline)
+    }
+
+    async fn touch_after_grant(&self, scope: &OrgScope, device_id: Uuid, info: &ClientInfo) {
+        if let Err(error) = self.touch_device(scope, device_id, info).await {
+            tracing::warn!(%device_id, %error, "cannot record device activity after a token grant");
+        }
     }
 
     pub async fn exchange_code(
@@ -429,6 +484,17 @@ impl TokenService {
             Some(info) => Some(self.resolve_device(&mut tx, &scope, &code, info).await?),
             None => None,
         };
+        let replaced: Vec<String> = match device_id {
+            Some(device_id) => sessions::list_for_user(&mut *tx, &scope, code.user_id)
+                .await?
+                .into_iter()
+                .filter(|session| {
+                    session.device_id == Some(device_id) && session.revoked_at.is_none()
+                })
+                .map(|session| session.id.to_string())
+                .collect(),
+            None => Vec::new(),
+        };
         let new_session = NewSession {
             user_id: code.user_id,
             device_id,
@@ -443,6 +509,18 @@ impl TokenService {
             }
             Err(error) => return Err(error.into()),
         };
+        if !replaced.is_empty() {
+            let details = json!({
+                "device_id": session.device_id.map(|id| id.to_string()),
+                "replaced_sessions": replaced,
+            });
+            audit::append(
+                &mut *tx,
+                &scope,
+                &session_event("device_session_replaced", &session, details),
+            )
+            .await?;
+        }
         let (refresh_token, refresh_hash) = opaque::generate()?;
         refresh_families::create(&mut *tx, &scope, session.id, &refresh_hash).await?;
         authorization_codes::bind_session(&mut *tx, &scope, code.code_id, session.id).await?;
@@ -460,7 +538,7 @@ impl TokenService {
         let access_token = self.sign_access(&signer, now, &session)?;
         tx.commit().await?;
         if let (Some(device_id), Some(info)) = (device_id, client) {
-            self.inner.touches.due(device_id, info, Instant::now());
+            self.touch_after_grant(&scope, device_id, info).await;
         }
         self.inner.metrics.issued(GRANT_AUTHORIZATION_CODE);
         Ok(IssuedTokens {
@@ -484,19 +562,7 @@ impl TokenService {
             && device.client_id == code.client_id.as_str()
             && device.status == DeviceStatus::Active
         {
-            return match devices::touch(
-                &mut *connection,
-                scope,
-                device.id,
-                &info.version,
-                &info.core,
-            )
-            .await
-            {
-                Ok(_) => Ok(device.id),
-                Err(StoreError::NotFound) => Err(GrantError::Rejected("device_inactive")),
-                Err(error) => Err(error.into()),
-            };
+            return Ok(device.id);
         }
         let device = devices::create(
             &mut *connection,
@@ -549,19 +615,21 @@ impl TokenService {
             RotateOutcome::Unknown => return Err(GrantError::Rejected("refresh_unknown")),
             RotateOutcome::Revoked => return Err(GrantError::Rejected("refresh_revoked")),
             RotateOutcome::ReuseDetected { family_id } => {
+                tx.commit().await?;
+                self.inner.metrics.reuse(GRANT_REFRESH_TOKEN);
                 let details = json!({
                     "client_id": session.client_id,
                     "device_id": session.device_id.map(|id| id.to_string()),
                     "family_id": family_id.to_string(),
                 });
-                audit::append(
-                    &mut *tx,
-                    &scope,
-                    &session_event("refresh_reuse_detected", &session, details),
-                )
-                .await?;
-                tx.commit().await?;
-                self.inner.metrics.reuse(GRANT_REFRESH_TOKEN);
+                let event = session_event("refresh_reuse_detected", &session, details);
+                if let Err(error) = audit::append(&self.inner.pool, &scope, &event).await {
+                    tracing::error!(
+                        session_id = %session.id,
+                        %error,
+                        "the reused refresh token family is revoked but the audit event was not written"
+                    );
+                }
                 tracing::warn!(
                     session_id = %session.id,
                     user_id = %session.user_id,
@@ -571,22 +639,17 @@ impl TokenService {
                 return Err(GrantError::Rejected("refresh_reused"));
             }
         }
-        let usable = sessions::authorization(&mut *tx, &scope, session.id)
-            .await?
-            .is_some_and(|found| found.user_active && found.device_active != Some(false));
-        if !usable {
+        let Some(found) = sessions::authorization(&mut *tx, &scope, session.id).await? else {
+            return Err(GrantError::Rejected("refresh_unknown"));
+        };
+        if !found.session.is_live(now) {
+            return Err(GrantError::Rejected("refresh_expired"));
+        }
+        if !found.user_active || found.device_active == Some(false) {
             return Err(GrantError::Rejected("refresh_inactive"));
         }
-        let deadline = session.created_at + self.inner.settings.session_lifetime;
-        let until = (now + self.inner.settings.refresh_ttl).min(deadline);
+        let until = self.sliding_expiry(found.session.created_at, now);
         sessions::extend(&mut *tx, &scope, session.id, until).await?;
-        if let (Some(device_id), Some(info)) = (session.device_id, client) {
-            match devices::touch(&mut *tx, &scope, device_id, &info.version, &info.core).await {
-                Ok(_) => {}
-                Err(StoreError::NotFound) => return Err(GrantError::Rejected("refresh_inactive")),
-                Err(error) => return Err(error.into()),
-            }
-        }
         let details = json!({
             "grant": GRANT_REFRESH_TOKEN,
             "client_id": session.client_id,
@@ -601,7 +664,7 @@ impl TokenService {
         let access_token = self.sign_access(&signer, now, &session)?;
         tx.commit().await?;
         if let (Some(device_id), Some(info)) = (session.device_id, client) {
-            self.inner.touches.due(device_id, info, Instant::now());
+            self.touch_after_grant(&scope, device_id, info).await;
         }
         self.inner.metrics.issued(GRANT_REFRESH_TOKEN);
         Ok(IssuedTokens {

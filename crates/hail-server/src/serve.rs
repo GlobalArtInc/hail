@@ -12,7 +12,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use tokio::task::{JoinError, JoinSet};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
@@ -21,16 +21,16 @@ use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
 use crate::http::{self, AppState, PeerAddr, Readiness};
 use crate::metrics::Metrics;
-use crate::oauth::OAuthState;
+use crate::oauth::{OAuthLimits, OAuthState};
 use crate::secrets::{KekUsage, Keyring, PgSecretStore, SecretStore};
 use crate::store::{self, auth_methods, organisations};
 use crate::tokens::keys::KEY_SET_MAX_AGE;
-use crate::tokens::{SystemClock, TokenService, TokenSettings};
+use crate::tokens::{CLEANUP_INTERVAL, SystemClock, TokenService, TokenSettings};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
-const TOKEN_MAINTENANCE_INTERVAL: Duration = KEY_SET_MAX_AGE;
+const KEY_MAINTENANCE_INTERVAL: Duration = KEY_SET_MAX_AGE;
 
 #[derive(Debug, thiserror::Error)]
 #[error("shutdown forced by a second signal")]
@@ -80,18 +80,6 @@ pub async fn migrate(config: &Config) -> Result<()> {
     }
 }
 
-async fn maintain_tokens(tokens: TokenService) {
-    let mut interval = tokio::time::interval(TOKEN_MAINTENANCE_INTERVAL);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    interval.tick().await;
-    loop {
-        interval.tick().await;
-        if let Err(error) = tokens.maintain().await {
-            tracing::warn!(%error, "signing key maintenance failed");
-        }
-    }
-}
-
 pub async fn serve(mut config: Config) -> Result<()> {
     let discovery_config = config.discovery_config().context("invalid configuration")?;
     let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
@@ -122,7 +110,10 @@ pub async fn serve(mut config: Config) -> Result<()> {
 
     let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
-    let oauth = OAuthState::new(tokens.clone(), config.tokens.rate_limit_per_minute);
+    let oauth = OAuthState::new(
+        tokens.clone(),
+        OAuthLimits::new(&config.tokens, config.server.trusted_proxies.clone()),
+    );
     let main_router =
         http::app_router(state.clone(), oauth, config.server.metrics_listen.is_none())
             .layer(Extension(shared_secrets));
@@ -172,12 +163,12 @@ pub async fn serve(mut config: Config) -> Result<()> {
                 None => {
                     readiness.set_serving();
                     tracing::info!("migrations are up to date, serving");
-                    let maintenance = tokio::spawn(maintain_tokens(tokens.clone()));
+                    let background = Background::start(&tokens);
                     let stop = tokio::select! {
                         () = signals.recv() => Stop::Signal,
                         error = servers.stopped_unexpectedly() => Stop::Failed(error),
                     };
-                    maintenance.abort();
+                    background.stop();
                     let drain = match stop {
                         Stop::Signal => config.server.drain,
                         Stop::Failed(_) => Duration::ZERO,
@@ -338,6 +329,57 @@ async fn prepare_tokens(
     prepared.err().map(|error| {
         Stop::Failed(anyhow::Error::from(error).context("cannot prepare the signing keys"))
     })
+}
+
+struct Background {
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Background {
+    fn start(tokens: &TokenService) -> Background {
+        let maintained = tokens.clone();
+        let cleaned = tokens.clone();
+        Background {
+            tasks: vec![
+                tokio::spawn(every(KEY_MAINTENANCE_INTERVAL, move || {
+                    let tokens = maintained.clone();
+                    async move {
+                        if let Err(error) = tokens.maintain().await {
+                            tracing::warn!(%error, "signing key maintenance failed");
+                        }
+                    }
+                })),
+                tokio::spawn(every(CLEANUP_INTERVAL, move || {
+                    let tokens = cleaned.clone();
+                    async move {
+                        if let Err(error) = tokens.clean_up().await {
+                            tracing::warn!(%error, "token cleanup failed");
+                        }
+                    }
+                })),
+            ],
+        }
+    }
+
+    fn stop(self) {
+        for task in self.tasks {
+            task.abort();
+        }
+    }
+}
+
+async fn every<F, T>(period: Duration, mut run: F)
+where
+    F: FnMut() -> T,
+    T: Future<Output = ()>,
+{
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        run().await;
+    }
 }
 
 async fn check_secrets(

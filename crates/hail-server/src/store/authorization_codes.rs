@@ -11,7 +11,7 @@ use super::{OrgScope, StoreError, column, one_affected};
 macro_rules! columns {
     () => {
         "id, client_id, user_id, code_challenge, device_id, redirect_uri, created_at, expires_at, \
-         consumed_at, session_id"
+         consumed_at, failed_attempts, session_id"
     };
 }
 
@@ -26,7 +26,21 @@ pub struct AuthorizationCode {
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub consumed_at: Option<OffsetDateTime>,
+    pub failed_attempts: i32,
     pub session_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeMatch<'a> {
+    pub client_id: &'a str,
+    pub redirect_uri: Option<&'a str>,
+    pub code_challenge: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailedAttempt {
+    pub attempts: i32,
+    pub burned: bool,
 }
 
 impl AuthorizationCode {
@@ -41,6 +55,7 @@ impl AuthorizationCode {
             created_at: column(row, "created_at")?,
             expires_at: column(row, "expires_at")?,
             consumed_at: column(row, "consumed_at")?,
+            failed_attempts: column(row, "failed_attempts")?,
             session_id: column(row, "session_id")?,
         })
     }
@@ -103,18 +118,46 @@ pub async fn consume<'c>(
     scope: &OrgScope,
     hash: &TokenHash,
     now: OffsetDateTime,
+    expected: &CodeMatch<'_>,
 ) -> Result<Option<AuthorizationCode>, StoreError> {
     let row = sqlx::query(concat!(
         "update authorization_code set consumed_at = $3 ",
-        "where org_id = $1 and hash = $2 and consumed_at is null and expires_at > $3 returning ",
+        "where org_id = $1 and hash = $2 and consumed_at is null and expires_at > $3 ",
+        "and client_id = $4 and redirect_uri is not distinct from $5 and code_challenge = $6 ",
+        "returning ",
         columns!()
     ))
     .bind(scope.org_id())
     .bind(hash.as_slice())
     .bind(now)
+    .bind(expected.client_id)
+    .bind(expected.redirect_uri)
+    .bind(expected.code_challenge)
     .fetch_optional(db)
     .await?;
     row.as_ref().map(AuthorizationCode::from_row).transpose()
+}
+
+pub async fn record_failure<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    now: OffsetDateTime,
+    limit: i32,
+) -> Result<Option<FailedAttempt>, StoreError> {
+    let row: Option<(i32, bool)> = sqlx::query_as(
+        "update authorization_code set failed_attempts = failed_attempts + 1, \
+         consumed_at = case when failed_attempts + 1 >= $4 then $3 else consumed_at end \
+         where org_id = $1 and id = $2 and consumed_at is null and expires_at > $3 \
+         returning failed_attempts, consumed_at is not null",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(now)
+    .bind(limit)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(attempts, burned)| FailedAttempt { attempts, burned }))
 }
 
 pub async fn find<'c>(

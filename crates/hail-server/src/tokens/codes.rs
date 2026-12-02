@@ -10,13 +10,15 @@ use uuid::Uuid;
 
 use super::opaque::{self, RandomError};
 use crate::store::audit::{self, NewAuditEvent};
-use crate::store::authorization_codes::{self, NewAuthorizationCode};
+use crate::store::authorization_codes::{self, AuthorizationCode, CodeMatch, NewAuthorizationCode};
 use crate::store::refresh_families::TokenHash;
 use crate::store::{OrgScope, StoreError, sessions};
 
 pub const CODE_TTL: Duration = Duration::seconds(60);
 pub const MAX_REDIRECT_URI_LEN: usize = 2048;
+pub const MAX_FAILED_ATTEMPTS: i32 = 5;
 const REUSE_ACTION: &str = "authorization_code_reuse";
+const ABUSE_ACTION: &str = "authorization_code_abuse";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeParams {
@@ -174,41 +176,97 @@ pub async fn exchange(
         return Err(ExchangeError::Rejected(CodeRejection::Unknown));
     }
     let hash = opaque::hash(code.expose());
-    let Some(row) = authorization_codes::consume(&mut *connection, scope, &hash, now).await? else {
-        let rejection = unusable(connection, scope, &hash).await?;
-        return Err(ExchangeError::Rejected(rejection));
-    };
-    let rejection = if row.client_id != client_id.as_str() {
-        Some(CodeRejection::ClientMismatch)
-    } else if row.redirect_uri.as_deref() != redirect_uri {
-        Some(CodeRejection::RedirectMismatch)
-    } else if !verifier_matches(code_verifier.expose(), &row.code_challenge) {
-        Some(CodeRejection::VerifierMismatch)
+    let challenge = if is_code_verifier(code_verifier.expose()) {
+        s256_challenge(code_verifier.expose())
     } else {
-        None
+        String::new()
     };
-    if let Some(rejection) = rejection {
-        return Err(ExchangeError::Rejected(rejection));
+    let expected = CodeMatch {
+        client_id: client_id.as_str(),
+        redirect_uri,
+        code_challenge: &challenge,
+    };
+    match authorization_codes::consume(&mut *connection, scope, &hash, now, &expected).await? {
+        Some(row) => Ok(CodeGrant {
+            code_id: row.id,
+            client_id: ClientId::from(row.client_id),
+            user_id: row.user_id,
+            device_id: row.device_id,
+        }),
+        None => {
+            let rejection = unusable(connection, scope, &hash, now, &expected).await?;
+            Err(ExchangeError::Rejected(rejection))
+        }
     }
-    Ok(CodeGrant {
-        code_id: row.id,
-        client_id: ClientId::from(row.client_id),
-        user_id: row.user_id,
-        device_id: row.device_id,
-    })
+}
+
+fn mismatch(code: &AuthorizationCode, expected: &CodeMatch<'_>) -> CodeRejection {
+    if code.client_id != expected.client_id {
+        CodeRejection::ClientMismatch
+    } else if code.redirect_uri.as_deref() != expected.redirect_uri {
+        CodeRejection::RedirectMismatch
+    } else {
+        CodeRejection::VerifierMismatch
+    }
 }
 
 async fn unusable(
     connection: &mut PgConnection,
     scope: &OrgScope,
     hash: &TokenHash,
+    now: OffsetDateTime,
+    expected: &CodeMatch<'_>,
 ) -> Result<CodeRejection, StoreError> {
     let Some(code) = authorization_codes::find(&mut *connection, scope, hash).await? else {
         return Ok(CodeRejection::Unknown);
     };
-    if code.consumed_at.is_none() {
+    if code.consumed_at.is_some() {
+        reused(connection, scope, &code).await?;
+        return Ok(CodeRejection::Reused);
+    }
+    if code.expires_at <= now {
         return Ok(CodeRejection::Expired);
     }
+    let rejection = mismatch(&code, expected);
+    let failed = authorization_codes::record_failure(
+        &mut *connection,
+        scope,
+        code.id,
+        now,
+        MAX_FAILED_ATTEMPTS,
+    )
+    .await?;
+    if let Some(failed) = failed.filter(|failed| failed.burned) {
+        audit::append(
+            &mut *connection,
+            scope,
+            &NewAuditEvent {
+                actor: format!("user:{}", code.user_id),
+                action: ABUSE_ACTION.to_owned(),
+                target: Some(format!("authorization_code:{}", code.id)),
+                details: json!({
+                    "code_id": code.id.to_string(),
+                    "client_id": code.client_id,
+                    "failed_attempts": failed.attempts,
+                }),
+            },
+        )
+        .await?;
+        tracing::warn!(
+            code_id = %code.id,
+            user_id = %code.user_id,
+            attempts = failed.attempts,
+            "authorization code burned after repeated failed exchanges"
+        );
+    }
+    Ok(rejection)
+}
+
+async fn reused(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    code: &AuthorizationCode,
+) -> Result<(), StoreError> {
     if let Some(session_id) = code.session_id {
         sessions::revoke(&mut *connection, scope, session_id).await?;
     }
@@ -238,7 +296,7 @@ async fn unusable(
         session_id = ?code.session_id,
         "authorization code presented again; the tokens issued for it are revoked"
     );
-    Ok(CodeRejection::Reused)
+    Ok(())
 }
 
 #[cfg(test)]

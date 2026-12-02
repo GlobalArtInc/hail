@@ -289,6 +289,21 @@ pub async fn rotate<'c>(
     Ok(outcome)
 }
 
+pub async fn delete_rotated_before<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    before: OffsetDateTime,
+) -> Result<u64, StoreError> {
+    let result = sqlx::query(
+        "delete from refresh_token where org_id = $1 and status = 'rotated' and rotated_at < $2",
+    )
+    .bind(scope.org_id())
+    .bind(before)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn revoke<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
