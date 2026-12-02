@@ -1,4 +1,5 @@
 use unicode_normalization::UnicodeNormalization;
+use zeroize::Zeroizing;
 
 pub const DEFAULT_MIN_CHARS: usize = 12;
 pub const DEFAULT_MAX_BYTES: usize = 1024;
@@ -6,6 +7,12 @@ pub const DEFAULT_MAX_BYTES: usize = 1024;
 pub fn normalize_username(input: &str) -> String {
     let composed: String = input.nfkc().collect();
     composed.trim().to_lowercase().nfkc().collect()
+}
+
+pub fn normalize_password(input: &str) -> Zeroizing<String> {
+    let mut normalized = Zeroizing::new(String::with_capacity(input.len() * 3 + 16));
+    normalized.extend(input.nfkc());
+    normalized
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,26 +47,6 @@ impl PolicyViolation {
             PolicyViolation::TooShort => "too_short",
             PolicyViolation::MatchesUsername => "matches_username",
             PolicyViolation::Reused => "reused",
-        }
-    }
-
-    pub fn message(self, policy: &PasswordPolicy) -> String {
-        match self {
-            PolicyViolation::TooLong => format!(
-                "The password must be at most {} bytes long.",
-                policy.max_bytes
-            ),
-            PolicyViolation::Blank => "The password must not be empty or only spaces.".to_owned(),
-            PolicyViolation::TooShort => format!(
-                "The password must be at least {} characters long.",
-                policy.min_chars
-            ),
-            PolicyViolation::MatchesUsername => {
-                "The password must differ from the user name.".to_owned()
-            }
-            PolicyViolation::Reused => {
-                "The new password must differ from the current one.".to_owned()
-            }
         }
     }
 }
@@ -102,6 +89,21 @@ mod tests {
             let once = normalize_username(input);
             assert_eq!(normalize_username(&once), once);
         }
+    }
+
+    #[test]
+    fn passwords_are_compared_in_nfkc_form_with_their_case_kept() {
+        assert_eq!(unicode_normalization::UNICODE_VERSION, (18, 0, 0));
+        let composed = normalize_password("caf\u{e9} cr\u{e8}me br\u{fb}l\u{e9}e");
+        let decomposed = normalize_password("cafe\u{301} cre\u{300}me bru\u{302}le\u{301}e");
+        assert_eq!(*composed, *decomposed);
+        assert_eq!(
+            *normalize_password("\u{ff30}\u{ff41}\u{ff53}\u{ff53}"),
+            "Pass"
+        );
+        assert_eq!(*normalize_password("\u{fb01}ne"), "fine");
+        assert_eq!(*normalize_password("Secret"), "Secret");
+        assert_eq!(normalize_password("\u{fdfa}").len(), 33);
     }
 
     #[test]

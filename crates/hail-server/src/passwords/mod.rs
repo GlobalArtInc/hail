@@ -2,25 +2,42 @@ mod hasher;
 mod policy;
 
 use hail_proto::Secret;
-use sqlx::{Acquire, PgExecutor, Postgres};
+use serde_json::json;
+use sqlx::{Acquire, PgExecutor, PgPool, Postgres};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::store::audit::{self, NewAuditEvent};
 use crate::store::user_passwords::{self, PasswordRecord};
-use crate::store::{OrgScope, StoreError, users};
+use crate::store::{OrgScope, StoreError, authorization_codes, sessions, users};
 
 pub use hasher::{
-    ALGORITHM, Check, HashError, HashSettings, HashTicket, MAX_ITERATIONS, MAX_MEMORY_KIB,
-    MAX_PARALLELISM, OUTPUT_BYTES, PasswordHasher, Replacement, SALT_BYTES, Verdict,
+    ALGORITHM, Check, HashCall, HashError, HashHook, HashSettings, HashTicket, MAX_ITERATIONS,
+    MAX_MEMORY_KIB, MAX_PARALLELISM, MAX_WORK, OUTPUT_BYTES, PasswordHasher, Replacement,
+    SALT_BYTES, Verdict, within_limits,
 };
 pub use policy::{
-    DEFAULT_MAX_BYTES, DEFAULT_MIN_CHARS, PasswordPolicy, PolicyViolation, normalize_username,
+    DEFAULT_MAX_BYTES, DEFAULT_MIN_CHARS, PasswordPolicy, PolicyViolation, normalize_password,
+    normalize_username,
 };
+
+pub const PASSWORD_RESET: &str = "password_reset";
+const SYSTEM_ACTOR: &str = "system";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyCheck<'a> {
+    Enforce(&'a PasswordPolicy),
+    Skip,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PasswordError {
     #[error("the password is empty")]
     Empty,
+    #[error("the password breaks the password policy ({})", .0.label())]
+    Policy(PolicyViolation),
+    #[error("the user does not exist")]
+    UnknownUser,
     #[error(transparent)]
     Hash(#[from] HashError),
     #[error(transparent)]
@@ -33,8 +50,24 @@ impl From<sqlx::Error> for PasswordError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordReset {
+    pub record: PasswordRecord,
+    pub revoked_sessions: u64,
+    pub deleted_codes: u64,
+}
+
 pub fn plaintext(secret: &Secret) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(secret.expose().as_bytes().to_vec())
+    let normalized = normalize_password(secret.expose());
+    Zeroizing::new(normalized.as_bytes().to_vec())
+}
+
+fn non_blank(password: &Secret) -> Result<Zeroizing<Vec<u8>>, PasswordError> {
+    let normalized = plaintext(password);
+    if normalized.iter().all(u8::is_ascii_whitespace) {
+        return Err(PasswordError::Empty);
+    }
+    Ok(normalized)
 }
 
 pub async fn set_password<'c>(
@@ -45,15 +78,62 @@ pub async fn set_password<'c>(
     password: &Secret,
     must_change: bool,
 ) -> Result<PasswordRecord, PasswordError> {
-    if password.expose().is_empty() {
-        return Err(PasswordError::Empty);
-    }
-    let hash = hasher.ticket()?.hash(plaintext(password)).await?;
+    let normalized = non_blank(password)?;
+    let hash = hasher.ticket()?.hash(normalized).await?;
     let mut tx = db.begin().await?;
-    users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
     let record = user_passwords::upsert(&mut *tx, scope, user_id, &hash, must_change).await?;
+    users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
     tx.commit().await?;
     Ok(record)
+}
+
+pub async fn reset_password(
+    db: &PgPool,
+    scope: &OrgScope,
+    hasher: &PasswordHasher,
+    user_id: Uuid,
+    password: &Secret,
+    must_change: bool,
+    policy: PolicyCheck<'_>,
+) -> Result<PasswordReset, PasswordError> {
+    let user = users::find_by_id(db, scope, user_id)
+        .await?
+        .ok_or(PasswordError::UnknownUser)?;
+    if let PolicyCheck::Enforce(policy) = policy {
+        policy
+            .check(&normalize_password(password.expose()), &user.email)
+            .map_err(PasswordError::Policy)?;
+    }
+    let normalized = non_blank(password)?;
+    let hash = hasher.ticket()?.hash(normalized).await?;
+    let mut tx = db.begin().await?;
+    let deleted_codes =
+        authorization_codes::delete_unused_for_user(&mut *tx, scope, user_id).await?;
+    let record = user_passwords::upsert(&mut *tx, scope, user_id, &hash, must_change).await?;
+    users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
+    let revoked_sessions = sessions::revoke_for_user(&mut *tx, scope, user_id).await?;
+    audit::append(
+        &mut *tx,
+        scope,
+        &NewAuditEvent {
+            actor: SYSTEM_ACTOR.to_owned(),
+            action: PASSWORD_RESET.to_owned(),
+            target: Some(format!("user:{user_id}")),
+            details: json!({
+                "must_change": must_change,
+                "policy_checked": matches!(policy, PolicyCheck::Enforce(_)),
+                "revoked_sessions": revoked_sessions,
+                "deleted_codes": deleted_codes,
+            }),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(PasswordReset {
+        record,
+        revoked_sessions,
+        deleted_codes,
+    })
 }
 
 pub async fn verify<'c>(
@@ -63,12 +143,13 @@ pub async fn verify<'c>(
     user_id: Uuid,
     password: &Secret,
 ) -> Result<bool, PasswordError> {
-    let Some(record) = user_passwords::find(db, scope, user_id).await? else {
-        return Ok(false);
-    };
-    let check = hasher
-        .ticket()?
-        .check(record.hash, plaintext(password))
-        .await?;
-    Ok(check.matches)
+    let record = user_passwords::find(db, scope, user_id).await?;
+    let ticket = hasher.ticket()?;
+    match record {
+        Some(record) => Ok(ticket
+            .check(record.hash, plaintext(password))
+            .await?
+            .matches),
+        None => Ok(ticket.verify(None, plaintext(password)).await?.matches),
+    }
 }

@@ -73,10 +73,7 @@ async fn unknown_users_and_wrong_passwords_get_byte_identical_answers() {
         .iter()
         .map(|details| details["reason"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(
-        reasons,
-        BTreeSet::from(["unknown_user".to_owned(), "wrong_password".to_owned()])
-    );
+    assert_eq!(reasons, BTreeSet::from(["wrong_password".to_owned()]));
     harness.finish().await;
 }
 
@@ -195,7 +192,7 @@ async fn sessions_expire_ten_minutes_after_the_last_request() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn concurrent_answers_to_one_session_issue_one_code() {
+async fn concurrent_answers_to_one_session_issue_one_code_and_spend_nothing() {
     let harness = SigninHarness::new().await;
     harness.user("ada@example.com", Some(PASSWORD), false).await;
     let started = harness.start().await;
@@ -204,7 +201,7 @@ async fn concurrent_answers_to_one_session_issue_one_code() {
         &started.session,
         &[("username", "ada@example.com"), ("password", PASSWORD)],
     );
-    let replies = concurrently(&harness, &form, 8).await;
+    let replies = concurrently(&harness, &form, 20).await;
     let codes = replies
         .iter()
         .filter(|reply| reply.body["status"] == "code")
@@ -214,7 +211,11 @@ async fn concurrent_answers_to_one_session_issue_one_code() {
         .iter()
         .filter(|reply| reply.body["status"] != "code")
     {
-        assert_oauth_error(reply, 400, "invalid_session");
+        if reply.status == StatusCode::OK {
+            assert_step(reply, "credentials", None);
+        } else {
+            assert_oauth_error(reply, 400, "invalid_session");
+        }
     }
     assert_eq!(
         harness
@@ -222,6 +223,46 @@ async fn concurrent_answers_to_one_session_issue_one_code() {
             .await,
         1
     );
+    assert_eq!(
+        harness
+            .count("select failed_inputs::bigint from signin_session")
+            .await,
+        0
+    );
+    assert_eq!(
+        harness.count("select count(*) from signin_failure").await,
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sessions_end_thirty_minutes_after_they_start() {
+    let harness = SigninHarness::new().await;
+    harness.user("ada@example.com", Some(PASSWORD), false).await;
+    let started = harness.start().await;
+    for _ in 0..3 {
+        harness.clock.advance(Duration::minutes(9));
+        let kept = harness
+            .credentials(&started.session, "ada@example.com", "wrong guess")
+            .await;
+        assert_step(&kept, "credentials", Some("invalid_credentials"));
+    }
+    let expires: time::OffsetDateTime = sqlx::query_scalar("select expires_at from signin_session")
+        .fetch_one(&harness.pool)
+        .await
+        .unwrap();
+    let created: time::OffsetDateTime = sqlx::query_scalar("select created_at from signin_session")
+        .fetch_one(&harness.pool)
+        .await
+        .unwrap();
+    assert_eq!(expires - created, Duration::minutes(30));
+    harness.clock.advance(Duration::minutes(3));
+    let ended = harness
+        .credentials(&started.session, "ada@example.com", PASSWORD)
+        .await;
+    assert_oauth_error(&ended, 400, "invalid_session");
     harness.finish().await;
 }
 

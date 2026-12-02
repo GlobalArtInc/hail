@@ -5,8 +5,8 @@ use hail_proto::profile::{CredentialMode, SipServer};
 use hail_server::store::{
     self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes,
     devices, groups, identity_links, organisations, policies, refresh_families, sessions,
-    signin_failures, signin_sessions, signing_keys, sip_accounts, sip_servers, user_passwords,
-    users,
+    signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts, sip_servers,
+    user_passwords, users,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -18,7 +18,7 @@ const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
 const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 
-const OWNED_TABLES: [&str; 21] = [
+const OWNED_TABLES: [&str; 22] = [
     "app_user",
     "app_group",
     "group_member",
@@ -40,6 +40,7 @@ const OWNED_TABLES: [&str; 21] = [
     "user_password",
     "signin_session",
     "signin_failure",
+    "signin_key",
 ];
 
 struct Foreign {
@@ -176,8 +177,14 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
             vec![f.org, f.signin, f.user],
         ),
         (
-            "insert into signin_failure (org_id, username_hash, window_start, count) \
-             values ($1, decode(repeat('0e', 32), 'hex'), now() - interval '1 day', 3)",
+            "insert into signin_failure (org_id, username_hash, window_start, last_failure_at, count) \
+             values ($1, decode(repeat('0e', 32), 'hex'), now() - interval '1 day', \
+             now() - interval '1 day', 3)",
+            vec![f.org],
+        ),
+        (
+            "insert into signin_key (org_id, secret_ref) \
+             values ($1, '00000000-0000-7000-8000-000000000001')",
             vec![f.org],
         ),
     ];
@@ -564,6 +571,11 @@ async fn every_store_function_ignores_another_organisation() {
     );
 
     nothing!(user_passwords::find(p, s, f.user).await);
+    nothing!(user_passwords::find_for_share(p, s, f.user).await);
+    nothing!(user_passwords::find_for_update(p, s, f.user).await);
+    nothing!(users::status_for_share(p, s, f.user).await);
+    nothing!(signin_keys::find(p, s).await);
+    assert!(!signin_keys::delete(p, s).await.unwrap());
     refused!(user_passwords::upsert(p, s, f.user, "$argon2id$evil", false).await);
     nothing!(user_passwords::change(p, s, f.user, now, "$argon2id$evil").await);
     assert!(
@@ -593,25 +605,34 @@ async fn every_store_function_ignores_another_organisation() {
         0
     );
 
-    nothing!(signin_failures::locked_until(p, s, &FOREIGN_FAILURE_KEY).await);
+    nothing!(signin_failures::state(p, s, &FOREIGN_FAILURE_KEY).await);
+    signin_failures::release(p, s, &FOREIGN_FAILURE_KEY, 1)
+        .await
+        .unwrap();
     assert!(
         !signin_failures::clear(p, s, &FOREIGN_FAILURE_KEY)
             .await
             .unwrap()
     );
     assert_eq!(signin_failures::delete_stale(p, s, later).await.unwrap(), 0);
-    let window = signin_failures::FailureWindow {
-        stale_before: now - Duration::minutes(15),
+    let lock_later = move |_: i32| later;
+    let counters = [signin_failures::Counter {
+        key: &FOREIGN_FAILURE_KEY,
         threshold: 1,
-    };
-    assert_eq!(
-        signin_failures::reserve(p, s, &FOREIGN_FAILURE_KEY, now, window, |_| later)
+        lock_until: &lock_later,
+    }];
+    let reserved = signin_failures::reserve(p, s, now, now - Duration::minutes(15), &counters)
+        .await
+        .unwrap();
+    assert!(matches!(
+        reserved,
+        signin_failures::Reservation::Admitted { triggered } if triggered.len() == 1
+            && triggered[0].failures == 1
+    ));
+    assert!(
+        signin_keys::insert(p, s, "00000000-0000-7000-8000-000000000002")
             .await
-            .unwrap(),
-        signin_failures::Reservation::Admitted {
-            count: 1,
-            locked_until: Some(later)
-        }
+            .unwrap()
     );
 
     assert_eq!(fingerprint(&pool, f.org).await, before);

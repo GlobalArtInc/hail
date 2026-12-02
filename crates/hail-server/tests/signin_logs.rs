@@ -115,6 +115,7 @@ async fn sign_in_logs_never_carry_passwords_hashes_sessions_or_codes() {
     secrets.push(harness.stored_hash(ada).await);
     for _ in 0..10 {
         harness.attempt("ghost@example.com", GUESS).await;
+        harness.attempt("ada@example.com", GUESS).await;
     }
     harness.finish().await;
 

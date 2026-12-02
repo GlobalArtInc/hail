@@ -64,6 +64,40 @@ pub async fn find<'c>(
     row.as_ref().map(PasswordRecord::from_row).transpose()
 }
 
+pub async fn find_for_share<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Option<PasswordRecord>, StoreError> {
+    let row = sqlx::query(concat!(
+        "select ",
+        columns!(),
+        " from user_password where org_id = $1 and user_id = $2 for share"
+    ))
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(PasswordRecord::from_row).transpose()
+}
+
+pub async fn find_for_update<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Option<PasswordRecord>, StoreError> {
+    let row = sqlx::query(concat!(
+        "select ",
+        columns!(),
+        " from user_password where org_id = $1 and user_id = $2 for update"
+    ))
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(PasswordRecord::from_row).transpose()
+}
+
 pub async fn upsert<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,

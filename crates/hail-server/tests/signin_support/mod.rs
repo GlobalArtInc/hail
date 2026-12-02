@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use hail_proto::Secret;
@@ -10,8 +10,11 @@ use hail_proto::auth::{ChallengeRequest, ClientId, FormBody};
 use hail_server::discovery::PluginRegistry;
 use hail_server::http::{self, PeerAddr};
 use hail_server::oauth::OAuthState;
-use hail_server::passwords::{self, HashSettings, PasswordHasher};
-use hail_server::signin::{LockoutPolicy, SigninService, SigninSettings};
+use hail_server::passwords::{self, HashCall, HashHook, HashSettings, PasswordHasher};
+use hail_server::secrets::SecretStore;
+use hail_server::signin::{LockoutPolicy, NetworkGroup, SigninService, SigninSettings};
+use hail_server::store::refresh_families::TokenHash;
+use hail_server::store::signin_failures::{self, FailureState};
 use hail_server::store::{self, OrgScope, auth_methods, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{ManualClock, TokenService};
@@ -35,12 +38,20 @@ pub const FAST_HASH: HashSettings = HashSettings {
     max_password_bytes: 1024,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct Options {
     pub hash: HashSettings,
     pub settings: SigninSettings,
     pub challenge_failures: u32,
     pub connections: u32,
+    pub hook: Option<HashHook>,
+}
+
+pub fn recorder() -> (Arc<Mutex<Vec<HashCall>>>, HashHook) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let hook: HashHook = Arc::new(move |call| recorded.lock().unwrap().push(call));
+    (calls, hook)
 }
 
 impl Default for Options {
@@ -53,6 +64,7 @@ impl Default for Options {
             },
             challenge_failures: 10_000,
             connections: 8,
+            hook: None,
         }
     }
 }
@@ -70,6 +82,7 @@ pub struct SigninHarness {
     pub clock: Arc<ManualClock>,
     pub tokens: TokenService,
     pub signin: SigninService,
+    pub secrets: Arc<dyn SecretStore>,
     pub router: Router,
 }
 
@@ -154,21 +167,19 @@ impl SigninHarness {
             .await
             .unwrap();
         let clock = Arc::new(ManualClock::starting_now());
-        let tokens = TokenService::new(
-            pool.clone(),
-            settings(),
-            clock.clone(),
-            tokens_support::secret_store(&pool),
-        )
-        .unwrap();
-        let hasher = PasswordHasher::new(&options.hash).unwrap();
+        let secrets = tokens_support::secret_store(&pool);
+        let tokens =
+            TokenService::new(pool.clone(), settings(), clock.clone(), secrets.clone()).unwrap();
+        let hasher = PasswordHasher::observed(&options.hash, options.hook.clone()).unwrap();
         let signin = SigninService::new(
             tokens.clone(),
             Arc::new(PluginRegistry::stage_one()),
             hasher,
+            secrets.clone(),
             options.settings,
         )
         .unwrap();
+        signin.prepare().await.unwrap();
         let oauth = OAuthState::new(tokens.clone(), tokens_support::limits(10_000, 100_000))
             .with_signin(signin.clone(), options.challenge_failures);
         let router = http::app_router(tokens_support::app_state(pool.clone()), oauth, true);
@@ -179,8 +190,26 @@ impl SigninHarness {
             clock,
             tokens,
             signin,
+            secrets,
             router,
         }
+    }
+
+    pub async fn name_key(&self, username: &str) -> TokenHash {
+        let key = self.signin.failure_key(&self.scope).await.unwrap();
+        key.name(&self.scope, username)
+    }
+
+    pub async fn network_key(&self, username: &str, peer: Option<&str>) -> TokenHash {
+        let key = self.signin.failure_key(&self.scope).await.unwrap();
+        let address = peer.map(|peer| peer.parse::<SocketAddr>().unwrap().ip());
+        key.network(&self.scope, username, &NetworkGroup::of(address))
+    }
+
+    pub async fn failures(&self, key: &TokenHash) -> Option<FailureState> {
+        signin_failures::state(&self.pool, &self.scope, key)
+            .await
+            .unwrap()
     }
 
     pub async fn user(&self, email: &str, password: Option<&str>, must_change: bool) -> Uuid {
@@ -221,6 +250,41 @@ impl SigninHarness {
         let peer: SocketAddr = peer.parse().unwrap();
         request.extensions_mut().insert(PeerAddr(peer));
         send(&self.router, request).await
+    }
+
+    pub async fn start_from(&self, peer: &str) -> Started {
+        let verifier = verifier();
+        let reply = self
+            .post_from(&first_form("hail-desktop", &verifier, None), peer)
+            .await;
+        assert_step(&reply, "credentials", None);
+        let session = reply.body["auth_session"].as_str().unwrap().to_owned();
+        Started {
+            reply,
+            session,
+            verifier,
+        }
+    }
+
+    pub async fn credentials_from(
+        &self,
+        session: &str,
+        username: &str,
+        password: &str,
+        peer: &str,
+    ) -> Reply {
+        let form = next_form(
+            "hail-desktop",
+            session,
+            &[("username", username), ("password", password)],
+        );
+        self.post_from(&form, peer).await
+    }
+
+    pub async fn attempt_from(&self, username: &str, password: &str, peer: &str) -> Reply {
+        let started = self.start_from(peer).await;
+        self.credentials_from(&started.session, username, password, peer)
+            .await
     }
 
     pub async fn start(&self) -> Started {

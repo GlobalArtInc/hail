@@ -28,7 +28,6 @@ create table signin_session (
     unique (org_id, id),
     unique (org_id, session_hash),
     check (expires_at > last_used_at),
-    check (last_used_at >= created_at),
     check (credential_changed_at is null or user_id is not null),
     foreign key (org_id, user_id) references app_user (org_id, id) on delete cascade,
     foreign key (org_id, method_id) references auth_method (org_id, id) on delete cascade
@@ -42,9 +41,16 @@ create table signin_failure (
     org_id uuid not null references organisation (id),
     username_hash bytea not null check (octet_length(username_hash) = 32),
     window_start timestamptz not null,
+    last_failure_at timestamptz not null,
     count integer not null check (count > 0),
     locked_until timestamptz,
     primary key (org_id, username_hash)
 );
 
-create index signin_failure_window_idx on signin_failure (org_id, window_start);
+create index signin_failure_last_idx on signin_failure (org_id, last_failure_at);
+
+create table signin_key (
+    org_id uuid primary key references organisation (id),
+    secret_ref text not null check (secret_ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+    created_at timestamptz not null default now()
+);

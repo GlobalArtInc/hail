@@ -1,11 +1,13 @@
+mod key;
 mod lockout;
 mod password;
 mod session;
+pub mod text;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::Arc;
-use std::time::Duration as StdDuration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration as StdDuration, Instant};
 
 use hail_proto::Secret;
 use hail_proto::auth::{
@@ -16,10 +18,12 @@ use hail_proto::discovery::Flow;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::discovery::{AuthMethodPlugin, PluginRegistry};
 use crate::passwords::{HashError, PasswordHasher, PasswordPolicy, PolicyViolation};
+use crate::secrets::SecretStore;
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::auth_methods::{self, MethodRow};
 use crate::store::signin_sessions::{self, NewSigninSession, SigninSession, StepChange};
@@ -27,14 +31,21 @@ use crate::store::{OrgScope, StoreError, signin_failures};
 use crate::tokens::TokenService;
 use crate::tokens::codes::{self, CodeError, CodeParams};
 
+pub use key::{FailureKey, KEY_BYTES, KeyError, load_or_create as load_or_create_key};
 pub use lockout::{
-    DEFAULT_BASE, DEFAULT_MAX, DEFAULT_THRESHOLD, DEFAULT_WINDOW, LockoutPolicy, failure_key,
+    DEFAULT_BASE, DEFAULT_MAX, DEFAULT_NAME_THRESHOLD, DEFAULT_THRESHOLD, DEFAULT_WINDOW,
+    LockoutPolicy, NetworkGroup,
 };
 pub use password::{CHANGE_PASSWORD, CREDENTIALS, PASSWORD_STEPS, challenge as password_challenge};
 pub use session::{SESSION_BYTES, SESSION_LEN};
 
 pub const SESSION_TTL: time::Duration = time::Duration::minutes(10);
+pub const SESSION_MAX_AGE: time::Duration = time::Duration::minutes(30);
 pub const MAX_FAILED_INPUTS: i32 = 5;
+pub const MAX_USERNAME_BYTES: usize = 320;
+pub const AUDITED_FAILURES_PER_MINUTE: u32 = 20;
+const AUDIT_WINDOW: StdDuration = StdDuration::from_secs(60);
+const AUDIT_CAPACITY: usize = 10_000;
 pub const CLEANUP_INTERVAL: StdDuration = StdDuration::from_secs(600);
 const CLEANUP_LOCK: i64 = 0x6861_696c_5f73_6967;
 
@@ -46,8 +57,23 @@ pub const PASSWORD_CHANGED: &str = "password_changed";
 const INVALID_CREDENTIALS: &str = "invalid_credentials";
 const PASSWORD_MISMATCH: &str = "password_mismatch";
 const PASSWORD_POLICY: &str = "password_policy";
-const INVALID_CREDENTIALS_MESSAGE: &str = "The email or password is incorrect.";
-const PASSWORD_MISMATCH_MESSAGE: &str = "The new passwords do not match.";
+
+pub fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}
+
+fn is_method_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    id.len() <= 64
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+pub fn session_expiry(created_at: OffsetDateTime, now: OffsetDateTime) -> OffsetDateTime {
+    (now + SESSION_TTL).min(created_at + SESSION_MAX_AGE)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -152,21 +178,21 @@ impl StepFailure {
     pub fn invalid_credentials() -> StepFailure {
         StepFailure {
             code: INVALID_CREDENTIALS,
-            message: INVALID_CREDENTIALS_MESSAGE.to_owned(),
+            message: text::INVALID_CREDENTIALS.to_owned(),
         }
     }
 
     pub fn password_mismatch() -> StepFailure {
         StepFailure {
             code: PASSWORD_MISMATCH,
-            message: PASSWORD_MISMATCH_MESSAGE.to_owned(),
+            message: text::PASSWORD_MISMATCH.to_owned(),
         }
     }
 
     pub fn password_policy(violation: PolicyViolation, policy: &PasswordPolicy) -> StepFailure {
         StepFailure {
             code: PASSWORD_POLICY,
-            message: violation.message(policy),
+            message: text::policy(violation, policy),
         }
     }
 }
@@ -191,6 +217,8 @@ pub enum SigninError {
     Hash(HashError),
     #[error(transparent)]
     Code(#[from] CodeError),
+    #[error(transparent)]
+    Key(#[from] KeyError),
     #[error("the system random number generator failed")]
     Random,
     #[error("the sign-in method does not support the challenge flow")]
@@ -203,6 +231,8 @@ impl SigninError {
             self,
             SigninError::Store(StoreError::Unavailable(_))
                 | SigninError::Code(CodeError::Store(StoreError::Unavailable(_)))
+                | SigninError::Key(KeyError::Store(StoreError::Unavailable(_)))
+                | SigninError::Key(KeyError::Timeout)
         )
     }
 }
@@ -218,6 +248,7 @@ pub enum RequestProblem {
     Challenge,
     Method,
     Binding,
+    Input,
 }
 
 impl RequestProblem {
@@ -226,6 +257,7 @@ impl RequestProblem {
             RequestProblem::Challenge => "code_challenge",
             RequestProblem::Method => "method",
             RequestProblem::Binding => "binding",
+            RequestProblem::Input => "input_format",
         }
     }
 
@@ -238,6 +270,7 @@ impl RequestProblem {
             RequestProblem::Binding => {
                 "the request does not match the client, method, PKCE challenge or device of the sign-in session"
             }
+            RequestProblem::Input => "a parameter contains control characters",
         }
     }
 }
@@ -265,11 +298,55 @@ pub struct SigninCleanup {
     pub failures: u64,
 }
 
+#[derive(Default)]
+struct AuditBudget {
+    entries: Mutex<HashMap<Uuid, (Instant, u32)>>,
+}
+
+impl AuditBudget {
+    fn allow(&self, user_id: Uuid, now: Instant) -> bool {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        if entries.len() >= AUDIT_CAPACITY && !entries.contains_key(&user_id) {
+            entries.retain(|_, (started, _)| now.duration_since(*started) < AUDIT_WINDOW);
+            if entries.len() >= AUDIT_CAPACITY {
+                return false;
+            }
+        }
+        let entry = entries.entry(user_id).or_insert((now, 0));
+        if now.duration_since(entry.0) >= AUDIT_WINDOW {
+            *entry = (now, 0);
+        }
+        if entry.1 >= AUDITED_FAILURES_PER_MINUTE {
+            return false;
+        }
+        entry.1 += 1;
+        true
+    }
+}
+
+struct Flight<'a> {
+    active: &'a Mutex<HashSet<Uuid>>,
+    id: Uuid,
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
+}
+
 struct Inner {
     tokens: TokenService,
     plugins: Arc<PluginRegistry>,
     hasher: PasswordHasher,
+    secrets: Arc<dyn SecretStore>,
     settings: SigninSettings,
+    key: OnceCell<Arc<FailureKey>>,
+    in_flight: Mutex<HashSet<Uuid>>,
+    audit_budget: AuditBudget,
 }
 
 #[derive(Clone)]
@@ -300,6 +377,7 @@ impl SigninService {
         tokens: TokenService,
         plugins: Arc<PluginRegistry>,
         hasher: PasswordHasher,
+        secrets: Arc<dyn SecretStore>,
         settings: SigninSettings,
     ) -> Result<SigninService, StepSpecError> {
         for plugin in plugins.iter() {
@@ -310,8 +388,52 @@ impl SigninService {
                 tokens,
                 plugins,
                 hasher,
+                secrets,
                 settings,
+                key: OnceCell::new(),
+                in_flight: Mutex::new(HashSet::new()),
+                audit_budget: AuditBudget::default(),
             }),
+        })
+    }
+
+    pub async fn prepare(&self) -> Result<(), SigninError> {
+        match self.inner.tokens.scope().await {
+            Ok(scope) => self.failure_key(&scope).await.map(drop),
+            Err(StoreError::NoOrganisation) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub async fn failure_key(&self, scope: &OrgScope) -> Result<Arc<FailureKey>, SigninError> {
+        let key = self
+            .inner
+            .key
+            .get_or_try_init(|| async {
+                key::load_or_create(self.pool(), self.inner.secrets.as_ref(), scope)
+                    .await
+                    .map(Arc::new)
+            })
+            .await?;
+        Ok(key.clone())
+    }
+
+    fn audit_allowed(&self, user_id: Uuid) -> bool {
+        self.inner.audit_budget.allow(user_id, Instant::now())
+    }
+
+    fn claim(&self, id: Uuid) -> Option<Flight<'_>> {
+        let mut active = self
+            .inner
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !active.insert(id) {
+            return None;
+        }
+        Some(Flight {
+            active: &self.inner.in_flight,
+            id,
         })
     }
 
@@ -363,6 +485,12 @@ impl SigninService {
             }
             Err(error) => return Err(error.into()),
         };
+        if !is_method_id(&request.method) {
+            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Method));
+        }
+        if request.device_id.as_deref().is_some_and(has_control) {
+            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Input));
+        }
         let now = self.inner.tokens.now();
         match &request.auth_session {
             None => self.begin(&scope, now, request).await,
@@ -441,10 +569,28 @@ impl SigninService {
             return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Method));
         };
         let steps = plugin.steps();
-        if !steps.iter().any(|step| step.id == session.step) {
+        let Some(current) = steps.iter().find(|step| step.id == session.step) else {
             signin_sessions::finish(self.pool(), scope, session.id, now).await?;
             return Ok(ChallengeOutcome::InvalidSession);
+        };
+        let malformed = current.fields.iter().any(|field| {
+            field.kind == InputKind::Secret
+                && request
+                    .inputs
+                    .get(field.name)
+                    .is_some_and(|value| has_control(value.expose()))
+        });
+        if malformed {
+            signin_sessions::finish(self.pool(), scope, session.id, now).await?;
+            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Input));
         }
+        let Some(_flight) = self.claim(session.id) else {
+            return Ok(ChallengeOutcome::Step {
+                step: current.render(token.clone(), None),
+                failed: false,
+            });
+        };
+        let key = self.failure_key(scope).await?;
         let attempt = StepAttempt {
             service: self,
             scope,
@@ -453,6 +599,8 @@ impl SigninService {
             steps,
             inputs: &request.inputs,
             client_address,
+            network: NetworkGroup::of(client_address),
+            key,
         };
         let result = plugin.challenge(attempt).await?;
         Ok(match result {
@@ -504,7 +652,7 @@ impl SigninService {
             return Ok(SigninCleanup::default());
         }
         let sessions = signin_sessions::delete_inactive(&mut *tx, &scope, now).await?;
-        let stale_before = self.inner.settings.lockout.window(now).stale_before;
+        let stale_before = self.inner.settings.lockout.stale_before(now);
         let failures = signin_failures::delete_stale(&mut *tx, &scope, stale_before).await?;
         tx.commit().await?;
         Ok(SigninCleanup {
@@ -523,6 +671,8 @@ pub struct StepAttempt<'a> {
     steps: &'static [StepSpec],
     inputs: &'a BTreeMap<String, Secret>,
     client_address: Option<IpAddr>,
+    network: NetworkGroup,
+    key: Arc<FailureKey>,
 }
 
 impl std::fmt::Debug for StepAttempt<'_> {
@@ -538,6 +688,7 @@ impl std::fmt::Debug for StepAttempt<'_> {
 
 pub struct LockedSession {
     tx: Transaction<'static, Postgres>,
+    pool: PgPool,
     scope: OrgScope,
     now: OffsetDateTime,
     session: SigninSession,
@@ -565,6 +716,18 @@ impl<'a> StepAttempt<'a> {
         self.inputs.get(name)
     }
 
+    pub fn network(&self) -> &NetworkGroup {
+        &self.network
+    }
+
+    pub fn failure_key(&self) -> &FailureKey {
+        &self.key
+    }
+
+    pub fn audit_allowed(&self, user_id: Uuid) -> bool {
+        self.service.audit_allowed(user_id)
+    }
+
     pub async fn lock(&self) -> Result<Result<LockedSession, StepResult>, SigninError> {
         let mut tx = self.service.pool().begin().await?;
         let current =
@@ -587,6 +750,7 @@ impl<'a> StepAttempt<'a> {
         }
         Ok(Ok(LockedSession {
             tx,
+            pool: self.service.pool().clone(),
             scope: self.scope.clone(),
             now: self.now,
             session: current,
@@ -647,7 +811,7 @@ impl LockedSession {
             &self.scope,
             self.session.id,
             self.now,
-            self.now + SESSION_TTL,
+            session_expiry(self.session.created_at, self.now),
             MAX_FAILED_INPUTS,
         )
         .await?;
@@ -677,7 +841,7 @@ impl LockedSession {
                 credential_changed_at,
             },
             self.now,
-            self.now + SESSION_TTL,
+            session_expiry(self.session.created_at, self.now),
         )
         .await?;
         self.tx.commit().await?;
@@ -707,6 +871,20 @@ impl LockedSession {
         signin_sessions::finish(&mut *self.tx, &self.scope, self.session.id, self.now).await?;
         self.tx.commit().await?;
         Ok(StepResult::Denied)
+    }
+
+    pub async fn discard(self) -> Result<StepResult, SigninError> {
+        let LockedSession {
+            tx,
+            pool,
+            scope,
+            now,
+            session,
+            ..
+        } = self;
+        tx.rollback().await?;
+        signin_sessions::finish(&pool, &scope, session.id, now).await?;
+        Ok(StepResult::Ended)
     }
 
     pub async fn end(mut self) -> Result<StepResult, SigninError> {

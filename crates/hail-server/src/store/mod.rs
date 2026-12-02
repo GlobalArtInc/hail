@@ -13,6 +13,7 @@ pub mod refresh_families;
 mod scope;
 pub mod sessions;
 pub mod signin_failures;
+pub mod signin_keys;
 pub mod signin_sessions;
 pub mod signing_keys;
 pub mod sip_accounts;

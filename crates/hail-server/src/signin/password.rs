@@ -1,21 +1,19 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hail_proto::Secret;
 use serde_json::json;
 use subtle::ConstantTimeEq;
-use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::lockout::failure_key;
 use super::{
-    FieldSpec, InputKind, PASSWORD_CHANGED, SIGN_IN_FAILED, SIGN_IN_LOCKED, SigninError,
-    StepAttempt, StepFailure, StepResult, StepSpec,
+    FieldSpec, InputKind, LockedSession, MAX_USERNAME_BYTES, PASSWORD_CHANGED, SIGN_IN_FAILED,
+    SIGN_IN_LOCKED, SigninError, StepAttempt, StepFailure, StepResult, StepSpec, has_control, text,
 };
 use crate::passwords::{
-    HashError, HashTicket, PolicyViolation, Replacement, normalize_username, plaintext,
+    HashError, HashTicket, PolicyViolation, Replacement, normalize_password, normalize_username,
+    plaintext,
 };
 use crate::store::refresh_families::TokenHash;
-use crate::store::signin_failures::{self, Reservation};
+use crate::store::signin_failures::{self, Counter, Reservation, Trigger};
 use crate::store::user_passwords::{self, PasswordRecord};
 use crate::store::users::{self, User, UserStatus};
 use crate::store::{authorization_codes, sessions};
@@ -26,12 +24,12 @@ pub const CREDENTIALS: StepSpec = StepSpec {
         FieldSpec {
             name: "username",
             kind: InputKind::Text,
-            label: "Email",
+            label: text::USERNAME_LABEL,
         },
         FieldSpec {
             name: "password",
             kind: InputKind::Secret,
-            label: "Password",
+            label: text::PASSWORD_LABEL,
         },
     ],
     message: None,
@@ -43,15 +41,15 @@ pub const CHANGE_PASSWORD: StepSpec = StepSpec {
         FieldSpec {
             name: "new_password",
             kind: InputKind::Secret,
-            label: "New password",
+            label: text::NEW_PASSWORD_LABEL,
         },
         FieldSpec {
             name: "confirm_password",
             kind: InputKind::Secret,
-            label: "Repeat the new password",
+            label: text::CONFIRM_PASSWORD_LABEL,
         },
     ],
-    message: Some("Choose a new password to continue."),
+    message: Some(text::CHANGE_PASSWORD_MESSAGE),
 };
 
 pub static PASSWORD_STEPS: [StepSpec; 2] = [CREDENTIALS, CHANGE_PASSWORD];
@@ -64,6 +62,7 @@ enum Reason {
     WrongPassword,
     Locked,
     Disabled,
+    ChangedDuringCheck,
 }
 
 impl Reason {
@@ -75,15 +74,27 @@ impl Reason {
             Reason::WrongPassword => "wrong_password",
             Reason::Locked => "locked",
             Reason::Disabled => "disabled",
+            Reason::ChangedDuringCheck => "changed_during_check",
         }
     }
 }
 
-struct Rejection<'k> {
+struct Rejection {
     reason: Reason,
     user_id: Option<Uuid>,
-    key: Option<&'k TokenHash>,
-    lock: Option<(OffsetDateTime, i32)>,
+    name_key: Option<TokenHash>,
+    triggered: Vec<Trigger>,
+}
+
+impl Rejection {
+    fn plain(reason: Reason, user_id: Option<Uuid>) -> Rejection {
+        Rejection {
+            reason,
+            user_id,
+            name_key: None,
+            triggered: Vec::new(),
+        }
+    }
 }
 
 pub async fn challenge(attempt: StepAttempt<'_>) -> Result<StepResult, SigninError> {
@@ -102,10 +113,17 @@ fn ticket(attempt: &StepAttempt<'_>) -> Result<Option<HashTicket>, SigninError> 
     }
 }
 
+fn searchable(username: &str) -> bool {
+    !has_control(username) && username.len() <= MAX_USERNAME_BYTES
+}
+
 async fn find_account(
     attempt: &StepAttempt<'_>,
     username: &str,
 ) -> Result<Option<(User, Option<PasswordRecord>)>, SigninError> {
+    if !searchable(username) {
+        return Ok(None);
+    }
     let found =
         users::find_for_sign_in(attempt.service().pool(), attempt.scope(), username).await?;
     Ok(found.filter(|(user, _)| normalize_username(&user.email) == username))
@@ -119,19 +137,15 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
         .map(|value| normalize_username(value.expose()))
         .filter(|name| !name.is_empty());
     let (Some(username), Some(password)) = (username, attempt.input("password")) else {
-        return reject(
-            attempt,
-            Rejection {
-                reason: Reason::MissingInput,
-                user_id: None,
-                key: None,
-                lock: None,
-            },
-        )
-        .await;
+        return reject(attempt, Rejection::plain(Reason::MissingInput, None)).await;
     };
-    let key = failure_key(attempt.scope(), &username);
-    let hashing = if settings.policy.fits(password.expose()) {
+    let password = plaintext(password);
+    let scope = attempt.scope();
+    let local_key = attempt
+        .failure_key()
+        .network(scope, &username, attempt.network());
+    let name_key = attempt.failure_key().name(scope, &username);
+    let hashing = if password.len() <= settings.policy.max_bytes {
         match ticket(attempt)? {
             Some(ticket) => Some(ticket),
             None => return Ok(StepResult::Busy),
@@ -141,36 +155,35 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
     };
     let now = attempt.now();
     let lockout = settings.lockout;
+    let local_lock = move |failures: i32| now + lockout.lock_for(failures);
+    let name_lock = move |_: i32| now + lockout.max;
     let reservation = signin_failures::reserve(
         service.pool(),
-        attempt.scope(),
-        &key,
+        scope,
         now,
-        lockout.window(now),
-        |failures| now + lockout.lock_for(failures),
+        lockout.stale_before(now),
+        &[
+            Counter {
+                key: &local_key,
+                threshold: lockout.local_threshold(),
+                lock_until: &local_lock,
+            },
+            Counter {
+                key: &name_key,
+                threshold: lockout.name_threshold(),
+                lock_until: &name_lock,
+            },
+        ],
     )
     .await?;
     let account = find_account(attempt, &username).await?;
     let user_id = account.as_ref().map(|(user, _)| user.id);
-    let (lock, admitted) = match reservation {
-        Reservation::Locked => (None, false),
-        Reservation::Admitted {
-            count,
-            locked_until,
-        } => (locked_until.map(|until| (until, count)), true),
+    let triggered = match reservation {
+        Reservation::Locked => {
+            return reject(attempt, Rejection::plain(Reason::Locked, None)).await;
+        }
+        Reservation::Admitted { triggered } => triggered,
     };
-    if !admitted {
-        return reject(
-            attempt,
-            Rejection {
-                reason: Reason::Locked,
-                user_id,
-                key: Some(&key),
-                lock: None,
-            },
-        )
-        .await;
-    }
     let reason = match &account {
         None => Reason::UnknownUser,
         Some((_, None)) => Reason::NoPassword,
@@ -179,8 +192,8 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
     let rejection = Rejection {
         reason,
         user_id,
-        key: Some(&key),
-        lock,
+        name_key: Some(name_key),
+        triggered,
     };
     let Some(hashing) = hashing else {
         return reject(attempt, rejection).await;
@@ -189,7 +202,7 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
         .as_ref()
         .and_then(|(_, record)| record.as_ref())
         .map(|record| record.hash.clone());
-    let verdict = match hashing.verify(stored, plaintext(password)).await {
+    let verdict = match hashing.verify(stored, password).await {
         Ok(verdict) => verdict,
         Err(HashError::Malformed) => {
             tracing::error!(
@@ -203,53 +216,101 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
     };
     match account {
         Some((user, Some(record))) if verdict.matches => {
-            accept(attempt, &key, user, record, verdict.rehash).await
+            let keys = Reserved {
+                local: local_key,
+                name: name_key,
+            };
+            accept(attempt, &keys, rejection, user, record, verdict.rehash).await
         }
         _ => reject(attempt, rejection).await,
     }
 }
 
+async fn record_rejection(
+    attempt: &StepAttempt<'_>,
+    session: &mut LockedSession,
+    rejection: &Rejection,
+) -> Result<(), SigninError> {
+    let Some(user_id) = rejection.user_id else {
+        return Ok(());
+    };
+    let username_key = rejection
+        .name_key
+        .as_ref()
+        .map(|key| URL_SAFE_NO_PAD.encode(key));
+    if attempt.audit_allowed(user_id) {
+        session
+            .audit(
+                SIGN_IN_FAILED,
+                Some(user_id),
+                json!({ "reason": rejection.reason.label(), "username_key": username_key }),
+            )
+            .await?;
+    }
+    if let Some(longest) = rejection
+        .triggered
+        .iter()
+        .max_by_key(|trigger| trigger.locked_until)
+    {
+        let until = longest
+            .locked_until
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default();
+        let scopes: Vec<&str> = rejection
+            .triggered
+            .iter()
+            .map(|trigger| {
+                if trigger.counter == 0 {
+                    "network"
+                } else {
+                    "name"
+                }
+            })
+            .collect();
+        session
+            .audit(
+                SIGN_IN_LOCKED,
+                Some(user_id),
+                json!({
+                    "locked_until": until,
+                    "failures": longest.failures,
+                    "scopes": scopes,
+                    "username_key": username_key,
+                }),
+            )
+            .await?;
+        tracing::warn!(
+            %user_id,
+            failures = longest.failures,
+            "sign-in attempts for an account are paused after repeated failures"
+        );
+    }
+    Ok(())
+}
+
 async fn reject(
     attempt: &StepAttempt<'_>,
-    rejection: Rejection<'_>,
+    rejection: Rejection,
 ) -> Result<StepResult, SigninError> {
     let mut session = match attempt.lock().await? {
         Ok(session) => session,
         Err(settled) => return Ok(settled),
     };
-    let username_key = rejection.key.map(|key| URL_SAFE_NO_PAD.encode(key));
-    session
-        .audit(
-            SIGN_IN_FAILED,
-            rejection.user_id,
-            json!({ "reason": rejection.reason.label(), "username_key": username_key }),
-        )
-        .await?;
-    if let Some((until, failures)) = rejection.lock {
-        let until = until
-            .format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_default();
-        session
-            .audit(
-                SIGN_IN_LOCKED,
-                rejection.user_id,
-                json!({ "locked_until": until, "failures": failures, "username_key": username_key }),
-            )
-            .await?;
-        tracing::warn!(
-            user_id = ?rejection.user_id,
-            failures,
-            "sign-in attempts for an account name are paused after repeated failures"
-        );
-    }
+    record_rejection(attempt, &mut session, &rejection).await?;
     session
         .fail(&CREDENTIALS, StepFailure::invalid_credentials())
         .await
 }
 
+struct Reserved {
+    local: TokenHash,
+    name: TokenHash,
+}
+
 async fn accept(
     attempt: &StepAttempt<'_>,
-    key: &TokenHash,
+    keys: &Reserved,
+    rejection: Rejection,
     user: User,
     record: PasswordRecord,
     rehash: Option<String>,
@@ -259,23 +320,49 @@ async fn accept(
         Ok(session) => session,
         Err(settled) => return Ok(settled),
     };
-    signin_failures::clear(session.connection(), scope, key).await?;
+    let current = if rehash.is_some() {
+        user_passwords::find_for_update(session.connection(), scope, user.id).await?
+    } else {
+        user_passwords::find_for_share(session.connection(), scope, user.id).await?
+    };
+    let state = users::status_for_share(session.connection(), scope, user.id).await?;
+    let unchanged = current
+        .as_ref()
+        .is_some_and(|current| current.changed_at == record.changed_at)
+        && state.is_some_and(|(status, _)| status == user.status);
+    let (Some(current), Some((status, user_must_change)), true) = (current, state, unchanged)
+    else {
+        let changed = Rejection {
+            reason: Reason::ChangedDuringCheck,
+            triggered: Vec::new(),
+            ..rejection
+        };
+        record_rejection(attempt, &mut session, &changed).await?;
+        return session
+            .fail(&CREDENTIALS, StepFailure::invalid_credentials())
+            .await;
+    };
+    signin_failures::clear(session.connection(), scope, &keys.local).await?;
+    let name_threshold = attempt.service().settings().lockout.name_threshold();
+    signin_failures::release(session.connection(), scope, &keys.name, name_threshold).await?;
     if let Some(hash) = rehash {
-        user_passwords::rehash(session.connection(), scope, user.id, &record.hash, &hash).await?;
+        user_passwords::rehash(session.connection(), scope, user.id, &current.hash, &hash).await?;
     }
-    if user.status != UserStatus::Active {
-        session
-            .audit(
-                SIGN_IN_FAILED,
-                Some(user.id),
-                json!({ "reason": Reason::Disabled.label() }),
-            )
-            .await?;
+    if status != UserStatus::Active {
+        if attempt.audit_allowed(user.id) {
+            session
+                .audit(
+                    SIGN_IN_FAILED,
+                    Some(user.id),
+                    json!({ "reason": Reason::Disabled.label() }),
+                )
+                .await?;
+        }
         return session.deny().await;
     }
-    if record.must_change || user.must_change_password {
+    if current.must_change || user_must_change {
         return session
-            .advance(&CHANGE_PASSWORD, user.id, Some(record.changed_at))
+            .advance(&CHANGE_PASSWORD, user.id, Some(current.changed_at))
             .await;
     }
     session.complete(user.id).await
@@ -296,13 +383,6 @@ async fn refuse(
         Ok(session) => session.fail(&CHANGE_PASSWORD, failure).await,
         Err(settled) => Ok(settled),
     }
-}
-
-fn same_secret(left: &Secret, right: &Secret) -> bool {
-    left.expose()
-        .as_bytes()
-        .ct_eq(right.expose().as_bytes())
-        .into()
 }
 
 async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninError> {
@@ -327,13 +407,15 @@ async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, Signin
             Ok(session) => session,
             Err(settled) => return Ok(settled),
         };
-        locked_session
-            .audit(
-                SIGN_IN_FAILED,
-                Some(user.id),
-                json!({ "reason": Reason::Disabled.label() }),
-            )
-            .await?;
+        if attempt.audit_allowed(user.id) {
+            locked_session
+                .audit(
+                    SIGN_IN_FAILED,
+                    Some(user.id),
+                    json!({ "reason": Reason::Disabled.label() }),
+                )
+                .await?;
+        }
         return locked_session.deny().await;
     }
     let Some(new_password) = attempt.input("new_password") else {
@@ -343,22 +425,24 @@ async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, Signin
         )
         .await;
     };
-    let confirmed = attempt
-        .input("confirm_password")
-        .is_some_and(|confirm| same_secret(confirm, new_password));
+    let new_password = normalize_password(new_password.expose());
+    let confirmed = attempt.input("confirm_password").is_some_and(|confirm| {
+        normalize_password(confirm.expose())
+            .as_bytes()
+            .ct_eq(new_password.as_bytes())
+            .into()
+    });
     if !confirmed {
         return refuse(attempt, StepFailure::password_mismatch()).await;
     }
-    if let Err(violation) = policy.check(new_password.expose(), &user.email) {
+    if let Err(violation) = policy.check(&new_password, &user.email) {
         return refuse(attempt, StepFailure::password_policy(violation, &policy)).await;
     }
     let Some(hashing) = ticket(attempt)? else {
         return Ok(StepResult::Busy);
     };
-    let replacement = match hashing
-        .replace(record.hash.clone(), plaintext(new_password))
-        .await
-    {
+    let bytes = zeroize::Zeroizing::new(new_password.as_bytes().to_vec());
+    let replacement = match hashing.replace(record.hash.clone(), bytes).await {
         Ok(replacement) => replacement,
         Err(HashError::TooLong) => {
             let failure = StepFailure::password_policy(PolicyViolation::TooLong, &policy);
@@ -391,7 +475,7 @@ async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, Signin
     )
     .await?;
     if changed.is_none() {
-        return locked_session.end().await;
+        return locked_session.discard().await;
     }
     users::set_must_change_password(locked_session.connection(), scope, user.id, false).await?;
     let revoked = sessions::revoke_for_user(locked_session.connection(), scope, user.id).await?;

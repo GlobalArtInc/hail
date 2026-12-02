@@ -108,6 +108,7 @@ pub async fn serve(mut config: Config) -> Result<()> {
         tokens.clone(),
         Arc::new(plugins.clone()),
         hasher,
+        shared_secrets.clone(),
         config.signin.settings(),
     )
     .context("a sign-in method describes invalid challenge steps")?;
@@ -172,7 +173,10 @@ pub async fn serve(mut config: Config) -> Result<()> {
         Ok(Migration::Done) => {
             let checked = match check_secrets(&secrets, &mut signals, &mut servers).await {
                 Some(stop) => Some(stop),
-                None => prepare_tokens(&tokens, &mut signals, &mut servers).await,
+                None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                    Some(stop) => Some(stop),
+                    None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                },
             };
             match checked {
                 Some(stop) => (stop, Duration::ZERO),
@@ -344,6 +348,24 @@ async fn prepare_tokens(
     };
     prepared.err().map(|error| {
         Stop::Failed(anyhow::Error::from(error).context("cannot prepare the signing keys"))
+    })
+}
+
+async fn prepare_signin(
+    signin: &SigninService,
+    signals: &mut Signals,
+    servers: &mut Servers,
+) -> Option<Stop> {
+    let prepared = tokio::select! {
+        prepared = signin.prepare() => prepared,
+        () = signals.recv() => {
+            tracing::info!("shutdown requested during startup");
+            return Some(Stop::Signal);
+        }
+        error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+    };
+    prepared.err().map(|error| {
+        Stop::Failed(anyhow::Error::from(error).context("cannot open the sign-in failure key"))
     })
 }
 

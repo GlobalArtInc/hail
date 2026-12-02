@@ -45,6 +45,7 @@ const DEFAULT_ARGON2_PARALLELISM: u32 = 1;
 const DEFAULT_HASH_QUEUE: usize = 64;
 const DEFAULT_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE: u32 = 20;
 const DEFAULT_LOCKOUT_THRESHOLD: u32 = 10;
+const DEFAULT_NAME_LOCKOUT_THRESHOLD: u32 = 100;
 const DEFAULT_LOCKOUT_BASE_SECS: u64 = 60;
 const DEFAULT_LOCKOUT_MAX_SECS: u64 = 900;
 const DEFAULT_FAILURE_WINDOW_SECS: u64 = 900;
@@ -52,12 +53,14 @@ const ARGON2_MEMORY_KIB: RangeInclusive<u32> = 7 * 1024..=crate::passwords::MAX_
 const ARGON2_ITERATIONS: RangeInclusive<u32> = 1..=crate::passwords::MAX_ITERATIONS;
 const ARGON2_PARALLELISM: RangeInclusive<u32> = 1..=crate::passwords::MAX_PARALLELISM;
 const ARGON2_MIN_WORK: u64 = 7 * 1024 * 5;
+const ARGON2_MAX_WORK: u64 = crate::passwords::MAX_WORK;
 const HASH_CONCURRENCY: RangeInclusive<usize> = 1..=256;
 const HASH_QUEUE: RangeInclusive<usize> = 0..=10_000;
 const MAX_PASSWORD_BYTES: RangeInclusive<usize> = 64..=4096;
 const MIN_PASSWORD_CHARS: RangeInclusive<usize> = 8..=128;
 const SIGNIN_FAILED_ATTEMPTS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
 const LOCKOUT_THRESHOLD: RangeInclusive<u32> = 3..=1000;
+const NAME_LOCKOUT_THRESHOLD: RangeInclusive<u32> = 3..=100_000;
 const LOCKOUT_BASE_SECS: RangeInclusive<u64> = 1..=3600;
 const LOCKOUT_MAX_SECS: RangeInclusive<u64> = 1..=SECONDS_PER_DAY;
 const FAILURE_WINDOW_SECS: RangeInclusive<u64> = 60..=SECONDS_PER_DAY;
@@ -97,6 +100,7 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SIGNIN_MIN_PASSWORD_CHARS",
     "HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE",
     "HAIL_SIGNIN_LOCKOUT_THRESHOLD",
+    "HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD",
     "HAIL_SIGNIN_LOCKOUT_BASE_SECS",
     "HAIL_SIGNIN_LOCKOUT_MAX_SECS",
     "HAIL_SIGNIN_FAILURE_WINDOW_SECS",
@@ -183,6 +187,7 @@ pub struct SigninConfig {
     pub min_password_chars: usize,
     pub failed_attempts_per_minute: u32,
     pub lockout_threshold: u32,
+    pub name_lockout_threshold: u32,
     pub lockout_base: Duration,
     pub lockout_max: Duration,
     pub failure_window: Duration,
@@ -206,6 +211,7 @@ impl Default for SigninConfig {
             min_password_chars: crate::passwords::DEFAULT_MIN_CHARS,
             failed_attempts_per_minute: DEFAULT_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE,
             lockout_threshold: DEFAULT_LOCKOUT_THRESHOLD,
+            name_lockout_threshold: DEFAULT_NAME_LOCKOUT_THRESHOLD,
             lockout_base: Duration::from_secs(DEFAULT_LOCKOUT_BASE_SECS),
             lockout_max: Duration::from_secs(DEFAULT_LOCKOUT_MAX_SECS),
             failure_window: Duration::from_secs(DEFAULT_FAILURE_WINDOW_SECS),
@@ -237,6 +243,7 @@ impl SigninConfig {
             },
             lockout: crate::signin::LockoutPolicy {
                 threshold: self.lockout_threshold,
+                name_threshold: self.name_lockout_threshold,
                 base: signed(self.lockout_base),
                 max: signed(self.lockout_max),
                 window: signed(self.failure_window),
@@ -413,6 +420,7 @@ struct RawSignin {
     min_password_chars: Option<usize>,
     failed_attempts_per_minute: Option<u32>,
     lockout_threshold: Option<u32>,
+    name_lockout_threshold: Option<u32>,
     lockout_base_secs: Option<u64>,
     lockout_max_secs: Option<u64>,
     failure_window_secs: Option<u64>,
@@ -432,6 +440,7 @@ impl RawSignin {
                 .failed_attempts_per_minute
                 .or(self.failed_attempts_per_minute),
             lockout_threshold: top.lockout_threshold.or(self.lockout_threshold),
+            name_lockout_threshold: top.name_lockout_threshold.or(self.name_lockout_threshold),
             lockout_base_secs: top.lockout_base_secs.or(self.lockout_base_secs),
             lockout_max_secs: top.lockout_max_secs.or(self.lockout_max_secs),
             failure_window_secs: top.failure_window_secs.or(self.failure_window_secs),
@@ -751,6 +760,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             min_password_chars: env_number(env, "HAIL_SIGNIN_MIN_PASSWORD_CHARS")?,
             failed_attempts_per_minute: env_number(env, "HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE")?,
             lockout_threshold: env_number(env, "HAIL_SIGNIN_LOCKOUT_THRESHOLD")?,
+            name_lockout_threshold: env_number(env, "HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD")?,
             lockout_base_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_BASE_SECS")?,
             lockout_max_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_MAX_SECS")?,
             failure_window_secs: env_number(env, "HAIL_SIGNIN_FAILURE_WINDOW_SECS")?,
@@ -1083,9 +1093,15 @@ fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
         DEFAULT_ARGON2_PARALLELISM,
         &ARGON2_PARALLELISM,
     )?;
-    if u64::from(argon2_memory_kib) * u64::from(argon2_iterations) < ARGON2_MIN_WORK {
+    let work = u64::from(argon2_memory_kib) * u64::from(argon2_iterations);
+    if work < ARGON2_MIN_WORK {
         return Err(ConfigError::Invalid(format!(
             "signin.argon2_memory_kib times signin.argon2_iterations must be at least {ARGON2_MIN_WORK} (OWASP minimum, for example 19456 KiB with 2 iterations)"
+        )));
+    }
+    if work > ARGON2_MAX_WORK {
+        return Err(ConfigError::Invalid(format!(
+            "signin.argon2_memory_kib times signin.argon2_iterations must be at most {ARGON2_MAX_WORK}"
         )));
     }
     let hash_concurrency = within(
@@ -1129,6 +1145,18 @@ fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
         DEFAULT_LOCKOUT_THRESHOLD,
         &LOCKOUT_THRESHOLD,
     )?;
+    let name_lockout_threshold = within(
+        "signin.name_lockout_threshold",
+        raw.name_lockout_threshold,
+        DEFAULT_NAME_LOCKOUT_THRESHOLD,
+        &NAME_LOCKOUT_THRESHOLD,
+    )?;
+    if name_lockout_threshold < lockout_threshold {
+        return Err(ConfigError::Invalid(
+            "signin.name_lockout_threshold must not be lower than signin.lockout_threshold"
+                .to_owned(),
+        ));
+    }
     let lockout_base = within(
         "signin.lockout_base_secs",
         raw.lockout_base_secs,
@@ -1162,6 +1190,7 @@ fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
         min_password_chars,
         failed_attempts_per_minute,
         lockout_threshold,
+        name_lockout_threshold,
         lockout_base: Duration::from_secs(lockout_base),
         lockout_max: Duration::from_secs(lockout_max),
         failure_window: Duration::from_secs(failure_window),
@@ -1823,6 +1852,7 @@ mod tests {
         assert_eq!(defaults.signin.min_password_chars, 12);
         assert_eq!(defaults.signin.failed_attempts_per_minute, 20);
         assert_eq!(defaults.signin.lockout_threshold, 10);
+        assert_eq!(defaults.signin.name_lockout_threshold, 100);
         assert!(defaults.signin.hash_concurrency >= 1);
 
         let dir = tempfile::tempdir().unwrap();
@@ -1872,8 +1902,30 @@ mod tests {
                 "signin.argon2_memory_kib",
             ),
             (
-                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "1048577")],
+                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "262145")],
                 "signin.argon2_memory_kib",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_ITERATIONS", "11")],
+                "signin.argon2_iterations",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "262144"),
+                    ("HAIL_SIGNIN_ARGON2_ITERATIONS", "5"),
+                ],
+                "at most",
+            ),
+            (
+                vec![("HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD", "100001")],
+                "signin.name_lockout_threshold",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "50"),
+                    ("HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD", "20"),
+                ],
+                "signin.name_lockout_threshold",
             ),
             (
                 vec![("HAIL_SIGNIN_ARGON2_ITERATIONS", "0")],

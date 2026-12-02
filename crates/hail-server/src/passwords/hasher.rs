@@ -13,9 +13,10 @@ use zeroize::Zeroizing;
 pub const ALGORITHM: &str = "argon2id";
 pub const SALT_BYTES: usize = 16;
 pub const OUTPUT_BYTES: usize = 32;
-pub const MAX_MEMORY_KIB: u32 = 1024 * 1024;
-pub const MAX_ITERATIONS: u32 = 16;
+pub const MAX_MEMORY_KIB: u32 = 256 * 1024;
+pub const MAX_ITERATIONS: u32 = 10;
 pub const MAX_PARALLELISM: u32 = 16;
+pub const MAX_WORK: u64 = 1024 * 1024;
 const DUMMY_PASSWORD_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,22 @@ pub enum HashError {
     Random,
     #[error("password hashing failed")]
     Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashCall {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
+}
+
+pub type HashHook = Arc<dyn Fn(HashCall) + Send + Sync>;
+
+pub fn within_limits(memory_kib: u32, iterations: u32, parallelism: u32) -> bool {
+    memory_kib <= MAX_MEMORY_KIB
+        && iterations <= MAX_ITERATIONS
+        && parallelism <= MAX_PARALLELISM
+        && u64::from(memory_kib) * u64::from(iterations) <= MAX_WORK
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +101,7 @@ impl fmt::Debug for Replacement {
 struct Engine {
     params: Params,
     dummy: String,
+    hook: Option<HashHook>,
 }
 
 impl Engine {
@@ -91,7 +109,18 @@ impl Engine {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, self.params.clone())
     }
 
+    fn report(&self, params: &Params) {
+        if let Some(hook) = &self.hook {
+            hook(HashCall {
+                memory_kib: params.m_cost(),
+                iterations: params.t_cost(),
+                parallelism: params.p_cost(),
+            });
+        }
+    }
+
     fn hash(&self, password: &[u8]) -> Result<String, HashError> {
+        self.report(&self.params);
         let mut salt = [0_u8; SALT_BYTES];
         SystemRandom::new()
             .fill(&mut salt)
@@ -110,14 +139,13 @@ impl Engine {
         let output_len = phc.hash.as_ref().map_or(0, |hash| hash.len());
         let supported = phc.algorithm.as_str() == ALGORITHM
             && phc.version == Some(Version::V0x13 as u32)
-            && params.m_cost() <= MAX_MEMORY_KIB
-            && params.t_cost() <= MAX_ITERATIONS
-            && params.p_cost() <= MAX_PARALLELISM
+            && within_limits(params.m_cost(), params.t_cost(), params.p_cost())
             && salt_len > 0
             && output_len > 0;
         if !supported {
             return Err(HashError::Malformed);
         }
+        self.report(&params);
         let matches = match self.argon2().verify_password(password, &phc) {
             Ok(()) => true,
             Err(PhcError::PasswordInvalid) => false,
@@ -199,11 +227,20 @@ impl fmt::Debug for HashTicket {
 
 impl PasswordHasher {
     pub fn new(settings: &HashSettings) -> Result<PasswordHasher, HashError> {
+        PasswordHasher::observed(settings, None)
+    }
+
+    pub fn observed(
+        settings: &HashSettings,
+        hook: Option<HashHook>,
+    ) -> Result<PasswordHasher, HashError> {
         if settings.concurrency == 0
             || settings.max_password_bytes == 0
-            || settings.memory_kib > MAX_MEMORY_KIB
-            || settings.iterations > MAX_ITERATIONS
-            || settings.parallelism > MAX_PARALLELISM
+            || !within_limits(
+                settings.memory_kib,
+                settings.iterations,
+                settings.parallelism,
+            )
         {
             return Err(HashError::InvalidSettings);
         }
@@ -221,8 +258,10 @@ impl PasswordHasher {
         let mut engine = Engine {
             params,
             dummy: String::new(),
+            hook: None,
         };
         engine.dummy = engine.hash(dummy_password.as_ref())?;
+        engine.hook = hook;
         let slots = settings
             .concurrency
             .checked_add(settings.queue)
@@ -433,18 +472,41 @@ mod tests {
         assert!(current.is_current(&rehashed));
     }
 
+    fn stored(memory_kib: u32, iterations: u32) -> String {
+        format!(
+            "$argon2id$v=19$m={memory_kib},t={iterations},p=1$c29tZXNhbHRzb21lc2FsdA$aW5wdXRpbnB1dGlucHV0aW5wdXRpbnB1dGlucHV0aW4"
+        )
+    }
+
     #[test]
     fn foreign_or_oversized_hashes_are_refused_before_hashing() {
-        let hasher = PasswordHasher::new(&FAST).unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        let hook: HashHook = Arc::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        let hasher = PasswordHasher::observed(&FAST, Some(hook)).unwrap();
         let engine = &hasher.shared.engine;
         let argon2i = "$argon2i$v=19$m=64,t=1,p=1$c29tZXNhbHRzb21lc2FsdA$aW5wdXRpbnB1dGlucHV0aW5wdXRpbnB1dGlucHV0aW4";
-        let huge = "$argon2id$v=19$m=4194304,t=1,p=1$c29tZXNhbHRzb21lc2FsdA$aW5wdXRpbnB1dGlucHV0aW5wdXRpbnB1dGlucHV0aW4";
-        for stored in [argon2i, huge, "not a hash", ""] {
+        let refused = [
+            argon2i.to_owned(),
+            stored(MAX_MEMORY_KIB + 1, 1),
+            stored(64, MAX_ITERATIONS + 1),
+            stored(MAX_MEMORY_KIB, 5),
+            "not a hash".to_owned(),
+            String::new(),
+        ];
+        for text in &refused {
             assert_eq!(
-                engine.check(stored, b"password").unwrap_err(),
-                HashError::Malformed
+                engine.check(text, b"password").unwrap_err(),
+                HashError::Malformed,
+                "{text}"
             );
         }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(within_limits(MAX_MEMORY_KIB, 4, 1));
+        assert!(!within_limits(MAX_MEMORY_KIB, 5, 1));
+        assert!(!within_limits(64, 1, MAX_PARALLELISM + 1));
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::user_passwords::PasswordRecord;
 use super::{OrgScope, StoreError, column, found, parsed, sessions};
+use crate::passwords::normalize_username;
 
 macro_rules! columns {
     () => {
@@ -94,7 +95,7 @@ pub async fn create<'c>(
     ))
     .bind(Uuid::now_v7())
     .bind(scope.org_id())
-    .bind(&user.email)
+    .bind(normalize_username(&user.email))
     .bind(&user.display_name)
     .bind(&user.attributes)
     .bind(user.must_change_password)
@@ -132,7 +133,7 @@ pub async fn find_by_email<'c>(
         " from app_user where org_id = $1 and lower(email) = lower($2)"
     ))
     .bind(scope.org_id())
-    .bind(email)
+    .bind(normalize_username(email))
     .fetch_optional(db)
     .await?;
     row.as_ref().map(User::from_row).transpose()
@@ -164,7 +165,7 @@ pub async fn update<'c>(
     ))
     .bind(scope.org_id())
     .bind(id)
-    .bind(&changes.email)
+    .bind(normalize_username(&changes.email))
     .bind(&changes.display_name)
     .bind(&changes.attributes)
     .bind(changes.must_change_password)
@@ -237,6 +238,27 @@ pub async fn find_for_sign_in<'c>(
         None => None,
     };
     Ok(Some((user, password)))
+}
+
+pub async fn status_for_share<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<(UserStatus, bool)>, StoreError> {
+    let row = sqlx::query(
+        "select status, must_change_password from app_user where org_id = $1 and id = $2 for share",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some((
+        parsed(&row, "status", UserStatus::parse)?,
+        column(&row, "must_change_password")?,
+    )))
 }
 
 pub async fn set_must_change_password<'c>(
