@@ -15,10 +15,12 @@ use zeroize::Zeroizing;
 use crate::store::{OrgScope, StoreError};
 
 pub use key::{Kek, KekId, KeyError, Keyring, generate_key_file};
-pub use pg::{KekUsage, PgSecretStore, ROTATE_LOCK};
+pub use pg::{KekUsage, PgSecretStore, ROTATE_LOCK, RotateReport};
 
 pub const MAX_PLAINTEXT_BYTES: usize = 64 * 1024;
 pub const MAX_PURPOSE_CHARS: usize = 64;
+pub const PURPOSE_SIP_ACCOUNT: &str = "sip_account";
+pub const PURPOSE_SIGNING_KEY: &str = "signing_key";
 
 pub type SecretFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SecretError>> + Send + 'a>>;
 
@@ -33,17 +35,24 @@ pub trait SecretStore: Send + Sync {
     fn get<'a>(
         &'a self,
         scope: &'a OrgScope,
+        purpose: &'a str,
         reference: &'a SecretRef,
     ) -> SecretFuture<'a, Zeroizing<Vec<u8>>>;
 
     fn replace<'a>(
         &'a self,
         scope: &'a OrgScope,
+        purpose: &'a str,
         reference: &'a SecretRef,
         plaintext: &'a [u8],
     ) -> SecretFuture<'a, ()>;
 
-    fn delete<'a>(&'a self, scope: &'a OrgScope, reference: &'a SecretRef) -> SecretFuture<'a, ()>;
+    fn delete<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, ()>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -56,8 +65,8 @@ pub enum SecretError {
     Authentication,
     #[error("no key encryption key is configured for {}", join_ids(.kek_ids))]
     KeyUnavailable { kek_ids: Vec<KekId> },
-    #[error("key encryption key {kek_id} does not open the secrets wrapped by it")]
-    KeyMismatch { kek_id: KekId },
+    #[error("{} stored secrets cannot be opened: {}", .rows.len(), join_rows(.rows))]
+    FailedRows { rows: Vec<FailedRow> },
     #[error(
         "the secret purpose must be 1 to {MAX_PURPOSE_CHARS} characters from a-z, 0-9, `_`, `.` and `-`"
     )]
@@ -78,6 +87,7 @@ impl SecretError {
             SecretError::Database(_) => {
                 "cannot check the key encryption keys against the stored secrets"
             }
+            SecretError::FailedRows { .. } => "some stored secrets cannot be opened",
             _ => "the configured key encryption keys cannot open the stored secrets",
         }
     }
@@ -91,6 +101,33 @@ impl From<sqlx::Error> for SecretError {
 
 fn join_ids(ids: &[KekId]) -> String {
     ids.iter().map(KekId::as_str).collect::<Vec<_>>().join(", ")
+}
+
+fn join_rows(rows: &[FailedRow]) -> String {
+    rows.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RowProblem {
+    #[error(
+        "its data does not authenticate although key encryption key {0} is configured; the row is damaged or was copied from another record"
+    )]
+    Damaged(KekId),
+    #[error("it is wrapped by key encryption key {0}, which is not configured")]
+    KeyUnavailable(KekId),
+    #[error("its {0} column is malformed")]
+    Malformed(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("secret {org_id}/{secret_id}: {problem}")]
+pub struct FailedRow {
+    pub org_id: Uuid,
+    pub secret_id: Uuid,
+    pub problem: RowProblem,
 }
 
 fn check_purpose(purpose: &str) -> Result<(), SecretError> {

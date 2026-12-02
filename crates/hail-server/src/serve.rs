@@ -71,9 +71,10 @@ pub async fn migrate(config: &Config) -> Result<()> {
     }
 }
 
-pub async fn serve(config: &Config) -> Result<()> {
+pub async fn serve(mut config: Config) -> Result<()> {
     let discovery_config = config.discovery_config().context("invalid configuration")?;
-    let keyring = Keyring::load(&config.secrets).context("invalid configuration")?;
+    let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
+    let config = &config;
     let mut signals = Signals::install().context("cannot install signal handlers")?;
     let pool = db::pool(&config.database)?;
     let secrets = Arc::new(PgSecretStore::new(pool.clone(), Arc::new(keyring)));

@@ -17,6 +17,7 @@ const ID_CHARS: usize = ID_BYTES * 2;
 const ENCODED_LEN: usize = 44;
 const MAX_KEY_FILE_BYTES: usize = 1024;
 const HEX: &[u8; 16] = b"0123456789abcdef";
+const ID_DOMAIN: &[u8] = b"hail-kek-id-v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -53,7 +54,10 @@ pub struct KekId(String);
 
 impl KekId {
     fn of(key: &[u8]) -> KekId {
-        let digest = Sha256::digest(key);
+        let mut hasher = Sha256::new();
+        hasher.update(ID_DOMAIN);
+        hasher.update(key);
+        let digest = hasher.finalize();
         let mut id = String::with_capacity(ID_CHARS);
         for byte in &digest[..ID_BYTES] {
             id.push(char::from(HEX[usize::from(byte >> 4)]));
@@ -149,6 +153,11 @@ impl Keyring {
         for kek in previous {
             if kek.id != current.id && kept.iter().all(|other| other.id != kek.id) {
                 kept.push(kek);
+            } else {
+                tracing::warn!(
+                    kek_id = %kek.id,
+                    "a key encryption key is configured more than once; using it once"
+                );
             }
         }
         Keyring {
@@ -157,11 +166,11 @@ impl Keyring {
         }
     }
 
-    pub fn load(config: &SecretsConfig) -> Result<Keyring, KeyError> {
-        let current = match &config.kek {
+    pub fn load(config: &mut SecretsConfig) -> Result<Keyring, KeyError> {
+        let current = match config.kek.take() {
             None => return Err(KeyError::Missing),
-            Some(KekSource::Value(text)) => Kek::decode(text, "secrets.kek")?,
-            Some(KekSource::File(path)) => read_key_file("secrets.kek_file", path)?,
+            Some(KekSource::Value(text)) => Kek::decode(&text, "secrets.kek")?,
+            Some(KekSource::File(path)) => read_key_file("secrets.kek_file", &path)?,
         };
         let previous = config
             .previous_keks_files
@@ -209,6 +218,7 @@ fn read_key_file(key: &str, path: &Path) -> Result<Kek, KeyError> {
         reason,
     };
     let file = File::open(path).map_err(read)?;
+    warn_if_shared(key, path, &file);
     let mut content = Zeroizing::new(Vec::with_capacity(MAX_KEY_FILE_BYTES + 1));
     file.take(MAX_KEY_FILE_BYTES as u64 + 1)
         .read_to_end(&mut content)
@@ -222,6 +232,29 @@ fn read_key_file(key: &str, path: &Path) -> Result<Kek, KeyError> {
     let text = std::str::from_utf8(&content).map_err(|_| format())?;
     Kek::decode(text, &origin)
 }
+
+#[cfg(unix)]
+fn warn_if_shared(key: &str, path: &Path, file: &File) {
+    use std::os::unix::fs::PermissionsExt;
+
+    match file.metadata() {
+        Ok(metadata) if metadata.permissions().mode() & 0o077 != 0 => {
+            tracing::warn!(
+                setting = key,
+                path = %path.display(),
+                mode = format!("{:o}", metadata.permissions().mode() & 0o777),
+                "a key encryption key file is readable by group or others; make it readable only by the service user (0400 or 0600)"
+            );
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(setting = key, path = %path.display(), %error, "cannot read the mode of a key encryption key file");
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn warn_if_shared(_key: &str, _path: &Path, _file: &File) {}
 
 pub fn generate_key_file(path: &Path) -> Result<KekId, KeyError> {
     let mut raw = Zeroizing::new([0_u8; KEY_LEN]);
@@ -288,7 +321,7 @@ mod tests {
     const KEY_HEX: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     fn sha256_prefix(bytes: &[u8]) -> String {
-        Sha256::digest(bytes)[..8]
+        Sha256::digest([b"hail-kek-id-v1".as_slice(), bytes].concat())[..8]
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
@@ -380,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_previous_keys_collapse() {
+    fn duplicate_keys_collapse() {
         let other = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
         let keyring = Keyring::new(
             Kek::from_base64(KEY_TEXT).unwrap(),
@@ -394,5 +427,17 @@ mod tests {
         assert_eq!(keyring.previous_ids(), vec![other_id.clone()]);
         assert!(keyring.find(&other_id).is_some());
         assert!(keyring.find(&"0000000000000000".parse().unwrap()).is_none());
+    }
+
+    #[test]
+    fn loading_takes_the_key_text_out_of_the_configuration() {
+        let mut config = SecretsConfig {
+            kek: Some(KekSource::Value(Zeroizing::new(KEY_TEXT.to_owned()))),
+            previous_keks_files: Vec::new(),
+        };
+        let keyring = Keyring::load(&mut config).unwrap();
+        assert!(config.kek.is_none());
+        assert!(!format!("{config:?} {keyring:?}").contains(&KEY_TEXT[..20]));
+        assert!(matches!(Keyring::load(&mut config), Err(KeyError::Missing)));
     }
 }

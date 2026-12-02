@@ -12,4 +12,4 @@ create table secret (
     primary key (org_id, id)
 );
 
-create index secret_kek_idx on secret (kek_id);
+create index secret_kek_idx on secret (kek_id, org_id, id);

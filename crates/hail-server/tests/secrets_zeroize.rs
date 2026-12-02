@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::TestDb;
 use common::secrets::{KEK_A, keyring};
 use hail_server::config::{KekSource, SecretsConfig};
-use hail_server::secrets::{Keyring, PgSecretStore, SecretStore};
+use hail_server::secrets::{Keyring, PURPOSE_SIP_ACCOUNT as SIP, PgSecretStore, SecretStore};
 use hail_server::store;
 
 const KEK_Z: &str = "enTu5AEaMd2fsdV9FviemludFZTDxCEIghnmaooe9Gg=";
@@ -69,13 +69,13 @@ fn loaded_keys_leave_no_key_bytes_in_freed_memory() {
             path
         })
         .collect();
-    let config = SecretsConfig {
+    let template = SecretsConfig {
         kek: Some(KekSource::File(files[0].clone())),
         previous_keks_files: files,
     };
     let armed = Armed::new();
     for _ in 0..3 {
-        let keyring = Keyring::load(&config).unwrap();
+        let keyring = Keyring::load(&mut template.clone()).unwrap();
         assert_eq!(keyring.previous_ids().len(), 1);
         drop(keyring);
         drop(common::secrets::keyring(KEK_Z, &[KEK_A, KEK_A]));
@@ -93,18 +93,25 @@ async fn plaintexts_and_keys_are_wiped_before_their_memory_is_freed() {
         .unwrap();
     let armed = Armed::new();
     let old = PgSecretStore::new(pool.clone(), keyring(KEK_A, &[]));
-    let reference = old.put(&scope, "sip_account", PLAINTEXT).await.unwrap();
+    let reference = old.put(&scope, SIP, PLAINTEXT).await.unwrap();
     let secrets = PgSecretStore::new(pool.clone(), keyring(KEK_Z, &[KEK_A]));
     for _ in 0..3 {
-        let read = secrets.get(&scope, &reference).await.unwrap();
+        let read = secrets.get(&scope, SIP, &reference).await.unwrap();
         assert!(read.as_slice() == PLAINTEXT);
     }
     secrets.rotate(NonZeroU32::MIN).await.unwrap();
     secrets
-        .replace(&scope, &reference, PLAINTEXT)
+        .replace(&scope, SIP, &reference, PLAINTEXT)
         .await
         .unwrap();
-    assert!(secrets.get(&scope, &reference).await.unwrap().as_slice() == PLAINTEXT);
+    assert!(
+        secrets
+            .get(&scope, SIP, &reference)
+            .await
+            .unwrap()
+            .as_slice()
+            == PLAINTEXT
+    );
     drop((old, secrets));
     drop(armed);
     assert_eq!(UNWIPED.load(Ordering::SeqCst), 0);

@@ -201,8 +201,8 @@ struct RawLog {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct RawSecrets {
-    #[serde(deserialize_with = "secret_string")]
-    kek: Option<String>,
+    #[serde(deserialize_with = "wiped_secret_string")]
+    kek: Option<Zeroizing<String>>,
     kek_file: Option<PathBuf>,
     previous_keks_files: Option<Vec<PathBuf>>,
 }
@@ -216,6 +216,13 @@ where
         Some(toml::Value::String(value)) => Ok(Some(value)),
         Some(_) => Err(de::Error::custom("must be a string")),
     }
+}
+
+fn wiped_secret_string<'de, D>(deserializer: D) -> Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(secret_string(deserializer)?.map(Zeroizing::new))
 }
 
 impl RawConfig {
@@ -317,6 +324,12 @@ pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
     Ok(env)
 }
 
+pub fn forget_secret_env(env: &mut BTreeMap<String, String>) {
+    if let Some(value) = env.remove("HAIL_SECRETS_KEK") {
+        drop(Zeroizing::new(value));
+    }
+}
+
 pub fn unknown_env_keys(env: &BTreeMap<String, String>) -> Vec<&str> {
     env.keys()
         .map(String::as_str)
@@ -384,7 +397,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             format: text("HAIL_LOG_FORMAT"),
         },
         secrets: RawSecrets {
-            kek: text("HAIL_SECRETS_KEK"),
+            kek: text("HAIL_SECRETS_KEK").map(Zeroizing::new),
             kek_file: text("HAIL_SECRETS_KEK_FILE").map(PathBuf::from),
             previous_keks_files: env_path_list(env, "HAIL_SECRETS_PREVIOUS_KEKS_FILES")?,
         },
@@ -493,7 +506,7 @@ fn resolve_database_url(database: &RawDatabase) -> Result<Secret, ConfigError> {
 
 fn resolve_secrets(secrets: RawSecrets) -> Result<SecretsConfig, ConfigError> {
     let kek = match (secrets.kek, secrets.kek_file) {
-        (Some(value), None) => Some(KekSource::Value(Zeroizing::new(value))),
+        (Some(value), None) => Some(KekSource::Value(value)),
         (None, Some(path)) => Some(KekSource::File(path)),
         (None, None) => None,
         (Some(_), Some(_)) => {
@@ -1065,14 +1078,28 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(empty_entry.contains("empty entry"), "{empty_entry}");
-        let path = write(&dir, "wrong.toml", "[secrets]\nkek = 42\n");
+        let path = write(&dir, "wrong.toml", "[secrets]\nkek = 918273645546372819\n");
         let wrong_type = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
             .unwrap_err()
             .to_string();
         assert!(
-            wrong_type.contains("must be a string") && !wrong_type.contains("42"),
+            wrong_type.contains("must be a string") && !wrong_type.contains("918273645546372819"),
             "{wrong_type}"
         );
+    }
+
+    #[test]
+    fn the_kek_value_leaves_the_environment_map_once_loaded() {
+        const KEK: &str = "q83vASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4k=";
+        let mut variables = env(&[("HAIL_DATABASE_URL", ENV_URL), ("HAIL_SECRETS_KEK", KEK)]);
+        let config = Config::load(None, &variables).unwrap();
+        forget_secret_env(&mut variables);
+        assert!(!variables.contains_key("HAIL_SECRETS_KEK"));
+        assert!(variables.contains_key("HAIL_DATABASE_URL"));
+        assert!(
+            matches!(&config.secrets.kek, Some(KekSource::Value(value)) if value.as_str() == KEK)
+        );
+        assert!(!format!("{variables:?} {config:?}").contains(&KEK[..20]));
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::process::{Child, Command, ExitStatus, Output};
 use std::time::{Duration, Instant};
 
 use common::TestDb;
-use common::secrets::{KEK_A, KEK_B, assert_no_key_material, kek_id, store};
-use hail_server::secrets::SecretStore;
+use common::secrets::{KEK_A, KEK_B, KEK_C, assert_no_key_material, flip_byte, kek_id, store};
+use hail_server::secrets::{PURPOSE_SIP_ACCOUNT as SIP, SecretStore};
 use hail_server::store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -194,7 +194,7 @@ async fn serve_refuses_keys_that_do_not_open_the_stored_secrets() {
         .await
         .unwrap();
     store(&pool, KEK_A, &[])
-        .put(&scope, "sip_account", b"pbx-password-91c2")
+        .put(&scope, SIP, b"pbx-password-91c2")
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -234,13 +234,20 @@ async fn keys_commands_report_rotate_and_check_without_printing_keys() {
         .await
         .unwrap();
     let old_store = store(&pool, KEK_A, &[]);
-    for _ in 0..3 {
-        old_store.put(&scope, "sip_account", b"pw").await.unwrap();
+    let mut references = Vec::new();
+    for _ in 0..4 {
+        references.push(old_store.put(&scope, SIP, b"pw").await.unwrap());
     }
+    let damaged = references[3].as_uuid();
     let dir = tempfile::tempdir().unwrap();
     let old = key_file(dir.path(), "old", KEK_A);
     let new = key_file(dir.path(), "new", KEK_B);
-    let (old, new) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let other = key_file(dir.path(), "other", KEK_C);
+    let (old, new, other) = (
+        old.to_str().unwrap(),
+        new.to_str().unwrap(),
+        other.to_str().unwrap(),
+    );
     let db = ("HAIL_DATABASE_URL", database.url.as_str());
     let both = [
         db,
@@ -251,24 +258,75 @@ async fn keys_commands_report_rotate_and_check_without_printing_keys() {
 
     let status = hail(&["keys", "status"], &both);
     assert!(status.status.success(), "{}", text(&status));
-    assert!(text(&status).contains(&format!("{a} wraps 3 secrets (previous)")));
+    assert!(text(&status).contains(&format!("{a} wraps 4 secrets (previous)")));
     assert!(text(&status).contains(&format!("current key encryption key: {b}")));
+
+    let refused = hail(&["keys", "rotate"], &[db, ("HAIL_SECRETS_KEK_FILE", other)]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused).contains("refused before any change") && text(&refused).contains(&a));
+    assert!(
+        !text(&refused).contains("batches already committed"),
+        "{}",
+        text(&refused)
+    );
+
+    flip_byte(&pool, damaged, "wrapped_dek", "0").await;
+    let partial = hail(&["keys", "rotate"], &both);
+    let printed = text(&partial);
+    assert_eq!(partial.status.code(), Some(1), "{printed}");
+    assert!(printed.contains(&format!(
+        "re-wrapped 3 secrets under key encryption key {b}"
+    )));
+    assert!(printed.contains(&format!("skipped secret {}/{damaged}", scope.org_id())));
+    assert!(
+        printed.contains("damaged") && printed.contains("rotation incomplete"),
+        "{printed}"
+    );
+    let failed_check = hail(&["keys", "check"], &both);
+    assert_eq!(failed_check.status.code(), Some(1));
+    assert!(
+        text(&failed_check).contains(&damaged.to_string()),
+        "{}",
+        text(&failed_check)
+    );
+    flip_byte(&pool, damaged, "wrapped_dek", "0").await;
 
     let rotated = hail(&["keys", "rotate"], &both);
     assert!(rotated.status.success(), "{}", text(&rotated));
     assert!(text(&rotated).contains(&format!(
-        "re-wrapped 3 secrets under key encryption key {b}"
+        "re-wrapped 1 secrets under key encryption key {b}"
     )));
-
     let checked = hail(&["keys", "check"], &[db, ("HAIL_SECRETS_KEK_FILE", new)]);
     assert!(checked.status.success(), "{}", text(&checked));
-    let refused = hail(&["keys", "check"], &[db, ("HAIL_SECRETS_KEK_FILE", old)]);
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(text(&refused).contains(&b), "{}", text(&refused));
+    let missing = hail(&["keys", "check"], &[db, ("HAIL_SECRETS_KEK_FILE", old)]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(text(&missing).contains(&b), "{}", text(&missing));
 
-    for output in [&status, &rotated, &checked, &refused] {
+    for output in [
+        &status,
+        &refused,
+        &partial,
+        &failed_check,
+        &rotated,
+        &checked,
+        &missing,
+    ] {
         assert_no_key_material(&text(output));
     }
     pool.close().await;
     database.drop_database().await;
+}
+
+#[test]
+fn rotate_help_explains_the_procedure() {
+    let help = text(&hail(&["keys", "rotate", "--help"], &[]));
+    for step in [
+        "keys generate",
+        "previous_keks_files",
+        "every replica",
+        "keys status",
+        "Remove the old key",
+    ] {
+        assert!(help.contains(step), "{step}: {help}");
+    }
 }

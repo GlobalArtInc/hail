@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hail_server::secrets::{Kek, Keyring, PgSecretStore};
+use hail_server::store::{self, OrgScope};
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
@@ -26,6 +27,29 @@ pub fn keyring(current: &str, previous: &[&str]) -> Arc<Keyring> {
 
 pub fn store(pool: &PgPool, current: &str, previous: &[&str]) -> PgSecretStore {
     PgSecretStore::new(pool.clone(), keyring(current, previous))
+}
+
+pub async fn scope(pool: &PgPool) -> OrgScope {
+    store::ensure_single_organisation(pool, "Own", "own")
+        .await
+        .unwrap()
+}
+
+pub async fn two_scopes(pool: &PgPool) -> (OrgScope, OrgScope) {
+    let first = scope(pool).await;
+    sqlx::query("update organisation set id = $1, slug = 'other' where id = $2")
+        .bind(Uuid::now_v7())
+        .bind(first.org_id())
+        .execute(pool)
+        .await
+        .unwrap();
+    let second = OrgScope::single(pool).await.unwrap();
+    sqlx::query("insert into organisation (id, name, slug) values ($1, 'Own', 'own')")
+        .bind(first.org_id())
+        .execute(pool)
+        .await
+        .unwrap();
+    (first, second)
 }
 
 pub fn kek_id(text: &str) -> String {

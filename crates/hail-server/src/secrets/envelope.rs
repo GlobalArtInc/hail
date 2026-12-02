@@ -8,7 +8,8 @@ use super::key::{KEY_LEN, Kek, KekId, Keyring};
 
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
-const DEK_LABEL: &[u8] = b"dek";
+const DATA_LABEL: &[u8] = b"hail-secret-v1/data";
+const DEK_LABEL: &[u8] = b"hail-secret-v1/dek";
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding<'a> {
@@ -44,7 +45,8 @@ impl Dek {
 }
 
 fn data_aad(binding: &Binding<'_>) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(32 + binding.purpose.len());
+    let mut aad = Vec::with_capacity(DATA_LABEL.len() + 32 + binding.purpose.len());
+    aad.extend_from_slice(DATA_LABEL);
     aad.extend_from_slice(binding.org_id.as_bytes());
     aad.extend_from_slice(binding.secret_id.as_bytes());
     aad.extend_from_slice(binding.purpose.as_bytes());
@@ -52,11 +54,11 @@ fn data_aad(binding: &Binding<'_>) -> Vec<u8> {
 }
 
 fn dek_aad(org_id: Uuid, secret_id: Uuid, kek_id: &KekId) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(32 + kek_id.as_str().len() + DEK_LABEL.len());
+    let mut aad = Vec::with_capacity(DEK_LABEL.len() + 32 + kek_id.as_str().len());
+    aad.extend_from_slice(DEK_LABEL);
     aad.extend_from_slice(org_id.as_bytes());
     aad.extend_from_slice(secret_id.as_bytes());
     aad.extend_from_slice(kek_id.as_str().as_bytes());
-    aad.extend_from_slice(DEK_LABEL);
     aad
 }
 
@@ -159,15 +161,6 @@ pub(super) fn open(
     )
 }
 
-pub(super) fn probe(
-    keyring: &Keyring,
-    org_id: Uuid,
-    secret_id: Uuid,
-    dek: &WrappedDek,
-) -> Result<(), SecretError> {
-    unwrap(keyring, org_id, secret_id, dek).map(drop)
-}
-
 pub(super) fn rewrap(
     keyring: &Keyring,
     org_id: Uuid,
@@ -204,10 +197,10 @@ mod tests {
     }
 
     fn spec_open(raw: &[u8; 32], binding: &Binding<'_>, envelope: &Envelope) -> (Vec<u8>, Vec<u8>) {
-        let mut dek_aad = binding.org_id.as_bytes().to_vec();
+        let mut dek_aad = b"hail-secret-v1/dek".to_vec();
+        dek_aad.extend_from_slice(binding.org_id.as_bytes());
         dek_aad.extend_from_slice(binding.secret_id.as_bytes());
         dek_aad.extend_from_slice(envelope.dek.kek_id.as_str().as_bytes());
-        dek_aad.extend_from_slice(b"dek");
         let dek = Aes256Gcm::new_from_slice(raw)
             .unwrap()
             .decrypt(
@@ -218,7 +211,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let mut data_aad = binding.org_id.as_bytes().to_vec();
+        let mut data_aad = b"hail-secret-v1/data".to_vec();
+        data_aad.extend_from_slice(binding.org_id.as_bytes());
         data_aad.extend_from_slice(binding.secret_id.as_bytes());
         data_aad.extend_from_slice(binding.purpose.as_bytes());
         let plaintext = Aes256Gcm::new_from_slice(&dek)
@@ -232,6 +226,15 @@ mod tests {
             )
             .unwrap();
         (dek, plaintext)
+    }
+
+    fn probe(
+        keyring: &Keyring,
+        org_id: Uuid,
+        secret_id: Uuid,
+        dek: &WrappedDek,
+    ) -> Result<(), SecretError> {
+        unwrap(keyring, org_id, secret_id, dek).map(drop)
     }
 
     fn reseal(envelope: &Envelope) -> Envelope {

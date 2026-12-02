@@ -1,6 +1,8 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, Decode, PgConnection, PgPool, Postgres, Row, Type};
@@ -9,15 +11,28 @@ use zeroize::Zeroizing;
 
 use super::envelope::{self, Binding, Envelope, WrappedDek};
 use super::key::{KekId, Keyring};
-use super::{SecretError, SecretFuture, SecretRef, SecretStore, check_purpose, check_size};
+use super::{
+    FailedRow, RowProblem, SecretError, SecretFuture, SecretRef, SecretStore, check_purpose,
+    check_size,
+};
 use crate::store::OrgScope;
 
 pub const ROTATE_LOCK: i64 = 0x6861_696c_5f6b_656b;
+const PROBE_ROWS: i64 = 5;
+const PROBE_BUDGET: Duration = Duration::from_secs(2);
+const ROTATE_PASSES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KekUsage {
     pub kek_id: KekId,
     pub secrets: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RotateReport {
+    pub rewrapped: u64,
+    pub failed: Vec<FailedRow>,
+    pub remaining: u64,
 }
 
 pub struct PgSecretStore {
@@ -51,6 +66,24 @@ fn wrapped_dek(row: &PgRow) -> Result<WrappedDek, SecretError> {
         wrapped: field(row, "wrapped_dek")?,
         nonce: field(row, "dek_nonce")?,
     })
+}
+
+fn row_key(row: &PgRow) -> Result<(Uuid, Uuid), SecretError> {
+    Ok((field(row, "org_id")?, field(row, "id")?))
+}
+
+fn row_problem(row: &PgRow, error: SecretError) -> Result<RowProblem, SecretError> {
+    let kek_id = field::<String>(row, "kek_id")
+        .ok()
+        .and_then(|text| text.parse::<KekId>().ok());
+    match (error, kek_id) {
+        (SecretError::Malformed(column), _) => Ok(RowProblem::Malformed(column)),
+        (SecretError::Authentication, Some(kek_id)) => Ok(RowProblem::Damaged(kek_id)),
+        (SecretError::KeyUnavailable { .. }, Some(kek_id)) => {
+            Ok(RowProblem::KeyUnavailable(kek_id))
+        }
+        (other, _) => Err(other),
+    }
 }
 
 impl PgSecretStore {
@@ -101,18 +134,20 @@ impl PgSecretStore {
     async fn read(
         &self,
         scope: &OrgScope,
+        purpose: &str,
         reference: &SecretRef,
     ) -> Result<Zeroizing<Vec<u8>>, SecretError> {
+        check_purpose(purpose)?;
         let row = sqlx::query(
-            "select purpose, kek_id, wrapped_dek, dek_nonce, ciphertext, nonce \
-             from secret where org_id = $1 and id = $2",
+            "select kek_id, wrapped_dek, dek_nonce, ciphertext, nonce \
+             from secret where org_id = $1 and id = $2 and purpose = $3",
         )
         .bind(scope.org_id())
         .bind(reference.0)
+        .bind(purpose)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(SecretError::NotFound)?;
-        let purpose: String = field(&row, "purpose")?;
         let sealed = Envelope {
             dek: wrapped_dek(&row)?,
             ciphertext: field(&row, "ciphertext")?,
@@ -121,7 +156,7 @@ impl PgSecretStore {
         let binding = Binding {
             org_id: scope.org_id(),
             secret_id: reference.0,
-            purpose: &purpose,
+            purpose,
         };
         envelope::open(&self.keyring, &binding, &sealed)
     }
@@ -129,21 +164,16 @@ impl PgSecretStore {
     async fn overwrite(
         &self,
         scope: &OrgScope,
+        purpose: &str,
         reference: &SecretRef,
         plaintext: &[u8],
     ) -> Result<(), SecretError> {
+        check_purpose(purpose)?;
         check_size(plaintext)?;
-        let purpose: String =
-            sqlx::query_scalar("select purpose from secret where org_id = $1 and id = $2")
-                .bind(scope.org_id())
-                .bind(reference.0)
-                .fetch_optional(&self.pool)
-                .await?
-                .ok_or(SecretError::NotFound)?;
         let binding = Binding {
             org_id: scope.org_id(),
             secret_id: reference.0,
-            purpose: &purpose,
+            purpose,
         };
         let sealed = envelope::seal(self.keyring.current(), &binding, plaintext)?;
         let result = sqlx::query(
@@ -152,7 +182,7 @@ impl PgSecretStore {
         )
         .bind(scope.org_id())
         .bind(reference.0)
-        .bind(&purpose)
+        .bind(purpose)
         .bind(sealed.dek.kek_id.as_str())
         .bind(&sealed.dek.wrapped)
         .bind(&sealed.dek.nonce)
@@ -166,12 +196,20 @@ impl PgSecretStore {
         }
     }
 
-    async fn remove(&self, scope: &OrgScope, reference: &SecretRef) -> Result<(), SecretError> {
-        let result = sqlx::query("delete from secret where org_id = $1 and id = $2")
-            .bind(scope.org_id())
-            .bind(reference.0)
-            .execute(&self.pool)
-            .await?;
+    async fn remove(
+        &self,
+        scope: &OrgScope,
+        purpose: &str,
+        reference: &SecretRef,
+    ) -> Result<(), SecretError> {
+        check_purpose(purpose)?;
+        let result =
+            sqlx::query("delete from secret where org_id = $1 and id = $2 and purpose = $3")
+                .bind(scope.org_id())
+                .bind(reference.0)
+                .bind(purpose)
+                .execute(&self.pool)
+                .await?;
         match result.rows_affected() {
             0 => Err(SecretError::NotFound),
             _ => Ok(()),
@@ -201,34 +239,53 @@ impl PgSecretStore {
         if !missing.is_empty() {
             return Err(SecretError::KeyUnavailable { kek_ids: missing });
         }
+        let started = Instant::now();
+        let mut failed = Vec::new();
         for entry in &usage {
-            let probe = sqlx::query(
-                "select org_id, id, kek_id, wrapped_dek, dek_nonce from secret \
-                 where kek_id = $1 order by org_id, id limit 1",
+            let limit = if started.elapsed() < PROBE_BUDGET {
+                PROBE_ROWS
+            } else {
+                1
+            };
+            let rows = sqlx::query(
+                "select org_id, id, purpose, kek_id, wrapped_dek, dek_nonce, ciphertext, nonce \
+                 from secret where kek_id = $1 order by org_id, id limit $2",
             )
             .bind(entry.kek_id.as_str())
-            .fetch_optional(&self.pool)
+            .bind(limit)
+            .fetch_all(&self.pool)
             .await?;
-            let Some(row) = probe else {
-                continue;
-            };
-            let opened = envelope::probe(
-                &self.keyring,
-                field(&row, "org_id")?,
-                field(&row, "id")?,
-                &wrapped_dek(&row)?,
-            );
-            match opened {
-                Ok(()) => {}
-                Err(SecretError::Authentication) => {
-                    return Err(SecretError::KeyMismatch {
-                        kek_id: entry.kek_id.clone(),
+            for row in &rows {
+                let (org_id, secret_id) = row_key(row)?;
+                if let Err(error) = self.open_row(row, org_id, secret_id) {
+                    failed.push(FailedRow {
+                        org_id,
+                        secret_id,
+                        problem: row_problem(row, error)?,
                     });
                 }
-                Err(error) => return Err(error),
             }
         }
-        Ok(usage)
+        if failed.is_empty() {
+            Ok(usage)
+        } else {
+            Err(SecretError::FailedRows { rows: failed })
+        }
+    }
+
+    fn open_row(&self, row: &PgRow, org_id: Uuid, secret_id: Uuid) -> Result<(), SecretError> {
+        let purpose: String = field(row, "purpose")?;
+        let sealed = Envelope {
+            dek: wrapped_dek(row)?,
+            ciphertext: field(row, "ciphertext")?,
+            nonce: field(row, "nonce")?,
+        };
+        let binding = Binding {
+            org_id,
+            secret_id,
+            purpose: &purpose,
+        };
+        envelope::open(&self.keyring, &binding, &sealed).map(drop)
     }
 
     fn missing<'a>(&self, ids: impl Iterator<Item = &'a KekId>) -> Vec<KekId> {
@@ -237,7 +294,7 @@ impl PgSecretStore {
             .collect()
     }
 
-    pub async fn rotate(&self, batch_size: NonZeroU32) -> Result<u64, SecretError> {
+    pub async fn rotate(&self, batch_size: NonZeroU32) -> Result<RotateReport, SecretError> {
         let mut connection = self.pool.acquire().await?.detach();
         sqlx::query("select pg_advisory_lock($1)")
             .bind(ROTATE_LOCK)
@@ -261,7 +318,7 @@ impl PgSecretStore {
         &self,
         connection: &mut PgConnection,
         batch_size: NonZeroU32,
-    ) -> Result<u64, SecretError> {
+    ) -> Result<RotateReport, SecretError> {
         let current = self.current_kek().as_str();
         let pending: Vec<String> = sqlx::query_scalar(
             "select distinct kek_id from secret where kek_id <> $1 order by kek_id",
@@ -277,56 +334,92 @@ impl PgSecretStore {
         if !missing.is_empty() {
             return Err(SecretError::KeyUnavailable { kek_ids: missing });
         }
-        let mut rewrapped = 0_u64;
-        loop {
-            let batch = self
-                .rotate_batch(connection, current, i64::from(batch_size.get()))
+        let mut report = RotateReport::default();
+        let mut failed = HashSet::new();
+        for _ in 0..ROTATE_PASSES {
+            self.rotate_pass(connection, batch_size, &mut report, &mut failed)
                 .await?;
-            if batch == 0 {
-                return Ok(rewrapped);
+            let left: Vec<(Uuid, Uuid)> =
+                sqlx::query_as("select org_id, id from secret where kek_id <> $1")
+                    .bind(current)
+                    .fetch_all(&mut *connection)
+                    .await?;
+            report.remaining = left.iter().filter(|key| !failed.contains(*key)).count() as u64;
+            if report.remaining == 0 {
+                break;
             }
-            rewrapped += batch;
         }
+        if report.remaining > 0 {
+            tracing::warn!(
+                secrets = report.remaining,
+                "secrets were written under another key encryption key during the rotation; run it again"
+            );
+        }
+        Ok(report)
     }
 
-    async fn rotate_batch(
+    async fn rotate_pass(
         &self,
         connection: &mut PgConnection,
-        current: &str,
-        limit: i64,
-    ) -> Result<u64, SecretError> {
-        let mut transaction = connection.begin().await?;
-        let rows = sqlx::query(
-            "select org_id, id, kek_id, wrapped_dek, dek_nonce from secret \
-             where kek_id <> $1 order by org_id, id limit $2 for update",
-        )
-        .bind(current)
-        .bind(limit)
-        .fetch_all(&mut *transaction)
-        .await?;
-        for row in &rows {
-            let org_id: Uuid = field(row, "org_id")?;
-            let secret_id: Uuid = field(row, "id")?;
-            let old = wrapped_dek(row)?;
-            let new = envelope::rewrap(&self.keyring, org_id, secret_id, &old)?;
-            let result = sqlx::query(
-                "update secret set kek_id = $3, wrapped_dek = $4, dek_nonce = $5 \
-                 where org_id = $1 and id = $2 and kek_id = $6",
+        batch_size: NonZeroU32,
+        report: &mut RotateReport,
+        failed: &mut HashSet<(Uuid, Uuid)>,
+    ) -> Result<(), SecretError> {
+        let mut cursor: Option<(Uuid, Uuid)> = None;
+        loop {
+            let mut transaction = connection.begin().await?;
+            let rows = sqlx::query(
+                "select org_id, id, kek_id, wrapped_dek, dek_nonce from secret \
+                 where kek_id <> $1 and ($3::uuid is null or (org_id, id) > ($3::uuid, $4::uuid)) \
+                 order by org_id, id limit $2 for update",
             )
-            .bind(org_id)
-            .bind(secret_id)
-            .bind(new.kek_id.as_str())
-            .bind(&new.wrapped)
-            .bind(&new.nonce)
-            .bind(old.kek_id.as_str())
-            .execute(&mut *transaction)
+            .bind(self.current_kek().as_str())
+            .bind(i64::from(batch_size.get()))
+            .bind(cursor.map(|key| key.0))
+            .bind(cursor.map(|key| key.1))
+            .fetch_all(&mut *transaction)
             .await?;
-            if result.rows_affected() != 1 {
-                return Err(SecretError::NotFound);
+            let Some(last) = rows.last() else {
+                transaction.commit().await?;
+                return Ok(());
+            };
+            cursor = Some(row_key(last)?);
+            for row in &rows {
+                let key = row_key(row)?;
+                if failed.contains(&key) {
+                    continue;
+                }
+                let rewrapped = wrapped_dek(row).and_then(|old| {
+                    envelope::rewrap(&self.keyring, key.0, key.1, &old).map(|new| (old, new))
+                });
+                let (old, new) = match rewrapped {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        report.failed.push(FailedRow {
+                            org_id: key.0,
+                            secret_id: key.1,
+                            problem: row_problem(row, error)?,
+                        });
+                        failed.insert(key);
+                        continue;
+                    }
+                };
+                let result = sqlx::query(
+                    "update secret set kek_id = $3, wrapped_dek = $4, dek_nonce = $5 \
+                     where org_id = $1 and id = $2 and kek_id = $6",
+                )
+                .bind(key.0)
+                .bind(key.1)
+                .bind(new.kek_id.as_str())
+                .bind(&new.wrapped)
+                .bind(&new.nonce)
+                .bind(old.kek_id.as_str())
+                .execute(&mut *transaction)
+                .await?;
+                report.rewrapped += result.rows_affected();
             }
+            transaction.commit().await?;
         }
-        transaction.commit().await?;
-        Ok(rows.len() as u64)
     }
 }
 
@@ -343,22 +436,29 @@ impl SecretStore for PgSecretStore {
     fn get<'a>(
         &'a self,
         scope: &'a OrgScope,
+        purpose: &'a str,
         reference: &'a SecretRef,
     ) -> SecretFuture<'a, Zeroizing<Vec<u8>>> {
-        Box::pin(self.read(scope, reference))
+        Box::pin(self.read(scope, purpose, reference))
     }
 
     fn replace<'a>(
         &'a self,
         scope: &'a OrgScope,
+        purpose: &'a str,
         reference: &'a SecretRef,
         plaintext: &'a [u8],
     ) -> SecretFuture<'a, ()> {
-        Box::pin(self.overwrite(scope, reference, plaintext))
+        Box::pin(self.overwrite(scope, purpose, reference, plaintext))
     }
 
-    fn delete<'a>(&'a self, scope: &'a OrgScope, reference: &'a SecretRef) -> SecretFuture<'a, ()> {
-        Box::pin(self.remove(scope, reference))
+    fn delete<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, ()> {
+        Box::pin(self.remove(scope, purpose, reference))
     }
 }
 
@@ -377,13 +477,18 @@ mod tests {
         let kek = Kek::from_base64(KEK).unwrap();
         let id = kek.id().clone();
         let store = PgSecretStore::new(pool, Arc::new(Keyring::new(kek, Vec::new())));
+        let row = FailedRow {
+            org_id: Uuid::nil(),
+            secret_id: Uuid::max(),
+            problem: RowProblem::Damaged(id.clone()),
+        };
         let errors = [
             SecretError::NotFound,
             SecretError::Authentication,
             SecretError::KeyUnavailable {
                 kek_ids: vec![id.clone()],
             },
-            SecretError::KeyMismatch { kek_id: id.clone() },
+            SecretError::FailedRows { rows: vec![row] },
             SecretError::Malformed("nonce"),
         ];
         let printed = format!(
@@ -395,6 +500,8 @@ mod tests {
                 .join(" ")
         );
         assert!(printed.contains(id.as_str()), "{printed}");
+        assert!(printed.contains(&format!("secret {}/{}", Uuid::nil(), Uuid::max())));
+        assert!(!printed.contains("does not open") && !printed.contains("mismatch"));
         assert!(
             !printed.contains(&KEK[..20]) && !printed.contains("abcdef0123456789abcd"),
             "{printed}"

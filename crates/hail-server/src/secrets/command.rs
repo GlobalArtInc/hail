@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{KekUsage, Keyring, PgSecretStore, generate_key_file};
+use super::{KekUsage, Keyring, PgSecretStore, SecretError, generate_key_file};
 use crate::config::Config;
 use crate::db;
 
@@ -19,14 +19,14 @@ pub fn generate(out: &Path) -> Result<()> {
     Ok(())
 }
 
-pub async fn status(config: &Config) -> Result<()> {
+pub async fn status(config: Config) -> Result<()> {
     let store = open(config).await?;
     let usage = store.usage().await.context("cannot count the secrets")?;
     print!("{}", render_status(&store, &usage));
     Ok(())
 }
 
-pub async fn check(config: &Config) -> Result<()> {
+pub async fn check(config: Config) -> Result<()> {
     let store = open(config).await?;
     let usage = match store.verify().await {
         Ok(usage) => usage,
@@ -37,27 +37,51 @@ pub async fn check(config: &Config) -> Result<()> {
     };
     let secrets: i64 = usage.iter().map(|entry| entry.secrets).sum();
     println!(
-        "ok: the configured keys open all {secrets} secrets wrapped by {} key encryption keys",
+        "ok: the configured keys open the sampled rows of all {secrets} secrets wrapped by {} key encryption keys",
         usage.len()
     );
     Ok(())
 }
 
-pub async fn rotate(config: &Config) -> Result<()> {
+pub async fn rotate(config: Config) -> Result<()> {
     let store = open(config).await?;
-    let rewrapped = store
-        .rotate(ROTATE_BATCH)
-        .await
-        .context("rotation stopped; batches already committed stay readable, run it again")?;
+    let report = match store.rotate(ROTATE_BATCH).await {
+        Ok(report) => report,
+        Err(error @ SecretError::KeyUnavailable { .. }) => {
+            return Err(anyhow::Error::from(error).context("rotation refused before any change"));
+        }
+        Err(error) => {
+            return Err(anyhow::Error::from(error).context(
+                "rotation stopped; batches already committed stay readable, run it again",
+            ));
+        }
+    };
     println!(
-        "re-wrapped {rewrapped} secrets under key encryption key {}",
+        "re-wrapped {} secrets under key encryption key {}",
+        report.rewrapped,
         store.current_kek()
     );
+    for row in &report.failed {
+        println!("skipped {row}");
+    }
+    if report.remaining > 0 {
+        println!(
+            "{} secrets were written under another key encryption key during the rotation",
+            report.remaining
+        );
+    }
+    if !report.failed.is_empty() || report.remaining > 0 {
+        anyhow::bail!(
+            "rotation incomplete: {} secrets could not be re-wrapped and {} were left under another key; they stay readable with the key that wraps them, so keep it configured and run the rotation again",
+            report.failed.len(),
+            report.remaining
+        );
+    }
     Ok(())
 }
 
-async fn open(config: &Config) -> Result<PgSecretStore> {
-    let keyring = Keyring::load(&config.secrets).context("invalid configuration")?;
+async fn open(mut config: Config) -> Result<PgSecretStore> {
+    let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
     let pool = db::pool(&config.database)?;
     let migrated: bool = sqlx::query_scalar("select to_regclass('secret') is not null")
         .fetch_one(&pool)
