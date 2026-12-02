@@ -14,11 +14,12 @@ use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tower::ServiceExt;
 
-use crate::config::Config;
+use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
-use crate::discovery::{DevMode, DiscoveryState, NoMethods, PluginRegistry};
+use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
 use crate::http::{self, AppState, Readiness};
 use crate::metrics::Metrics;
+use crate::store::{self, auth_methods};
 
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
@@ -81,7 +82,7 @@ pub async fn serve(config: &Config) -> Result<()> {
         readiness: readiness.clone(),
         discovery: DiscoveryState::new(
             discovery_config,
-            Arc::new(NoMethods),
+            Arc::new(PgMethodSource::new(pool.clone())),
             PluginRegistry::stage_one(),
             DevMode::default(),
         ),
@@ -109,6 +110,12 @@ pub async fn serve(config: &Config) -> Result<()> {
         reason.set(Some(stop));
     })
     .await;
+    let startup = match startup {
+        Ok(Migration::Done) => bootstrap(&pool, &config.organisation)
+            .await
+            .map(|()| Migration::Done),
+        other => other,
+    };
     let (stop, drain) = match startup {
         Ok(Migration::Done) => {
             readiness.set_serving();
@@ -146,6 +153,16 @@ pub async fn serve(config: &Config) -> Result<()> {
         Stop::Signal => Ok(()),
         Stop::Failed(error) => Err(error),
     }
+}
+
+async fn bootstrap(pool: &PgPool, organisation: &OrganisationConfig) -> Result<()> {
+    let scope = store::ensure_single_organisation(pool, &organisation.name, &organisation.slug)
+        .await
+        .context("cannot ensure the organisation exists")?;
+    auth_methods::ensure_default_password_method(pool, &scope)
+        .await
+        .context("cannot ensure the default sign-in method exists")?;
+    Ok(())
 }
 
 struct Shutdown<'a> {

@@ -23,6 +23,8 @@ const DEFAULT_MIN_CLIENT_VERSION: &str = "1.0.0";
 const DEFAULT_SERVER_NAME: &str = "Hail";
 const MAX_NAME_CHARS: usize = 100;
 const MAX_LOGO_CHARS: usize = 2048;
+const DEFAULT_ORGANISATION_SLUG: &str = "default";
+const MAX_SLUG_CHARS: usize = 63;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -34,6 +36,8 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_DISCOVERY_MIN_CLIENT_VERSION",
     "HAIL_DISCOVERY_BRANDING_NAME",
     "HAIL_DISCOVERY_BRANDING_LOGO",
+    "HAIL_ORGANISATION_NAME",
+    "HAIL_ORGANISATION_SLUG",
     "HAIL_DATABASE_URL",
     "HAIL_DATABASE_URL_FILE",
     "HAIL_DATABASE_MAX_CONNECTIONS",
@@ -82,6 +86,7 @@ pub enum LogFormat {
 pub struct Config {
     pub server: ServerConfig,
     pub discovery: DiscoverySettings,
+    pub organisation: OrganisationConfig,
     pub database: DatabaseConfig,
     pub log: LogConfig,
 }
@@ -100,6 +105,12 @@ pub struct DiscoverySettings {
     pub name: String,
     pub min_client_version: String,
     pub logo: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OrganisationConfig {
+    pub name: String,
+    pub slug: String,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +138,7 @@ pub struct LogConfig {
 struct RawConfig {
     server: RawServer,
     discovery: RawDiscovery,
+    organisation: RawOrganisation,
     database: RawDatabase,
     log: RawLog,
 }
@@ -146,6 +158,13 @@ struct RawServer {
 struct RawDiscovery {
     min_client_version: Option<String>,
     branding: RawBranding,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawOrganisation {
+    name: Option<String>,
+    slug: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -224,6 +243,10 @@ impl RawConfig {
                     logo: top.discovery.branding.logo.or(self.discovery.branding.logo),
                 },
             },
+            organisation: RawOrganisation {
+                name: top.organisation.name.or(self.organisation.name),
+                slug: top.organisation.slug.or(self.organisation.slug),
+            },
             database,
             log: RawLog {
                 level: top.log.level.or(self.log.level),
@@ -296,6 +319,10 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
                 name: text("HAIL_DISCOVERY_BRANDING_NAME"),
                 logo: text("HAIL_DISCOVERY_BRANDING_LOGO"),
             },
+        },
+        organisation: RawOrganisation {
+            name: text("HAIL_ORGANISATION_NAME"),
+            slug: text("HAIL_ORGANISATION_SLUG"),
         },
         database: RawDatabase {
             url: text("HAIL_DATABASE_URL"),
@@ -420,14 +447,65 @@ fn has_unsafe_char(value: &str) -> bool {
     value.chars().any(char::is_control)
 }
 
-fn parse_name(value: &str) -> Result<String, ConfigError> {
+fn parse_name(key: &str, value: &str) -> Result<String, ConfigError> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS || has_unsafe_char(name) {
         return Err(ConfigError::Invalid(format!(
-            "discovery.branding.name must be 1 to {MAX_NAME_CHARS} characters without control characters"
+            "{key} must be 1 to {MAX_NAME_CHARS} characters without control characters"
         )));
     }
     Ok(name.to_owned())
+}
+
+fn slug_from_name(name: &str) -> String {
+    let mut slug = String::new();
+    for character in name.chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let end = slug.len().min(MAX_SLUG_CHARS);
+    slug[..end].trim_end_matches('-').to_owned()
+}
+
+fn parse_slug(value: &str) -> Result<String, ConfigError> {
+    let slug = value.trim();
+    let valid = !slug.is_empty()
+        && slug.len() <= MAX_SLUG_CHARS
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(slug.to_owned())
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "organisation.slug must be 1 to {MAX_SLUG_CHARS} characters of a-z, 0-9 and `-`, not starting or ending with `-`"
+        )))
+    }
+}
+
+fn parse_organisation(raw: &RawOrganisation) -> Result<OrganisationConfig, ConfigError> {
+    let name = raw
+        .name
+        .as_deref()
+        .map(|value| parse_name("organisation.name", value))
+        .transpose()?;
+    let slug = match (raw.slug.as_deref(), name.as_deref()) {
+        (Some(value), _) => parse_slug(value)?,
+        (None, Some(name)) => Some(slug_from_name(name))
+            .filter(|derived| !derived.is_empty())
+            .unwrap_or_else(|| DEFAULT_ORGANISATION_SLUG.to_owned()),
+        (None, None) => DEFAULT_ORGANISATION_SLUG.to_owned(),
+    };
+    Ok(OrganisationConfig {
+        name: name.unwrap_or_else(|| DEFAULT_SERVER_NAME.to_owned()),
+        slug,
+    })
 }
 
 fn parse_min_client_version(value: &str) -> Result<String, ConfigError> {
@@ -556,7 +634,7 @@ impl Config {
             .transpose()?;
         let discovery = DiscoverySettings {
             name: match raw.discovery.branding.name.as_deref() {
-                Some(value) => parse_name(value)?,
+                Some(value) => parse_name("discovery.branding.name", value)?,
                 None => DEFAULT_SERVER_NAME.to_owned(),
             },
             min_client_version: match raw.discovery.min_client_version.as_deref() {
@@ -571,6 +649,8 @@ impl Config {
                 .map(parse_logo)
                 .transpose()?,
         };
+
+        let organisation = parse_organisation(&raw.organisation)?;
 
         let max_connections = raw
             .database
@@ -605,6 +685,7 @@ impl Config {
                 public_url,
             },
             discovery,
+            organisation,
             database: DatabaseConfig {
                 url,
                 max_connections,
@@ -897,5 +978,47 @@ mod tests {
         let config = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
         let printed = format!("{config:?}");
         assert!(!printed.contains("env_pass_4c1"));
+    }
+
+    #[test]
+    fn organisation_defaults_derive_the_slug_and_validate() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all))
+        };
+        let defaults = load(&[]).unwrap().organisation;
+        assert_eq!(
+            (defaults.name.as_str(), defaults.slug.as_str()),
+            ("Hail", "default")
+        );
+        let derived = load(&[("HAIL_ORGANISATION_NAME", "  Acme Telecom, Inc.  ")])
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (derived.name.as_str(), derived.slug.as_str()),
+            ("Acme Telecom, Inc.", "acme-telecom-inc")
+        );
+        let unconvertible = load(&[("HAIL_ORGANISATION_NAME", "Телеком")])
+            .unwrap()
+            .organisation;
+        assert_eq!(unconvertible.slug, "default");
+        let explicit = load(&[
+            ("HAIL_ORGANISATION_NAME", "Acme"),
+            ("HAIL_ORGANISATION_SLUG", "acme-eu"),
+        ])
+        .unwrap()
+        .organisation;
+        assert_eq!(explicit.slug, "acme-eu");
+        for bad in ["", "Acme", "-acme", "acme-", "a_b", &"a".repeat(64)] {
+            let error = load(&[("HAIL_ORGANISATION_SLUG", bad)])
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("organisation.slug"), "{bad}: {error}");
+        }
+        let error = load(&[("HAIL_ORGANISATION_NAME", " ")])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("organisation.name"), "{error}");
     }
 }

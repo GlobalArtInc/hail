@@ -2,15 +2,7 @@ use std::error::Error;
 use std::future::Future;
 use std::pin::Pin;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MethodRow {
-    pub id: String,
-    pub kind: String,
-    pub label: String,
-    pub enabled: bool,
-    pub position: i32,
-    pub config: serde_json::Value,
-}
+pub use crate::store::auth_methods::MethodRow;
 
 #[derive(Debug, thiserror::Error)]
 #[error("cannot list authentication methods: {0}")]

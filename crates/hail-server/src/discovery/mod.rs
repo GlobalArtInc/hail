@@ -1,6 +1,7 @@
 mod cache;
 mod document;
 mod handler;
+mod pg;
 mod plugin;
 mod source;
 
@@ -15,6 +16,7 @@ pub use document::{
     AUTHORIZE_PATH, BuildError, CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH, build_document,
 };
 pub use handler::{CACHE_CONTROL, DISCOVERY_PATH, discovery};
+pub use pg::PgMethodSource;
 pub use plugin::{AuthMethodPlugin, DuplicateKind, PasswordPlugin, PluginError, PluginRegistry};
 pub use source::{MethodRow, MethodRows, MethodSource, NoMethods, SourceError, StaticMethods};
 
