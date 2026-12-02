@@ -40,14 +40,18 @@ export interface CoreUnknownPayload {
 export type CoreEventPayload =
   CoreStartedPayload | CoreSettingsChangedPayload | CoreEventsSkippedPayload | CoreUnknownPayload;
 
-const STATUSES: readonly string[] = ['stopped', 'starting', 'running', 'failed'];
+const STATUSES: readonly CoreStatus[] = ['stopped', 'starting', 'running', 'failed'];
 
-const COMMAND_ERROR_CODES: readonly string[] = [
+const COMMAND_ERROR_CODES: readonly CommandErrorCode[] = [
   'failed',
   'stopping',
   'invalid_argument',
   'forbidden',
 ];
+
+function findStatus(value: unknown): CoreStatus | null {
+  return STATUSES.find((status) => status === value) ?? null;
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
@@ -57,15 +61,12 @@ export function parseCoreStatus(value: unknown): CoreStatusPayload | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { status, dataDirReady } = value;
-  if (
-    typeof status !== 'string' ||
-    !STATUSES.includes(status) ||
-    typeof dataDirReady !== 'boolean'
-  ) {
+  const status = findStatus(value.status);
+  const { dataDirReady } = value;
+  if (status === null || typeof dataDirReady !== 'boolean') {
     return null;
   }
-  return { status: status as CoreStatus, dataDirReady };
+  return { status, dataDirReady };
 }
 
 export function parseCoreEvent(value: unknown): CoreEventPayload | null {
@@ -91,7 +92,5 @@ export function parseCoreEvent(value: unknown): CoreEventPayload | null {
 }
 
 export function parseCommandError(value: unknown): CommandErrorCode | null {
-  return typeof value === 'string' && COMMAND_ERROR_CODES.includes(value)
-    ? (value as CommandErrorCode)
-    : null;
+  return COMMAND_ERROR_CODES.find((code) => code === value) ?? null;
 }

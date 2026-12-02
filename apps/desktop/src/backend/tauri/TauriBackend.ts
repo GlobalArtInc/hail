@@ -21,47 +21,7 @@ import {
   parseCoreStatus,
 } from './contract';
 
-export const TAURI_ACTION_NAMES = [
-  'submitAddress',
-  'chooseSignInMethod',
-  'submitChallenge',
-  'signInBack',
-  'signInRestart',
-  'continueWithoutServer',
-  'signOut',
-  'dismissRevoked',
-  'retryRegistration',
-  'placeCall',
-  'answer',
-  'decline',
-  'hangUp',
-  'toggleHold',
-  'toggleMute',
-  'focusCall',
-  'sendDtmf',
-  'transferNow',
-  'transferTalkFirst',
-  'completeTransfer',
-  'cancelTransfer',
-  'toggleFavourite',
-  'clearHistory',
-  'retryDirectory',
-  'markHistorySeen',
-  'setDoNotDisturb',
-  'setAccountRing',
-  'addPersonalAccount',
-  'removeAccount',
-  'setAudioInput',
-  'setAudioOutput',
-  'setAudioRinger',
-  'setNoiseReduction',
-  'setAutoGain',
-  'playTest',
-  'checkForUpdates',
-  'installUpdate',
-  'setTrace',
-  'exportDiagnostics',
-] as const satisfies readonly (keyof BackendActions)[];
+type ActionName = keyof BackendActions;
 
 function emptySnapshot(): AppSnapshot {
   return {
@@ -91,21 +51,55 @@ export class TauriBackend implements HailBackend {
   readonly actions: BackendActions;
   private snapshot: AppSnapshot = emptySnapshot();
   private readonly listeners = new Set<SnapshotListener>();
-  private unlisten: UnlistenFn | null = null;
+  private subscription: Promise<UnlistenFn> | null = null;
   private generation = 0;
   private readonly windowLabel: string | undefined;
 
   constructor(windowLabel?: string) {
     this.windowLabel = windowLabel;
-    const entries = TAURI_ACTION_NAMES.map((name) => [
-      name,
-      () => {
-        this.commit({ error: { code: 'not-available', detail: name } });
-      },
-    ]);
-    const unsupported = Object.fromEntries(entries) as unknown as BackendActions;
+    const na = (name: ActionName) => () => {
+      this.commit({ error: { code: 'not-available', detail: name } });
+    };
     this.actions = {
-      ...unsupported,
+      submitAddress: na('submitAddress'),
+      chooseSignInMethod: na('chooseSignInMethod'),
+      submitChallenge: na('submitChallenge'),
+      signInBack: na('signInBack'),
+      signInRestart: na('signInRestart'),
+      continueWithoutServer: na('continueWithoutServer'),
+      signOut: na('signOut'),
+      dismissRevoked: na('dismissRevoked'),
+      retryRegistration: na('retryRegistration'),
+      placeCall: na('placeCall'),
+      answer: na('answer'),
+      decline: na('decline'),
+      hangUp: na('hangUp'),
+      toggleHold: na('toggleHold'),
+      toggleMute: na('toggleMute'),
+      focusCall: na('focusCall'),
+      sendDtmf: na('sendDtmf'),
+      transferNow: na('transferNow'),
+      transferTalkFirst: na('transferTalkFirst'),
+      completeTransfer: na('completeTransfer'),
+      cancelTransfer: na('cancelTransfer'),
+      toggleFavourite: na('toggleFavourite'),
+      clearHistory: na('clearHistory'),
+      retryDirectory: na('retryDirectory'),
+      markHistorySeen: na('markHistorySeen'),
+      setDoNotDisturb: na('setDoNotDisturb'),
+      setAccountRing: na('setAccountRing'),
+      addPersonalAccount: na('addPersonalAccount'),
+      removeAccount: na('removeAccount'),
+      setAudioInput: na('setAudioInput'),
+      setAudioOutput: na('setAudioOutput'),
+      setAudioRinger: na('setAudioRinger'),
+      setNoiseReduction: na('setNoiseReduction'),
+      setAutoGain: na('setAutoGain'),
+      playTest: na('playTest'),
+      checkForUpdates: na('checkForUpdates'),
+      installUpdate: na('installUpdate'),
+      setTrace: na('setTrace'),
+      exportDiagnostics: na('exportDiagnostics'),
       dismissError: () => {
         this.commit({ error: null });
       },
@@ -129,15 +123,22 @@ export class TauriBackend implements HailBackend {
       return;
     }
     this.setCore({ status: 'starting', dataDirReady: false });
+    let subscription: Promise<UnlistenFn> | null = null;
     try {
-      const unlisten = await listen<unknown>(CORE_EVENT_NAME, (event) => {
-        this.onCoreEvent(event.payload);
-      });
+      await this.release();
       if (generation !== this.generation) {
-        unlisten();
         return;
       }
-      this.unlisten = unlisten;
+      subscription = listen<unknown>(CORE_EVENT_NAME, (event) => {
+        if (generation === this.generation) {
+          this.onCoreEvent(event.payload);
+        }
+      });
+      this.subscription = subscription;
+      await subscription;
+      if (generation !== this.generation) {
+        return;
+      }
       const started = await invoke<unknown>(CORE_START_COMMAND);
       if (generation !== this.generation) {
         return;
@@ -148,6 +149,9 @@ export class TauriBackend implements HailBackend {
       }
       this.setCore(status);
     } catch (error) {
+      if (subscription !== null && this.subscription === subscription) {
+        this.subscription = null;
+      }
       if (generation !== this.generation) {
         return;
       }
@@ -158,11 +162,16 @@ export class TauriBackend implements HailBackend {
 
   stop(): Promise<void> {
     this.generation += 1;
-    if (this.unlisten !== null) {
-      this.unlisten();
-      this.unlisten = null;
+    return this.release();
+  }
+
+  private async release(): Promise<void> {
+    const subscription = this.subscription;
+    this.subscription = null;
+    if (subscription !== null) {
+      const unlisten = await subscription;
+      unlisten();
     }
-    return Promise.resolve();
   }
 
   private onCoreEvent(payload: unknown): void {

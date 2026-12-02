@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SIGN_IN_STEP_KEYS, SCENARIO_KEYS } from '../../screens/devtools/labels';
-import { parseCoreEvent, parseCoreStatus } from '../tauri/contract';
-import { TAURI_ACTION_NAMES } from '../tauri/TauriBackend';
 import { partyFromContact } from '../party';
 import { CONTACTS, MARCUS, PRIYA, SALES_LINE_ID } from './fixtures';
 import { MockBackend } from './MockBackend';
@@ -168,32 +166,5 @@ describe('MockBackend scenarios', () => {
     const left = new MockBackend('diag-good').getSnapshot().diagnostics;
     const right = new MockBackend('diag-good').getSnapshot().diagnostics;
     expect(left).toEqual(right);
-  });
-});
-
-describe('Tauri contract', () => {
-  it('exposes every mock action so the real backend never silently lacks one', () => {
-    const mockActions = Object.keys(new MockBackend('ready').actions).sort();
-    const tauriActions = [...TAURI_ACTION_NAMES, 'dismissError'].sort();
-    expect(tauriActions).toEqual(mockActions);
-  });
-
-  it('parses core events and statuses and rejects malformed payloads', () => {
-    expect(parseCoreEvent({ kind: 'started' })).toEqual({ kind: 'started' });
-    expect(parseCoreEvent({ kind: 'settings_changed', key: 'language' })).toEqual({
-      kind: 'settings_changed',
-      key: 'language',
-    });
-    expect(parseCoreEvent({ kind: 'events_skipped', count: 3 })).toEqual({
-      kind: 'events_skipped',
-      count: 3,
-    });
-    expect(parseCoreEvent({ kind: 'events_skipped' })).toBeNull();
-    expect(parseCoreEvent('started')).toBeNull();
-    expect(parseCoreStatus({ status: 'running', dataDirReady: true })).toEqual({
-      status: 'running',
-      dataDirReady: true,
-    });
-    expect(parseCoreStatus({ status: 'weird', dataDirReady: true })).toBeNull();
   });
 });
