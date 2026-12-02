@@ -11,8 +11,9 @@ use hail_proto::Secret;
 use hail_proto::auth::{
     AuthorizationCodeGrant, ClientId, FormBody, RefreshTokenGrant, RevokeRequest, TokenRequest,
 };
+use hail_server::api::CredentialsApi;
 use hail_server::config::TrustedProxies;
-use hail_server::config::{DiscoveryConfig, TokenConfig};
+use hail_server::config::{CredentialsConfig, DiscoveryConfig, TokenConfig};
 use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
@@ -62,7 +63,12 @@ pub fn limits(failed_attempts_per_minute: u32, requests_per_minute: u32) -> OAut
 }
 
 pub fn router(pool: PgPool, tokens: TokenService, limits: OAuthLimits) -> Router {
-    http::app_router(app_state(pool), OAuthState::new(tokens, limits), true)
+    http::app_router_with(
+        app_state(pool),
+        OAuthState::new(tokens, limits),
+        CredentialsApi::new(&CredentialsConfig::default()),
+        true,
+    )
 }
 
 pub fn secret_store(pool: &PgPool) -> Arc<dyn SecretStore> {
@@ -88,8 +94,9 @@ pub fn lazy_pool() -> PgPool {
         .unwrap()
 }
 
-const SENSITIVE_FIELDS: [&str; 8] = [
+const SENSITIVE_FIELDS: [&str; 9] = [
     "access_token",
+    "password",
     "refresh_token",
     "authorization_code",
     "code",

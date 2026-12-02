@@ -16,6 +16,7 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
+use crate::api::CredentialsApi;
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
@@ -80,6 +81,30 @@ pub async fn migrate(config: &Config) -> Result<()> {
     }
 }
 
+pub struct Routers {
+    pub main: Router,
+    pub metrics: Option<Router>,
+}
+
+pub fn routers(
+    config: &Config,
+    state: AppState,
+    tokens: TokenService,
+    secrets: Arc<dyn SecretStore>,
+) -> Routers {
+    let oauth = OAuthState::new(
+        tokens.clone(),
+        OAuthLimits::new(&config.tokens, config.server.trusted_proxies.clone()),
+    );
+    let credentials = CredentialsApi::new(&config.credentials);
+    let separate = config.server.metrics_listen.is_some();
+    let main = http::app_router_with(state.clone(), oauth, credentials.clone(), !separate)
+        .layer(Extension(secrets));
+    let metrics = separate
+        .then(|| http::app_metrics_router_with(state, tokens.metrics(), credentials.metrics()));
+    Routers { main, metrics }
+}
+
 pub async fn serve(mut config: Config) -> Result<()> {
     let discovery_config = config.discovery_config().context("invalid configuration")?;
     let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
@@ -110,17 +135,11 @@ pub async fn serve(mut config: Config) -> Result<()> {
 
     let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
-    let oauth = OAuthState::new(
-        tokens.clone(),
-        OAuthLimits::new(&config.tokens, config.server.trusted_proxies.clone()),
-    );
-    let main_router =
-        http::app_router(state.clone(), oauth, config.server.metrics_listen.is_none())
-            .layer(Extension(shared_secrets));
-    servers.spawn(main_listener, main_router);
-    if let Some(addr) = config.server.metrics_listen {
+    let routers = routers(config, state, tokens.clone(), shared_secrets);
+    servers.spawn(main_listener, routers.main);
+    if let (Some(addr), Some(router)) = (config.server.metrics_listen, routers.metrics) {
         let listener = bind("server.metrics_listen", addr).await?;
-        servers.spawn(listener, http::app_metrics_router(state, tokens.metrics()));
+        servers.spawn(listener, router);
     }
 
     log_target(config)?;

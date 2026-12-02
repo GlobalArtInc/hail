@@ -39,6 +39,12 @@ const FAILED_ATTEMPTS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
 const REQUESTS_PER_MINUTE: RangeInclusive<u32> = 1..=1_000_000;
 const SECONDS_PER_DAY: u64 = 24 * 3600;
 const MAX_TRUSTED_PROXIES: usize = 64;
+const DEFAULT_CREDENTIALS_PER_MINUTE: u32 = 30;
+const DEFAULT_CREDENTIALS_PER_USER_PER_MINUTE: u32 = 120;
+const DEFAULT_AUDITED_DENIALS_PER_MINUTE: u32 = 10;
+const CREDENTIALS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
+const CREDENTIALS_PER_USER_PER_MINUTE: RangeInclusive<u32> = 1..=100_000;
+const AUDITED_DENIALS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -66,6 +72,9 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
     "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE",
     "HAIL_TOKENS_REQUESTS_PER_MINUTE",
+    "HAIL_CREDENTIALS_PER_MINUTE",
+    "HAIL_CREDENTIALS_PER_USER_PER_MINUTE",
+    "HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +144,24 @@ pub struct Config {
     pub log: LogConfig,
     pub secrets: SecretsConfig,
     pub tokens: TokenConfig,
+    pub credentials: CredentialsConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialsConfig {
+    pub per_minute: u32,
+    pub per_user_per_minute: u32,
+    pub audited_denials_per_minute: u32,
+}
+
+impl Default for CredentialsConfig {
+    fn default() -> CredentialsConfig {
+        CredentialsConfig {
+            per_minute: DEFAULT_CREDENTIALS_PER_MINUTE,
+            per_user_per_minute: DEFAULT_CREDENTIALS_PER_USER_PER_MINUTE,
+            audited_denials_per_minute: DEFAULT_AUDITED_DENIALS_PER_MINUTE,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +317,15 @@ struct RawConfig {
     log: RawLog,
     secrets: RawSecrets,
     tokens: RawTokens,
+    credentials: RawCredentials,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawCredentials {
+    per_minute: Option<u32>,
+    per_user_per_minute: Option<u32>,
+    audited_denials_per_minute: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -458,6 +494,17 @@ impl RawConfig {
                     .requests_per_minute
                     .or(self.tokens.requests_per_minute),
             },
+            credentials: RawCredentials {
+                per_minute: top.credentials.per_minute.or(self.credentials.per_minute),
+                per_user_per_minute: top
+                    .credentials
+                    .per_user_per_minute
+                    .or(self.credentials.per_user_per_minute),
+                audited_denials_per_minute: top
+                    .credentials
+                    .audited_denials_per_minute
+                    .or(self.credentials.audited_denials_per_minute),
+            },
         }
     }
 
@@ -592,6 +639,14 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             signing_key_rotation_days: env_number(env, "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS")?,
             failed_attempts_per_minute: env_number(env, "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE")?,
             requests_per_minute: env_number(env, "HAIL_TOKENS_REQUESTS_PER_MINUTE")?,
+        },
+        credentials: RawCredentials {
+            per_minute: env_number(env, "HAIL_CREDENTIALS_PER_MINUTE")?,
+            per_user_per_minute: env_number(env, "HAIL_CREDENTIALS_PER_USER_PER_MINUTE")?,
+            audited_denials_per_minute: env_number(
+                env,
+                "HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE",
+            )?,
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
@@ -901,6 +956,29 @@ fn parse_tokens(raw: &RawTokens) -> Result<TokenConfig, ConfigError> {
     })
 }
 
+fn parse_credentials(raw: &RawCredentials) -> Result<CredentialsConfig, ConfigError> {
+    Ok(CredentialsConfig {
+        per_minute: within(
+            "credentials.per_minute",
+            raw.per_minute,
+            DEFAULT_CREDENTIALS_PER_MINUTE,
+            &CREDENTIALS_PER_MINUTE,
+        )?,
+        per_user_per_minute: within(
+            "credentials.per_user_per_minute",
+            raw.per_user_per_minute,
+            DEFAULT_CREDENTIALS_PER_USER_PER_MINUTE,
+            &CREDENTIALS_PER_USER_PER_MINUTE,
+        )?,
+        audited_denials_per_minute: within(
+            "credentials.audited_denials_per_minute",
+            raw.audited_denials_per_minute,
+            DEFAULT_AUDITED_DENIALS_PER_MINUTE,
+            &AUDITED_DENIALS_PER_MINUTE,
+        )?,
+    })
+}
+
 fn parse_trusted_proxies(entries: Option<&[String]>) -> Result<TrustedProxies, ConfigError> {
     let entries = entries.unwrap_or_default();
     if entries.len() > MAX_TRUSTED_PROXIES {
@@ -1036,6 +1114,7 @@ impl Config {
         };
         let secrets = resolve_secrets(raw.secrets)?;
         let tokens = parse_tokens(&raw.tokens)?;
+        let credentials = parse_credentials(&raw.credentials)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1056,6 +1135,7 @@ impl Config {
             log: LogConfig { level, format },
             secrets,
             tokens,
+            credentials,
         })
     }
 }
@@ -1536,6 +1616,71 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("longer than"));
+    }
+
+    #[test]
+    fn credential_limits_default_load_and_stay_within_bounds() {
+        let load = |file: &str, pairs: &[(&str, &str)]| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write(&dir, "hail.toml", file);
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(Some(&path), &env(&all)).map(|config| config.credentials)
+        };
+        let defaults = load("", &[]).unwrap();
+        assert_eq!(defaults, CredentialsConfig::default());
+        assert_eq!(
+            (
+                defaults.per_minute,
+                defaults.per_user_per_minute,
+                defaults.audited_denials_per_minute
+            ),
+            (30, 120, 10)
+        );
+        let loaded = load(
+            "[credentials]\nper_minute = 5\nper_user_per_minute = 9\naudited_denials_per_minute = 2\n",
+            &[("HAIL_CREDENTIALS_PER_USER_PER_MINUTE", "100000")],
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                loaded.per_minute,
+                loaded.per_user_per_minute,
+                loaded.audited_denials_per_minute
+            ),
+            (5, 100_000, 2)
+        );
+        for (key, value, name) in [
+            ("HAIL_CREDENTIALS_PER_MINUTE", "0", "credentials.per_minute"),
+            (
+                "HAIL_CREDENTIALS_PER_MINUTE",
+                "10001",
+                "credentials.per_minute",
+            ),
+            (
+                "HAIL_CREDENTIALS_PER_USER_PER_MINUTE",
+                "100001",
+                "credentials.per_user_per_minute",
+            ),
+            (
+                "HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE",
+                "0",
+                "credentials.audited_denials_per_minute",
+            ),
+            (
+                "HAIL_CREDENTIALS_PER_MINUTE",
+                "-1",
+                "HAIL_CREDENTIALS_PER_MINUTE",
+            ),
+        ] {
+            let error = load("", &[(key, value)]).unwrap_err().to_string();
+            assert!(error.contains(name), "{key}={value}: {error}");
+        }
+        let error = load("[credentials]\nper_hour = 1\n", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("per_hour"), "{error}");
+        assert!(unknown_env_keys(&env(&[("HAIL_CREDENTIALS_PER_MINUTE", "1")])).is_empty());
     }
 
     #[test]

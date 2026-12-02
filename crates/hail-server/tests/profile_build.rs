@@ -4,7 +4,7 @@ use hail_proto::profile::{AccountState, CredentialMode, ManualAccounts, Profile}
 use hail_proto::tolerant::UpdateReason;
 use hail_server::config::DiscoveryConfig;
 use hail_server::profile::{
-    GroupLayer, PolicyLayer, PolicyLayers, ProfileInputs, ProfileSettings, assemble,
+    GroupLayer, PolicyLayer, PolicyLayers, ProfileInputs, ProfileSettings, account_usable, assemble,
 };
 use hail_server::store::assignments::{ProfileAccountRow, ProfileServerRow};
 use serde_json::{Value, json};
@@ -203,6 +203,47 @@ fn accounts_that_cannot_be_applied_stay_in_the_profile_as_needing_an_update() {
     }
     let again = assemble(&settings(), &inputs(vec![], PolicyLayers::default()));
     assert!(again.unusable_accounts.is_empty());
+}
+
+#[test]
+fn one_account_is_usable_exactly_when_the_profile_delivers_it_parsed() {
+    let mut with_edge = settings();
+    with_edge.edge_uri = Some("sips:edge.example:5061".to_owned());
+    let mut huge = row(9, CredentialMode::Static, json!({}));
+    huge.server.port = Some(70_000);
+    let cases = [
+        (row(1, CredentialMode::Static, json!({})), true),
+        (row(2, CredentialMode::Edge, json!({})), false),
+        (
+            row(3, CredentialMode::Static, json!({"transport": "quic"})),
+            false,
+        ),
+        (row(4, CredentialMode::Static, json!([1])), false),
+        (row(5, CredentialMode::Static, json!({"srtp": 3})), false),
+        (row(6, CredentialMode::Ephemeral, json!({})), true),
+        (
+            row(7, CredentialMode::Static, json!({"nat": {"mode": "ice"}})),
+            true,
+        ),
+        (huge, false),
+    ];
+    for profile_settings in [settings(), with_edge] {
+        for (line, _) in &cases {
+            let built = assemble(
+                &profile_settings,
+                &inputs(vec![line.clone()], PolicyLayers::default()),
+            );
+            assert_eq!(
+                account_usable(&profile_settings, line),
+                built.unusable_accounts.is_empty(),
+                "{}",
+                line.id
+            );
+        }
+    }
+    for (line, usable) in &cases {
+        assert_eq!(account_usable(&settings(), line), *usable, "{}", line.id);
+    }
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use std::fmt;
+
 use hail_proto::profile::CredentialMode;
 use serde_json::Value;
 use sqlx::PgExecutor;
@@ -161,6 +163,56 @@ impl ProfileAccountRow {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub struct CredentialAccount {
+    pub account: ProfileAccountRow,
+    pub secret_ref: Option<String>,
+    pub assigned: bool,
+}
+
+impl fmt::Debug for CredentialAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CredentialAccount")
+            .field("account", &self.account)
+            .field("has_secret", &self.secret_ref.is_some())
+            .field("assigned", &self.assigned)
+            .finish()
+    }
+}
+
+pub async fn credential_account<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+    account_id: Uuid,
+) -> Result<Option<CredentialAccount>, StoreError> {
+    let row = sqlx::query(
+        "select c.id, c.aor, c.auth_user, c.display_name, c.call_display, c.credential_mode, \
+         c.unique_user_per_registration, c.secret_ref, s.id as server_id, \
+         s.domain as server_domain, s.label as server_label, s.port as server_port, \
+         s.settings as server_settings, exists (select 1 from assignment a \
+         where a.org_id = $1 and a.account_id = c.id and (a.user_id = $2 or a.group_id in \
+         (select m.group_id from group_member m where m.org_id = $1 and m.user_id = $2))) \
+         as assigned from sip_account c \
+         join sip_server s on s.org_id = c.org_id and s.id = c.sip_server_id \
+         where c.org_id = $1 and c.id = $3",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .bind(account_id)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref()
+        .map(|row| {
+            Ok(CredentialAccount {
+                account: ProfileAccountRow::from_row(row)?,
+                secret_ref: column(row, "secret_ref")?,
+                assigned: column(row, "assigned")?,
+            })
+        })
+        .transpose()
+}
+
 pub async fn profile_accounts_for_user<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
@@ -183,4 +235,39 @@ pub async fn profile_accounts_for_user<'c>(
     .fetch_all(db)
     .await?;
     rows.iter().map(ProfileAccountRow::from_row).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_account_never_prints_its_secret_reference() {
+        let reference = "0193c2a4-77aa-7c1e-9f00-5e1c90aa1234";
+        let found = CredentialAccount {
+            account: ProfileAccountRow {
+                id: Uuid::now_v7(),
+                aor: "sip:1001@pbx.example".to_owned(),
+                auth_user: None,
+                display_name: None,
+                call_display: None,
+                credential_mode: CredentialMode::Static,
+                unique_user_per_registration: false,
+                server: ProfileServerRow {
+                    id: Uuid::now_v7(),
+                    domain: "pbx.example".to_owned(),
+                    label: None,
+                    port: None,
+                    settings: Value::Null,
+                },
+            },
+            secret_ref: Some(reference.to_owned()),
+            assigned: true,
+        };
+        let shown = format!("{found:?} {found:#?}");
+        assert!(!shown.contains(reference));
+        assert!(!shown.contains("5e1c90aa"));
+        assert!(shown.contains("has_secret: true"));
+        assert!(shown.contains("sip:1001@pbx.example"));
+    }
 }

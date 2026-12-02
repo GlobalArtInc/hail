@@ -101,9 +101,30 @@ pub fn profile() {}
     security(("bearer" = [])),
     responses(
         (status = 200, body = CredentialsResponse, content_type = "application/json"),
+        (status = 400, body = Problem, content_type = "application/problem+json",
+            description = "invalid_body: the body is neither empty nor an empty JSON object"),
         (status = 401, body = Problem, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer error=\"invalid_token\""))),
-        (status = 404, body = Problem, content_type = "application/problem+json")
+        (status = 403, body = Problem, content_type = "application/problem+json",
+            description = "console_forbidden: console sessions never receive SIP credentials"),
+        (status = 404, body = Problem, content_type = "application/problem+json",
+            description = "account_not_found: the account does not exist or is not assigned to the user"),
+        (status = 408, body = Problem, content_type = "application/problem+json",
+            description = "body_timeout: the request body was not received in time"),
+        (status = 409, body = Problem, content_type = "application/problem+json",
+            description = "credential_mode_unsupported, no_credentials or account_unusable"),
+        (status = 413, body = Problem, content_type = "application/problem+json",
+            description = "body_too_large: the request body is too large or unreadable"),
+        (status = 415, body = Problem, content_type = "application/problem+json",
+            description = "unsupported_media_type: a non-empty body must be application/json"),
+        (status = 429, body = Problem, content_type = "application/problem+json",
+            description = "rate_limited: too many credential requests for the session or the user",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry"))),
+        (status = 500, body = Problem, content_type = "application/problem+json",
+            description = "internal: the server failed to process the request"),
+        (status = 503, body = Problem, content_type = "application/problem+json",
+            description = "unavailable: the store or the audit log is temporarily unavailable",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
     )
 )]
 pub fn credentials() {}

@@ -186,6 +186,10 @@ fn needs_update(row: &ProfileAccountRow, reason: Unusable) -> Tolerant<Account> 
     })
 }
 
+pub fn account_usable(settings: &ProfileSettings, row: &ProfileAccountRow) -> bool {
+    account(row, settings).is_ok()
+}
+
 pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProfile {
     let MergedPolicy {
         mut policy,

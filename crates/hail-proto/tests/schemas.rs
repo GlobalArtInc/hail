@@ -109,6 +109,19 @@ fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
             &document["paths"]["/oauth/challenge"]["post"]["responses"][status]["headers"];
         assert!(headers.get("Retry-After").is_some(), "{status}");
     }
+    let credentials =
+        &document["paths"]["/api/v1/me/accounts/{id}/credentials"]["post"]["responses"];
+    for status in [
+        "200", "400", "401", "403", "404", "408", "409", "413", "415", "429", "500", "503",
+    ] {
+        assert!(credentials.get(status).is_some(), "{status}");
+    }
+    for status in ["429", "503"] {
+        assert!(
+            credentials[status]["headers"].get("Retry-After").is_some(),
+            "{status}"
+        );
+    }
 }
 
 #[test]

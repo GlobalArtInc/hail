@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use axum::body::{Body, Bytes, to_bytes};
+use axum::body::{Body, Bytes, HttpBody, to_bytes};
 use axum::extract::{FromRef, MatchedPath, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
@@ -13,7 +13,7 @@ use axum::{Extension, Router};
 use sqlx::PgPool;
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::api;
+use crate::api::{self, CredentialsApi, CredentialsMetrics};
 use crate::discovery::{self, DiscoveryState};
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
@@ -41,6 +41,9 @@ pub enum BodyError {
 }
 
 pub async fn read_body(readers: &Semaphore, body: Body, limit: usize) -> Result<Bytes, BodyError> {
+    if body.is_end_stream() {
+        return Ok(Bytes::new());
+    }
     let Ok(_permit) = readers.try_acquire() else {
         return Err(BodyError::Busy);
     };
@@ -125,14 +128,26 @@ pub fn main_router(state: AppState, serve_metrics: bool) -> Router {
     with_instrumentation(base_routes(serve_metrics), state)
 }
 
-pub fn app_router(state: AppState, oauth: OAuthState, serve_metrics: bool) -> Router {
+pub fn app_router_with(
+    state: AppState,
+    oauth: OAuthState,
+    credentials: CredentialsApi,
+    serve_metrics: bool,
+) -> Router {
     let tokens = oauth.tokens().clone();
     let discovery = state.discovery.config.clone();
+    let credential_metrics = credentials.metrics();
     let readers = oauth.body_readers();
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
-        .merge(api::router(tokens.clone(), &discovery, readers))
-        .layer(Extension(tokens.metrics()));
+        .merge(api::router(
+            tokens.clone(),
+            &discovery,
+            readers,
+            credentials,
+        ))
+        .layer(Extension(tokens.metrics()))
+        .layer(Extension(credential_metrics));
     with_instrumentation(router, state)
 }
 
@@ -144,6 +159,18 @@ pub fn app_metrics_router(state: AppState, tokens: Arc<TokenMetrics>) -> Router 
     let router = Router::new()
         .route("/metrics", get(metrics))
         .layer(Extension(tokens));
+    with_instrumentation(router, state)
+}
+
+pub fn app_metrics_router_with(
+    state: AppState,
+    tokens: Arc<TokenMetrics>,
+    credentials: Arc<CredentialsMetrics>,
+) -> Router {
+    let router = Router::new()
+        .route("/metrics", get(metrics))
+        .layer(Extension(tokens))
+        .layer(Extension(credentials));
     with_instrumentation(router, state)
 }
 
@@ -211,10 +238,14 @@ async fn readyz(State(state): State<AppState>) -> Response {
 async fn metrics(
     State(state): State<AppState>,
     tokens: Option<Extension<Arc<TokenMetrics>>>,
+    credentials: Option<Extension<Arc<CredentialsMetrics>>>,
 ) -> Response {
     let rendered = state.metrics.render(&state.pool).and_then(|mut body| {
         if let Some(Extension(tokens)) = tokens {
             body.extend(tokens.render()?);
+        }
+        if let Some(Extension(credentials)) = credentials {
+            body.extend(credentials.render());
         }
         Ok(body)
     });

@@ -1,13 +1,13 @@
 use axum::Extension;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hail_proto::Timestamp;
 use hail_proto::device::{Device, DeviceStatus, DeviceUpdate, HpkeSuite, Platform};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::BodyReaders;
+use super::{BodyReaders, JSON, is_json};
 use crate::auth::{self, AuthContext, problem};
 use crate::http::{self, BodyError};
 use crate::store::audit::{self, NewAuditEvent};
@@ -19,7 +19,6 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_MODEL_CHARS: usize = 128;
 const MAX_OS_VERSION_CHARS: usize = 64;
 const MAX_HANDLE_CHARS: usize = 4096;
-const JSON: &str = "application/json";
 const HPKE_SUITE: &str = "x25519-sha256-chacha20poly1305";
 const UPDATED_ACTION: &str = "device_updated";
 
@@ -98,14 +97,6 @@ pub async fn show(State(tokens): State<TokenService>, context: AuthContext) -> R
         Ok(_) => no_device(),
         Err(error) => store_failure(&error),
     }
-}
-
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case(JSON))
 }
 
 fn text(value: Option<String>, limit: usize) -> Result<Option<String>, ()> {
