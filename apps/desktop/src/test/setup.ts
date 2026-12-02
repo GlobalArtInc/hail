@@ -9,6 +9,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     'matchMedia',
     vi.fn((query: string) => ({

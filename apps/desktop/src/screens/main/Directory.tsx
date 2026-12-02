@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
 import { matchesQuery, partyFromContact } from '../../backend/party';
@@ -59,6 +59,13 @@ export function Directory() {
   const flat = groupByLetter(results).flatMap((group) => group.contacts);
   const selected = flat.find((contact) => contact.id === selectedId) ?? flat[0] ?? null;
 
+  const selectedKey = selected === null ? null : selected.id;
+  useEffect(() => {
+    if (selectedKey !== null) {
+      document.getElementById(`dir-${selectedKey}`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selectedKey]);
+
   const moveSelection = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = selected === null ? -1 : flat.findIndex((contact) => contact.id === selected.id);
     if (event.key === 'ArrowDown') {
@@ -67,6 +74,15 @@ export function Directory() {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setSelectedId(flat[Math.max(0, index - 1)]?.id ?? null);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setSelectedId(flat[0]?.id ?? null);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setSelectedId(flat[flat.length - 1]?.id ?? null);
+    } else if (event.key === 'Enter' && selected !== null) {
+      event.preventDefault();
+      target.call(partyFromContact(selected));
     }
   };
 

@@ -151,21 +151,23 @@ export function ListRow({
     }
   };
   return (
-    <div
-      id={id}
-      className="person"
-      role="option"
-      aria-selected={selected === true}
-      tabIndex={-1}
-      onClick={onSelect}
-      onKeyDown={handleKey}
-    >
-      <Avatar name={avatar} />
-      <div>
-        <strong>{title}</strong>
-        <span>{subtitle}</span>
+    <div className={`person${selected === true ? ' person-selected' : ''}`}>
+      <div
+        id={id}
+        className="person-main"
+        role="option"
+        aria-selected={selected === true}
+        tabIndex={-1}
+        onClick={onSelect}
+        onKeyDown={handleKey}
+      >
+        <Avatar name={avatar} />
+        <div>
+          <strong>{title}</strong>
+          <span>{subtitle}</span>
+        </div>
+        {tail === undefined ? null : <span className="tail">{tail}</span>}
       </div>
-      {tail === undefined ? null : <span className="tail">{tail}</span>}
       {action}
     </div>
   );

@@ -84,7 +84,7 @@ describe('call screen', () => {
     const backend = renderApp('call', '#/call');
     await user.click(screen.getByRole('button', { name: 'Transfer' }));
     const sheet = screen.getByRole('dialog', { name: 'Transfer Marcus Chen' });
-    await user.type(within(sheet).getByRole('searchbox', { name: 'Name or number' }), 'priya n');
+    await user.type(within(sheet).getByRole('combobox', { name: 'Name or number' }), 'priya n');
     await user.click(within(sheet).getByRole('button', { name: 'Talk first' }));
     expect(backend.getSnapshot().transfer).not.toBeNull();
     expect(await screen.findByRole('button', { name: 'Complete transfer' })).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
 import { matchesQuery, partyFromContact } from '../../backend/party';
@@ -17,6 +17,7 @@ export function TransferSheet({ call, onClose }: TransferSheetProps) {
   const t = useT();
   const snapshot = useSnapshot();
   const actions = useActions();
+  const listId = useId();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const matches = snapshot.contacts
@@ -25,6 +26,7 @@ export function TransferSheet({ call, onClose }: TransferSheetProps) {
     .slice(0, MAX_RESULTS);
   const index = Math.min(selectedIndex, matches.length - 1);
   const chosen = matches[index];
+  const optionId = (contactId: string) => `${listId}-${contactId}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -72,6 +74,11 @@ export function TransferSheet({ call, onClose }: TransferSheetProps) {
     >
       <SearchField
         label={t('app.transfer.search')}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-controls={listId}
+        aria-expanded={matches.length > 0}
+        aria-activedescendant={chosen === undefined ? undefined : optionId(chosen.id)}
         value={query}
         data-autofocus
         autoComplete="off"
@@ -81,10 +88,11 @@ export function TransferSheet({ call, onClose }: TransferSheetProps) {
         }}
         onKeyDown={onKeyDown}
       />
-      <div role="listbox" aria-label={t('app.keypad.matches')}>
+      <div id={listId} role="listbox" aria-label={t('app.keypad.matches')}>
         {matches.map((contact, position) => (
           <ListRow
             key={contact.id}
+            id={optionId(contact.id)}
             selected={position === index}
             avatar={contact.name}
             title={<Highlight text={contact.name} query={query} />}
