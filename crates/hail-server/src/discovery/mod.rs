@@ -1,3 +1,4 @@
+mod cache;
 mod document;
 mod handler;
 mod plugin;
@@ -7,7 +8,12 @@ use std::sync::Arc;
 
 use crate::config::DiscoveryConfig;
 
-pub use document::{BuildError, build_document};
+use cache::DocumentCache;
+
+pub use cache::{DOCUMENT_TTL, DiscoveryTiming, FAILURE_TTL, SOURCE_TIMEOUT};
+pub use document::{
+    AUTHORIZE_PATH, BuildError, CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH, build_document,
+};
 pub use handler::{CACHE_CONTROL, DISCOVERY_PATH, discovery};
 pub use plugin::{AuthMethodPlugin, DuplicateKind, PasswordPlugin, PluginError, PluginRegistry};
 pub use source::{MethodRow, MethodRows, MethodSource, NoMethods, SourceError, StaticMethods};
@@ -21,6 +27,8 @@ pub struct DiscoveryState {
     pub source: Arc<dyn MethodSource>,
     pub plugins: Arc<PluginRegistry>,
     pub dev_mode: DevMode,
+    pub timing: DiscoveryTiming,
+    cache: Arc<DocumentCache>,
 }
 
 impl DiscoveryState {
@@ -35,7 +43,19 @@ impl DiscoveryState {
             source,
             plugins: Arc::new(plugins),
             dev_mode,
+            timing: DiscoveryTiming::default(),
+            cache: Arc::new(DocumentCache::default()),
         }
+    }
+
+    pub fn with_timing(mut self, timing: DiscoveryTiming) -> DiscoveryState {
+        self.timing = timing;
+        self.cache = Arc::new(DocumentCache::default());
+        self
+    }
+
+    fn cache(&self) -> &DocumentCache {
+        &self.cache
     }
 
     pub fn without_methods(config: DiscoveryConfig) -> DiscoveryState {

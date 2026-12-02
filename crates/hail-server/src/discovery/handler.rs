@@ -1,21 +1,13 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use sha2::{Digest, Sha256};
 
 use super::DiscoveryState;
-use super::document::{BuildError, build_document};
 
 pub const DISCOVERY_PATH: &str = "/.well-known/hail";
-pub const CACHE_CONTROL: &str = "public, max-age=60";
+pub const CACHE_CONTROL: &str = "public, max-age=300";
 const JSON: &str = "application/json";
 const NO_STORE: &str = "no-store";
-
-fn etag_for(body: &[u8]) -> String {
-    let digest = Sha256::digest(body);
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("\"{hex}\"")
-}
 
 fn none_match(headers: &HeaderMap, etag: &str) -> bool {
     headers
@@ -38,35 +30,13 @@ fn failure(status: StatusCode) -> Response {
 }
 
 pub async fn discovery(State(state): State<DiscoveryState>, headers: HeaderMap) -> Response {
-    let document = match build_document(&state).await {
-        Ok(document) => document,
-        Err(error) => {
-            tracing::error!(%error, "cannot build the discovery document");
-            return failure(match error {
-                BuildError::Source(_) => StatusCode::SERVICE_UNAVAILABLE,
-                BuildError::Endpoint(_) | BuildError::Invalid(_) => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-            });
-        }
-    };
-    let body = match serde_json::to_vec(&document) {
-        Ok(body) => body,
-        Err(error) => {
-            tracing::error!(%error, "cannot serialize the discovery document");
-            return failure(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let etag_text = etag_for(&body);
-    let etag = match HeaderValue::from_str(&etag_text) {
-        Ok(etag) => etag,
-        Err(error) => {
-            tracing::error!(%error, "cannot encode the discovery ETag");
-            return failure(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+    let rendered = match state.cache().get(&state).await {
+        Ok(rendered) => rendered,
+        Err(status) => return failure(status),
     };
     let cache_control = HeaderValue::from_static(CACHE_CONTROL);
-    if none_match(&headers, &etag_text) {
+    let etag = rendered.etag.clone();
+    if none_match(&headers, &rendered.etag_text) {
         return (
             StatusCode::NOT_MODIFIED,
             [(header::ETAG, etag), (header::CACHE_CONTROL, cache_control)],
@@ -80,7 +50,7 @@ pub async fn discovery(State(state): State<DiscoveryState>, headers: HeaderMap) 
             (header::CACHE_CONTROL, cache_control),
             (header::ETAG, etag),
         ],
-        body,
+        rendered.body.clone(),
     )
         .into_response()
 }

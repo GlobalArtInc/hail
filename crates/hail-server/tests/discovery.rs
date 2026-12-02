@@ -1,14 +1,16 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use hail_proto::discovery::DiscoveryDocument;
+use hail_proto::discovery::{DiscoveryDocument, EndpointName};
 use hail_server::config::DiscoveryConfig;
 use hail_server::discovery::{
-    CACHE_CONTROL, DISCOVERY_PATH, DevMode, DiscoveryState, MethodRow, MethodRows, MethodSource,
-    NoMethods, PluginRegistry, SourceError, StaticMethods,
+    AUTHORIZE_PATH, AuthMethodPlugin, CACHE_CONTROL, CHALLENGE_PATH, DISCOVERY_PATH, DevMode,
+    DiscoveryState, DiscoveryTiming, MethodRow, MethodRows, MethodSource, NoMethods,
+    PasswordPlugin, PluginRegistry, REVOKE_PATH, SourceError, StaticMethods, TOKEN_PATH,
 };
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
@@ -37,6 +39,42 @@ impl MethodSource for BrokenSource {
     }
 }
 
+struct CountingSource {
+    rows: Vec<MethodRow>,
+    calls: Arc<AtomicUsize>,
+    delay: Duration,
+    fail: bool,
+}
+
+fn counting(
+    rows: Vec<MethodRow>,
+    delay: Duration,
+    fail: bool,
+) -> (Arc<CountingSource>, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let source = CountingSource {
+        rows,
+        calls: calls.clone(),
+        delay,
+        fail,
+    };
+    (Arc::new(source), calls)
+}
+
+impl MethodSource for CountingSource {
+    fn list_enabled_ordered(&self) -> MethodRows<'_> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            tokio::time::sleep(self.delay).await;
+            if self.fail {
+                Err(SourceError::new("database is down"))
+            } else {
+                Ok(self.rows.clone())
+            }
+        })
+    }
+}
+
 fn row(id: &str, kind: &str, enabled: bool, position: i32) -> MethodRow {
     MethodRow {
         id: id.to_owned(),
@@ -48,18 +86,53 @@ fn row(id: &str, kind: &str, enabled: bool, position: i32) -> MethodRow {
     }
 }
 
+const NO_CACHE: DiscoveryTiming = DiscoveryTiming {
+    ttl: Duration::ZERO,
+    failure_ttl: Duration::ZERO,
+    source_timeout: Duration::from_secs(2),
+};
+
 fn router_with(source: Arc<dyn MethodSource>, dev_mode: DevMode) -> Router {
+    router_full(
+        source,
+        dev_mode,
+        DiscoveryConfig::new(ISSUER.parse().unwrap()),
+        NO_CACHE,
+    )
+}
+
+fn router_timed(source: Arc<dyn MethodSource>, timing: DiscoveryTiming) -> Router {
+    router_full(
+        source,
+        DevMode::default(),
+        DiscoveryConfig::new(ISSUER.parse().unwrap()),
+        timing,
+    )
+}
+
+fn router_full(
+    source: Arc<dyn MethodSource>,
+    dev_mode: DevMode,
+    config: DiscoveryConfig,
+    timing: DiscoveryTiming,
+) -> Router {
+    router_state(
+        DiscoveryState::new(config, source, PluginRegistry::stage_one(), dev_mode)
+            .with_timing(timing),
+    )
+}
+
+fn router_state(discovery: DiscoveryState) -> Router {
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(200))
         .connect_lazy("postgres://hail:hail@127.0.0.1:1/hail")
         .unwrap();
-    let config = DiscoveryConfig::new(ISSUER.parse().unwrap());
     http::main_router(
         AppState {
             pool,
             metrics: Arc::new(Metrics::new().unwrap()),
             readiness: Arc::new(Readiness::new()),
-            discovery: DiscoveryState::new(config, source, PluginRegistry::stage_one(), dev_mode),
+            discovery,
         },
         true,
     )
@@ -202,7 +275,7 @@ async fn cache_headers_and_conditional_requests() {
     let app = router(vec![row("local", "password", true, 0)]);
     let (headers, _) = fetch(&app).await;
     assert_eq!(headers[header::CACHE_CONTROL], CACHE_CONTROL);
-    assert_eq!(CACHE_CONTROL, "public, max-age=60");
+    assert_eq!(CACHE_CONTROL, "public, max-age=300");
     let etag = headers[header::ETAG].to_str().unwrap().to_owned();
 
     let (status, not_modified, body) = send(&app, Method::GET, &[("if-none-match", &etag)]).await;
@@ -212,8 +285,12 @@ async fn cache_headers_and_conditional_requests() {
     assert_eq!(not_modified[header::CACHE_CONTROL], CACHE_CONTROL);
 
     let listed = format!("\"other\", {etag}");
-    let (status, _, _) = send(&app, Method::GET, &[("if-none-match", &listed)]).await;
-    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    let weak = format!("W/{etag}");
+    for matching in [listed.as_str(), weak.as_str(), "*"] {
+        let (status, _, body) = send(&app, Method::GET, &[("if-none-match", matching)]).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{matching}");
+        assert!(body.is_empty());
+    }
 
     let (status, _, body) = send(&app, Method::GET, &[("if-none-match", "\"stale\"")]).await;
     assert_eq!(status, StatusCode::OK);
@@ -286,6 +363,221 @@ async fn metrics_see_the_route_by_its_template() {
     .unwrap();
     assert!(body.contains(r#"hail_http_requests_total{code="200",route="/.well-known/hail"} 1"#));
     assert!(body.contains(r#"hail_http_requests_total{code="405",route="/.well-known/hail"} 1"#));
+}
+
+#[tokio::test]
+async fn head_content_length_equals_the_get_body_length() {
+    let app = router(vec![row("local", "password", true, 0)]);
+    let (_, get_headers, body) = send(&app, Method::GET, &[]).await;
+    let (_, head_headers, head_body) = send(&app, Method::HEAD, &[]).await;
+    assert!(head_body.is_empty());
+    let expected = body.len().to_string();
+    assert_eq!(head_headers[header::CONTENT_LENGTH], expected.as_str());
+    assert_eq!(get_headers[header::CONTENT_LENGTH], expected.as_str());
+}
+
+#[tokio::test]
+async fn request_headers_never_change_issuer_or_endpoints() {
+    let app = router(vec![row("local", "password", true, 0)]);
+    let (_, plain) = fetch(&app).await;
+    let (status, _, spoofed) = send(
+        &app,
+        Method::GET,
+        &[
+            ("host", "evil.example"),
+            ("x-forwarded-host", "evil.example"),
+            ("x-forwarded-proto", "http"),
+            ("forwarded", "host=evil.example;proto=http"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(spoofed, plain);
+    let document = DiscoveryDocument::parse(&spoofed).unwrap();
+    assert_eq!(document.issuer.as_str(), ISSUER);
+    assert!(!spoofed.contains("evil.example"));
+    for name in EndpointName::ALL {
+        let url = document.endpoint_url(name).unwrap();
+        assert_eq!(url.origin(), document.issuer.url().origin());
+    }
+}
+
+#[tokio::test]
+async fn endpoint_paths_are_the_public_constants() {
+    let app = router(Vec::new());
+    let (_, body) = fetch(&app).await;
+    let endpoints = DiscoveryDocument::parse(&body).unwrap().endpoints;
+    assert_eq!(endpoints.authorize.as_str(), AUTHORIZE_PATH);
+    assert_eq!(endpoints.token.as_str(), TOKEN_PATH);
+    assert_eq!(endpoints.challenge.as_str(), CHALLENGE_PATH);
+    assert_eq!(endpoints.revoke.as_str(), REVOKE_PATH);
+}
+
+#[tokio::test]
+async fn endpoints_resolve_from_the_origin_root() {
+    let config = DiscoveryConfig::new("https://hail.example.com/prefix".parse().unwrap());
+    let app = router_full(Arc::new(NoMethods), DevMode::default(), config, NO_CACHE);
+    let (_, body) = fetch(&app).await;
+    let document = DiscoveryDocument::parse(&body).unwrap();
+    assert_eq!(document.issuer.as_str(), "https://hail.example.com/prefix");
+    assert_eq!(
+        document.endpoint_url(EndpointName::Token).unwrap().as_str(),
+        "https://hail.example.com/oauth/token"
+    );
+}
+
+#[tokio::test]
+async fn oversized_and_duplicate_rows_are_skipped() {
+    let mut long_label = row("long-label", "password", true, 1);
+    long_label.label = "x".repeat(101);
+    let mut second = row("dup", "password", true, 3);
+    second.label = "second".to_owned();
+    let mut longest_id = row(&"i".repeat(128), "password", true, 4);
+    longest_id.label = "x".repeat(100);
+    let app = router(vec![
+        row(&"i".repeat(129), "password", true, 0),
+        long_label,
+        row("dup", "password", true, 2),
+        second,
+        longest_id,
+    ]);
+    let (_, body) = fetch(&app).await;
+    let document = DiscoveryDocument::parse(&body).unwrap();
+    let methods: Vec<_> = document
+        .methods()
+        .map(|method| (method.id.clone(), method.label.clone()))
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            ("dup".to_owned(), "label of dup".to_owned()),
+            ("i".repeat(128), "x".repeat(100)),
+        ]
+    );
+}
+
+struct RenamingPlugin;
+
+impl AuthMethodPlugin for RenamingPlugin {
+    fn kind(&self) -> hail_proto::discovery::MethodType {
+        hail_proto::discovery::MethodType::Password
+    }
+
+    fn flow(&self) -> hail_proto::discovery::Flow {
+        hail_proto::discovery::Flow::Challenge
+    }
+
+    fn describe(
+        &self,
+        row: &MethodRow,
+    ) -> Result<hail_proto::discovery::AuthMethod, hail_server::discovery::PluginError> {
+        let mut method = PasswordPlugin.describe(row)?;
+        method.id = "other".to_owned();
+        Ok(method)
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_that_changes_the_row_id_is_skipped() {
+    let mut plugins = PluginRegistry::new();
+    plugins.register(Arc::new(RenamingPlugin)).unwrap();
+    let source = Arc::new(VerbatimRows(vec![row("local", "password", true, 0)]));
+    let state = DiscoveryState::new(
+        DiscoveryConfig::new(ISSUER.parse().unwrap()),
+        source,
+        plugins,
+        DevMode::default(),
+    )
+    .with_timing(NO_CACHE);
+    assert!(method_ids(&router_state(state)).await.is_empty());
+}
+
+#[test]
+fn plugin_errors_do_not_contain_the_method_config() {
+    for (id, label) in [("local", ""), ("", "Local")] {
+        let mut blank = row(id, "password", true, 0);
+        blank.label = label.to_owned();
+        let error = PasswordPlugin.describe(&blank).unwrap_err().to_string();
+        assert!(!error.contains(SECRET_CONFIG) && !error.contains("bind_password"));
+    }
+}
+
+#[tokio::test]
+async fn the_document_is_built_once_per_ttl_and_rebuilt_after_it() {
+    let (source, calls) = counting(
+        vec![row("local", "password", true, 0)],
+        Duration::ZERO,
+        false,
+    );
+    let timing = DiscoveryTiming {
+        ttl: Duration::from_millis(200),
+        ..NO_CACHE
+    };
+    let app = router_timed(source, timing);
+    let (first, _) = fetch(&app).await;
+    let (second, _) = fetch(&app).await;
+    assert_eq!(first[header::ETAG], second[header::ETAG]);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fetch(&app).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn concurrent_requests_share_one_rebuild() {
+    let (source, calls) = counting(
+        vec![row("local", "password", true, 0)],
+        Duration::from_millis(150),
+        false,
+    );
+    let timing = DiscoveryTiming {
+        ttl: Duration::from_secs(60),
+        ..NO_CACHE
+    };
+    let app = router_timed(source, timing);
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let app = app.clone();
+        requests.spawn(async move { send(&app, Method::GET, &[]).await.0 });
+    }
+    while let Some(status) = requests.join_next().await {
+        assert_eq!(status.unwrap(), StatusCode::OK);
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn source_failures_are_cached_briefly_and_stay_503() {
+    let (source, calls) = counting(Vec::new(), Duration::ZERO, true);
+    let timing = DiscoveryTiming {
+        failure_ttl: Duration::from_millis(200),
+        ..NO_CACHE
+    };
+    let app = router_timed(source, timing);
+    for _ in 0..2 {
+        let (status, headers, _) = send(&app, Method::GET, &[]).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    send(&app, Method::GET, &[]).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_source_that_does_not_answer_times_out_with_503() {
+    let (source, _) = counting(Vec::new(), Duration::from_secs(30), false);
+    let timing = DiscoveryTiming {
+        source_timeout: Duration::from_millis(100),
+        ..NO_CACHE
+    };
+    let app = router_timed(source, timing);
+    let started = std::time::Instant::now();
+    let (status, headers, _) = send(&app, Method::GET, &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 fn serve_failure(env: &[(&str, &str)]) -> String {
