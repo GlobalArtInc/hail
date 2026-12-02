@@ -700,6 +700,7 @@ dependencies = [
  "time",
  "url",
  "utoipa",
+ "zeroize",
 ]
 
 [[package]]
