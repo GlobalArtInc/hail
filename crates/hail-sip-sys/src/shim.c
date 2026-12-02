@@ -12,6 +12,10 @@ _Static_assert(offsetof(struct tmr, arg) == HAIL_TMR_ARG, "struct tmr arg offset
 _Static_assert(offsetof(struct tmr, jfs) == HAIL_TMR_JFS, "struct tmr jfs offset differs from ffi.rs");
 _Static_assert(offsetof(struct tmr, file) == HAIL_TMR_FILE, "struct tmr file offset differs from ffi.rs");
 _Static_assert(offsetof(struct tmr, line) == HAIL_TMR_LINE, "struct tmr line offset differs from ffi.rs");
+_Static_assert(KEYCODE_REL == 0x04, "KEYCODE_REL differs from ffi.rs");
+_Static_assert(DTMFMODE_RTP_EVENT == 0 && DTMFMODE_SIP_INFO == 1 && DTMFMODE_AUTO == 2, "enum dtmfmode differs from ffi.rs");
+_Static_assert(SDP_INACTIVE == 0 && SDP_RECVONLY == 1 && SDP_SENDONLY == 2 && SDP_SENDRECV == 3, "enum sdp_dir differs from ffi.rs");
+_Static_assert(sizeof(enum dtmfmode) == sizeof(int) && sizeof(enum sdp_dir) == sizeof(int), "enum size differs from c_int");
 
 size_t hail_sip_tmr_layout(size_t field)
 {
