@@ -80,6 +80,29 @@ describe('MockBackend calls', () => {
     backend.actions.transferTalkFirst(original, partyFromContact(contactByName('Priya Nair')));
     backend.actions.completeTransfer();
     expect(backend.getSnapshot().calls).toHaveLength(0);
+    expect(backend.getSnapshot().transfer).toBeNull();
+  });
+
+  it('dissolves the transfer when either of its calls hangs up', () => {
+    const backend = new MockBackend('call');
+    const original = backend.getSnapshot().calls[0]?.id ?? '';
+    backend.actions.transferTalkFirst(original, partyFromContact(contactByName('Priya Nair')));
+    const consult = backend.getSnapshot().transfer?.consultCallId ?? '';
+    backend.actions.hangUp(original);
+    let snapshot = backend.getSnapshot();
+    expect(snapshot.transfer).toBeNull();
+    expect(snapshot.calls.map((call) => call.id)).toEqual([consult]);
+    expect(snapshot.calls[0]?.phase).toBe('talking');
+    expect(snapshot.focusedCallId).toBe(consult);
+
+    const second = new MockBackend('call');
+    const first = second.getSnapshot().calls[0]?.id ?? '';
+    second.actions.transferTalkFirst(first, partyFromContact(contactByName('Priya Nair')));
+    second.actions.hangUp(second.getSnapshot().transfer?.consultCallId ?? '');
+    snapshot = second.getSnapshot();
+    expect(snapshot.transfer).toBeNull();
+    expect(snapshot.calls.map((call) => call.phase)).toEqual(['talking']);
+    expect(snapshot.focusedCallId).toBe(first);
   });
 });
 
@@ -116,6 +139,20 @@ describe('MockBackend sign-in', () => {
     backend.actions.submitChallenge({ password: 'locked' });
     expect(backend.getSnapshot().signIn.step).toBe('locked');
     expect(backend.getSnapshot().session).toBe('needs-sign-in');
+  });
+
+  it('applies only the address lookup that is still current', () => {
+    const backend = new MockBackend('first-run');
+    backend.actions.submitAddress('a@first.example');
+    vi.advanceTimersByTime(300);
+    backend.actions.signInRestart();
+    backend.actions.submitAddress('b@second.example');
+    vi.advanceTimersByTime(300);
+    expect(backend.getSnapshot().signIn.step).toBe('resolving');
+    expect(backend.getSnapshot().signIn.address).toBe('b@second.example');
+    vi.advanceTimersByTime(300);
+    expect(backend.getSnapshot().signIn.step).toBe('methods');
+    expect(backend.getSnapshot().signIn.address).toBe('b@second.example');
   });
 
   it('refuses an unsupported method and resolves failure domains', () => {

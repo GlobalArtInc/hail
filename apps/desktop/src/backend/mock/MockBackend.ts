@@ -52,6 +52,7 @@ export class MockBackend implements HailBackend {
   private ticker: ReturnType<typeof setInterval> | null = null;
   private tick = 0;
   private serial = 0;
+  private signInEpoch = 0;
 
   constructor(initialScenario = 'ready') {
     this.snapshot = this.finish(
@@ -174,17 +175,29 @@ export class MockBackend implements HailBackend {
   }
 
   private removeCalls(ids: readonly string[]): void {
+    const transfer = this.snapshot.transfer;
+    const dissolved =
+      transfer !== null &&
+      (ids.includes(transfer.originalCallId) || ids.includes(transfer.consultCallId));
     const removed = this.snapshot.calls.filter((call) => ids.includes(call.id));
     const remaining = this.snapshot.calls.filter((call) => !ids.includes(call.id));
-    const resumed = remaining.map((call): Call =>
-      remaining.length === 1 && call.phase === 'held' ? { ...call, phase: 'talking' } : call,
-    );
-    const focused = resumed.some((call) => call.id === this.snapshot.focusedCallId)
-      ? this.snapshot.focusedCallId
+    const resumed = remaining.map((call): Call => {
+      if (dissolved && call.id === transfer.originalCallId && call.phase === 'consult-waiting') {
+        return { ...call, phase: 'talking' };
+      }
+      return remaining.length === 1 && call.phase === 'held' ? { ...call, phase: 'talking' } : call;
+    });
+    const preferred =
+      dissolved && ids.includes(transfer.consultCallId)
+        ? transfer.originalCallId
+        : this.snapshot.focusedCallId;
+    const focused = resumed.some((call) => call.id === preferred)
+      ? preferred
       : (resumed[0]?.id ?? null);
     this.commit({
       calls: resumed,
       focusedCallId: focused,
+      transfer: dissolved ? null : transfer,
       history: [...removed.map((call) => this.historyFor(call)), ...this.snapshot.history],
     });
   }
@@ -196,6 +209,7 @@ export class MockBackend implements HailBackend {
   }
 
   private setSignIn(next: SignInState): void {
+    this.signInEpoch += 1;
     this.commit({ signIn: next });
   }
 
@@ -316,8 +330,9 @@ export class MockBackend implements HailBackend {
           return;
         }
         this.setSignIn({ ...SIGN_IN_START, step: 'resolving', address: trimmed, domain: null });
+        const epoch = this.signInEpoch;
         this.schedule(() => {
-          if (this.snapshot.signIn.step === 'resolving') {
+          if (epoch === this.signInEpoch) {
             this.setSignIn(resolveAddress(trimmed, this.snapshot.network === 'offline'));
           }
         }, RESOLVE_MS);
@@ -416,18 +431,6 @@ export class MockBackend implements HailBackend {
         this.commit({ incoming: this.snapshot.incoming.filter((entry) => entry.id !== callId) });
       },
       hangUp: (callId) => {
-        const transfer = this.snapshot.transfer;
-        if (transfer?.consultCallId === callId) {
-          this.removeCalls([callId]);
-          this.commit({
-            transfer: null,
-            calls: this.snapshot.calls.map((call) =>
-              call.id === transfer.originalCallId ? { ...call, phase: 'talking' as const } : call,
-            ),
-            focusedCallId: transfer.originalCallId,
-          });
-          return;
-        }
         this.removeCalls([callId]);
       },
       toggleHold: (callId) => {
@@ -462,7 +465,6 @@ export class MockBackend implements HailBackend {
           return;
         }
         this.removeCalls([transfer.originalCallId, transfer.consultCallId]);
-        this.commit({ transfer: null });
       },
       cancelTransfer: () => {
         const transfer = this.snapshot.transfer;
@@ -470,13 +472,6 @@ export class MockBackend implements HailBackend {
           return;
         }
         this.removeCalls([transfer.consultCallId]);
-        this.commit({
-          transfer: null,
-          calls: this.snapshot.calls.map((call) =>
-            call.id === transfer.originalCallId ? { ...call, phase: 'talking' as const } : call,
-          ),
-          focusedCallId: transfer.originalCallId,
-        });
       },
       toggleFavourite: (contactId) => {
         this.commit({
