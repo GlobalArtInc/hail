@@ -5,7 +5,8 @@ use hail_proto::profile::{CredentialMode, SipServer};
 use hail_server::store::{
     self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes,
     devices, groups, identity_links, organisations, policies, refresh_families, sessions,
-    signing_keys, sip_accounts, sip_servers, users,
+    signin_failures, signin_sessions, signing_keys, sip_accounts, sip_servers, user_passwords,
+    users,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -14,8 +15,10 @@ use uuid::Uuid;
 
 const FOREIGN_HASH: [u8; 32] = [9; 32];
 const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
+const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
+const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 
-const OWNED_TABLES: [&str; 18] = [
+const OWNED_TABLES: [&str; 21] = [
     "app_user",
     "app_group",
     "group_member",
@@ -34,6 +37,9 @@ const OWNED_TABLES: [&str; 18] = [
     "secret",
     "signing_key",
     "authorization_code",
+    "user_password",
+    "signin_session",
+    "signin_failure",
 ];
 
 struct Foreign {
@@ -48,6 +54,7 @@ struct Foreign {
     session: Uuid,
     family: Uuid,
     code: Uuid,
+    signin: Uuid,
 }
 
 async fn foreign_organisation(pool: &PgPool) -> Foreign {
@@ -63,6 +70,7 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
         session: Uuid::now_v7(),
         family: Uuid::now_v7(),
         code: Uuid::now_v7(),
+        signin: Uuid::now_v7(),
     };
     let fresh = Uuid::now_v7;
     let statements: Vec<(&str, Vec<Uuid>)> = vec![
@@ -154,6 +162,23 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
              created_at, expires_at) values ($2, $1, decode(repeat('0a', 32), 'hex'), 'hail-desktop', \
              $3, repeat('C', 43), now(), now() + interval '1 hour')",
             vec![f.org, f.code, f.user],
+        ),
+        (
+            "insert into user_password (org_id, user_id, hash, changed_at) \
+             values ($1, $2, '$argon2id$v=19$m=64,t=1,p=1$foreign', now())",
+            vec![f.org, f.user],
+        ),
+        (
+            "insert into signin_session (id, org_id, session_hash, method_id, user_id, step, \
+             client_id, code_challenge, credential_changed_at, created_at, last_used_at, expires_at) \
+             values ($2, $1, decode(repeat('0d', 32), 'hex'), 'other-sso', $3, 'credentials', \
+             'hail-desktop', repeat('C', 43), now(), now(), now(), now() + interval '1 hour')",
+            vec![f.org, f.signin, f.user],
+        ),
+        (
+            "insert into signin_failure (org_id, username_hash, window_start, count) \
+             values ($1, decode(repeat('0e', 32), 'hex'), now() - interval '1 day', 3)",
+            vec![f.org],
         ),
     ];
     for (sql, ids) in statements {
@@ -525,6 +550,67 @@ async fn every_store_function_ignores_another_organisation() {
     not_found!(refresh_families::revoke(p, s, f.family).await);
 
     empty!(audit::page(p, s, None, 100).await);
+
+    nothing!(users::find_for_sign_in(p, s, "bob@other.test").await);
+    not_found!(users::set_must_change_password(p, s, f.user, true).await);
+    assert_eq!(sessions::revoke_for_user(p, s, f.user).await.unwrap(), 0);
+    assert_eq!(
+        authorization_codes::delete_unused_for_user(p, s, f.user)
+            .await
+            .unwrap(),
+        0
+    );
+
+    nothing!(user_passwords::find(p, s, f.user).await);
+    refused!(user_passwords::upsert(p, s, f.user, "$argon2id$evil", false).await);
+    nothing!(user_passwords::change(p, s, f.user, now, "$argon2id$evil").await);
+    assert!(
+        !user_passwords::rehash(
+            p,
+            s,
+            f.user,
+            "$argon2id$v=19$m=64,t=1,p=1$foreign",
+            "$argon2id$evil"
+        )
+        .await
+        .unwrap()
+    );
+
+    nothing!(signin_sessions::find_by_hash(p, s, &FOREIGN_SIGNIN_HASH).await);
+    nothing!(signin_sessions::lock_active(p, s, f.signin, now).await);
+    not_found!(signin_sessions::record_failure(p, s, f.signin, now, later, 5).await);
+    let step = signin_sessions::StepChange {
+        step: "change_password",
+        user_id: f.user,
+        credential_changed_at: Some(now),
+    };
+    not_found!(signin_sessions::advance(p, s, f.signin, &step, now, later).await);
+    assert!(!signin_sessions::finish(p, s, f.signin, now).await.unwrap());
+    assert_eq!(
+        signin_sessions::delete_inactive(p, s, later).await.unwrap(),
+        0
+    );
+
+    nothing!(signin_failures::locked_until(p, s, &FOREIGN_FAILURE_KEY).await);
+    assert!(
+        !signin_failures::clear(p, s, &FOREIGN_FAILURE_KEY)
+            .await
+            .unwrap()
+    );
+    assert_eq!(signin_failures::delete_stale(p, s, later).await.unwrap(), 0);
+    let window = signin_failures::FailureWindow {
+        stale_before: now - Duration::minutes(15),
+        threshold: 1,
+    };
+    assert_eq!(
+        signin_failures::reserve(p, s, &FOREIGN_FAILURE_KEY, now, window, |_| later)
+            .await
+            .unwrap(),
+        signin_failures::Reservation::Admitted {
+            count: 1,
+            locked_until: Some(later)
+        }
+    );
 
     assert_eq!(fingerprint(&pool, f.org).await, before);
     pool.close().await;
