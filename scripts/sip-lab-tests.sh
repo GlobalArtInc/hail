@@ -17,6 +17,7 @@ wait_seconds="${SIP_LAB_WAIT_SECONDS:-180}"
 state_dir="${TMPDIR:-/tmp}/hail-sip-lab-$(id -u)"
 lock_dir="$state_dir/lock"
 owned_file="$state_dir/owned"
+run_container="hail-sip-lab-run-$$"
 export PODMAN_COMPOSE_WARNING_LOGS=false
 
 compose() {
@@ -62,6 +63,17 @@ release_lock() {
     if [ "$(cat "$lock_dir/pid" 2>/dev/null || true)" = "$$" ]; then
         rm -rf "$lock_dir"
     fi
+}
+
+remove_run_container() {
+    if podman container exists "$run_container"; then
+        podman rm -f "$run_container" >/dev/null
+    fi
+}
+
+leave() {
+    remove_run_container || echo "could not remove $run_container" >&2
+    release_lock
 }
 
 asterisk_state() {
@@ -170,7 +182,7 @@ cmd_run() {
         return 1
     fi
     podman run --rm \
-        --name "hail-sip-lab-run-$$" \
+        --name "$run_container" \
         --network "$network" \
         -v "$target_volume:/target:ro" \
         -v "$interop/.generated/ca.pem:/certs/ca.pem:ro" \
@@ -178,7 +190,8 @@ cmd_run() {
         -v "$fixtures:/fixtures:ro" \
         --entrypoint "$executable" \
         "$runner_image" \
-        --ignored --test-threads=1 "$@"
+        --ignored --test-threads=1 "$@" &
+    wait "$!"
 }
 
 cmd_down() {
@@ -208,6 +221,12 @@ cmd_clean() {
 finish() {
     local status=$?
     trap - EXIT
+    if ! remove_run_container; then
+        echo "could not remove $run_container" >&2
+        if [ "$status" -eq 0 ]; then
+            status=1
+        fi
+    fi
     if ! cmd_down; then
         echo "bringing the lab down failed" >&2
         if [ "$status" -eq 0 ]; then
@@ -221,7 +240,7 @@ finish() {
 case "${1:-}" in
     up | run | down | clean)
         take_lock
-        trap release_lock EXIT
+        trap leave EXIT
         trap 'exit 130' INT TERM
         command="$1"
         shift
