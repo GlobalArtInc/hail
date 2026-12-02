@@ -119,7 +119,7 @@ pub fn etag(reply: &Reply) -> String {
 }
 
 pub fn parse(reply: &Reply) -> Profile {
-    serde_json::from_str(&reply.text).unwrap()
+    serde_json::from_str(reply.raw()).unwrap()
 }
 
 pub fn account_ids(profile: &Profile) -> Vec<String> {

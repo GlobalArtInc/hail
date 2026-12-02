@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::str::FromStr;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use base64::Engine;
@@ -24,6 +24,7 @@ use crate::store::{OrgScope, StoreError};
 pub const RETIRED_KEY_GRACE: Duration = Duration::minutes(5);
 pub const KEY_SET_MAX_AGE: StdDuration = StdDuration::from_secs(60);
 pub const SECRET_TIMEOUT: StdDuration = StdDuration::from_secs(5);
+pub const SIGNER_RETRY_PAUSE: StdDuration = StdDuration::from_secs(1);
 const MISSING_KID_RELOAD: StdDuration = StdDuration::from_secs(1);
 const SIGNING_KEY_LOCK: i64 = 0x6861_696c_5f6b_6579;
 const SYSTEM_ACTOR: &str = "system";
@@ -159,8 +160,7 @@ struct VerifyingKey {
 }
 
 struct KeySet {
-    active: Option<String>,
-    signer: Option<Arc<Signer>>,
+    active: Option<SigningKey>,
     verifying: HashMap<String, VerifyingKey>,
     loaded: Instant,
 }
@@ -168,14 +168,6 @@ struct KeySet {
 impl KeySet {
     fn is_fresh(&self) -> bool {
         self.loaded.elapsed() < KEY_SET_MAX_AGE
-    }
-
-    fn usable_signer(&self) -> Result<Arc<Signer>, KeyError> {
-        match (&self.signer, &self.active) {
-            (Some(signer), _) => Ok(signer.clone()),
-            (None, Some(kid)) => Err(KeyError::Unusable { kid: kid.clone() }),
-            (None, None) => Err(KeyError::NoActiveKey),
-        }
     }
 
     fn lookup(&self, kid: &str, now: OffsetDateTime) -> Option<[u8; 32]> {
@@ -220,6 +212,12 @@ enum Staged<T> {
     Skipped,
 }
 
+#[derive(Default)]
+struct SignerState {
+    signer: Option<Arc<Signer>>,
+    failed: Option<(String, Instant)>,
+}
+
 pub struct KeyRing {
     pool: PgPool,
     secrets: Arc<dyn SecretStore>,
@@ -228,6 +226,8 @@ pub struct KeyRing {
     access_ttl: Duration,
     current: RwLock<Option<Arc<KeySet>>>,
     reload_gate: tokio::sync::Mutex<Option<Instant>>,
+    signer: Mutex<SignerState>,
+    signer_gate: tokio::sync::Mutex<()>,
 }
 
 async fn lock(connection: &mut PgConnection) -> Result<(), StoreError> {
@@ -294,6 +294,8 @@ impl KeyRing {
             access_ttl,
             current: RwLock::new(None),
             reload_gate: tokio::sync::Mutex::new(None),
+            signer: Mutex::new(SignerState::default()),
+            signer_gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -319,47 +321,97 @@ impl KeyRing {
 
     async fn load(&self, scope: &OrgScope) -> Result<Arc<KeySet>, KeyError> {
         let keys = signing_keys::verifying(&self.pool, scope, self.clock.now()).await?;
-        let previous = self.snapshot().and_then(|set| set.signer.clone());
         let mut active = None;
-        let mut signer = None;
         let mut verifying = HashMap::with_capacity(keys.len());
         for key in keys {
             if thumbprint(&key.public_key) != key.kid {
                 return Err(KeyError::Corrupt { kid: key.kid });
             }
-            if key.status == SigningKeyStatus::Active {
-                active = Some(key.kid.clone());
-                signer = match previous.clone().filter(|cached| cached.kid == key.kid) {
-                    Some(cached) => Some(cached),
-                    None => match self.open(scope, &key).await {
-                        Ok(opened) => Some(Arc::new(opened)),
-                        Err(error) => {
-                            tracing::error!(
-                                kid = %key.kid,
-                                %error,
-                                "cannot open the active signing key; no token can be issued"
-                            );
-                            None
-                        }
-                    },
-                };
-            }
             verifying.insert(
-                key.kid,
+                key.kid.clone(),
                 VerifyingKey {
                     public_key: key.public_key,
                     valid_until: key.delete_after,
                 },
             );
+            if key.status == SigningKeyStatus::Active {
+                active = Some(key);
+            }
         }
         let set = Arc::new(KeySet {
             active,
-            signer,
             verifying,
             loaded: Instant::now(),
         });
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(set.clone());
         Ok(set)
+    }
+
+    fn signer_state(&self) -> std::sync::MutexGuard<'_, SignerState> {
+        self.signer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cached_signer(&self, kid: &str) -> Option<Arc<Signer>> {
+        self.signer_state()
+            .signer
+            .clone()
+            .filter(|signer| signer.kid == kid)
+    }
+
+    fn fallback(&self, set: &KeySet, error: KeyError) -> Result<Arc<Signer>, KeyError> {
+        let previous = self.signer_state().signer.clone();
+        match previous.filter(|signer| set.lookup(&signer.kid, self.clock.now()).is_some()) {
+            Some(previous) => {
+                tracing::warn!(
+                    kid = %previous.kid,
+                    %error,
+                    "the active signing key cannot be opened; signing with the previous key"
+                );
+                Ok(previous)
+            }
+            None => Err(error),
+        }
+    }
+
+    async fn open_active(&self, scope: &OrgScope, set: &KeySet) -> Result<Arc<Signer>, KeyError> {
+        let active = set.active.as_ref().ok_or(KeyError::NoActiveKey)?;
+        if let Some(signer) = self.cached_signer(&active.kid) {
+            return Ok(signer);
+        }
+        let _gate = self.signer_gate.lock().await;
+        if let Some(signer) = self.cached_signer(&active.kid) {
+            return Ok(signer);
+        }
+        let recently_failed = self
+            .signer_state()
+            .failed
+            .as_ref()
+            .is_some_and(|(kid, at)| *kid == active.kid && at.elapsed() < SIGNER_RETRY_PAUSE);
+        if recently_failed {
+            let error = KeyError::Unusable {
+                kid: active.kid.clone(),
+            };
+            return self.fallback(set, error);
+        }
+        match self.open(scope, active).await {
+            Ok(opened) => {
+                let opened = Arc::new(opened);
+                *self.signer_state() = SignerState {
+                    signer: Some(opened.clone()),
+                    failed: None,
+                };
+                Ok(opened)
+            }
+            Err(error) => {
+                tracing::error!(
+                    kid = %active.kid,
+                    %error,
+                    "cannot open the active signing key"
+                );
+                self.signer_state().failed = Some((active.kid.clone(), Instant::now()));
+                self.fallback(set, error)
+            }
+        }
     }
 
     async fn reload(&self, scope: &OrgScope) -> Result<Arc<KeySet>, KeyError> {
@@ -397,16 +449,18 @@ impl KeyRing {
 
     pub async fn prepare(self: &Arc<Self>, scope: &OrgScope) -> Result<(), KeyError> {
         self.ensure_active(scope).await?;
-        self.reload(scope).await?.usable_signer().map(drop)
+        let set = self.reload(scope).await?;
+        self.open_active(scope, &set).await.map(drop)
     }
 
     pub async fn signer(self: &Arc<Self>, scope: &OrgScope) -> Result<Arc<Signer>, KeyError> {
-        match self.fresh(scope).await?.usable_signer() {
-            Err(KeyError::NoActiveKey) => {}
-            usable => return usable,
+        let set = self.fresh(scope).await?;
+        if set.active.is_some() {
+            return self.open_active(scope, &set).await;
         }
         self.ensure_active(scope).await?;
-        self.reload(scope).await?.usable_signer()
+        let set = self.reload(scope).await?;
+        self.open_active(scope, &set).await
     }
 
     pub async fn verifying_key(

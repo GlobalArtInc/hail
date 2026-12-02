@@ -132,12 +132,12 @@ async fn token_errors_are_oauth_json_and_never_cached() {
     .await;
     assert!(
         metrics
-            .text
+            .raw()
             .contains(r#"hail_token_rejections_total{endpoint="token",reason="grant_type"} 1"#),
         "{}",
-        metrics.text
+        metrics.raw()
     );
-    assert!(metrics.text.contains("hail_http_requests_total"));
+    assert!(metrics.raw().contains("hail_http_requests_total"));
 }
 
 const FAILING: &str = "grant_type=password&client_id=hail-desktop";
@@ -280,9 +280,92 @@ async fn the_separate_metrics_listener_also_reports_token_metrics() {
     .await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(
-        reply.text.contains("hail_signing_key_rotations_total 0"),
+        reply.raw().contains("hail_signing_key_rotations_total 0"),
         "{}",
-        reply.text
+        reply.raw()
     );
-    assert!(reply.text.contains("hail_db_pool_connections"));
+    assert!(reply.raw().contains("hail_db_pool_connections"));
+}
+
+#[tokio::test]
+async fn an_address_blocked_for_failures_is_refused_before_its_body_is_read() {
+    let router = router_with(limits(1, 10_000));
+    let garbage = token(&router, "not a form", None, "127.0.0.1:9").await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+    let (address, mut servers) = serve_router(router).await;
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(
+            b"POST /oauth/token HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 100\r\n\r\ngrant_type=",
+        )
+        .await
+        .unwrap();
+    let mut response = vec![0; 1024];
+    let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut response))
+        .await
+        .expect("the blocked client was kept waiting for its body")
+        .unwrap();
+    let text = String::from_utf8_lossy(&response[..read]).to_string();
+    assert!(text.starts_with("HTTP/1.1 429"), "{text}");
+    servers.shut_down(Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn body_reads_beyond_the_concurrency_limit_get_503() {
+    let router = router_with(OAuthLimits {
+        concurrent_bodies: 1,
+        ..limits(10_000, 10_000)
+    });
+    let (address, mut servers) = serve_router(router.clone()).await;
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(
+            b"POST /oauth/token HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 100\r\n\r\ngrant_type=",
+        )
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        let reply = token(&router, FAILING, None, "192.0.2.50:1").await;
+        if reply.status == StatusCode::SERVICE_UNAVAILABLE {
+            assert_eq!(reply.body["error"], "temporarily_unavailable");
+            assert!(reply.headers.contains_key(header::RETRY_AFTER));
+            break;
+        }
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the slow body did not hold its slot"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(stream);
+    servers.shut_down(Duration::from_secs(1)).await;
+}
+
+#[test]
+fn reply_messages_never_show_token_values() {
+    let raw = r#"{"access_token":"live-access-value","refresh_token":"live-refresh-value","token_type":"Bearer","push":{"handle":"live-handle-value"}}"#;
+    let reply = Reply::new(StatusCode::OK, axum::http::HeaderMap::new(), raw.to_owned());
+    for shown in [reply.summary(), format!("{reply:?}")] {
+        assert!(shown.contains("status 200"), "{shown}");
+        assert!(shown.contains("<redacted, 17 chars>"), "{shown}");
+        assert!(shown.contains("Bearer"), "{shown}");
+        for value in [
+            "live-access-value",
+            "live-refresh-value",
+            "live-handle-value",
+        ] {
+            assert!(
+                !shown.contains(value),
+                "a token value reached a test message"
+            );
+        }
+    }
+    let plain = Reply::new(
+        StatusCode::OK,
+        axum::http::HeaderMap::new(),
+        "not json live-access-value".to_owned(),
+    );
+    assert!(!plain.summary().contains("live-access-value"));
 }
