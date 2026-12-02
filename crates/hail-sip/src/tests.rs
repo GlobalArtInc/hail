@@ -30,14 +30,26 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-fn scratch_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "hail-sip-unit-{}-{}",
-        std::process::id(),
-        UNIQUE.fetch_add(1, Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).expect("scratch directory");
-    dir
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        let dir = std::env::temp_dir().join(format!(
+            "hail-sip-unit-{}-{}",
+            std::process::id(),
+            UNIQUE.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
 }
 
 fn write_wav(path: &std::path::Path) {
@@ -60,8 +72,8 @@ fn write_wav(path: &std::path::Path) {
     std::fs::write(path, wav).expect("write wav");
 }
 
-fn file_audio() -> AudioConfig {
-    let dir = scratch_dir();
+fn file_audio(scratch: &Scratch) -> AudioConfig {
+    let dir = &scratch.0;
     let source = dir.join("source.wav");
     write_wav(&source);
     AudioConfig::Files {
@@ -70,9 +82,9 @@ fn file_audio() -> AudioConfig {
     }
 }
 
-fn config() -> EngineConfig {
+fn config(scratch: &Scratch) -> EngineConfig {
     EngineConfig {
-        audio: file_audio(),
+        audio: file_audio(scratch),
         tls_policy: TlsPolicy::AllowInsecureTls,
         ..EngineConfig::default()
     }
@@ -326,7 +338,8 @@ fn call_targets_are_validated() {
 #[test]
 fn server_certificates_are_verified_unless_insecure_tls_is_chosen() {
     assert_eq!(EngineConfig::default().tls_policy, TlsPolicy::VerifyServer);
-    let audio = file_audio();
+    let scratch = Scratch::new();
+    let audio = file_audio(&scratch);
     let secure = render_engine_conf(TlsPolicy::VerifyServer, &audio).expect("config");
     assert!(
         secure.lines().any(|line| line == "sip_verify_server\tyes"),
@@ -349,7 +362,8 @@ fn server_certificates_are_verified_unless_insecure_tls_is_chosen() {
 
 #[test]
 fn engine_configuration_is_validated() {
-    let missing = scratch_dir().join("missing-ca.pem");
+    let scratch = Scratch::new();
+    let missing = scratch.0.join("missing-ca.pem");
     let cases: Vec<EngineCase> = vec![
         (
             "empty agent",
@@ -423,7 +437,7 @@ fn engine_configuration_is_validated() {
         ),
     ];
     for (name, change, expected) in cases {
-        let mut config = config();
+        let mut config = config(&scratch);
         change(&mut config);
         assert_eq!(prepare_engine(&config).err(), Some(expected), "{name}");
     }
@@ -475,8 +489,9 @@ fn certificates_are_encoded_as_pem() {
 #[test]
 fn engine_restarts_in_the_same_process() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     for _ in 0..3 {
-        let (engine, mut events) = start(config());
+        let (engine, mut events) = start(config(&scratch));
         block_on(async {
             engine.shutdown().await;
             let seen = until(&mut events, stopped).await;
@@ -496,8 +511,9 @@ fn engine_restarts_in_the_same_process() {
 #[test]
 fn default_trust_settings_start() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let config = EngineConfig {
-        audio: file_audio(),
+        audio: file_audio(&scratch),
         ..EngineConfig::default()
     };
     let (engine, _events) = start(config);
@@ -507,9 +523,10 @@ fn default_trust_settings_start() {
 #[test]
 fn a_second_engine_is_refused_and_the_probe_waits() {
     let _guard = exclusive();
-    let (engine, _events) = start(config());
+    let scratch = Scratch::new();
+    let (engine, _events) = start(config(&scratch));
     assert_eq!(
-        SipEngine::start(config()).err(),
+        SipEngine::start(config(&scratch)).err(),
         Some(EngineError::AlreadyRunning)
     );
     let (probe_tx, probe_rx) = mpsc::channel();
@@ -527,8 +544,9 @@ fn a_second_engine_is_refused_and_the_probe_waits() {
 #[test]
 fn dropping_the_engine_stops_it_quickly() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
-    let (engine, mut events) = start(config());
+    let (engine, mut events) = start(config(&scratch));
     block_on(async {
         let account = engine
             .register_account(udp_account(&sink))
@@ -557,17 +575,18 @@ fn dropping_the_engine_stops_it_quickly() {
             })
         );
     });
-    let (again, _events) = start(config());
+    let (again, _events) = start(config(&scratch));
     block_on(again.shutdown());
 }
 
 #[test]
 fn a_full_command_queue_reports_busy() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let capacity = 4;
     let (engine, _events) = start(EngineConfig {
         command_queue: capacity,
-        ..config()
+        ..config(&scratch)
     });
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -610,10 +629,11 @@ fn a_full_command_queue_reports_busy() {
 #[test]
 fn a_slow_consumer_gets_a_skip_count_and_does_not_block_the_engine() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
     let (engine, mut events) = start(EngineConfig {
         event_buffer: 2,
-        ..config()
+        ..config(&scratch)
     });
     block_on(async {
         let mut accounts = Vec::new();
@@ -655,8 +675,9 @@ fn a_slow_consumer_gets_a_skip_count_and_does_not_block_the_engine() {
 #[test]
 fn commands_after_shutdown_are_refused() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
-    let (engine, _events) = start(config());
+    let (engine, _events) = start(config(&scratch));
     block_on(engine.shutdown());
     assert_eq!(
         engine.register_account(udp_account(&sink)).err(),
@@ -669,9 +690,10 @@ fn commands_after_shutdown_are_refused() {
 #[test]
 fn unknown_ids_and_limits_are_reported() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
     let target = target(&sink);
-    let (engine, _events) = start(config());
+    let (engine, _events) = start(config(&scratch));
     block_on(async {
         assert_eq!(
             engine.answer(CallId(424_242)).expect("queued").await,
@@ -737,8 +759,9 @@ fn unknown_ids_and_limits_are_reported() {
 #[test]
 fn a_cancelled_reply_skips_the_command() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
-    let (engine, mut events) = start(config());
+    let (engine, mut events) = start(config(&scratch));
     let (release_tx, release_rx) = mpsc::channel::<()>();
     engine
         .submit_test(Box::new(move || {
@@ -760,8 +783,9 @@ fn a_cancelled_reply_skips_the_command() {
 #[test]
 fn registration_failure_is_reported() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let closed = closed_tcp_address();
-    let (engine, mut events) = start(config());
+    let (engine, mut events) = start(config(&scratch));
     let mut account = AccountConfig::new(format!("sip:1001@{closed}"), Secret::new(PASSWORD));
     account.transport = Transport::Tcp;
     account.srtp = SrtpMode::Off;
@@ -805,11 +829,12 @@ fn registration_failure_is_reported() {
 #[test]
 fn shutdown_ends_calls_then_accounts() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
     sink.set_read_timeout(Some(Duration::from_secs(5)))
         .expect("timeout");
     let target = target(&sink);
-    let (engine, mut events) = start(config());
+    let (engine, mut events) = start(config(&scratch));
     block_on(async {
         let account = engine
             .register_account(udp_account(&sink))
@@ -873,10 +898,11 @@ fn shutdown_ends_calls_then_accounts() {
 #[test]
 fn engine_releases_every_libre_allocation() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
     let target = target(&sink);
     let round = || {
-        let (engine, _events) = start(config());
+        let (engine, _events) = start(config(&scratch));
         block_on(async {
             let account = engine
                 .register_account(udp_account(&sink))
@@ -905,7 +931,8 @@ fn engine_releases_every_libre_allocation() {
 
 fn fault_stops_the_engine(callback: Callback, trigger: impl FnOnce(&SipEngine)) {
     let _guard = exclusive();
-    let (engine, mut events) = start(config());
+    let scratch = Scratch::new();
+    let (engine, mut events) = start(config(&scratch));
     let armed = Armed::new(callback);
     trigger(&engine);
     block_on(async {
@@ -921,7 +948,7 @@ fn fault_stops_the_engine(callback: Callback, trigger: impl FnOnce(&SipEngine)) 
     });
     drop(armed);
     assert!(engine.thread_finished());
-    let (again, _events) = start(config());
+    let (again, _events) = start(config(&scratch));
     block_on(again.shutdown());
 }
 
@@ -970,8 +997,9 @@ fn public_handles_cross_threads() {
 #[test]
 fn unregistering_an_account_ends_its_calls_first() {
     let _guard = exclusive();
+    let scratch = Scratch::new();
     let sink = sink();
-    let (engine, mut events) = start(config());
+    let (engine, mut events) = start(config(&scratch));
     block_on(async {
         let account = engine
             .register_account(udp_account(&sink))
