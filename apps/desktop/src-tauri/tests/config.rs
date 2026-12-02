@@ -15,7 +15,6 @@ const FORBIDDEN_PERMISSION_PREFIXES: &[&str] = &[
     "global-shortcut:",
     "clipboard-manager:",
     "core:webview:",
-    "core:window:",
     "core:app:",
     "core:path:",
     "core:resources:",
@@ -35,9 +34,18 @@ const FORBIDDEN_PLUGINS: &[&str] = &[
     "tauri-plugin-updater",
 ];
 
+const WINDOW_PERMISSION_PREFIX: &str = "core:window:";
+
+const MAIN_WINDOW_PERMISSIONS: &[&str] = &[
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+];
+
 const MAIN_PERMISSIONS: &[&str] = &[
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "allow-core-start",
     "allow-core-status",
     "allow-tray-set-state",
@@ -258,6 +266,12 @@ fn each_window_gets_only_its_own_commands() {
                 !permission.ends_with(":default") && permission != "default",
                 "{identifier} grants a default set {permission}"
             );
+            if permission.starts_with(WINDOW_PERMISSION_PREFIX) {
+                assert!(
+                    identifier == "main" && MAIN_WINDOW_PERMISSIONS.contains(&permission.as_str()),
+                    "{identifier} grants the window permission {permission}"
+                );
+            }
         }
         let expected = match identifier.as_str() {
             "main" => MAIN_PERMISSIONS,

@@ -1,11 +1,13 @@
 {
   "identifier": "main",
-  "description": "Main window: core bridge, core events, tray state and the incoming-call panel",
+  "description": "Main window: core bridge, core events, tray state, window dragging and the incoming-call panel",
   "local": true,
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "allow-core-start",
     "allow-core-status",
     "allow-tray-set-state",

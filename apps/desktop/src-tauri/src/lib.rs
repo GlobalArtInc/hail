@@ -176,6 +176,15 @@ mod acl_tests {
             invoke(&main, "window_hide_incoming", json!({})),
             Ok(Value::Null)
         );
+        for command in [
+            "plugin:window|start_dragging",
+            "plugin:window|internal_toggle_maximize",
+        ] {
+            assert!(!denied(invoke(&main, command, json!({}))), "{command}");
+        }
+        for command in ["plugin:window|close", "plugin:window|set_position"] {
+            assert!(denied(invoke(&main, command, json!({}))), "{command}");
+        }
     }
 
     #[test]
@@ -194,6 +203,11 @@ mod acl_tests {
                 "{command}"
             );
         }
+        assert!(denied(invoke(
+            &incoming,
+            "plugin:window|start_dragging",
+            json!({})
+        )));
         assert!(denied(invoke(
             &incoming,
             "plugin:event|listen",
