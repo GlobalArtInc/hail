@@ -11,7 +11,7 @@ use hail_proto::auth::{AuthorizationCodeGrant, ClientId};
 use hail_proto::client::ClientInfo;
 use hail_server::store::devices;
 use hail_server::tokens::keys::SECRET_TIMEOUT;
-use hail_server::tokens::{Clock, GrantError, ManualClock, ROTATED_TOKEN_MARGIN, SESSION_LIFETIME};
+use hail_server::tokens::{Clock, GrantError, ManualClock, SESSION_LIFETIME};
 use time::Duration;
 use tokens_support::{
     DESKTOP_CLIENT, FlakyStore, HangingStore, Harness, assert_invalid_grant, assert_invalid_token,
@@ -201,10 +201,10 @@ async fn cleanup_keeps_rows_inside_the_margin_and_removes_older_ones() {
     harness.code(ada, "hail-desktop", None, None).await;
 
     let now = harness.clock.now();
-    let window = harness.tokens.settings().refresh_ttl + ROTATED_TOKEN_MARGIN;
+    let refresh_ttl = harness.tokens.settings().refresh_ttl;
     for (generation, rotated_at) in [
-        (0, now - window - Duration::hours(1)),
-        (1, now - window + Duration::hours(1)),
+        (0, now - refresh_ttl - Duration::hours(25)),
+        (1, now - refresh_ttl - Duration::hours(23)),
     ] {
         sqlx::query("update refresh_token set rotated_at = $1 where generation = $2")
             .bind(rotated_at)
