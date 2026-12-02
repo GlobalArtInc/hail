@@ -1,7 +1,7 @@
 use super::*;
 
-const COMMON_MODULES: [&str; 9] = [
-    "auconv", "auresamp", "g711", "libg722", "mwi", "opus", "srtp", "stun", "turn",
+const COMMON_MODULES: [&str; 10] = [
+    "auconv", "aufile", "auresamp", "g711", "libg722", "mwi", "opus", "srtp", "stun", "turn",
 ];
 
 #[cfg(target_os = "macos")]
@@ -105,5 +105,81 @@ fn probe_releases_every_libre_allocation() {
     for (probe, after) in rounds {
         probe.expect("engine probe failed");
         assert_eq!(after, Some(baseline));
+    }
+}
+
+#[test]
+fn a_held_lease_blocks_a_second_lease_and_the_probe() {
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let lease = acquire_lease();
+        held_tx.send(()).expect("test thread is waiting");
+        release_rx.recv().expect("test thread releases the lease");
+        drop(lease);
+    });
+    held_rx.recv().expect("holder took the lease");
+    assert!(EngineLease::try_acquire().is_none());
+
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    let prober = std::thread::spawn(move || {
+        probe_tx
+            .send(engine_probe().map(sorted))
+            .expect("test thread is waiting");
+    });
+    let waited = probe_rx.recv_timeout(std::time::Duration::from_millis(300));
+    release_tx.send(()).expect("holder is waiting");
+    holder.join().expect("holder panicked");
+    let probe = probe_rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("probe finished after the lease was released");
+    prober.join().expect("probe thread panicked");
+
+    assert!(waited.is_err(), "probe ran while the lease was held");
+    assert_eq!(probe.expect("engine probe failed"), expected_modules());
+}
+
+fn acquire_lease() -> EngineLease {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Some(lease) = EngineLease::try_acquire() {
+            return lease;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "lease never became free"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn mirrored_event_values_match_the_library_names() {
+    let expected = [
+        (ffi::BEVENT_REGISTERING, "REGISTERING"),
+        (ffi::BEVENT_REGISTER_OK, "REGISTER_OK"),
+        (ffi::BEVENT_REGISTER_FAIL, "REGISTER_FAIL"),
+        (ffi::BEVENT_UNREGISTERING, "UNREGISTERING"),
+        (ffi::BEVENT_SHUTDOWN, "SHUTDOWN"),
+        (ffi::BEVENT_EXIT, "EXIT"),
+        (ffi::BEVENT_CALL_INCOMING, "CALL_INCOMING"),
+        (ffi::BEVENT_CALL_OUTGOING, "CALL_OUTGOING"),
+        (ffi::BEVENT_CALL_RINGING, "CALL_RINGING"),
+        (ffi::BEVENT_CALL_PROGRESS, "CALL_PROGRESS"),
+        (ffi::BEVENT_CALL_ANSWERED, "CALL_ANSWERED"),
+        (ffi::BEVENT_CALL_ESTABLISHED, "CALL_ESTABLISHED"),
+        (ffi::BEVENT_CALL_CLOSED, "CALL_CLOSED"),
+        (ffi::BEVENT_CALL_TRANSFER, "TRANSFER"),
+        (ffi::BEVENT_CALL_TRANSFER_FAILED, "TRANSFER_FAILED"),
+        (ffi::BEVENT_CALL_DTMF_START, "CALL_DTMF_START"),
+        (ffi::BEVENT_CALL_DTMF_END, "CALL_DTMF_END"),
+        (ffi::BEVENT_CALL_HOLD, "CALL_HOLD"),
+        (ffi::BEVENT_CALL_RESUME, "CALL_RESUME"),
+        (ffi::BEVENT_SIPSESS_FAILED, "SIPSESS_FAILED"),
+        (ffi::BEVENT_MAX, "?"),
+    ];
+    for (value, name) in expected {
+        let text = unsafe { CStr::from_ptr(ffi::bevent_str(value)) };
+        assert_eq!(text.to_str(), Ok(name), "event value {value}");
     }
 }

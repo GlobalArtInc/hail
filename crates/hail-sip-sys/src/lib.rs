@@ -2,7 +2,7 @@
 
 extern crate openssl_sys;
 
-mod ffi;
+pub mod ffi;
 
 #[cfg(test)]
 mod tests;
@@ -12,7 +12,7 @@ use std::fmt;
 use std::io;
 use std::mem::MaybeUninit;
 use std::ptr;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 static ENGINE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -69,6 +69,86 @@ fn engine_lock() -> MutexGuard<'static, ()> {
     })
 }
 
+pub struct EngineLease {
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl EngineLease {
+    pub fn try_acquire() -> Option<EngineLease> {
+        let guard = match ENGINE_LOCK.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => {
+                ENGINE_LOCK.clear_poison();
+                poisoned.into_inner()
+            }
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(EngineLease { _guard: guard })
+    }
+}
+
+impl fmt::Debug for EngineLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EngineLease")
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct StaticModule(*const ffi::ModExport);
+
+impl StaticModule {
+    pub fn export(self) -> *const ffi::ModExport {
+        self.0
+    }
+
+    pub fn name(self) -> Result<String, ProbeError> {
+        unsafe { export_name(self.0) }
+    }
+}
+
+impl fmt::Debug for StaticModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.name() {
+            Ok(name) => write!(f, "StaticModule({name})"),
+            Err(_) => f.write_str("StaticModule(?)"),
+        }
+    }
+}
+
+pub fn static_modules() -> Result<Vec<StaticModule>, ProbeError> {
+    let table: *const *const ffi::ModExport = (&raw const ffi::mod_table).cast();
+    let mut modules = Vec::new();
+    for i in 0..MAX_STATIC_MODULES {
+        let entry = unsafe { *table.add(i) };
+        if entry.is_null() {
+            return Ok(modules);
+        }
+        modules.push(StaticModule(entry));
+    }
+    Err(ProbeError::ModuleTable)
+}
+
+#[cfg(debug_assertions)]
+pub fn allocated_blocks(_lease: &EngineLease) -> Option<usize> {
+    let mut stat = ffi::MemStat::default();
+    let code = unsafe { ffi::mem_get_stat(&mut stat) };
+    (code == 0).then_some(stat.blocks_cur)
+}
+
+fn load_static_modules() -> Result<(), ProbeError> {
+    for module in static_modules()? {
+        let mut handle: *mut ffi::Mod = ptr::null_mut();
+        let code = unsafe { ffi::mod_add(&mut handle, module.export()) };
+        if code != 0 {
+            return Err(ProbeError::ModuleInit {
+                module: module.name()?,
+                code,
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Session {
     log_level: Option<c_int>,
@@ -103,20 +183,7 @@ impl Session {
 
     fn load_static_modules(&mut self) -> Result<(), ProbeError> {
         self.modules = true;
-        let table: *const *const ffi::ModExport = (&raw const ffi::mod_table).cast();
-        for i in 0..MAX_STATIC_MODULES {
-            let entry = unsafe { *table.add(i) };
-            if entry.is_null() {
-                return Ok(());
-            }
-            let mut handle: *mut ffi::Mod = ptr::null_mut();
-            let code = unsafe { ffi::mod_add(&mut handle, entry) };
-            if code != 0 {
-                let module = unsafe { export_name(entry) }?;
-                return Err(ProbeError::ModuleInit { module, code });
-            }
-        }
-        Err(ProbeError::ModuleTable)
+        load_static_modules()
     }
 
     fn loaded_modules(&self) -> Result<Vec<String>, ProbeError> {

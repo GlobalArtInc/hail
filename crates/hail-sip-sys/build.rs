@@ -4,8 +4,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const COMMON_MODULES: [&str; 9] = [
-    "opus", "libg722", "g711", "auconv", "auresamp", "srtp", "stun", "turn", "mwi",
+const COMMON_MODULES: [&str; 10] = [
+    "opus", "libg722", "g711", "auconv", "auresamp", "aufile", "srtp", "stun", "turn", "mwi",
 ];
 
 struct OpenSsl {
