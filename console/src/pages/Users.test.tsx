@@ -3,17 +3,27 @@ import { describe, expect, it } from 'vitest';
 import { expectNoViolations, renderRoute } from '../test/render';
 
 describe('users', () => {
-  it('lists the first page, pages on and searches', async () => {
-    const { user, container } = renderRoute('/users');
+  it('lists the first page without accessibility violations', async () => {
+    const { container } = renderRoute('/users');
     const table = await screen.findByRole('table', { name: 'Users' });
     expect(within(table).getAllByRole('row')).toHaveLength(11);
     expect(screen.getByText('1–10 of 12')).toBeInTheDocument();
     expect(screen.getByText('12 users')).toBeInTheDocument();
     await expectNoViolations(container);
+  });
+
+  it('pages on and back', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
     await user.click(screen.getByRole('button', { name: /Next/ }));
     expect(await screen.findByText('11–12 of 12')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Previous/ }));
     expect(await screen.findByText('1–10 of 12')).toBeInTheDocument();
+  });
+
+  it('searches by name', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
     await user.type(screen.getByRole('searchbox', { name: 'Search by name or e-mail' }), 'ribeiro');
     expect(await screen.findByText('1 user')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Ana Ribeiro' })).toBeInTheDocument();
