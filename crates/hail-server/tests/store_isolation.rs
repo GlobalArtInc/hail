@@ -445,6 +445,8 @@ async fn every_store_function_ignores_another_organisation() {
         expires_at: OffsetDateTime::now_utc() + Duration::days(1),
     };
     refused!(sessions::create(p, s, &session).await);
+    refused!(sessions::create_at(p, s, &session, OffsetDateTime::now_utc()).await);
+    empty!(sessions::live_for_device(p, s, f.device).await);
     nothing!(sessions::find(p, s, f.session).await);
     empty!(sessions::list_for_user(p, s, f.user).await);
     not_found!(sessions::revoke(p, s, f.session).await);
