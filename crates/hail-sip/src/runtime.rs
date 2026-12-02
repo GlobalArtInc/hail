@@ -1,0 +1,1253 @@
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::io;
+use std::mem::MaybeUninit;
+use std::panic::{self, AssertUnwindSafe};
+use std::ptr::{self, NonNull};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
+
+use base64::Engine as _;
+use hail_sip_sys::{EngineLease, ffi};
+use tokio::sync::{broadcast, watch};
+
+use crate::config::{
+    MAX_ACCOUNTS, MAX_CALLS, PreparedAccount, PreparedEngine, TlsTrust, reject_status,
+};
+use crate::engine::{AccountId, CallId, Command, Shared, StopKind, Waker, answer};
+use crate::error::{EngineError, Limit, Operation, Stage, check, check_start};
+use crate::event::{CallState, EngineEvent, RegistrationState, StopReason, TerminationReason};
+
+const BACKSTOP_MS: u64 = 1_000;
+const MAX_TEXT_CHARS: usize = 256;
+const MAX_COMMANDS_PER_WAKE: usize = 64;
+const MAX_LIST_WALK: usize = 4_096;
+const TIMER_TAG: &CStr = c"hail-sip";
+
+thread_local! {
+    static ENGINE_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct Setup {
+    pub(crate) prepared: PreparedEngine,
+    pub(crate) commands: Receiver<Command>,
+    pub(crate) events: broadcast::Sender<EngineEvent>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) ready: Sender<Result<(), EngineError>>,
+    pub(crate) stopped: watch::Sender<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Callback {
+    Wake = 1,
+    Event = 2,
+    Exit = 3,
+    Timer = 4,
+}
+
+pub(crate) fn run(setup: Setup) {
+    let Setup {
+        prepared,
+        commands,
+        events,
+        shared,
+        ready,
+        stopped,
+    } = setup;
+    let _done = DoneSignal {
+        shared: Arc::clone(&shared),
+        stopped,
+    };
+    let fallback = events.clone();
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        run_engine(&prepared, commands, events, shared, &ready)
+    }));
+    if outcome.is_err() {
+        send_ready(&ready, Err(EngineError::Internal));
+        publish(
+            &fallback,
+            EngineEvent::EngineStopped {
+                reason: StopReason::Fault,
+            },
+        );
+    }
+}
+
+fn run_engine(
+    prepared: &PreparedEngine,
+    commands: Receiver<Command>,
+    events: broadcast::Sender<EngineEvent>,
+    shared: Arc<Shared>,
+    ready: &Sender<Result<(), EngineError>>,
+) {
+    let Some(lease) = EngineLease::try_acquire() else {
+        send_ready(ready, Err(EngineError::AlreadyRunning));
+        return;
+    };
+    let _thread = ThreadMark::enter();
+    let ctx = Box::new(EngineCtx::new(shared, commands, events));
+    let reason = {
+        let mut runtime = Runtime::new(&ctx);
+        if let Err(error) = runtime.start(prepared) {
+            drop(runtime);
+            ctx.finish(StopReason::Fault);
+            drop(ctx);
+            drop(lease);
+            send_ready(ready, Err(error));
+            return;
+        }
+        if !send_ready(ready, Ok(())) {
+            ctx.shared.request_stop(StopKind::Dropped);
+        }
+        runtime.run_loop()
+    };
+    ctx.finish(reason);
+    drop(ctx);
+    drop(lease);
+}
+
+fn send_ready(ready: &Sender<Result<(), EngineError>>, result: Result<(), EngineError>) -> bool {
+    ready.send(result).is_ok()
+}
+
+fn publish(events: &broadcast::Sender<EngineEvent>, event: EngineEvent) -> usize {
+    events.send(event).unwrap_or(0)
+}
+
+struct DoneSignal {
+    shared: Arc<Shared>,
+    stopped: watch::Sender<bool>,
+}
+
+impl Drop for DoneSignal {
+    fn drop(&mut self) {
+        self.shared.mark_done();
+        self.stopped.send_replace(true);
+    }
+}
+
+struct ThreadMark;
+
+impl ThreadMark {
+    fn enter() -> ThreadMark {
+        ENGINE_THREAD.with(|flag| flag.set(true));
+        ThreadMark
+    }
+}
+
+impl Drop for ThreadMark {
+    fn drop(&mut self) {
+        ENGINE_THREAD.with(|flag| flag.set(false));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Incoming,
+    Outgoing,
+    Ringing,
+    Early,
+    Established,
+}
+
+impl Phase {
+    fn state(self) -> Option<CallState> {
+        match self {
+            Phase::Incoming => None,
+            Phase::Outgoing => Some(CallState::Calling),
+            Phase::Ringing => Some(CallState::Ringing),
+            Phase::Early => Some(CallState::EarlyMedia),
+            Phase::Established => Some(CallState::Established),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Ending {
+    reason: TerminationReason,
+    sip_status: Option<u16>,
+}
+
+struct AccountEntry {
+    ua: NonNull<ffi::Ua>,
+    registration: Option<RegistrationState>,
+}
+
+struct CallEntry {
+    call: NonNull<ffi::Call>,
+    account: AccountId,
+    phase: Phase,
+    ending: Option<Ending>,
+}
+
+struct Connecting {
+    call: CallId,
+    account: AccountId,
+    bound: bool,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct State {
+    next_id: u64,
+    accounts: BTreeMap<AccountId, AccountEntry>,
+    calls: BTreeMap<CallId, CallEntry>,
+    connecting: Option<Connecting>,
+}
+
+impl State {
+    fn allocate_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn account_by_ua(&self, ua: *mut ffi::Ua) -> Option<AccountId> {
+        self.accounts
+            .iter()
+            .find(|(_, entry)| entry.ua.as_ptr() == ua)
+            .map(|(id, _)| *id)
+    }
+
+    fn call_by_ptr(&self, call: NonNull<ffi::Call>) -> Option<CallId> {
+        self.calls
+            .iter()
+            .find(|(_, entry)| entry.call == call)
+            .map(|(id, _)| *id)
+    }
+}
+
+pub(crate) struct EngineCtx {
+    shared: Arc<Shared>,
+    commands: Receiver<Command>,
+    events: broadcast::Sender<EngineEvent>,
+    state: RefCell<State>,
+    stopping: Cell<StopKind>,
+    fault: Cell<bool>,
+    backstop: UnsafeCell<ffi::Tmr>,
+    deadline: UnsafeCell<ffi::Tmr>,
+}
+
+impl EngineCtx {
+    fn new(
+        shared: Arc<Shared>,
+        commands: Receiver<Command>,
+        events: broadcast::Sender<EngineEvent>,
+    ) -> EngineCtx {
+        EngineCtx {
+            shared,
+            commands,
+            events,
+            state: RefCell::new(State::default()),
+            stopping: Cell::new(StopKind::None),
+            fault: Cell::new(false),
+            backstop: UnsafeCell::new(ffi::Tmr::zeroed()),
+            deadline: UnsafeCell::new(ffi::Tmr::zeroed()),
+        }
+    }
+
+    fn as_arg(&self) -> *mut c_void {
+        ptr::from_ref(self).cast_mut().cast()
+    }
+
+    fn emit(&self, event: EngineEvent) -> usize {
+        publish(&self.events, event)
+    }
+
+    fn on_fault(&self) {
+        self.fault.set(true);
+        unsafe { ffi::re_cancel() };
+    }
+
+    fn stop_reason(&self) -> StopReason {
+        if self.fault.get() {
+            return StopReason::Fault;
+        }
+        match self.stopping.get() {
+            StopKind::Dropped => StopReason::Dropped,
+            StopKind::None | StopKind::Requested => StopReason::Requested,
+        }
+    }
+
+    fn init_timers(&self) {
+        unsafe {
+            ffi::tmr_init(self.backstop.get());
+            ffi::tmr_init(self.deadline.get());
+        }
+        self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
+    }
+
+    fn cancel_timers(&self) {
+        unsafe {
+            ffi::tmr_cancel(self.backstop.get());
+            ffi::tmr_cancel(self.deadline.get());
+        }
+    }
+
+    fn start_timer(&self, timer: &UnsafeCell<ffi::Tmr>, delay_ms: u64, handler: ffi::TmrH) {
+        unsafe {
+            ffi::tmr_start_dbg(
+                timer.get(),
+                delay_ms,
+                Some(handler),
+                self.as_arg(),
+                TIMER_TAG.as_ptr(),
+                0,
+            );
+        }
+    }
+
+    fn on_wake(&self) {
+        self.shared.clear_wake();
+        self.service();
+    }
+
+    fn on_backstop(&self) {
+        self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
+        self.service();
+    }
+
+    fn on_deadline(&self) {
+        unsafe { ffi::re_cancel() };
+    }
+
+    fn on_sip_exit(&self) {
+        if self.stopping.get() != StopKind::None {
+            unsafe { ffi::re_cancel() };
+        }
+    }
+
+    fn service(&self) {
+        for _ in 0..MAX_COMMANDS_PER_WAKE {
+            self.check_stop();
+            let Ok(command) = self.commands.try_recv() else {
+                return;
+            };
+            if self.stopping.get() != StopKind::None || self.fault.get() {
+                command.refuse(EngineError::Stopped);
+            } else {
+                self.execute(command);
+            }
+        }
+        self.shared.wake();
+    }
+
+    fn check_stop(&self) {
+        let requested = self.shared.stop_request();
+        let current = self.stopping.get();
+        if requested <= current {
+            return;
+        }
+        self.stopping.set(requested);
+        if current != StopKind::None {
+            return;
+        }
+        self.shared.set_accepting(false);
+        self.end_calls(None, TerminationReason::EngineShutdown);
+        let accounts: Vec<AccountId> = self.state.borrow().accounts.keys().copied().collect();
+        for account in accounts {
+            self.remove_account(account, TerminationReason::EngineShutdown);
+        }
+        let grace = u64::try_from(requested.grace().as_millis()).unwrap_or(u64::MAX);
+        self.start_timer(&self.deadline, grace, on_deadline);
+        unsafe { ffi::ua_stop_all(false) };
+    }
+
+    fn execute(&self, command: Command) {
+        match command {
+            Command::RegisterAccount { account, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.register_account(&account));
+                }
+            }
+            Command::UnregisterAccount { account, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.unregister_account(account));
+                }
+            }
+            Command::UpdateAccount {
+                account,
+                config,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    answer(reply, self.update_account(account, &config));
+                }
+            }
+            Command::Call {
+                account,
+                target,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    answer(reply, self.place_call(account, &target));
+                }
+            }
+            Command::Answer { call, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.answer_call(call));
+                }
+            }
+            Command::Reject {
+                call,
+                status,
+                reply,
+            } => {
+                if !reply.is_closed() {
+                    answer(reply, self.reject_call(call, status));
+                }
+            }
+            Command::Hangup { call, reply } => {
+                if !reply.is_closed() {
+                    answer(reply, self.hangup_call(call));
+                }
+            }
+            #[cfg(test)]
+            Command::Test(job) => job(),
+        }
+    }
+
+    fn register_account(&self, prepared: &PreparedAccount) -> Result<AccountId, EngineError> {
+        if self.state.borrow().accounts.len() >= MAX_ACCOUNTS {
+            return Err(EngineError::LimitExceeded(Limit::Accounts));
+        }
+        let ua = create_user_agent(prepared)?;
+        let account = {
+            let mut state = self.state.borrow_mut();
+            let account = AccountId(state.allocate_id());
+            state.accounts.insert(
+                account,
+                AccountEntry {
+                    ua,
+                    registration: None,
+                },
+            );
+            account
+        };
+        if let Err(error) = check(
+            unsafe { ffi::ua_register(ua.as_ptr()) },
+            Operation::Register,
+        ) {
+            self.remove_account(account, TerminationReason::AccountRemoved);
+            return Err(error);
+        }
+        Ok(account)
+    }
+
+    fn unregister_account(&self, account: AccountId) -> Result<(), EngineError> {
+        if !self.state.borrow().accounts.contains_key(&account) {
+            return Err(EngineError::UnknownAccount);
+        }
+        self.remove_account(account, TerminationReason::AccountRemoved);
+        Ok(())
+    }
+
+    fn update_account(
+        &self,
+        account: AccountId,
+        prepared: &PreparedAccount,
+    ) -> Result<(), EngineError> {
+        {
+            let state = self.state.borrow();
+            if !state.accounts.contains_key(&account) {
+                return Err(EngineError::UnknownAccount);
+            }
+            if state.calls.values().any(|call| call.account == account) {
+                return Err(EngineError::InvalidState);
+            }
+        }
+        let fresh = create_user_agent(prepared)?;
+        let previous = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state.accounts.get_mut(&account) else {
+                drop(state);
+                destroy_user_agent(fresh);
+                return Err(EngineError::UnknownAccount);
+            };
+            entry.registration = None;
+            std::mem::replace(&mut entry.ua, fresh)
+        };
+        destroy_user_agent(previous);
+        self.emit(EngineEvent::Registration {
+            account,
+            state: RegistrationState::Unregistered,
+        });
+        if let Err(error) = check(
+            unsafe { ffi::ua_register(fresh.as_ptr()) },
+            Operation::Register,
+        ) {
+            self.remove_account(account, TerminationReason::AccountRemoved);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn remove_account(&self, account: AccountId, reason: TerminationReason) {
+        self.end_calls(Some(account), reason);
+        let entry = self.state.borrow_mut().accounts.remove(&account);
+        let Some(entry) = entry else {
+            return;
+        };
+        destroy_user_agent(entry.ua);
+        self.emit(EngineEvent::Registration {
+            account,
+            state: RegistrationState::Unregistered,
+        });
+    }
+
+    fn place_call(&self, account: AccountId, target: &CStr) -> Result<CallId, EngineError> {
+        let (ua, call) = {
+            let mut state = self.state.borrow_mut();
+            let ua = state
+                .accounts
+                .get(&account)
+                .ok_or(EngineError::UnknownAccount)?
+                .ua;
+            if state.calls.len() >= MAX_CALLS {
+                return Err(EngineError::LimitExceeded(Limit::Calls));
+            }
+            let call = CallId(state.allocate_id());
+            state.connecting = Some(Connecting {
+                call,
+                account,
+                bound: false,
+                closed: false,
+            });
+            (ua, call)
+        };
+        let mut raw = ptr::null_mut();
+        let code = unsafe {
+            ffi::ua_connect(
+                ua.as_ptr(),
+                &mut raw,
+                ptr::null(),
+                target.as_ptr(),
+                ffi::VIDMODE_OFF,
+            )
+        };
+        let connecting = self.state.borrow_mut().connecting.take();
+        let bound = connecting.as_ref().is_some_and(|c| c.bound);
+        let closed = connecting.as_ref().is_some_and(|c| c.closed);
+        if code != 0 {
+            if bound && !closed {
+                let removed = self.state.borrow_mut().calls.remove(&call);
+                if removed.is_some() {
+                    self.emit_terminated(call, TerminationReason::SetupFailed, None);
+                }
+            }
+            return Err(EngineError::Sip {
+                operation: Operation::Connect,
+                code,
+            });
+        }
+        if !bound {
+            let Some(handle) = NonNull::new(raw) else {
+                return Err(EngineError::Internal);
+            };
+            self.state.borrow_mut().calls.insert(
+                call,
+                CallEntry {
+                    call: handle,
+                    account,
+                    phase: Phase::Outgoing,
+                    ending: None,
+                },
+            );
+            self.emit(EngineEvent::CallState {
+                call,
+                state: CallState::Calling,
+            });
+        }
+        Ok(call)
+    }
+
+    fn call_target(
+        &self,
+        call: CallId,
+    ) -> Result<(NonNull<ffi::Call>, NonNull<ffi::Ua>, Phase), EngineError> {
+        let state = self.state.borrow();
+        let entry = state.calls.get(&call).ok_or(EngineError::UnknownCall)?;
+        let account = state
+            .accounts
+            .get(&entry.account)
+            .ok_or(EngineError::Internal)?;
+        Ok((entry.call, account.ua, entry.phase))
+    }
+
+    fn answer_call(&self, call: CallId) -> Result<(), EngineError> {
+        let (handle, ua, phase) = self.call_target(call)?;
+        if phase != Phase::Incoming {
+            return Err(EngineError::InvalidState);
+        }
+        if !call_is_live(ua, handle) {
+            self.forget_call(call);
+            return Err(EngineError::UnknownCall);
+        }
+        check(
+            unsafe { ffi::ua_answer(ua.as_ptr(), handle.as_ptr(), ffi::VIDMODE_OFF) },
+            Operation::Answer,
+        )
+    }
+
+    fn reject_call(&self, call: CallId, status: u16) -> Result<(), EngineError> {
+        let phrase = reject_status(status)?;
+        let (handle, ua, phase) = self.call_target(call)?;
+        if phase != Phase::Incoming {
+            return Err(EngineError::InvalidState);
+        }
+        let ending = Ending {
+            reason: TerminationReason::LocalReject,
+            sip_status: Some(status),
+        };
+        self.end_call(call, handle, ua, ending, status, phrase.as_ptr());
+        Ok(())
+    }
+
+    fn hangup_call(&self, call: CallId) -> Result<(), EngineError> {
+        let (handle, ua, _) = self.call_target(call)?;
+        let ending = Ending {
+            reason: TerminationReason::LocalHangup,
+            sip_status: None,
+        };
+        self.end_call(call, handle, ua, ending, 0, ptr::null());
+        Ok(())
+    }
+
+    fn end_calls(&self, account: Option<AccountId>, reason: TerminationReason) {
+        let targets: Vec<(CallId, NonNull<ffi::Call>, Option<NonNull<ffi::Ua>>)> = {
+            let state = self.state.borrow();
+            state
+                .calls
+                .iter()
+                .filter(|(_, entry)| account.is_none_or(|id| entry.account == id))
+                .map(|(id, entry)| {
+                    let ua = state.accounts.get(&entry.account).map(|a| a.ua);
+                    (*id, entry.call, ua)
+                })
+                .collect()
+        };
+        for (call, handle, ua) in targets {
+            let ending = Ending {
+                reason: reason.clone(),
+                sip_status: None,
+            };
+            match ua {
+                Some(ua) => self.end_call(call, handle, ua, ending, 0, ptr::null()),
+                None => {
+                    if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+                        entry.ending = Some(ending);
+                    }
+                    self.forget_call(call);
+                }
+            }
+        }
+    }
+
+    fn end_call(
+        &self,
+        call: CallId,
+        handle: NonNull<ffi::Call>,
+        ua: NonNull<ffi::Ua>,
+        ending: Ending,
+        status: u16,
+        phrase: *const c_char,
+    ) {
+        {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return;
+            };
+            entry.ending = Some(ending);
+        }
+        if call_is_live(ua, handle) {
+            unsafe { ffi::ua_hangup(ua.as_ptr(), handle.as_ptr(), status, phrase) };
+        }
+        self.forget_call(call);
+    }
+
+    fn forget_call(&self, call: CallId) {
+        let removed = self.state.borrow_mut().calls.remove(&call);
+        if let Some(entry) = removed {
+            let ending = entry.ending.unwrap_or(Ending {
+                reason: TerminationReason::Closed("the call no longer exists".to_owned()),
+                sip_status: None,
+            });
+            self.emit_terminated(call, ending.reason, ending.sip_status);
+        }
+    }
+
+    fn emit_terminated(&self, call: CallId, reason: TerminationReason, sip_status: Option<u16>) {
+        self.emit(EngineEvent::CallState {
+            call,
+            state: CallState::Terminated { reason, sip_status },
+        });
+    }
+
+    fn on_event(&self, value: c_int, event: *mut ffi::Bevent) {
+        match value {
+            ffi::BEVENT_REGISTERING => self.on_registration(event, RegistrationState::Registering),
+            ffi::BEVENT_REGISTER_OK => self.on_registration(event, RegistrationState::Registered),
+            ffi::BEVENT_REGISTER_FAIL => {
+                let reason = unsafe { event_text(event) };
+                self.on_registration(event, RegistrationState::Failed { reason });
+            }
+            ffi::BEVENT_CALL_INCOMING => self.on_incoming(event),
+            ffi::BEVENT_CALL_OUTGOING => self.on_progress(event, Phase::Outgoing),
+            ffi::BEVENT_CALL_RINGING => self.on_progress(event, Phase::Ringing),
+            ffi::BEVENT_CALL_PROGRESS => self.on_progress(event, Phase::Early),
+            ffi::BEVENT_CALL_ESTABLISHED => self.on_progress(event, Phase::Established),
+            ffi::BEVENT_CALL_CLOSED => self.on_closed(event),
+            _ => {}
+        }
+    }
+
+    fn on_registration(&self, event: *mut ffi::Bevent, registration: RegistrationState) {
+        let ua = unsafe { ffi::bevent_get_ua(event) };
+        let account = {
+            let mut state = self.state.borrow_mut();
+            let Some(account) = state.account_by_ua(ua) else {
+                return;
+            };
+            let Some(entry) = state.accounts.get_mut(&account) else {
+                return;
+            };
+            if entry.registration.as_ref() == Some(&registration) {
+                return;
+            }
+            entry.registration = Some(registration.clone());
+            account
+        };
+        self.emit(EngineEvent::Registration {
+            account,
+            state: registration,
+        });
+    }
+
+    fn on_incoming(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let ua = unsafe { ffi::bevent_get_ua(event) };
+        let peer = unsafe { copy_text(ffi::call_peeruri(handle.as_ptr())) }.unwrap_or_default();
+        let display_name = unsafe { copy_text(ffi::call_peername(handle.as_ptr())) }
+            .filter(|name| !name.is_empty());
+        let (call, account) = {
+            let mut state = self.state.borrow_mut();
+            let Some(account) = state.account_by_ua(ua) else {
+                return;
+            };
+            if state.call_by_ptr(handle).is_some() {
+                return;
+            }
+            let call = CallId(state.allocate_id());
+            state.calls.insert(
+                call,
+                CallEntry {
+                    call: handle,
+                    account,
+                    phase: Phase::Incoming,
+                    ending: None,
+                },
+            );
+            (call, account)
+        };
+        self.emit(EngineEvent::IncomingCall {
+            call,
+            account,
+            peer,
+            display_name,
+        });
+    }
+
+    fn on_progress(&self, event: *mut ffi::Bevent, phase: Phase) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let call = {
+            let mut state = self.state.borrow_mut();
+            let call = match state.call_by_ptr(handle) {
+                Some(call) => call,
+                None => {
+                    let Some(connecting) = state.connecting.as_mut() else {
+                        return;
+                    };
+                    if phase != Phase::Outgoing || connecting.bound {
+                        return;
+                    }
+                    connecting.bound = true;
+                    let (call, account) = (connecting.call, connecting.account);
+                    state.calls.insert(
+                        call,
+                        CallEntry {
+                            call: handle,
+                            account,
+                            phase,
+                            ending: None,
+                        },
+                    );
+                    drop(state);
+                    self.emit(EngineEvent::CallState {
+                        call,
+                        state: CallState::Calling,
+                    });
+                    return;
+                }
+            };
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return;
+            };
+            if entry.phase == phase {
+                return;
+            }
+            entry.phase = phase;
+            call
+        };
+        if let Some(state) = phase.state() {
+            self.emit(EngineEvent::CallState { call, state });
+        }
+    }
+
+    fn on_closed(&self, event: *mut ffi::Bevent) {
+        let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
+            return;
+        };
+        let text = unsafe { event_text(event) };
+        let status = unsafe { ffi::call_scode(handle.as_ptr()) };
+        let (call, entry) = {
+            let mut state = self.state.borrow_mut();
+            let Some(call) = state.call_by_ptr(handle) else {
+                return;
+            };
+            let Some(entry) = state.calls.remove(&call) else {
+                return;
+            };
+            if let Some(connecting) = state.connecting.as_mut()
+                && connecting.call == call
+            {
+                connecting.closed = true;
+            }
+            (call, entry)
+        };
+        let ending = entry.ending.unwrap_or(Ending {
+            reason: TerminationReason::Closed(text),
+            sip_status: (status != 0).then_some(status),
+        });
+        self.emit_terminated(call, ending.reason, ending.sip_status);
+    }
+
+    fn prepare_teardown(&self) {
+        let mut state = self.state.borrow_mut();
+        for entry in state.calls.values_mut() {
+            if entry.ending.is_none() {
+                entry.ending = Some(Ending {
+                    reason: TerminationReason::EngineShutdown,
+                    sip_status: None,
+                });
+            }
+        }
+    }
+
+    fn finish(&self, reason: StopReason) {
+        self.shared.set_accepting(false);
+        while let Ok(command) = self.commands.try_recv() {
+            command.refuse(EngineError::Stopped);
+        }
+        let (calls, accounts) = {
+            let mut state = self.state.borrow_mut();
+            let calls = std::mem::take(&mut state.calls);
+            let accounts = std::mem::take(&mut state.accounts);
+            (calls, accounts)
+        };
+        for (call, entry) in calls {
+            let ending = entry.ending.unwrap_or(Ending {
+                reason: TerminationReason::EngineShutdown,
+                sip_status: None,
+            });
+            self.emit_terminated(call, ending.reason, ending.sip_status);
+        }
+        for account in accounts.into_keys() {
+            self.emit(EngineEvent::Registration {
+                account,
+                state: RegistrationState::Unregistered,
+            });
+        }
+        self.emit(EngineEvent::EngineStopped { reason });
+    }
+}
+
+fn create_user_agent(prepared: &PreparedAccount) -> Result<NonNull<ffi::Ua>, EngineError> {
+    let mut raw = ptr::null_mut();
+    check(
+        unsafe { ffi::ua_alloc(&mut raw, prepared.line.as_ptr()) },
+        Operation::CreateAccount,
+    )?;
+    let ua = NonNull::new(raw).ok_or(EngineError::Internal)?;
+    let account = unsafe { ffi::ua_account(ua.as_ptr()) };
+    let code = if account.is_null() {
+        libc::EINVAL
+    } else {
+        unsafe { ffi::account_set_auth_pass(account, prepared.password_ptr()) }
+    };
+    if code != 0 {
+        destroy_user_agent(ua);
+        return Err(EngineError::Sip {
+            operation: Operation::SetCredentials,
+            code,
+        });
+    }
+    Ok(ua)
+}
+
+fn destroy_user_agent(ua: NonNull<ffi::Ua>) {
+    if !list_contains(unsafe { ffi::uag_list() }, ua.as_ptr().cast()) {
+        return;
+    }
+    let remaining = unsafe { ffi::ua_destroy(ua.as_ptr()) };
+    debug_assert_eq!(remaining, 0, "a module kept a reference to the user agent");
+}
+
+fn call_is_live(ua: NonNull<ffi::Ua>, call: NonNull<ffi::Call>) -> bool {
+    list_contains(unsafe { ffi::uag_list() }, ua.as_ptr().cast())
+        && list_contains(unsafe { ffi::ua_calls(ua.as_ptr()) }, call.as_ptr().cast())
+}
+
+fn list_contains(list: *mut ffi::List, item: *mut c_void) -> bool {
+    if list.is_null() {
+        return false;
+    }
+    let mut element = unsafe { ffi::list_head(list) };
+    for _ in 0..MAX_LIST_WALK {
+        if element.is_null() {
+            return false;
+        }
+        let (data, next) = unsafe { ((*element).data, (*element).next) };
+        if data == item {
+            return true;
+        }
+        element = next;
+    }
+    false
+}
+
+unsafe fn copy_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    let raw = unsafe { CStr::from_ptr(text) };
+    Some(
+        raw.to_string_lossy()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_TEXT_CHARS)
+            .collect(),
+    )
+}
+
+unsafe fn event_text(event: *mut ffi::Bevent) -> String {
+    unsafe { copy_text(ffi::bevent_get_text(event)) }.unwrap_or_default()
+}
+
+unsafe fn dispatch(arg: *mut c_void, callback: Callback, handler: impl FnOnce(&EngineCtx)) {
+    let on_engine_thread = ENGINE_THREAD.try_with(Cell::get).unwrap_or(false);
+    if arg.is_null() || !on_engine_thread {
+        return;
+    }
+    let ctx = unsafe { &*arg.cast::<EngineCtx>() };
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        inject::trip(callback);
+        handler(ctx);
+    }));
+    if outcome.is_err() {
+        ctx.on_fault();
+    }
+}
+
+unsafe extern "C" fn on_wake(_id: c_int, _data: *mut c_void, arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Wake, EngineCtx::on_wake) };
+}
+
+unsafe extern "C" fn on_event(value: c_int, event: *mut ffi::Bevent, arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Event, |ctx| ctx.on_event(value, event)) };
+}
+
+unsafe extern "C" fn on_sip_exit(arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Exit, EngineCtx::on_sip_exit) };
+}
+
+unsafe extern "C" fn on_backstop(arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Timer, EngineCtx::on_backstop) };
+}
+
+unsafe extern "C" fn on_deadline(arg: *mut c_void) {
+    unsafe { dispatch(arg, Callback::Timer, EngineCtx::on_deadline) };
+}
+
+struct Runtime<'a> {
+    ctx: &'a EngineCtx,
+    log_level: Option<c_int>,
+    sigpipe: Option<libc::sigaction>,
+    libre: bool,
+    conf: bool,
+    baresip: bool,
+    user_agents: bool,
+    modules: bool,
+    events: bool,
+    exit_handler: bool,
+    timers: bool,
+    waker: bool,
+}
+
+impl<'a> Runtime<'a> {
+    fn new(ctx: &'a EngineCtx) -> Runtime<'a> {
+        Runtime {
+            ctx,
+            log_level: None,
+            sigpipe: None,
+            libre: false,
+            conf: false,
+            baresip: false,
+            user_agents: false,
+            modules: false,
+            events: false,
+            exit_handler: false,
+            timers: false,
+            waker: false,
+        }
+    }
+
+    fn start(&mut self, prepared: &PreparedEngine) -> Result<(), EngineError> {
+        self.log_level = Some(unsafe { ffi::log_level_get() });
+        unsafe {
+            ffi::log_level_set(ffi::LEVEL_WARN);
+            ffi::log_enable_stdout(false);
+        }
+        self.sigpipe = Some(sigpipe_disposition()?);
+
+        self.libre = true;
+        check_start(unsafe { ffi::libre_init() }, Stage::LibreInit)?;
+
+        self.conf = true;
+        check_start(
+            unsafe { ffi::conf_configure_buf(prepared.conf.as_ptr(), prepared.conf.len()) },
+            Stage::Config,
+        )?;
+
+        self.baresip = true;
+        check_start(
+            unsafe { ffi::baresip_init(ffi::conf_config()) },
+            Stage::BaresipInit,
+        )?;
+
+        self.user_agents = true;
+        check_start(
+            unsafe { ffi::ua_init(prepared.user_agent.as_ptr(), true, true, true) },
+            Stage::UserAgents,
+        )?;
+
+        self.modules = true;
+        load_modules()?;
+
+        if let Some(trust) = &prepared.trust {
+            install_trust(trust)?;
+        }
+
+        self.events = true;
+        check_start(
+            unsafe { ffi::bevent_register(Some(on_event), self.ctx.as_arg()) },
+            Stage::EventHandler,
+        )?;
+
+        self.exit_handler = true;
+        unsafe { ffi::uag_set_exit_handler(Some(on_sip_exit), self.ctx.as_arg()) };
+
+        self.timers = true;
+        self.ctx.init_timers();
+
+        let mut queue = ptr::null_mut();
+        check_start(
+            unsafe { ffi::mqueue_alloc(&mut queue, Some(on_wake), self.ctx.as_arg()) },
+            Stage::MessageQueue,
+        )?;
+        let queue = NonNull::new(queue).ok_or(EngineError::Start {
+            stage: Stage::MessageQueue,
+            code: libc::ENOMEM,
+        })?;
+        self.ctx.shared.install_waker(Waker::new(queue));
+        self.waker = true;
+
+        self.ctx.shared.set_accepting(true);
+        Ok(())
+    }
+
+    fn run_loop(&mut self) -> StopReason {
+        let code = unsafe { ffi::re_main(None) };
+        if code != 0 {
+            self.ctx.fault.set(true);
+        }
+        self.ctx.stop_reason()
+    }
+}
+
+impl Drop for Runtime<'_> {
+    fn drop(&mut self) {
+        let ctx = self.ctx;
+        ctx.shared.set_accepting(false);
+        if self.timers {
+            ctx.cancel_timers();
+        }
+        if self.user_agents {
+            ctx.prepare_teardown();
+            unsafe {
+                ffi::ua_stop_all(true);
+                ffi::ua_close();
+            }
+        }
+        if self.exit_handler {
+            unsafe { ffi::uag_set_exit_handler(None, ptr::null_mut()) };
+        }
+        if self.events {
+            unsafe { ffi::bevent_unregister(Some(on_event)) };
+        }
+        if self.waker
+            && let Some(waker) = ctx.shared.take_waker()
+        {
+            let released = unsafe { ffi::mem_deref(waker.into_raw().cast()) };
+            debug_assert!(released.is_null(), "the command queue is still referenced");
+        }
+        if self.conf {
+            unsafe { ffi::conf_close() };
+        }
+        if self.baresip {
+            unsafe { ffi::baresip_close() };
+        }
+        if self.modules {
+            unsafe { ffi::mod_close() };
+        }
+        if self.libre {
+            unsafe {
+                ffi::re_thread_async_close();
+                ffi::libre_close();
+            }
+        }
+        if let Some(previous) = self.sigpipe.take() {
+            let code = unsafe { libc::sigaction(libc::SIGPIPE, &previous, ptr::null_mut()) };
+            debug_assert_eq!(code, 0, "SIGPIPE disposition not restored");
+        }
+        if let Some(level) = self.log_level.take() {
+            unsafe {
+                ffi::log_level_set(level);
+                ffi::log_enable_stdout(true);
+            }
+        }
+    }
+}
+
+fn load_modules() -> Result<(), EngineError> {
+    let modules = hail_sip_sys::static_modules().map_err(|_| EngineError::Start {
+        stage: Stage::Modules,
+        code: libc::EINVAL,
+    })?;
+    for module in modules {
+        let mut handle = ptr::null_mut();
+        check_start(
+            unsafe { ffi::mod_add(&mut handle, module.export()) },
+            Stage::Modules,
+        )?;
+    }
+    Ok(())
+}
+
+fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
+    let tls = unsafe { ffi::uag_tls() };
+    if tls.is_null() {
+        return Err(EngineError::TlsTrust("the TLS transport is not available"));
+    }
+    match trust {
+        TlsTrust::CaFiles(files) => {
+            for file in files {
+                let path = file
+                    .to_str()
+                    .and_then(|text| CString::new(text).ok())
+                    .ok_or(EngineError::TlsTrust("a CA file path is not valid"))?;
+                let code = unsafe { ffi::tls_add_cafile_path(tls, path.as_ptr(), ptr::null()) };
+                if code != 0 {
+                    return Err(EngineError::TlsTrust("a CA file could not be loaded"));
+                }
+            }
+        }
+        TlsTrust::SystemRoots => {
+            let loaded = rustls_native_certs::load_native_certs();
+            let mut added = 0usize;
+            for certificate in &loaded.certs {
+                let pem = pem_certificate(certificate.as_ref())?;
+                if unsafe { ffi::tls_add_capem(tls.cast_const(), pem.as_ptr()) } == 0 {
+                    added += 1;
+                }
+            }
+            if added == 0 {
+                return Err(EngineError::TlsTrust(
+                    "no system root certificate could be loaded",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn pem_certificate(der: &[u8]) -> Result<CString, EngineError> {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut pem = String::with_capacity(encoded.len() + encoded.len() / 64 + 64);
+    pem.push_str("-----BEGIN CERTIFICATE-----\n");
+    for line in encoded.as_bytes().chunks(64) {
+        pem.push_str(std::str::from_utf8(line).map_err(|_| EngineError::Internal)?);
+        pem.push('\n');
+    }
+    pem.push_str("-----END CERTIFICATE-----\n");
+    CString::new(pem).map_err(|_| EngineError::Internal)
+}
+
+fn sigpipe_disposition() -> Result<libc::sigaction, EngineError> {
+    let mut current = MaybeUninit::<libc::sigaction>::zeroed();
+    let code = unsafe { libc::sigaction(libc::SIGPIPE, ptr::null(), current.as_mut_ptr()) };
+    if code != 0 {
+        return Err(EngineError::Start {
+            stage: Stage::LibreInit,
+            code: io::Error::last_os_error().raw_os_error().unwrap_or(-1),
+        });
+    }
+    Ok(unsafe { current.assume_init() })
+}
+
+#[cfg(test)]
+pub(crate) mod inject {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    use super::Callback;
+
+    static ARMED: AtomicU8 = AtomicU8::new(0);
+
+    pub(crate) fn arm(callback: Callback) {
+        ARMED.store(callback as u8, Ordering::SeqCst);
+    }
+
+    pub(crate) fn disarm() {
+        ARMED.store(0, Ordering::SeqCst);
+    }
+
+    pub(super) fn trip(callback: Callback) {
+        if ARMED
+            .compare_exchange(callback as u8, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            panic!("injected panic in the {callback:?} callback");
+        }
+    }
+}
+
+#[cfg(not(test))]
+mod inject {
+    use super::Callback;
+
+    pub(super) fn trip(_callback: Callback) {}
+}

@@ -651,6 +651,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hail-sip"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "hail-sip-sys",
+ "libc",
+ "rustls-native-certs",
+ "thiserror",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "hail-sip-sys"
 version = "0.1.0"
 dependencies = [
