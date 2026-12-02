@@ -128,6 +128,28 @@ jobs:
         if: steps.packages.outputs.present == 'true'
         run: node scripts/check-npm-licenses.mjs
 
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: lint
+        run: pnpm --filter @hail/desktop lint
+      - name: typecheck
+        run: pnpm --filter @hail/desktop typecheck
+      - name: test
+        run: pnpm --filter @hail/desktop test
+      - name: build
+        run: pnpm --filter @hail/desktop build
+
   dco:
     runs-on: ubuntu-latest
     steps:

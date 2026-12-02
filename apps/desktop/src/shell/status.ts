@@ -1,0 +1,55 @@
+import type { Account, AccountStatus, AppSnapshot } from '../backend/types';
+import type { DotTone } from '../design';
+import type { TranslationKey } from '../i18n';
+
+export type RegistrationSummary = 'registered' | 'unregistered' | 'offline' | 'update';
+
+export const ACCOUNT_STATUS_KEYS: Readonly<Record<AccountStatus, TranslationKey>> = {
+  registered: 'app.account.registered',
+  failed: 'app.account.failed',
+  'waiting-network': 'app.account.waiting_network',
+  'needs-update': 'app.account.needs_update',
+  paused: 'app.account.paused',
+  'off-by-policy': 'app.account.off_by_policy',
+};
+
+const ACCOUNT_DOT: Readonly<Record<AccountStatus, DotTone>> = {
+  registered: 'success',
+  failed: 'danger',
+  'waiting-network': 'ring',
+  'needs-update': 'ring',
+  paused: 'ring',
+  'off-by-policy': 'ring',
+};
+
+export function dotFor(account: Account): DotTone {
+  return ACCOUNT_DOT[account.status];
+}
+
+export function summarize(snapshot: AppSnapshot): RegistrationSummary {
+  if (snapshot.network === 'offline') {
+    return 'offline';
+  }
+  if (
+    snapshot.accounts.some(
+      (account) => account.status === 'needs-update' || account.status === 'paused',
+    )
+  ) {
+    return 'update';
+  }
+  if (snapshot.accounts.some((account) => account.status === 'failed')) {
+    return 'unregistered';
+  }
+  return 'registered';
+}
+
+export function canPlaceCall(snapshot: AppSnapshot): boolean {
+  return (
+    snapshot.network === 'online' &&
+    snapshot.accounts.some((account) => account.status === 'registered')
+  );
+}
+
+export function defaultAccount(snapshot: AppSnapshot): Account | undefined {
+  return snapshot.accounts.find((account) => account.status === 'registered');
+}
