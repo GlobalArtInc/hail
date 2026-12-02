@@ -110,6 +110,10 @@ fn an_incoming_transfer_is_declined_on_request_or_after_the_timeout() {
             [TransferState::Failed { status: Some(603) }]
         );
         assert!(
+            events.contains(&EngineEvent::TransferRequestWithdrawn { call, id }),
+            "{events:?}"
+        );
+        assert!(
             (Duration::from_millis(900)..Duration::from_millis(2_600)).contains(&waited),
             "{waited:?}"
         );
@@ -126,6 +130,50 @@ fn an_incoming_transfer_is_declined_on_request_or_after_the_timeout() {
             .expect("snapshot");
         assert_eq!(snapshot.calls.len(), 1);
         assert!(snapshot.transfer_requests.is_empty());
+        bench.engine.shutdown().await;
+    });
+}
+
+fn withdrawn(id: TransferId) -> impl Fn(&EngineEvent) -> bool {
+    move |event| matches!(event, EngineEvent::TransferRequestWithdrawn { id: gone, .. } if *gone == id)
+}
+
+#[test]
+fn a_pending_request_is_withdrawn_when_a_newer_refer_replaces_it_or_its_call_ends() {
+    let _guard = exclusive();
+    let mut bench = bench(|_, _| {});
+    let mut transferor = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut transferor, true).await;
+        refer(&mut transferor, &format!("<{TARGET}>"));
+        let (first, _) = requested(&mut bench.events, call).await;
+        refer(&mut transferor, &format!("<{TARGET}>"));
+        let events = until(&mut bench.events, withdrawn(first)).await;
+        assert_eq!(
+            events.last(),
+            Some(&EngineEvent::TransferRequestWithdrawn { call, id: first })
+        );
+        let (second, _) = requested(&mut bench.events, call).await;
+
+        transferor.request("BYE", None, "", None);
+        transferor.next(|message| message.answers("BYE"));
+        let events = until(&mut bench.events, withdrawn(second)).await;
+        assert!(events.iter().any(ended(call)), "{events:?}");
+        assert_eq!(
+            events.last(),
+            Some(&EngineEvent::TransferRequestWithdrawn { call, id: second })
+        );
+        let snapshot = bench
+            .engine
+            .snapshot()
+            .expect("queued")
+            .await
+            .expect("snapshot");
+        assert!(snapshot.transfer_requests.is_empty());
+        assert_eq!(
+            bench.engine.accept_transfer(second).expect("queued").await,
+            Err(EngineError::UnknownTransfer)
+        );
         bench.engine.shutdown().await;
     });
 }

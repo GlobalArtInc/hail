@@ -1262,7 +1262,7 @@ impl EngineCtx {
 
     fn expire_transfer_requests(&self) {
         let now = Instant::now();
-        let expired: Vec<CallId> = {
+        let expired: Vec<(TransferId, CallId)> = {
             let mut state = self.state.borrow_mut();
             let ids: Vec<TransferId> = state
                 .transfers
@@ -1270,12 +1270,17 @@ impl EngineCtx {
                 .filter(|(_, request)| request.deadline <= now)
                 .map(|(id, _)| *id)
                 .collect();
-            ids.iter()
-                .filter_map(|id| state.transfers.remove(id))
-                .map(|request| request.call)
+            ids.into_iter()
+                .filter_map(|id| {
+                    state
+                        .transfers
+                        .remove(&id)
+                        .map(|request| (id, request.call))
+                })
                 .collect()
         };
-        for call in expired {
+        for (id, call) in expired {
+            self.emit(EngineEvent::TransferRequestWithdrawn { call, id });
             self.transfer_failed(call, 603);
         }
     }
@@ -1507,10 +1512,23 @@ impl EngineCtx {
     }
 
     fn withdraw_transfer_request(&self, call: CallId) -> bool {
-        let mut state = self.state.borrow_mut();
-        let before = state.transfers.len();
-        state.transfers.retain(|_, request| request.call != call);
-        state.transfers.len() != before
+        let withdrawn: Vec<TransferId> = {
+            let mut state = self.state.borrow_mut();
+            let ids: Vec<TransferId> = state
+                .transfers
+                .iter()
+                .filter(|(_, request)| request.call == call)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in &ids {
+                state.transfers.remove(id);
+            }
+            ids
+        };
+        for id in &withdrawn {
+            self.emit(EngineEvent::TransferRequestWithdrawn { call, id: *id });
+        }
+        !withdrawn.is_empty()
     }
 
     fn admit_transfer_request(

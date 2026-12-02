@@ -39,6 +39,11 @@ pub enum EngineEvent {
         target: String,
         id: TransferId,
     },
+    #[non_exhaustive]
+    TransferRequestWithdrawn {
+        call: CallId,
+        id: TransferId,
+    },
     EventsSkipped {
         count: u64,
     },
