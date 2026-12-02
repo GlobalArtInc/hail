@@ -246,6 +246,12 @@ describe('HttpAdminApi sign-in', () => {
     await expect(api.signIn()).rejects.toMatchObject({ code: 'sign_in_uses_redirect' });
   });
 
+  it('returns the current session without leaving when one exists', async () => {
+    const { api, navigate } = build(() => json(200, SESSION));
+    await expect(api.redirectToSignIn()).resolves.toEqual(SESSION);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('follows a relative sign-in address as an absolute one on the same origin', async () => {
     const { api, navigate } = build(() =>
       json(401, {

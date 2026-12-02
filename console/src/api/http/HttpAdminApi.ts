@@ -259,13 +259,13 @@ export class HttpAdminApi implements AdminApi {
     return Promise.reject(problem(400, 'sign_in_uses_redirect'));
   }
 
-  async redirectToSignIn(): Promise<void> {
+  async redirectToSignIn(): Promise<Session | null> {
     try {
-      await this.getSession();
+      return await this.getSession();
     } catch (error) {
       if (error instanceof ApiError && error.problem.sign_in_url !== undefined) {
         this.navigate(this.sameOriginTarget(error.problem.sign_in_url));
-        return;
+        return null;
       }
       throw error;
     }

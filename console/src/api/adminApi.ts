@@ -73,7 +73,7 @@ export interface AdminApi {
   getSession(): Promise<Session>;
   signIn(request: SignInRequest): Promise<Session>;
   changeInitialPassword(request: PasswordChangeRequest): Promise<Session>;
-  redirectToSignIn(): Promise<void>;
+  redirectToSignIn(): Promise<Session | null>;
   signOut(): Promise<void>;
 
   getOverview(): Promise<Overview>;

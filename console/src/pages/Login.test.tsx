@@ -1,6 +1,73 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { expectNoViolations, renderRoute } from '../test/render';
+import { describe, expect, it, vi } from 'vitest';
+import type { Session } from '../api/contract';
+import { HttpAdminApi } from '../api/http/HttpAdminApi';
+import { expectNoViolations, renderApp, renderRoute } from '../test/render';
+
+const SESSION: Session = {
+  admin: { id: 'u1', email: 'a@example.com', display_name: 'A', roles: ['admin'] },
+  csrf_token: 'csrf-1',
+  dev_mode: false,
+  organisation_name: 'Example Corp',
+  server: { version: '1.0.0', address: 'hail.example.com' },
+};
+
+function reply(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function redirectApi(signInUrl: string, sessionAppears: boolean) {
+  let sessionReads = 0;
+  const navigate = vi.fn();
+  const fetcher = (input: RequestInfo | URL): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (url.endsWith('/.well-known/hail')) {
+      return Promise.resolve(
+        reply(200, { issuer: 'https://hail.example.com', name: 'Example Corp' }),
+      );
+    }
+    if (url.endsWith('/session')) {
+      sessionReads += 1;
+      return Promise.resolve(
+        sessionAppears && sessionReads > 1
+          ? reply(200, SESSION)
+          : reply(401, {
+              type: 'about:blank',
+              status: 401,
+              code: 'unauthenticated',
+              sign_in_url: signInUrl,
+            }),
+      );
+    }
+    return Promise.resolve(
+      reply(503, { type: 'about:blank', status: 503, code: 'service_unavailable' }),
+    );
+  };
+  return { api: new HttpAdminApi({ fetch: fetcher, navigate }), navigate };
+}
+
+describe('sign in through the server page', () => {
+  it('opens the console when a session already exists instead of waiting forever', async () => {
+    const { api, navigate } = redirectApi('/oauth/authorize?client_id=hail-console', true);
+    const { user, router } = renderApp('/login', api);
+    await user.click(await screen.findByRole('button', { name: 'Continue to sign in' }));
+    expect(await screen.findByRole('navigation', { name: 'Main navigation' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('stays on the page with an explanation when the sign-in address is unsafe', async () => {
+    const { api, navigate } = redirectApi('/.//evil.example/x', false);
+    const { user } = renderApp('/login', api);
+    await user.click(await screen.findByRole('button', { name: 'Continue to sign in' }));
+    expect(await screen.findByText('Sign-in address refused')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Continue to sign in' })).toBeEnabled();
+  });
+});
 
 describe('sign in', () => {
   it('sends an expired session back to the sign-in page with an explanation', async () => {

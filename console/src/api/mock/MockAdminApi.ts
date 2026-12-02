@@ -321,8 +321,9 @@ export class MockAdminApi implements AdminApi {
     return buildSession(this.devMode());
   }
 
-  async redirectToSignIn(): Promise<void> {
+  async redirectToSignIn(): Promise<Session | null> {
     await this.pause();
+    return this.signedIn ? buildSession(this.devMode()) : null;
   }
 
   async signOut(): Promise<void> {

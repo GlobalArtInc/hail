@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { isApiError } from '../api/errors';
@@ -105,12 +105,24 @@ export function LoginPage() {
     setView('loading');
     const attempt = redirectMode ? api.redirectToSignIn() : api.signIn({ username, password });
     attempt.then((session) => {
-      if (session !== undefined) {
+      if (session !== null) {
         establish(session);
         finish();
       }
     }, fail);
   };
+
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent): void => {
+      if (event.persisted) {
+        setView('default');
+      }
+    };
+    window.addEventListener('pageshow', restored);
+    return () => {
+      window.removeEventListener('pageshow', restored);
+    };
+  }, []);
 
   const lengthOk = newPassword.length >= DEFAULT_MIN_PASSWORD_LENGTH;
   const differs = newPassword !== '' && newPassword !== password;
