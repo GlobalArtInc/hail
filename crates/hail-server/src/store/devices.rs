@@ -168,7 +168,7 @@ pub async fn revoke<'c>(
 ) -> Result<Device, StoreError> {
     let mut tx = db.begin().await?;
     let row = sqlx::query(concat!(
-        "update device set status = 'revoked', revoked_at = now() ",
+        "update device set status = 'revoked', revoked_at = clock_timestamp() ",
         "where org_id = $1 and id = $2 and status = 'active' returning ",
         columns!()
     ))

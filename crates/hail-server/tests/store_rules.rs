@@ -352,7 +352,7 @@ async fn revoking_a_device_ends_its_sessions_for_good() {
         .unwrap()
         .unwrap();
     assert!(!session.is_live(OffsetDateTime::now_utc()));
-    let family = refresh_families::find_by_hash(&pool, &scope, &family.current_hash)
+    let family = refresh_families::find(&pool, &scope, family.id)
         .await
         .unwrap()
         .unwrap();
@@ -390,32 +390,200 @@ async fn only_console_sessions_have_no_device() {
     finish(database, pool).await;
 }
 
+async fn live_session(pool: &PgPool, scope: &OrgScope) -> (users::User, sessions::Session) {
+    let alice = user(pool, scope, "alice@own.test").await;
+    let laptop = device(pool, scope, alice.id).await;
+    let session = sessions::create(pool, scope, &app_session(alice.id, laptop.id))
+        .await
+        .unwrap();
+    (alice, session)
+}
+
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn refresh_rotation_needs_the_current_hash() {
+async fn session_client_must_match_its_device() {
     let (database, pool, scope) = setup().await;
     let alice = user(&pool, &scope, "alice@own.test").await;
     let laptop = device(&pool, &scope, alice.id).await;
-    let session = sessions::create(&pool, &scope, &app_session(alice.id, laptop.id))
-        .await
-        .unwrap();
+    let mut session = app_session(alice.id, laptop.id);
+    session.client_id = "hail-ios".to_owned();
+    assert!(matches!(
+        sessions::create(&pool, &scope, &session).await,
+        Err(StoreError::Reference { .. })
+    ));
+    session.client_id = "hail-web".to_owned();
+    assert!(matches!(
+        sessions::create(&pool, &scope, &session).await,
+        Err(StoreError::Invalid { .. })
+    ));
+    finish(database, pool).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn disabling_a_user_ends_sessions_and_blocks_new_ones() {
+    let (database, pool, scope) = setup().await;
+    let (alice, session) = live_session(&pool, &scope).await;
     let family = refresh_families::create(&pool, &scope, session.id, &[1; 32])
         .await
         .unwrap();
-    assert!(
-        refresh_families::rotate(&pool, &scope, family.id, &[1; 32], &[2; 32])
-            .await
-            .unwrap()
-    );
-    assert!(
-        !refresh_families::rotate(&pool, &scope, family.id, &[1; 32], &[3; 32])
-            .await
-            .unwrap()
-    );
-    let current = refresh_families::find_by_hash(&pool, &scope, &[2; 32])
+    users::disable(&pool, &scope, alice.id).await.unwrap();
+    let now = OffsetDateTime::now_utc();
+    let sessions = sessions::list_for_user(&pool, &scope, alice.id)
         .await
         .unwrap();
-    assert_eq!(current.map(|family| family.id), Some(family.id));
-    assert!(!format!("{family:?}").contains("[1, 1"));
+    assert!(sessions.iter().all(|session| !session.is_live(now)));
+    let family = refresh_families::find(&pool, &scope, family.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(family.revoked_at.is_some());
+    let device_id = session.device_id.unwrap();
+    assert!(matches!(
+        sessions::create(&pool, &scope, &app_session(alice.id, device_id)).await,
+        Err(StoreError::Inactive)
+    ));
+    finish(database, pool).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn refresh_tokens_rotate_by_generation() {
+    let (database, pool, scope) = setup().await;
+    let (_, session) = live_session(&pool, &scope).await;
+    let family = refresh_families::create(&pool, &scope, session.id, &[1; 32])
+        .await
+        .unwrap();
+    for (presented, next) in [([1; 32], [2; 32]), ([2; 32], [3; 32])] {
+        assert_eq!(
+            refresh_families::rotate(&pool, &scope, &presented, &next)
+                .await
+                .unwrap(),
+            refresh_families::RotateOutcome::Rotated {
+                family_id: family.id
+            }
+        );
+    }
+    let tokens = refresh_families::tokens(&pool, &scope, family.id)
+        .await
+        .unwrap();
+    let states: Vec<(i32, refresh_families::TokenStatus)> = tokens
+        .iter()
+        .map(|token| (token.generation, token.status))
+        .collect();
+    use refresh_families::TokenStatus::{Current, Rotated};
+    assert_eq!(states, [(0, Rotated), (1, Rotated), (2, Current)]);
+    assert_eq!(
+        refresh_families::rotate(&pool, &scope, &[5; 32], &[6; 32])
+            .await
+            .unwrap(),
+        refresh_families::RotateOutcome::Unknown
+    );
+    finish(database, pool).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn any_reused_refresh_token_revokes_the_family_and_session() {
+    for reused in [[1; 32], [2; 32]] {
+        let (database, pool, scope) = setup().await;
+        let (_, session) = live_session(&pool, &scope).await;
+        let family = refresh_families::create(&pool, &scope, session.id, &[1; 32])
+            .await
+            .unwrap();
+        refresh_families::rotate(&pool, &scope, &[1; 32], &[2; 32])
+            .await
+            .unwrap();
+        refresh_families::rotate(&pool, &scope, &[2; 32], &[3; 32])
+            .await
+            .unwrap();
+        assert_eq!(
+            refresh_families::rotate(&pool, &scope, &reused, &[4; 32])
+                .await
+                .unwrap(),
+            refresh_families::RotateOutcome::ReuseDetected {
+                family_id: family.id
+            }
+        );
+        let session = sessions::find(&pool, &scope, session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!session.is_live(OffsetDateTime::now_utc()));
+        assert_eq!(
+            refresh_families::rotate(&pool, &scope, &[3; 32], &[4; 32])
+                .await
+                .unwrap(),
+            refresh_families::RotateOutcome::Revoked
+        );
+        finish(database, pool).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn refresh_needs_a_live_session() {
+    let (database, pool, scope) = setup().await;
+    let (_, session) = live_session(&pool, &scope).await;
+    refresh_families::create(&pool, &scope, session.id, &[1; 32])
+        .await
+        .unwrap();
+    sqlx::query(
+        "update session set expires_at = created_at + interval '1 microsecond' where id = $1",
+    )
+    .bind(session.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        refresh_families::rotate(&pool, &scope, &[1; 32], &[2; 32])
+            .await
+            .unwrap(),
+        refresh_families::RotateOutcome::Revoked
+    );
+    let bob = user(&pool, &scope, "bob@own.test").await;
+    let laptop = device(&pool, &scope, bob.id).await;
+    let revoked = sessions::create(&pool, &scope, &app_session(bob.id, laptop.id))
+        .await
+        .unwrap();
+    refresh_families::create(&pool, &scope, revoked.id, &[3; 32])
+        .await
+        .unwrap();
+    sessions::revoke(&pool, &scope, revoked.id).await.unwrap();
+    assert_eq!(
+        refresh_families::rotate(&pool, &scope, &[3; 32], &[4; 32])
+            .await
+            .unwrap(),
+        refresh_families::RotateOutcome::Revoked
+    );
+    assert!(matches!(
+        refresh_families::create(&pool, &scope, revoked.id, &[5; 32]).await,
+        Err(StoreError::Inactive)
+    ));
+    finish(database, pool).await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn debug_output_hides_hashes_and_method_config() {
+    let (database, pool, scope) = setup().await;
+    let (_, session) = live_session(&pool, &scope).await;
+    let family = refresh_families::create(&pool, &scope, session.id, &[0xAB; 32])
+        .await
+        .unwrap();
+    let tokens = refresh_families::tokens(&pool, &scope, family.id)
+        .await
+        .unwrap();
+    let printed = format!("{family:?} {tokens:?}");
+    assert!(!printed.contains("171, 171"), "{printed}");
+    let method = auth_methods::MethodRow {
+        id: "local".to_owned(),
+        kind: "password".to_owned(),
+        label: "Hail account".to_owned(),
+        enabled: true,
+        position: 0,
+        config: json!({"client_secret": "hunter2"}),
+    };
+    assert!(!format!("{method:?}").contains("hunter2"));
     finish(database, pool).await;
 }

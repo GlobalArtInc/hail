@@ -45,7 +45,7 @@ create index group_member_user_idx on group_member (org_id, user_id);
 
 create table auth_method (
     org_id uuid not null references organisation (id),
-    id text not null check (char_length(id) between 1 and 64),
+    id text not null check (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
     kind text not null check (kind <> ''),
     label text not null,
     enabled boolean not null default true,

@@ -1,10 +1,10 @@
 use serde_json::Value;
-use sqlx::PgExecutor;
 use sqlx::postgres::PgRow;
+use sqlx::{Acquire, PgExecutor, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{OrgScope, StoreError, column, found, parsed};
+use super::{OrgScope, StoreError, column, found, parsed, sessions};
 
 macro_rules! columns {
     () => {
@@ -26,7 +26,7 @@ impl UserStatus {
         }
     }
 
-    fn parse(text: &str) -> Option<UserStatus> {
+    pub(super) fn parse(text: &str) -> Option<UserStatus> {
         match text {
             "active" => Some(UserStatus::Active),
             "disabled" => Some(UserStatus::Disabled),
@@ -173,11 +173,19 @@ pub async fn update<'c>(
 }
 
 pub async fn set_status<'c>(
-    db: impl PgExecutor<'c>,
+    db: impl Acquire<'c, Database = Postgres>,
     scope: &OrgScope,
     id: Uuid,
     status: UserStatus,
 ) -> Result<User, StoreError> {
+    let mut tx = db.begin().await?;
+    let locked: Option<Uuid> =
+        sqlx::query_scalar("select id from app_user where org_id = $1 and id = $2 for update")
+            .bind(scope.org_id())
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    found(locked)?;
     let row = sqlx::query(concat!(
         "update app_user set status = $3, updated_at = now() ",
         "where org_id = $1 and id = $2 returning ",
@@ -186,13 +194,18 @@ pub async fn set_status<'c>(
     .bind(scope.org_id())
     .bind(id)
     .bind(status.as_str())
-    .fetch_optional(db)
+    .fetch_one(&mut *tx)
     .await?;
-    User::from_row(&found(row)?)
+    let user = User::from_row(&row)?;
+    if status == UserStatus::Disabled {
+        sessions::revoke_user_sessions(&mut tx, scope, id).await?;
+    }
+    tx.commit().await?;
+    Ok(user)
 }
 
 pub async fn disable<'c>(
-    db: impl PgExecutor<'c>,
+    db: impl Acquire<'c, Database = Postgres>,
     scope: &OrgScope,
     id: Uuid,
 ) -> Result<User, StoreError> {

@@ -65,32 +65,43 @@ pub async fn upsert<'c>(
     settings: &Value,
     locked_keys: &[String],
 ) -> Result<Policy, StoreError> {
-    let (kind, scope_id) = target.parts();
-    let sql = match target {
-        PolicyScope::Org => {
-            "insert into policy (id, org_id, scope, scope_id, settings, locked_keys) \
-             values ($1, $2, $3, $4, $5, $6) \
-             on conflict (org_id) where scope = 'org' \
-             do update set settings = excluded.settings, locked_keys = excluded.locked_keys, updated_at = now() \
-             returning id, scope, scope_id, settings, locked_keys, created_at, updated_at"
+    let row = match target.parts() {
+        (kind, None) => {
+            sqlx::query(
+                "insert into policy (id, org_id, scope, settings, locked_keys) \
+                 values ($1, $2, $3, $4, $5) \
+                 on conflict (org_id) where scope = 'org' \
+                 do update set settings = excluded.settings, locked_keys = excluded.locked_keys, \
+                 updated_at = now() \
+                 returning id, scope, scope_id, settings, locked_keys, created_at, updated_at",
+            )
+            .bind(Uuid::now_v7())
+            .bind(scope.org_id())
+            .bind(kind)
+            .bind(settings)
+            .bind(locked_keys)
+            .fetch_one(db)
+            .await?
         }
-        PolicyScope::Group(_) | PolicyScope::User(_) => {
-            "insert into policy (id, org_id, scope, scope_id, settings, locked_keys) \
-             values ($1, $2, $3, $4, $5, $6) \
-             on conflict (org_id, scope, scope_id) where scope_id is not null \
-             do update set settings = excluded.settings, locked_keys = excluded.locked_keys, updated_at = now() \
-             returning id, scope, scope_id, settings, locked_keys, created_at, updated_at"
+        (kind, Some(scope_id)) => {
+            sqlx::query(
+                "insert into policy (id, org_id, scope, scope_id, settings, locked_keys) \
+                 values ($1, $2, $3, $4, $5, $6) \
+                 on conflict (org_id, scope, scope_id) where scope_id is not null \
+                 do update set settings = excluded.settings, locked_keys = excluded.locked_keys, \
+                 updated_at = now() \
+                 returning id, scope, scope_id, settings, locked_keys, created_at, updated_at",
+            )
+            .bind(Uuid::now_v7())
+            .bind(scope.org_id())
+            .bind(kind)
+            .bind(scope_id)
+            .bind(settings)
+            .bind(locked_keys)
+            .fetch_one(db)
+            .await?
         }
     };
-    let row = sqlx::query(sql)
-        .bind(Uuid::now_v7())
-        .bind(scope.org_id())
-        .bind(kind)
-        .bind(scope_id)
-        .bind(settings)
-        .bind(locked_keys)
-        .fetch_one(db)
-        .await?;
     Policy::from_row(&row)
 }
 
@@ -99,16 +110,29 @@ pub async fn find<'c>(
     scope: &OrgScope,
     target: PolicyScope,
 ) -> Result<Option<Policy>, StoreError> {
-    let (kind, scope_id) = target.parts();
-    let row = sqlx::query(
-        "select id, scope, scope_id, settings, locked_keys, created_at, updated_at from policy \
-         where org_id = $1 and scope = $2 and scope_id is not distinct from $3",
-    )
-    .bind(scope.org_id())
-    .bind(kind)
-    .bind(scope_id)
-    .fetch_optional(db)
-    .await?;
+    let row = match target.parts() {
+        (kind, None) => {
+            sqlx::query(
+                "select id, scope, scope_id, settings, locked_keys, created_at, updated_at \
+                 from policy where org_id = $1 and scope = $2 and scope_id is null",
+            )
+            .bind(scope.org_id())
+            .bind(kind)
+            .fetch_optional(db)
+            .await?
+        }
+        (kind, Some(scope_id)) => {
+            sqlx::query(
+                "select id, scope, scope_id, settings, locked_keys, created_at, updated_at \
+                 from policy where org_id = $1 and scope = $2 and scope_id = $3",
+            )
+            .bind(scope.org_id())
+            .bind(kind)
+            .bind(scope_id)
+            .fetch_optional(db)
+            .await?
+        }
+    };
     row.as_ref().map(Policy::from_row).transpose()
 }
 
@@ -131,14 +155,22 @@ pub async fn delete<'c>(
     scope: &OrgScope,
     target: PolicyScope,
 ) -> Result<(), StoreError> {
-    let (kind, scope_id) = target.parts();
-    let result = sqlx::query(
-        "delete from policy where org_id = $1 and scope = $2 and scope_id is not distinct from $3",
-    )
-    .bind(scope.org_id())
-    .bind(kind)
-    .bind(scope_id)
-    .execute(db)
-    .await?;
+    let result = match target.parts() {
+        (kind, None) => {
+            sqlx::query("delete from policy where org_id = $1 and scope = $2 and scope_id is null")
+                .bind(scope.org_id())
+                .bind(kind)
+                .execute(db)
+                .await?
+        }
+        (kind, Some(scope_id)) => {
+            sqlx::query("delete from policy where org_id = $1 and scope = $2 and scope_id = $3")
+                .bind(scope.org_id())
+                .bind(kind)
+                .bind(scope_id)
+                .execute(db)
+                .await?
+        }
+    };
     one_affected(result)
 }
