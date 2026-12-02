@@ -13,7 +13,8 @@ use axum::{Extension, Router};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
-use crate::api;
+use crate::api::{self, CredentialsApi, CredentialsMetrics};
+use crate::config::CredentialsConfig;
 use crate::discovery::{self, DiscoveryState};
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
@@ -121,12 +122,24 @@ pub fn main_router(state: AppState, serve_metrics: bool) -> Router {
 }
 
 pub fn app_router(state: AppState, oauth: OAuthState, serve_metrics: bool) -> Router {
+    let credentials = CredentialsApi::new(&CredentialsConfig::default());
+    app_router_with(state, oauth, credentials, serve_metrics)
+}
+
+pub fn app_router_with(
+    state: AppState,
+    oauth: OAuthState,
+    credentials: CredentialsApi,
+    serve_metrics: bool,
+) -> Router {
     let tokens = oauth.tokens().clone();
     let discovery = state.discovery.config.clone();
+    let credential_metrics = credentials.metrics();
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
-        .merge(api::router(tokens.clone(), &discovery))
-        .layer(Extension(tokens.metrics()));
+        .merge(api::router(tokens.clone(), &discovery, credentials))
+        .layer(Extension(tokens.metrics()))
+        .layer(Extension(credential_metrics));
     with_instrumentation(router, state)
 }
 
@@ -138,6 +151,18 @@ pub fn app_metrics_router(state: AppState, tokens: Arc<TokenMetrics>) -> Router 
     let router = Router::new()
         .route("/metrics", get(metrics))
         .layer(Extension(tokens));
+    with_instrumentation(router, state)
+}
+
+pub fn app_metrics_router_with(
+    state: AppState,
+    tokens: Arc<TokenMetrics>,
+    credentials: Arc<CredentialsMetrics>,
+) -> Router {
+    let router = Router::new()
+        .route("/metrics", get(metrics))
+        .layer(Extension(tokens))
+        .layer(Extension(credentials));
     with_instrumentation(router, state)
 }
 
@@ -205,10 +230,14 @@ async fn readyz(State(state): State<AppState>) -> Response {
 async fn metrics(
     State(state): State<AppState>,
     tokens: Option<Extension<Arc<TokenMetrics>>>,
+    credentials: Option<Extension<Arc<CredentialsMetrics>>>,
 ) -> Response {
     let rendered = state.metrics.render(&state.pool).and_then(|mut body| {
         if let Some(Extension(tokens)) = tokens {
             body.extend(tokens.render()?);
+        }
+        if let Some(Extension(credentials)) = credentials {
+            body.extend(credentials.render());
         }
         Ok(body)
     });
