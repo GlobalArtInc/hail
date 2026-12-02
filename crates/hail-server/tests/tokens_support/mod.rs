@@ -1,0 +1,315 @@
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use hail_proto::Secret;
+use hail_proto::auth::{
+    AuthorizationCodeGrant, ClientId, FormBody, RefreshTokenGrant, RevokeRequest, TokenRequest,
+};
+use hail_server::config::{DiscoveryConfig, TokenConfig};
+use hail_server::discovery::DiscoveryState;
+use hail_server::http::{self, AppState, Readiness};
+use hail_server::metrics::Metrics;
+use hail_server::oauth::OAuthState;
+use hail_server::store::{self, OrgScope, users};
+use hail_server::tokens::codes::s256_challenge;
+use hail_server::tokens::secrets_contract::MemorySecretStore;
+use hail_server::tokens::{CodeParams, ManualClock, TokenService, TokenSettings};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use crate::common::TestDb;
+
+pub const ISSUER: &str = "https://hail.example.com";
+pub const DESKTOP_CLIENT: &str =
+    r#"app="hail-desktop", version="1.0.0", core="1.0.0", platform=macos"#;
+pub const CLI_CLIENT: &str = r#"app="hail-cli", version="1.0.0", core="1.0.0", platform=linux"#;
+
+pub fn settings() -> TokenSettings {
+    TokenSettings::new(&ISSUER.parse().unwrap(), &TokenConfig::default())
+}
+
+pub fn app_state(pool: PgPool) -> AppState {
+    AppState {
+        pool,
+        metrics: Arc::new(Metrics::new().unwrap()),
+        readiness: Arc::new(Readiness::new()),
+        discovery: DiscoveryState::without_methods(DiscoveryConfig::new(ISSUER.parse().unwrap())),
+    }
+}
+
+pub fn router(pool: PgPool, tokens: TokenService, rate_limit: u32) -> Router {
+    http::app_router(app_state(pool), OAuthState::new(tokens, rate_limit), true)
+}
+
+pub fn lazy_pool() -> PgPool {
+    PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgres://hail:hail@127.0.0.1:1/hail")
+        .unwrap()
+}
+
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+    pub text: String,
+}
+
+pub async fn send(router: &Router, request: Request<Body>) -> Reply {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let body = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Reply {
+        status,
+        headers,
+        body,
+        text,
+    }
+}
+
+pub fn form_request(path: &str, form: &str, client: Option<&str>) -> Request<Body> {
+    let mut builder =
+        Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(client) = client {
+        builder = builder.header("Hail-Client", client);
+    }
+    builder.body(Body::from(form.to_owned())).unwrap()
+}
+
+pub fn api_request(
+    method: &str,
+    access: &str,
+    client: Option<&str>,
+    body: Option<Value>,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri("/api/v1/me/device")
+        .header(header::AUTHORIZATION, format!("Bearer {access}"));
+    if let Some(client) = client {
+        builder = builder.header("Hail-Client", client);
+    }
+    match body {
+        Some(body) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    }
+}
+
+pub fn verifier() -> String {
+    format!("{}{}", Uuid::now_v7().simple(), Uuid::now_v7().simple())
+}
+
+pub fn code_form(client: &str, code: &Secret, verifier: &str, redirect: Option<&str>) -> String {
+    TokenRequest::AuthorizationCode(AuthorizationCodeGrant {
+        client_id: ClientId::from(client),
+        code: code.clone(),
+        code_verifier: Secret::new(verifier),
+        redirect_uri: redirect.map(str::to_owned),
+    })
+    .to_form()
+    .unwrap()
+}
+
+pub fn refresh_form(client: &str, refresh: &str) -> String {
+    TokenRequest::RefreshToken(RefreshTokenGrant {
+        client_id: ClientId::from(client),
+        refresh_token: Secret::new(refresh),
+    })
+    .to_form()
+    .unwrap()
+}
+
+pub fn revoke_form(client: &str, token: &str) -> String {
+    RevokeRequest {
+        client_id: ClientId::from(client),
+        token: Secret::new(token),
+        token_type_hint: None,
+    }
+    .to_form()
+    .unwrap()
+}
+
+pub struct Issued {
+    pub access: String,
+    pub refresh: String,
+    pub device_id: Option<String>,
+}
+
+pub struct Harness {
+    pub database: TestDb,
+    pub pool: PgPool,
+    pub scope: OrgScope,
+    pub clock: Arc<ManualClock>,
+    pub secrets: Arc<MemorySecretStore>,
+    pub tokens: TokenService,
+    pub router: Router,
+}
+
+impl Harness {
+    pub async fn new(connections: u32) -> Harness {
+        let (database, setup) = TestDb::migrated().await;
+        setup.close().await;
+        let pool = database.wide_pool(connections).await;
+        let scope = store::ensure_single_organisation(&pool, "Own", "own")
+            .await
+            .unwrap();
+        let clock = Arc::new(ManualClock::starting_now());
+        let secrets = Arc::new(MemorySecretStore::new());
+        let tokens =
+            TokenService::new(pool.clone(), settings(), clock.clone(), secrets.clone()).unwrap();
+        let router = router(pool.clone(), tokens.clone(), 10_000);
+        Harness {
+            database,
+            pool,
+            scope,
+            clock,
+            secrets,
+            tokens,
+            router,
+        }
+    }
+
+    pub async fn user(&self, email: &str) -> Uuid {
+        let user = users::NewUser {
+            email: email.to_owned(),
+            display_name: None,
+            attributes: json!({}),
+            must_change_password: false,
+            dev_seeded: false,
+        };
+        users::create(&self.pool, &self.scope, &user)
+            .await
+            .unwrap()
+            .id
+    }
+
+    pub async fn code(
+        &self,
+        user_id: Uuid,
+        client: &str,
+        device_id: Option<&str>,
+        redirect_uri: Option<&str>,
+    ) -> (Secret, String) {
+        let verifier = verifier();
+        let code = self
+            .tokens
+            .issue_code(&CodeParams {
+                client_id: ClientId::from(client),
+                user_id,
+                code_challenge: s256_challenge(&verifier),
+                device_id: device_id.map(str::to_owned),
+                redirect_uri: redirect_uri.map(str::to_owned),
+            })
+            .await
+            .unwrap();
+        (code, verifier)
+    }
+
+    pub async fn post(&self, path: &str, form: &str, client: Option<&str>) -> Reply {
+        send(&self.router, form_request(path, form, client)).await
+    }
+
+    pub async fn exchange(&self, code: &Secret, verifier: &str, client: Option<&str>) -> Reply {
+        self.post(
+            "/oauth/token",
+            &code_form("hail-desktop", code, verifier, None),
+            client,
+        )
+        .await
+    }
+
+    pub async fn sign_in(&self, user_id: Uuid, device_id: Option<&str>) -> Issued {
+        let (code, verifier) = self.code(user_id, "hail-desktop", device_id, None).await;
+        let reply = self.exchange(&code, &verifier, Some(DESKTOP_CLIENT)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        issued(&reply)
+    }
+
+    pub async fn refresh(&self, refresh: &str) -> Reply {
+        self.post(
+            "/oauth/token",
+            &refresh_form("hail-desktop", refresh),
+            Some(DESKTOP_CLIENT),
+        )
+        .await
+    }
+
+    pub async fn device(&self, access: &str) -> Reply {
+        send(
+            &self.router,
+            api_request("GET", access, Some(DESKTOP_CLIENT), None),
+        )
+        .await
+    }
+
+    pub async fn audit_actions(&self) -> Vec<String> {
+        sqlx::query_scalar("select action from audit_event order by at, id")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub async fn audit_text(&self) -> String {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "select actor || ' ' || action || ' ' || coalesce(target, '') || ' ' || details::text \
+             from audit_event order by at, id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        rows.join("\n")
+    }
+
+    pub async fn finish(self) {
+        drop(self.router);
+        drop(self.tokens);
+        self.pool.close().await;
+        self.database.drop_database().await;
+    }
+}
+
+pub fn issued(reply: &Reply) -> Issued {
+    Issued {
+        access: reply.body["access_token"].as_str().unwrap().to_owned(),
+        refresh: reply.body["refresh_token"].as_str().unwrap().to_owned(),
+        device_id: reply.body["device_id"].as_str().map(str::to_owned),
+    }
+}
+
+pub fn assert_not_cached(reply: &Reply) {
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(reply.headers[header::PRAGMA], "no-cache");
+}
+
+pub fn assert_invalid_token(reply: &Reply) {
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text);
+    assert_eq!(
+        reply.headers[header::WWW_AUTHENTICATE],
+        r#"Bearer error="invalid_token""#
+    );
+    assert_eq!(
+        reply.headers[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    assert_eq!(reply.body["code"], "invalid_token");
+}
+
+pub fn assert_invalid_grant(reply: &Reply) {
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.text);
+    assert_eq!(reply.body["error"], "invalid_grant");
+    assert_not_cached(reply);
+}
