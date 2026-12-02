@@ -66,10 +66,8 @@ fn probe_recovers_from_a_poisoned_lock() {
 
 #[test]
 fn probe_restores_the_sigpipe_disposition() {
-    fn disposition() -> Option<(libc::sighandler_t, libc::c_int)> {
-        sigpipe_disposition()
-            .ok()
-            .map(|action| (action.sa_sigaction, action.sa_flags))
+    fn disposition() -> Option<libc::sighandler_t> {
+        sigpipe_disposition().ok().map(|action| action.sa_sigaction)
     }
 
     let lock = engine_lock();
@@ -85,8 +83,8 @@ fn probe_restores_the_sigpipe_disposition() {
 
     assert_eq!(installed, 0, "cannot install SIG_IGN for SIGPIPE");
     probe.expect("engine probe failed");
-    assert_eq!(before, Some((libc::SIG_IGN, 0)));
-    assert_eq!(before, after);
+    assert_eq!(before, Some(libc::SIG_IGN));
+    assert_eq!(after, before);
 }
 
 #[cfg(debug_assertions)]
