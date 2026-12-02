@@ -1,10 +1,12 @@
+use hail_proto::profile::CredentialMode;
+use serde_json::Value;
 use sqlx::PgExecutor;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::sip_accounts::{SipAccount, columns};
-use super::{OrgScope, StoreError, column, one_affected};
+use super::sip_accounts::{SipAccount, columns, parse_mode};
+use super::{OrgScope, StoreError, column, one_affected, parsed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignmentTarget {
@@ -115,4 +117,70 @@ pub async fn accounts_for_user<'c>(
     .fetch_all(db)
     .await?;
     rows.iter().map(SipAccount::from_row).collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileServerRow {
+    pub id: Uuid,
+    pub domain: String,
+    pub label: Option<String>,
+    pub port: Option<i32>,
+    pub settings: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileAccountRow {
+    pub id: Uuid,
+    pub aor: String,
+    pub auth_user: Option<String>,
+    pub display_name: Option<String>,
+    pub call_display: Option<String>,
+    pub credential_mode: CredentialMode,
+    pub unique_user_per_registration: bool,
+    pub server: ProfileServerRow,
+}
+
+impl ProfileAccountRow {
+    fn from_row(row: &PgRow) -> Result<ProfileAccountRow, StoreError> {
+        Ok(ProfileAccountRow {
+            id: column(row, "id")?,
+            aor: column(row, "aor")?,
+            auth_user: column(row, "auth_user")?,
+            display_name: column(row, "display_name")?,
+            call_display: column(row, "call_display")?,
+            credential_mode: parsed(row, "credential_mode", parse_mode)?,
+            unique_user_per_registration: column(row, "unique_user_per_registration")?,
+            server: ProfileServerRow {
+                id: column(row, "server_id")?,
+                domain: column(row, "server_domain")?,
+                label: column(row, "server_label")?,
+                port: column(row, "server_port")?,
+                settings: column(row, "server_settings")?,
+            },
+        })
+    }
+}
+
+pub async fn profile_accounts_for_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Vec<ProfileAccountRow>, StoreError> {
+    let rows = sqlx::query(
+        "with ranked as (select distinct on (a.account_id) a.account_id, a.position \
+         from assignment a where a.org_id = $1 and (a.user_id = $2 or a.group_id in \
+         (select m.group_id from group_member m where m.org_id = $1 and m.user_id = $2)) \
+         order by a.account_id, (a.user_id is null), a.position, a.id) \
+         select c.id, c.aor, c.auth_user, c.display_name, c.call_display, c.credential_mode, \
+         c.unique_user_per_registration, s.id as server_id, s.domain as server_domain, \
+         s.label as server_label, s.port as server_port, s.settings as server_settings \
+         from ranked join sip_account c on c.id = ranked.account_id \
+         join sip_server s on s.org_id = c.org_id and s.id = c.sip_server_id \
+         where c.org_id = $1 order by ranked.position, c.id",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(ProfileAccountRow::from_row).collect()
 }
