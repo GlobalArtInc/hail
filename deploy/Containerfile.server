@@ -1,11 +1,11 @@
-FROM docker.io/library/rust:1.99-bookworm AS build
+FROM docker.io/library/rust:1.99-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo build --release --locked -p hail-server
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
 LABEL org.opencontainers.image.title="hail-server" \
       org.opencontainers.image.description="Hail server" \
@@ -13,8 +13,11 @@ LABEL org.opencontainers.image.title="hail-server" \
 
 COPY --from=build /src/target/release/hail-server /usr/local/bin/hail-server
 
-ENV HAIL_SERVER_LISTEN=0.0.0.0:8080
+ENV HAIL_SERVER_LISTEN=0.0.0.0:8080 \
+    HAIL_SERVER_METRICS_LISTEN=0.0.0.0:9090
 EXPOSE 8080
 USER nonroot:nonroot
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+    CMD ["/usr/local/bin/hail-server", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/hail-server"]
 CMD ["serve"]

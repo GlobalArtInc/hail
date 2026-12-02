@@ -5,13 +5,14 @@ NAME="${HAIL_TEST_DB_CONTAINER:-hail-test-db}"
 IMAGE="${HAIL_TEST_DB_IMAGE:-docker.io/library/postgres:17}"
 USER_NAME="postgres"
 PASSWORD="postgres"
+DB_URL=""
 
 usage() {
     echo "usage: $0 up|down|run-tests" >&2
     exit 2
 }
 
-db_up() {
+db_start() {
     if podman container exists "$NAME"; then
         echo "container $NAME already exists; run '$0 down' first" >&2
         return 1
@@ -21,7 +22,8 @@ db_up() {
         --env POSTGRES_USER="$USER_NAME" \
         --env POSTGRES_PASSWORD="$PASSWORD" \
         --publish 127.0.0.1::5432 \
-        "$IMAGE" >/dev/null
+        "$IMAGE" >/dev/null || return 1
+    trap db_down EXIT
 
     local attempt
     for attempt in $(seq 1 60); do
@@ -36,9 +38,9 @@ db_up() {
     done
 
     local mapping port
-    mapping="$(podman port "$NAME" 5432/tcp)"
+    mapping="$(podman port "$NAME" 5432/tcp)" || return 1
     port="${mapping##*:}"
-    echo "postgres://$USER_NAME:$PASSWORD@127.0.0.1:$port/postgres"
+    DB_URL="postgres://$USER_NAME:$PASSWORD@127.0.0.1:$port/postgres"
 }
 
 db_down() {
@@ -48,13 +50,17 @@ db_down() {
     fi
 }
 
+db_up() {
+    db_start
+    trap - EXIT
+    echo "$DB_URL"
+}
+
 run_tests() {
     NAME="${HAIL_TEST_DB_CONTAINER:-hail-test-db-$$}"
-    trap db_down EXIT
-    local url
-    url="$(db_up)"
-    echo "test database ready: HAIL_TEST_DATABASE_URL=$url" >&2
-    HAIL_TEST_DATABASE_URL="$url" cargo test -p hail-server -- --include-ignored
+    db_start
+    echo "test database ready: HAIL_TEST_DATABASE_URL=$DB_URL" >&2
+    HAIL_TEST_DATABASE_URL="$DB_URL" cargo test -p hail-server -- --include-ignored
 }
 
 case "${1:-}" in
