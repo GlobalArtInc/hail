@@ -1,75 +1,24 @@
+mod common;
+
 use std::fs::File;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use common::TestDb;
 use hail_server::config::Config;
 use hail_server::db::{self, Migration};
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use sqlx::migrate::Migrator;
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const SLOW_MIGRATION: &str = "select pg_sleep(1);\ncreate table slow_probe (id int);\n";
 const HAIL_MIGRATION_0001: &str = include_str!("../migrations/0001_hail_meta.sql");
-
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-fn admin_url() -> String {
-    std::env::var("HAIL_TEST_DATABASE_URL")
-        .expect("HAIL_TEST_DATABASE_URL must point at a disposable postgres server")
-}
-
-struct TestDb {
-    name: String,
-    url: String,
-}
-
-impl TestDb {
-    async fn create() -> TestDb {
-        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let name = format!("hail_test_{}_{id}", std::process::id());
-        let mut admin = PgConnection::connect(&admin_url()).await.unwrap();
-        sqlx::query(AssertSqlSafe(format!("create database \"{name}\"")))
-            .execute(&mut admin)
-            .await
-            .unwrap();
-        let mut url = url::Url::parse(&admin_url()).unwrap();
-        url.set_path(&name);
-        TestDb {
-            name,
-            url: url.to_string(),
-        }
-    }
-
-    async fn connection(&self) -> PgConnection {
-        PgConnection::connect(&self.url).await.unwrap()
-    }
-
-    async fn pool(&self) -> PgPool {
-        PgPoolOptions::new()
-            .max_connections(2)
-            .connect(&self.url)
-            .await
-            .unwrap()
-    }
-
-    async fn drop_database(&self) {
-        let mut admin = PgConnection::connect(&admin_url()).await.unwrap();
-        sqlx::query(AssertSqlSafe(format!(
-            "drop database if exists \"{}\" with (force)",
-            self.name
-        )))
-        .execute(&mut admin)
-        .await
-        .unwrap();
-    }
-}
+const MIGRATIONS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
 
 async fn status_at(port: u16, path: &str) -> Option<u16> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
@@ -253,7 +202,7 @@ async fn concurrent_migrations_run_once_under_the_advisory_lock() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn two_servers_started_together_apply_migration_0001_once() {
+async fn two_servers_started_together_apply_every_migration_once() {
     let database = TestDb::create().await;
     let mut first = Instance::spawn(&database.url);
     let mut second = Instance::spawn(&database.url);
@@ -266,7 +215,8 @@ async fn two_servers_started_together_apply_migration_0001_once() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, vec![1]);
+    let known: Vec<i64> = db::migrator().iter().map(|m| m.version).collect();
+    assert_eq!(versions, known);
     let meta_rows: i64 = sqlx::query_scalar("select count(*) from hail_meta")
         .fetch_one(&pool)
         .await
@@ -320,12 +270,13 @@ async fn migrator_with(dir: &tempfile::TempDir, files: &[(&str, &str)]) -> Migra
 async fn binary_starts_on_a_schema_with_newer_migrations() {
     let database = TestDb::create().await;
     let dir = tempfile::tempdir().unwrap();
+    for entry in std::fs::read_dir(MIGRATIONS_DIR).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+    }
     let newer = migrator_with(
         &dir,
-        &[
-            ("0001_hail_meta.sql", HAIL_MIGRATION_0001),
-            ("0002_newer.sql", "create table newer_probe (id int);"),
-        ],
+        &[("9999_newer.sql", "create table newer_probe (id int);")],
     )
     .await;
     newer.run(&mut database.connection().await).await.unwrap();
@@ -333,8 +284,39 @@ async fn binary_starts_on_a_schema_with_newer_migrations() {
     let mut server = Instance::spawn(&database.url);
     server.wait_for_status("/readyz", 200).await;
     let log = server.log_text();
-    assert!(log.contains("WARN") && log.contains("[2]"), "{log}");
+    assert!(log.contains("WARN") && log.contains("[9999]"), "{log}");
     drop(server);
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn migrations_apply_from_scratch_and_rerun_as_a_no_op() {
+    let (database, pool) = TestDb::migrated().await;
+    db::migrate(&mut database.connection().await, &db::migrator())
+        .await
+        .unwrap();
+    let applied: Vec<i64> =
+        sqlx::query_scalar("select version from _sqlx_migrations order by version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let known: Vec<i64> = db::migrator().iter().map(|m| m.version).collect();
+    assert_eq!(applied, known);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn release_with_only_migration_0001_accepts_the_current_schema() {
+    let (database, pool) = TestDb::migrated().await;
+    let dir = tempfile::tempdir().unwrap();
+    let previous = migrator_with(&dir, &[("0001_hail_meta.sql", HAIL_MIGRATION_0001)]).await;
+    db::migrate(&mut database.connection().await, &previous)
+        .await
+        .unwrap();
+    pool.close().await;
     database.drop_database().await;
 }
 
