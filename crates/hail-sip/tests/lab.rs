@@ -1,15 +1,16 @@
 use std::collections::BTreeSet;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use hail_sip::{
     AccountConfig, AccountId, AudioConfig, CallId, CallState, EngineConfig, EngineError,
-    EngineEvent, EventStream, Limit, RegistrationState, Secret, SipEngine, SrtpMode, StopReason,
-    TerminationReason, TlsPolicy, TlsTrust, Transport,
+    EngineEvent, EventStream, Limit, RegistrationFailure, RegistrationState, Secret, SipEngine,
+    SrtpMode, StopReason, TerminationReason, TlsPolicy, TlsTrust, Transport, Uuid,
 };
 
 static LAB: Mutex<()> = Mutex::new(());
@@ -22,6 +23,7 @@ const SIPP_PORT: &str = "15060";
 
 struct Lab {
     host: String,
+    container: String,
     ca: PathBuf,
     sipp: String,
     scenarios: PathBuf,
@@ -41,6 +43,7 @@ impl Lab {
         std::fs::create_dir_all(&work).expect("work directory");
         Lab {
             host: setting("HAIL_SIP_LAB_HOST", "asterisk.lab"),
+            container: setting("HAIL_SIP_LAB_CONTAINER", "hail-interop-asterisk"),
             ca: setting("HAIL_SIP_LAB_CA", "/certs/ca.pem").into(),
             sipp: setting("HAIL_SIP_LAB_SIPP", "sipp"),
             scenarios: setting("HAIL_SIP_LAB_SCENARIOS", "/scenarios").into(),
@@ -400,32 +403,27 @@ fn registers_and_unregisters_over_udp_tcp_and_tls() {
 
 #[test]
 #[ignore = "needs the interop lab: run interop/run.sh up"]
-fn tls_needs_a_trusted_server_unless_insecure_tls_is_explicit() {
+fn tls_registration_is_refused_unless_the_server_is_verified() {
     let _guard = exclusive();
     let lab = Lab::new();
-    let secure = lab.config(TlsTrust::SystemRoots, TlsPolicy::VerifyServer);
-    let (engine, mut events) = SipEngine::start(secure).expect("engine start");
+    let untrusted = lab.config(TlsTrust::SystemRoots, TlsPolicy::VerifyServer);
+    let (engine, mut events) = SipEngine::start(untrusted).expect("engine start");
     block_on(async {
-        let account = engine
-            .register_account(lab.account(Transport::Tls))
-            .expect("queued")
-            .await
-            .expect("account created");
-        let seen = until(
-            &mut events,
-            registration(account, |state| registered(state) || failed(state)),
-        )
-        .await;
-        assert!(
-            matches!(
-                seen.last(),
-                Some(EngineEvent::Registration {
-                    state: RegistrationState::Failed { .. },
-                    ..
-                })
-            ),
-            "an untrusted certificate was accepted: {seen:?}"
-        );
+        let failure = failure(&engine, &mut events, lab.account(Transport::Tls)).await;
+        assert_eq!(failure, RegistrationFailure::TlsVerification);
+        engine.shutdown().await;
+    });
+    drop(engine);
+
+    let address = lab_address(&lab, 5061);
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        for host in [lab.container.clone(), address.ip().to_string()] {
+            let mut account = lab.account(Transport::Tls);
+            account.aor = format!("sip:{OWNER}@{host}");
+            let failure = failure(&engine, &mut events, account).await;
+            assert_eq!(failure, RegistrationFailure::TlsVerification, "{host}");
+        }
         engine.shutdown().await;
     });
     drop(engine);
@@ -433,9 +431,140 @@ fn tls_needs_a_trusted_server_unless_insecure_tls_is_explicit() {
     let insecure = lab.config(TlsTrust::SystemRoots, TlsPolicy::AllowInsecureTls);
     let (engine, mut events) = SipEngine::start(insecure).expect("engine start");
     block_on(async {
-        register(&engine, &mut events, lab.account(Transport::Tls)).await;
+        let mut account = lab.account(Transport::Tls);
+        assert_eq!(
+            engine.register_account(account.clone()).err(),
+            Some(EngineError::InsecureTlsWithSrtp)
+        );
+        account.srtp = SrtpMode::Off;
+        account.aor = format!("sip:{OWNER}@{}", lab.container);
+        register(&engine, &mut events, account).await;
         engine.shutdown().await;
     });
+}
+
+async fn failure(
+    engine: &SipEngine,
+    events: &mut EventStream,
+    account: AccountConfig,
+) -> RegistrationFailure {
+    let id = engine
+        .register_account(account)
+        .expect("queued")
+        .await
+        .expect("account created");
+    let seen = until(
+        events,
+        registration(id, |state| registered(state) || failed(state)),
+    )
+    .await;
+    engine
+        .unregister_account(id)
+        .expect("queued")
+        .await
+        .expect("removed");
+    match seen.last() {
+        Some(EngineEvent::Registration {
+            state: RegistrationState::Failed { reason, detail, .. },
+            ..
+        }) => {
+            assert!(!detail.is_empty());
+            reason.clone()
+        }
+        other => panic!("registration did not fail: {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs the interop lab: run interop/run.sh up"]
+fn an_outbound_account_registers_with_an_instance_id() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let upstream = lab_address(&lab, 5060);
+    let relay = Relay::start(upstream);
+    let uuid = Uuid::from_u128(0x7d3e_51a0_92c4_4b7e_9f10_3c5d_2e8a_6b41);
+    let mut config = lab.trusted();
+    config.data_dir = lab.work.join("data");
+    config.instance_uuid = Some(uuid);
+    let (engine, mut events) = SipEngine::start(config).expect("engine start");
+    block_on(async {
+        let mut account = lab.account(Transport::Udp);
+        account.outbound = true;
+        account.outbound_proxy = Some(relay.address.to_string());
+        register(&engine, &mut events, account).await;
+        engine.shutdown().await;
+    });
+    let forwarded = relay.stop();
+    let registers: Vec<&String> = forwarded
+        .iter()
+        .filter(|message| message.starts_with("REGISTER "))
+        .collect();
+    assert!(!registers.is_empty(), "nothing went through the relay");
+    let instance = format!("+sip.instance=\"<urn:uuid:{uuid}>\"");
+    for register in registers {
+        assert!(register.contains(&instance), "{register}");
+        assert!(register.contains("reg-id=1"), "{register}");
+    }
+}
+
+fn lab_address(lab: &Lab, port: u16) -> SocketAddr {
+    (lab.host.as_str(), port)
+        .to_socket_addrs()
+        .expect("resolve the lab host")
+        .find(SocketAddr::is_ipv4)
+        .expect("an IPv4 address for the lab host")
+}
+
+struct Relay {
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<Vec<String>>,
+}
+
+impl Relay {
+    fn start(upstream: SocketAddr) -> Relay {
+        let probe = UdpSocket::bind("0.0.0.0:0").expect("probe socket");
+        probe.connect(upstream).expect("route to the lab");
+        let local = probe.local_addr().expect("local address").ip();
+        let socket = UdpSocket::bind((local, 0)).expect("relay socket");
+        socket
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("relay timeout");
+        let address = socket.local_addr().expect("relay address");
+        let stop = Arc::new(AtomicBool::new(false));
+        let running = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let mut forwarded = Vec::new();
+            let mut client = None;
+            let mut buffer = [0u8; 65_535];
+            while !running.load(Ordering::SeqCst) {
+                let Ok((len, from)) = socket.recv_from(&mut buffer) else {
+                    continue;
+                };
+                let packet = &buffer[..len];
+                if from == upstream {
+                    if let Some(client) = client {
+                        socket.send_to(packet, client).expect("relay to the engine");
+                    }
+                } else {
+                    client = Some(from);
+                    forwarded.push(String::from_utf8_lossy(packet).into_owned());
+                    socket.send_to(packet, upstream).expect("relay to the lab");
+                }
+            }
+            forwarded
+        });
+        Relay {
+            address,
+            stop,
+            thread,
+        }
+    }
+
+    fn stop(self) -> Vec<String> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.thread.join().expect("relay thread")
+    }
 }
 
 #[test]
@@ -458,17 +587,14 @@ fn a_wrong_password_fails_registration() {
         )
         .await;
         let Some(EngineEvent::Registration {
-            state: RegistrationState::Failed { reason },
+            state: RegistrationState::Failed { reason, detail, .. },
             ..
         }) = seen.last()
         else {
             panic!("a wrong password registered: {seen:?}");
         };
-        assert!(
-            reason.starts_with("401") || reason.starts_with("403"),
-            "{reason}"
-        );
-        assert!(!reason.contains("not-the-password"));
+        assert_eq!(*reason, RegistrationFailure::AuthRejected, "{detail}");
+        assert!(!detail.contains("not-the-password"));
         engine.shutdown().await;
     });
 }
@@ -544,7 +670,7 @@ fn an_incoming_call_is_answered_and_ended_by_the_caller() {
         until(&mut events, call_state(call, established)).await;
         let seen = until(&mut events, call_state(call, terminated)).await;
         let (reason, _) = termination(&seen, call);
-        assert!(matches!(reason, TerminationReason::Closed(_)), "{reason:?}");
+        assert_eq!(reason, TerminationReason::RemoteHangup);
         caller.finish().unwrap_or_else(|report| panic!("{report}"));
         engine.shutdown().await;
     });
@@ -617,10 +743,12 @@ fn incoming_calls_are_rejected_with_486_and_603() {
 fn shutdown_with_a_live_call_sends_bye_and_releases_everything() {
     let _guard = exclusive();
     let lab = Lab::new();
+    #[cfg(debug_assertions)]
     let blocks = || {
         let lease = hail_sip_sys::EngineLease::try_acquire().expect("no engine is running");
         hail_sip_sys::allocated_blocks(&lease)
     };
+    #[cfg(debug_assertions)]
     let baseline = blocks();
 
     let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
@@ -662,6 +790,7 @@ fn shutdown_with_a_live_call_sends_bye_and_releases_everything() {
         Some(EngineError::Stopped)
     );
     drop(engine);
+    #[cfg(debug_assertions)]
     assert_eq!(blocks(), baseline);
 }
 
