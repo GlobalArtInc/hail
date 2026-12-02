@@ -203,3 +203,53 @@ fn dtmf_from_the_peer_is_reported() {
         bench.engine.shutdown().await;
     });
 }
+
+#[test]
+fn digits_wait_while_a_reinvite_is_in_flight_or_the_call_is_held() {
+    let _guard = exclusive();
+    let mut bench = bench(|_, account| account.dtmf_mode = DtmfMode::SipInfo);
+    let mut peer = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut peer, true).await;
+        bench
+            .engine
+            .hold(call)
+            .expect("queued")
+            .await
+            .expect("held");
+        let hold = peer.next(|message| message.is("INVITE"));
+        bench
+            .engine
+            .send_dtmf(call, "12", None)
+            .expect("queued")
+            .await
+            .expect("digits queued");
+        peer.quiet(QUIET, |message| message.is("INFO"));
+        let answer = peer.sdp(&hold, "recvonly", true);
+        peer.reply(&hold, 200, "OK", "", Some(("application/sdp", &answer)));
+        peer.next(|message| message.is("ACK"));
+        peer.quiet(QUIET, |message| message.is("INFO"));
+
+        bench
+            .engine
+            .resume(call)
+            .expect("queued")
+            .await
+            .expect("resumed");
+        let resume = peer.next(|message| message.is("INVITE"));
+        peer.quiet(QUIET, |message| message.is("INFO"));
+        let answer = peer.sdp(&resume, "sendrecv", true);
+        peer.reply(&resume, 200, "OK", "", Some(("application/sdp", &answer)));
+        let first = peer.next(|message| message.is("ACK") || message.is("INFO"));
+        assert!(first.is("ACK"), "{}", first.text);
+        let mut digits = Vec::new();
+        while digits.len() < 2 {
+            let info = peer.next(|message| message.is("INFO"));
+            peer.reply(&info, 200, "OK", "", None);
+            digits.push(info.body().lines().next().unwrap_or_default().to_owned());
+        }
+        assert_eq!(digits, ["Signal=1", "Signal=2"]);
+        peer.quiet(QUIET, |message| message.is("INFO"));
+        bench.engine.shutdown().await;
+    });
+}

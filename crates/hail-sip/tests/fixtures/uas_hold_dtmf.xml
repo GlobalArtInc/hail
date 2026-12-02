@@ -100,7 +100,33 @@
     ]]>
   </send>
 
-  <recv request="ACK"/>
+  <recv request="INFO" optional="true" next="early_info">
+    <action>
+      <ereg regexp="application/dtmf-relay" search_in="hdr" header="Content-Type:" check_it="true" assign_to="early_type"/>
+      <ereg regexp="Signal=5" search_in="body" check_it="true" assign_to="early_digit"/>
+    </action>
+  </recv>
+
+  <recv request="ACK" next="info"/>
+
+  <label id="early_info"/>
+
+  <send>
+    <![CDATA[
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv request="ACK" next="digit_done"/>
+
+  <label id="info"/>
 
   <recv request="INFO">
     <action>
@@ -121,6 +147,8 @@
 
     ]]>
   </send>
+
+  <label id="digit_done"/>
 
   <pause milliseconds="300"/>
 
@@ -256,5 +284,5 @@
     ]]>
   </send>
 
-  <Reference variables="held,resumed,info_type,info_digit,hold_answer"/>
+  <Reference variables="held,resumed,early_type,early_digit,info_type,info_digit,hold_answer"/>
 </scenario>

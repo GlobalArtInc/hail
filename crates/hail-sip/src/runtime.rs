@@ -988,47 +988,62 @@ impl EngineCtx {
     }
 
     fn step_dtmf(&self, call: CallId) -> bool {
-        let (handle, account, action) = {
+        let target = {
+            let state = self.state.borrow();
+            state.calls.get(&call).and_then(|entry| {
+                state
+                    .accounts
+                    .get(&entry.account)
+                    .map(|account| (entry.call, account.ua, account.dtmf_mode))
+            })
+        };
+        let Some((handle, ua, default)) =
+            target.filter(|(handle, ua, _)| call_is_live(*ua, *handle))
+        else {
+            self.drop_digits(call);
+            return false;
+        };
+        let ready = digits_may_flow(handle);
+        let action = {
             let mut state = self.state.borrow_mut();
-            let state = &mut *state;
             let Some(entry) = state.calls.get_mut(&call) else {
                 return false;
             };
-            let action = match entry.dtmf.step {
+            match entry.dtmf.step {
                 DtmfStep::Pressed(mode) => {
                     entry.dtmf.step = DtmfStep::Cooling;
                     Some((ffi::KEYCODE_REL, mode))
                 }
-                DtmfStep::Idle | DtmfStep::Cooling => match entry.dtmf.pending.pop_front() {
-                    Some((digit, mode)) => {
+                DtmfStep::Idle | DtmfStep::Cooling if entry.dtmf.pending.is_empty() => {
+                    entry.dtmf.step = DtmfStep::Idle;
+                    None
+                }
+                DtmfStep::Idle | DtmfStep::Cooling if !ready => {
+                    entry.dtmf.step = DtmfStep::Idle;
+                    return true;
+                }
+                DtmfStep::Idle | DtmfStep::Cooling => {
+                    entry.dtmf.pending.pop_front().and_then(|(digit, mode)| {
                         entry.dtmf.step = DtmfStep::Pressed(mode);
                         c_char::try_from(digit).ok().map(|key| (key, mode))
-                    }
-                    None => {
-                        entry.dtmf.step = DtmfStep::Idle;
-                        None
-                    }
-                },
-            };
-            let account = state
-                .accounts
-                .get(&entry.account)
-                .map(|account| (account.ua, account.dtmf_mode));
-            (entry.call, account, action)
+                    })
+                }
+            }
         };
         let Some((key, mode)) = action else {
             return false;
         };
-        let sent = match account {
-            Some((ua, default)) if call_is_live(ua, handle) => {
-                send_digit(ua, handle, key, mode, default) == 0
-            }
-            _ => false,
-        };
-        if !sent && let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
-            entry.dtmf.clear();
+        let sent = send_digit(ua, handle, key, mode, default) == 0;
+        if !sent {
+            self.drop_digits(call);
         }
         sent
+    }
+
+    fn drop_digits(&self, call: CallId) {
+        if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.dtmf.clear();
+        }
     }
 
     fn transfer_blind(&self, call: CallId, target: &CStr) -> Result<(), EngineError> {
@@ -1755,6 +1770,10 @@ fn hold_state(local: bool, remote: bool) -> CallState {
     } else {
         CallState::Established
     }
+}
+
+fn digits_may_flow(call: NonNull<ffi::Call>) -> bool {
+    unsafe { ffi::call_refresh_allowed(call.as_ptr()) && !ffi::call_is_onhold(call.as_ptr()) }
 }
 
 fn dtmf_mode_value(mode: DtmfMode) -> c_int {
