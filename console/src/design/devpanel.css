@@ -1,0 +1,46 @@
+.dev-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 80px;
+  z-index: 45;
+  max-width: min(340px, calc(100vw - 32px));
+  font-size: var(--text-data);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 2px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+.dev-panel summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.dev-panel[open] summary {
+  border-bottom: 1px solid var(--color-border);
+}
+.dev-panel-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  max-height: 60vh;
+  overflow: auto;
+}
+.dev-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.dev-panel legend {
+  font-weight: var(--weight-semibold);
+  margin-bottom: var(--space-1);
+}
+.dev-panel-note {
+  color: var(--color-text-2);
+}
