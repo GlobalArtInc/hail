@@ -1044,3 +1044,87 @@ fn unregistering_an_account_ends_its_calls_first() {
         engine.shutdown().await;
     });
 }
+
+#[test]
+fn updating_an_account_keeps_its_id_and_reregisters() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let sink = sink();
+    let other = self::sink();
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        let account = engine
+            .register_account(udp_account(&sink))
+            .expect("queued")
+            .await
+            .expect("registered");
+        until(&mut events, |event| {
+            matches!(
+                event,
+                EngineEvent::Registration {
+                    state: RegistrationState::Registering,
+                    ..
+                }
+            )
+        })
+        .await;
+        engine
+            .update_account(account, udp_account(&other))
+            .expect("queued")
+            .await
+            .expect("updated");
+        let seen = until(&mut events, |event| {
+            matches!(
+                event,
+                EngineEvent::Registration {
+                    state: RegistrationState::Registering,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert_eq!(
+            seen,
+            vec![
+                EngineEvent::Registration {
+                    account,
+                    state: RegistrationState::Unregistered
+                },
+                EngineEvent::Registration {
+                    account,
+                    state: RegistrationState::Registering
+                },
+            ]
+        );
+        other
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let mut packet = [0u8; 4096];
+        let len = other
+            .recv(&mut packet)
+            .expect("the updated account registers at the new address");
+        assert!(packet[..len].starts_with(b"REGISTER "));
+
+        let call = engine
+            .call(account, &target(&sink))
+            .expect("queued")
+            .await
+            .expect("calling");
+        assert_eq!(
+            engine
+                .update_account(account, udp_account(&sink))
+                .expect("queued")
+                .await,
+            Err(EngineError::InvalidState)
+        );
+        engine.hangup(call).expect("queued").await.expect("hung up");
+        assert_eq!(
+            engine
+                .update_account(AccountId(9_999), udp_account(&sink))
+                .expect("queued")
+                .await,
+            Err(EngineError::UnknownAccount)
+        );
+        engine.shutdown().await;
+    });
+}
