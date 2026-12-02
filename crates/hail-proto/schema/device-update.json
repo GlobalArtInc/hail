@@ -1,0 +1,61 @@
+{
+  "$defs": {
+    "HpkePublicKey": {
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "type": "string"
+    },
+    "HpkeSuite": {
+      "enum": [
+        "x25519-sha256-chacha20poly1305"
+      ],
+      "type": "string"
+    },
+    "PushRegistration": {
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "hpke_public_key": {
+          "$ref": "#/$defs/HpkePublicKey"
+        },
+        "hpke_suite": {
+          "$ref": "#/$defs/HpkeSuite"
+        }
+      },
+      "required": [
+        "handle",
+        "hpke_public_key",
+        "hpke_suite"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "os_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "push": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PushRegistration"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "title": "DeviceUpdate",
+  "type": "object"
+}

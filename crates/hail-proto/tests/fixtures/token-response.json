@@ -1,0 +1,8 @@
+{
+  "access_token": "access",
+  "token_type": "Bearer",
+  "expires_in": 600,
+  "refresh_token": "refresh",
+  "device_id": "dev-1",
+  "scope": "profile"
+}

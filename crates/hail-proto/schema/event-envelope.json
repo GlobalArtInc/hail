@@ -1,0 +1,40 @@
+{
+  "$defs": {
+    "EventType": {
+      "examples": [
+        "profile_changed",
+        "session_revoked",
+        "device_revoked",
+        "directory_changed",
+        "resync",
+        "push_test",
+        "call_log_changed"
+      ],
+      "type": "string"
+    },
+    "Timestamp": {
+      "format": "date-time",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "data": true,
+    "id": {
+      "type": "string"
+    },
+    "time": {
+      "$ref": "#/$defs/Timestamp"
+    },
+    "type": {
+      "$ref": "#/$defs/EventType"
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "time"
+  ],
+  "title": "EventEnvelope",
+  "type": "object"
+}

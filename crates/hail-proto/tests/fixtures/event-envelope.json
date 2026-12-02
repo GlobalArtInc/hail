@@ -1,0 +1,6 @@
+{
+  "id": "42",
+  "type": "resync",
+  "time": "2026-12-02T10:00:00.123Z",
+  "data": { "reason": "expired_last_event_id" }
+}

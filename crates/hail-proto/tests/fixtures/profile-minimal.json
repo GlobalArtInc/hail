@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "organisation": { "name": "Example Corp" },
+  "policy": {},
+  "accounts": [
+    {
+      "id": "acc-1",
+      "aor": "sip:1001@pbx.example.com",
+      "credential_mode": "static",
+      "sip_server": { "id": "srv-1", "domain": "pbx.example.com" }
+    }
+  ]
+}

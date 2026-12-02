@@ -1,0 +1,222 @@
+mod common;
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use hail_proto::auth::{ChallengeRequest, TokenResponse};
+use hail_proto::credentials::CredentialsResponse;
+use hail_proto::discovery::DiscoveryDocument;
+use hail_proto::profile::Profile;
+use hail_proto::schema::{self, canonicalize};
+use schemars::schema_for;
+use serde_json::{Value, json};
+
+#[test]
+fn committed_schemas_match_the_types_and_have_no_orphans() {
+    let dir = common::crate_dir().join("schema");
+    let mut problems = Vec::new();
+    let mut expected = BTreeSet::new();
+    for (name, generated) in schema::generated_files() {
+        match fs::read_to_string(dir.join(&name)) {
+            Ok(committed) if committed == generated => {}
+            Ok(_) => problems.push(format!("stale: {name}")),
+            Err(_) => problems.push(format!("missing: {name}")),
+        }
+        expected.insert(name);
+    }
+    for entry in fs::read_dir(&dir).expect("schema directory exists") {
+        let name = entry
+            .expect("readable entry")
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        if !expected.contains(&name) {
+            problems.push(format!("orphan: {name}"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "schema files out of date: {problems:?}\nregenerate with: cargo run -p hail-proto --bin export-schemas"
+    );
+}
+
+#[test]
+fn generated_schemas_have_sorted_keys() {
+    let tangled = json!({ "b": { "z": 1, "a": 2 }, "a": [ { "y": 1, "x": 2 } ] });
+    assert_eq!(
+        serde_json::to_string(&canonicalize(tangled)).unwrap(),
+        r#"{"a":[{"x":2,"y":1}],"b":{"a":2,"z":1}}"#
+    );
+}
+
+fn generated(file: &str) -> Value {
+    let (_, text) = schema::generated_files()
+        .into_iter()
+        .find(|(name, _)| name == file)
+        .unwrap_or_else(|| panic!("{file} is generated"));
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn openapi_declares_the_media_type_per_operation() {
+    let document = generated(schema::OPENAPI_FILE);
+    assert_eq!(document["openapi"], "3.1.0");
+    let form = "application/x-www-form-urlencoded";
+    for path in ["/oauth/challenge", "/oauth/token", "/oauth/revoke"] {
+        let content = &document["paths"][path]["post"]["requestBody"]["content"];
+        assert!(content.get(form).is_some(), "{path}");
+        assert!(content.get("application/json").is_none(), "{path}");
+    }
+    let problem = &document["paths"]["/api/v1/me/profile"]["get"]["responses"]["401"]["content"];
+    assert!(problem.get("application/problem+json").is_some());
+}
+
+fn has_header(operation: &Value, name: &str) -> bool {
+    operation["parameters"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|p| p["in"] == "header" && p["name"] == name)
+    })
+}
+
+#[test]
+fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
+    let document = generated(schema::OPENAPI_FILE);
+    assert_eq!(
+        document["components"]["securitySchemes"][schema::BEARER_SCHEME],
+        json!({ "type": "http", "scheme": "bearer" })
+    );
+    for (path, method) in [
+        ("/api/v1/me/profile", "get"),
+        ("/api/v1/me/accounts/{id}/credentials", "post"),
+        ("/api/v1/me/device", "get"),
+        ("/api/v1/me/device", "put"),
+        ("/api/v1/events", "get"),
+    ] {
+        let operation = &document["paths"][path][method];
+        assert_eq!(operation["security"], json!([{ "bearer": [] }]), "{path}");
+        assert!(has_header(operation, "Hail-Client"), "{path}");
+        let unauthorized = &operation["responses"]["401"]["headers"];
+        assert!(unauthorized.get("WWW-Authenticate").is_some(), "{path}");
+    }
+    for path in ["/oauth/challenge", "/oauth/token", "/oauth/revoke"] {
+        let operation = &document["paths"][path]["post"];
+        assert!(has_header(operation, "Hail-Client"), "{path}");
+        assert!(operation.get("security").is_none(), "{path}");
+    }
+    for status in ["429", "503"] {
+        let headers =
+            &document["paths"]["/oauth/challenge"]["post"]["responses"][status]["headers"];
+        assert!(headers.get("Retry-After").is_some(), "{status}");
+    }
+}
+
+#[test]
+fn open_discriminators_accept_future_values_in_every_schema() {
+    let components = generated(schema::OPENAPI_COMPONENTS_FILE);
+    for (file, component, tag, known) in [
+        (
+            "challenge-response.json",
+            "ChallengeResponse",
+            "status",
+            json!(["step", "code"]),
+        ),
+        (
+            "token-request.json",
+            "TokenRequest",
+            "grant_type",
+            json!(["authorization_code", "refresh_token"]),
+        ),
+    ] {
+        for schema in [generated(file), components["schemas"][component].clone()] {
+            let branches = schema["anyOf"].as_array().expect("anyOf");
+            let fallback = &branches[branches.len() - 1]["properties"][tag];
+            assert_eq!(fallback["type"], "string", "{file}");
+            assert_eq!(fallback["x-extensible-enum"], known, "{file}");
+            assert!(!schema.to_string().contains("unsupported"), "{file}");
+        }
+    }
+}
+
+const ALLOWED_NAMES: [&str; 3] = ["credential_mode", "credentialmode", "token"];
+const SUSPECT_PARTS: [&str; 5] = ["password", "secret", "token", "credential", "key"];
+
+fn collect_names(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if (key == "properties" || key == "$defs" || key == "schemas")
+                    && let Value::Object(inner) = child
+                {
+                    names.extend(inner.keys().cloned());
+                }
+                collect_names(child, names);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| collect_names(item, names)),
+        _ => {}
+    }
+}
+
+fn leaks_secret(schema: &Value) -> bool {
+    let mut names = Vec::new();
+    collect_names(schema, &mut names);
+    let by_name = names.iter().any(|name| {
+        let lower = name.to_lowercase();
+        !ALLOWED_NAMES.contains(&lower.as_str())
+            && SUSPECT_PARTS.iter().any(|part| lower.contains(part))
+    });
+    let text = schema.to_string();
+    by_name || text.contains("#/$defs/Secret") || text.contains("\"format\":\"password\"")
+}
+
+#[test]
+fn profile_and_discovery_have_no_secrets() {
+    let profile = serde_json::to_value(schema_for!(Profile)).unwrap();
+    let discovery = serde_json::to_value(schema_for!(DiscoveryDocument)).unwrap();
+    assert!(!leaks_secret(&profile), "profile schema exposes a secret");
+    assert!(
+        !leaks_secret(&discovery),
+        "discovery schema exposes a secret"
+    );
+
+    let parsed: Profile = serde_json::from_value(common::json("profile")).unwrap();
+    let rendered = format!("{parsed:?}");
+    assert!(!rendered.to_lowercase().contains("password"));
+}
+
+#[test]
+fn the_secret_detector_sees_secrets_under_any_name() {
+    for schema in [
+        serde_json::to_value(schema_for!(CredentialsResponse)).unwrap(),
+        serde_json::to_value(schema_for!(TokenResponse)).unwrap(),
+        serde_json::to_value(schema_for!(ChallengeRequest)).unwrap(),
+        json!({ "properties": { "innocent": { "$ref": "#/$defs/Secret" } } }),
+        json!({ "properties": { "innocent": { "type": "string", "format": "password" } } }),
+        json!({ "properties": { "api_key": { "type": "string" } } }),
+    ] {
+        assert!(leaks_secret(&schema), "{schema}");
+    }
+}
+
+#[test]
+fn the_crate_has_no_untagged_enums() {
+    let marker = ["un", "tagged"].concat();
+    let src = common::crate_dir().join("src");
+    let mut stack = vec![src];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = fs::read_to_string(&path).unwrap();
+                assert!(
+                    !text.contains(&marker),
+                    "{} uses an {marker} enum",
+                    path.display()
+                );
+            }
+        }
+    }
+}

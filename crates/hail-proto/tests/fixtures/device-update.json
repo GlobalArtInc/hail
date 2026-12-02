@@ -1,0 +1,9 @@
+{
+  "model": "iPhone16,1",
+  "os_version": "26.1",
+  "push": {
+    "handle": "opaque-handle",
+    "hpke_public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "hpke_suite": "x25519-sha256-chacha20poly1305"
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "$defs": {
+    "AuthMethod": {
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/Flow"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "spn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/MethodType"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "flow"
+      ],
+      "type": "object"
+    },
+    "Branding": {
+      "properties": {
+        "accent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Endpoint": {
+      "pattern": "^/([!-\"$-.0->@-\\[\\]-~][!-\"$->@-\\[\\]-~]*)?$",
+      "type": "string"
+    },
+    "Endpoints": {
+      "properties": {
+        "authorize": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "challenge": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "revoke": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "token": {
+          "$ref": "#/$defs/Endpoint"
+        }
+      },
+      "required": [
+        "authorize",
+        "token",
+        "challenge",
+        "revoke"
+      ],
+      "type": "object"
+    },
+    "Flow": {
+      "examples": [
+        "challenge",
+        "browser",
+        "negotiate",
+        "device"
+      ],
+      "type": "string"
+    },
+    "Issuer": {
+      "format": "uri",
+      "pattern": "^https?://[^/?#@\\\\\\s]+(/[^?#@\\\\\\s]*)?$",
+      "type": "string"
+    },
+    "MethodType": {
+      "examples": [
+        "password",
+        "oidc",
+        "saml",
+        "kerberos",
+        "ldap"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "api": {
+      "items": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "auth_methods": {
+      "items": {
+        "$ref": "#/$defs/AuthMethod"
+      },
+      "type": "array"
+    },
+    "branding": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Branding"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dev_mode": {
+      "default": false,
+      "type": "boolean"
+    },
+    "dpop_signing_alg_values_supported": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "endpoints": {
+      "$ref": "#/$defs/Endpoints"
+    },
+    "issuer": {
+      "$ref": "#/$defs/Issuer"
+    },
+    "min_client_version": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "issuer",
+    "name",
+    "api",
+    "min_client_version",
+    "auth_methods",
+    "endpoints"
+  ],
+  "title": "DiscoveryDocument",
+  "type": "object"
+}

@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "ClientId": {
+      "examples": [
+        "hail-desktop",
+        "hail-ios",
+        "hail-android",
+        "hail-cli",
+        "hail-console"
+      ],
+      "type": "string"
+    },
+    "CodeChallengeMethod": {
+      "enum": [
+        "S256"
+      ],
+      "type": "string"
+    },
+    "ResponseType": {
+      "enum": [
+        "code"
+      ],
+      "type": "string"
+    },
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": {
+    "$ref": "#/$defs/Secret"
+  },
+  "properties": {
+    "auth_session": {
+      "$ref": "#/$defs/Secret"
+    },
+    "client_id": {
+      "$ref": "#/$defs/ClientId"
+    },
+    "code_challenge": {
+      "type": "string"
+    },
+    "code_challenge_method": {
+      "$ref": "#/$defs/CodeChallengeMethod"
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "method": {
+      "type": "string"
+    },
+    "response_type": {
+      "$ref": "#/$defs/ResponseType"
+    }
+  },
+  "required": [
+    "client_id",
+    "response_type",
+    "method"
+  ],
+  "title": "ChallengeRequest",
+  "type": "object"
+}

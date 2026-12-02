@@ -1,0 +1,20 @@
+{
+  "issuer": "https://hail.example.com",
+  "name": "Example Corp",
+  "api": [1],
+  "min_client_version": "1.0.0",
+  "dev_mode": false,
+  "auth_methods": [
+    { "id": "local", "type": "password", "label": "Hail account", "flow": "challenge" },
+    { "id": "corp-sso", "type": "oidc", "label": "Example SSO", "flow": "browser" },
+    { "id": "ad", "type": "kerberos", "label": "Windows sign-in", "flow": "negotiate", "spn": "HTTP/hail.example.com" }
+  ],
+  "endpoints": {
+    "authorize": "/oauth/authorize",
+    "token": "/oauth/token",
+    "challenge": "/oauth/challenge",
+    "revoke": "/oauth/revoke"
+  },
+  "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" },
+  "dpop_signing_alg_values_supported": ["ES256"]
+}

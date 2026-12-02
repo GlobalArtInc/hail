@@ -1,0 +1,189 @@
+{
+  "$defs": {
+    "AuthorizationCode": {
+      "properties": {
+        "authorization_code": {
+          "$ref": "#/$defs/Secret"
+        }
+      },
+      "required": [
+        "authorization_code"
+      ],
+      "type": "object"
+    },
+    "ChallengeField": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/ChallengeOption"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "required": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChallengeOption": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChallengeStep": {
+      "properties": {
+        "auth_session": {
+          "$ref": "#/$defs/Secret"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ChallengeField"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "auth_session",
+        "step",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "FieldKind": {
+      "examples": [
+        "text",
+        "secret",
+        "otp",
+        "choice"
+      ],
+      "type": "string"
+    },
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    },
+    "StepError": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ChallengeStep"
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "step"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/AuthorizationCode"
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "code"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "properties": {
+        "status": {
+          "type": "string",
+          "x-extensible-enum": [
+            "step",
+            "code"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ChallengeResponse"
+}

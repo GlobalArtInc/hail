@@ -1,0 +1,702 @@
+{
+  "$defs": {
+    "Account": {
+      "properties": {
+        "aor": {
+          "type": "string"
+        },
+        "auth_user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential_mode": {
+          "$ref": "#/$defs/CredentialMode"
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "requires": {
+          "items": {
+            "$ref": "#/$defs/Capability"
+          },
+          "type": "array"
+        },
+        "sip_server": {
+          "$ref": "#/$defs/SipServer"
+        },
+        "unique_user_per_registration": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "aor",
+        "credential_mode",
+        "sip_server"
+      ],
+      "type": "object"
+    },
+    "Branding": {
+      "properties": {
+        "accent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CaPin": {
+      "pattern": "^sha256:[A-Za-z0-9+/]{43}=$",
+      "type": "string"
+    },
+    "Capability": {
+      "examples": [
+        "ice",
+        "video",
+        "dtls-srtp",
+        "edge",
+        "flow-negotiate"
+      ],
+      "type": "string"
+    },
+    "Codec": {
+      "enum": [
+        "opus",
+        "pcmu",
+        "pcma",
+        "g722",
+        "vp8",
+        "h264"
+      ],
+      "type": "string"
+    },
+    "CodecList": {
+      "properties": {
+        "audio": {
+          "items": {
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
+        },
+        "video": {
+          "items": {
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CodecPolicy": {
+      "properties": {
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodecList"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mobile_cellular": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodecList"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mobile_wifi": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodecList"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CredentialMode": {
+      "enum": [
+        "static",
+        "edge",
+        "ephemeral"
+      ],
+      "type": "string"
+    },
+    "DialPlanRule": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pattern",
+        "action"
+      ],
+      "type": "object"
+    },
+    "DirectorySettings": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "Dtmf": {
+      "enum": [
+        "rfc2833",
+        "info",
+        "inband"
+      ],
+      "type": "string"
+    },
+    "Edge": {
+      "properties": {
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "type": "object"
+    },
+    "ManualAccounts": {
+      "enum": [
+        "allow",
+        "deny",
+        "allow_domains"
+      ],
+      "type": "string"
+    },
+    "Nat": {
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/NatMode",
+          "default": "none"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "NatMode": {
+      "enum": [
+        "none",
+        "stun",
+        "ice",
+        "turn"
+      ],
+      "type": "string"
+    },
+    "Organisation": {
+      "properties": {
+        "branding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Branding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Policy": {
+      "properties": {
+        "allowed_codecs": {
+          "items": {
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
+        },
+        "auto_update": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "codecs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodecPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_unregister_cooldown_days": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "locked": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "manual_account_domains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "manual_accounts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManualAccounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_accounts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_devices": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offline_grace_days": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recording": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Recording"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_sip_domains": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "srtp_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PortRange": {
+      "properties": {
+        "max": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "type": "object"
+    },
+    "PortRanges": {
+      "properties": {
+        "rtp_audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rtp_video": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PushSettings": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "server_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "Recording": {
+      "enum": [
+        "off",
+        "on_demand",
+        "always"
+      ],
+      "type": "string"
+    },
+    "SipServer": {
+      "properties": {
+        "allow_self_signed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ca_pins": {
+          "items": {
+            "$ref": "#/$defs/CaPin"
+          },
+          "type": "array"
+        },
+        "custom_dns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dial_plan": {
+          "items": {
+            "$ref": "#/$defs/DialPlanRule"
+          },
+          "type": "array"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "dtmf": {
+          "$ref": "#/$defs/Dtmf",
+          "default": "rfc2833"
+        },
+        "force_outbound_proxy": {
+          "default": false,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keepalive": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nat": {
+          "$ref": "#/$defs/Nat",
+          "default": {
+            "mode": "none"
+          }
+        },
+        "outbound_proxy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pai": {
+          "default": false,
+          "type": "boolean"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "port_ranges": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortRanges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "register": {
+          "default": true,
+          "type": "boolean"
+        },
+        "register_expires": {
+          "default": 3600,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "registrar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rport": {
+          "default": true,
+          "type": "boolean"
+        },
+        "srtp": {
+          "$ref": "#/$defs/Srtp",
+          "default": "optional"
+        },
+        "transport": {
+          "$ref": "#/$defs/Transport",
+          "default": "auto"
+        },
+        "voicemail_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "domain"
+      ],
+      "type": "object"
+    },
+    "Srtp": {
+      "enum": [
+        "off",
+        "optional",
+        "required"
+      ],
+      "type": "string"
+    },
+    "Transport": {
+      "enum": [
+        "auto",
+        "udp",
+        "tcp",
+        "tls"
+      ],
+      "type": "string"
+    },
+    "UpdateSettings": {
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "max_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "min_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "VoicemailSettings": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "accounts": {
+      "items": {
+        "$ref": "#/$defs/Account"
+      },
+      "type": "array"
+    },
+    "directory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DirectorySettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "organisation": {
+      "$ref": "#/$defs/Organisation"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "push": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PushSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "update": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UpdateSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "voicemail": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VoicemailSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "organisation",
+    "policy",
+    "accounts"
+  ],
+  "title": "Profile",
+  "type": "object"
+}

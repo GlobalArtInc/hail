@@ -1,0 +1,15 @@
+{
+  "status": "step",
+  "auth_session": "sess-1",
+  "step": "password",
+  "fields": [
+    { "name": "username", "kind": "text", "label": "Username", "required": true },
+    { "name": "password", "kind": "secret", "label": "Password", "required": true },
+    {
+      "name": "factor", "kind": "choice", "label": "Second factor", "required": false,
+      "options": [ { "value": "totp", "label": "Authenticator app" }, { "value": "recovery", "label": "Recovery code" } ]
+    }
+  ],
+  "message": "Sign in to continue",
+  "error": { "code": "invalid_credentials", "message": "Wrong username or password" }
+}

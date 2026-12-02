@@ -1,0 +1,116 @@
+{
+  "$defs": {
+    "AuthorizationCodeGrant": {
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "code": {
+          "$ref": "#/$defs/Secret"
+        },
+        "code_verifier": {
+          "$ref": "#/$defs/Secret"
+        },
+        "redirect_uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "client_id",
+        "code",
+        "code_verifier"
+      ],
+      "type": "object"
+    },
+    "ClientId": {
+      "examples": [
+        "hail-desktop",
+        "hail-ios",
+        "hail-android",
+        "hail-cli",
+        "hail-console"
+      ],
+      "type": "string"
+    },
+    "RefreshTokenGrant": {
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "refresh_token": {
+          "$ref": "#/$defs/Secret"
+        }
+      },
+      "required": [
+        "client_id",
+        "refresh_token"
+      ],
+      "type": "object"
+    },
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/AuthorizationCodeGrant"
+        },
+        {
+          "properties": {
+            "grant_type": {
+              "enum": [
+                "authorization_code"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "grant_type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/RefreshTokenGrant"
+        },
+        {
+          "properties": {
+            "grant_type": {
+              "enum": [
+                "refresh_token"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "grant_type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "properties": {
+        "grant_type": {
+          "type": "string",
+          "x-extensible-enum": [
+            "authorization_code",
+            "refresh_token"
+          ]
+        }
+      },
+      "required": [
+        "grant_type"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "TokenRequest"
+}
