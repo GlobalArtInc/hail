@@ -259,6 +259,7 @@ struct CallEntry {
     started: SystemTime,
     local_hold: bool,
     remote_hold: bool,
+    hold_offer: Option<bool>,
     dtmf: DtmfQueue,
     transferring: bool,
     replacement: Option<CallId>,
@@ -290,6 +291,7 @@ impl CallEntry {
             started: SystemTime::now(),
             local_hold: false,
             remote_hold: false,
+            hold_offer: None,
             dtmf: DtmfQueue {
                 pending: VecDeque::new(),
                 step: DtmfStep::Idle,
@@ -437,6 +439,7 @@ impl EngineCtx {
 
     fn on_backstop(&self) {
         self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
+        self.settle_holds();
         self.expire_transfer_requests();
         self.hang_up_transferred_calls();
         self.shared.clear_wake();
@@ -893,6 +896,7 @@ impl EngineCtx {
 
     fn hold_call(&self, call: CallId, hold: bool) -> Result<(), EngineError> {
         let (handle, _) = self.established_call(call)?;
+        self.settle_hold(call, handle);
         if unsafe { ffi::call_is_onhold(handle.as_ptr()) } == hold {
             self.update_hold(call, Some(hold), None);
             return Ok(());
@@ -900,15 +904,64 @@ impl EngineCtx {
         if !unsafe { ffi::call_refresh_allowed(handle.as_ptr()) } {
             return Err(EngineError::Busy);
         }
-        let code = unsafe { ffi::call_hold(handle.as_ptr(), hold) };
-        let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
-        self.update_hold(call, Some(held), None);
         let operation = if hold {
             Operation::Hold
         } else {
             Operation::Resume
         };
+        let code = unsafe { ffi::call_hold(handle.as_ptr(), hold) };
+        let offered = !unsafe { ffi::call_refresh_allowed(handle.as_ptr()) };
+        if code != 0 && !offered {
+            self.revert_hold(call, handle, hold);
+            return check(code, operation);
+        }
+        if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.hold_offer = offered.then_some(hold);
+        }
+        let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
+        self.update_hold(call, Some(held), None);
         check(code, operation)
+    }
+
+    fn settle_holds(&self) {
+        let offered: Vec<CallId> = self
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|(_, entry)| entry.hold_offer.is_some())
+            .map(|(call, _)| *call)
+            .collect();
+        for call in offered {
+            if let Ok((handle, ua, _)) = self.call_target(call)
+                && call_is_live(ua, handle)
+            {
+                self.settle_hold(call, handle);
+            }
+        }
+    }
+
+    fn settle_hold(&self, call: CallId, handle: NonNull<ffi::Call>) {
+        let offered = self
+            .state
+            .borrow()
+            .calls
+            .get(&call)
+            .and_then(|entry| entry.hold_offer);
+        if let Some(hold) = offered
+            && unsafe { ffi::call_refresh_allowed(handle.as_ptr()) }
+        {
+            self.revert_hold(call, handle, hold);
+        }
+    }
+
+    fn revert_hold(&self, call: CallId, handle: NonNull<ffi::Call>, attempted: bool) {
+        if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.hold_offer = None;
+        }
+        unsafe { ffi::call_hold(handle.as_ptr(), !attempted) };
+        let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
+        self.update_hold(call, Some(held), None);
     }
 
     fn update_hold(&self, call: CallId, local: Option<bool>, remote: Option<bool>) {
@@ -1289,6 +1342,14 @@ impl EngineCtx {
             "answer" => false,
             _ => return,
         };
+        if !offer {
+            let mut state = self.state.borrow_mut();
+            if let Some(call) = state.call_by_ptr(handle)
+                && let Some(entry) = state.calls.get_mut(&call)
+            {
+                entry.hold_offer = None;
+            }
+        }
         let Some(direction) = remote_direction(handle) else {
             return;
         };
