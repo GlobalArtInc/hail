@@ -15,7 +15,7 @@ import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import { MIN_PASSWORD_LENGTH } from '../validation/rules';
 
-type LoginView = 'default' | 'error' | 'locked' | 'change' | 'loading' | 'unavailable';
+type LoginView = 'default' | 'error' | 'locked' | 'change' | 'loading' | 'unavailable' | 'unsafe';
 
 const VIEWS: readonly LoginView[] = [
   'default',
@@ -24,6 +24,7 @@ const VIEWS: readonly LoginView[] = [
   'change',
   'loading',
   'unavailable',
+  'unsafe',
 ];
 
 interface LocationState {
@@ -78,6 +79,10 @@ export function LoginPage() {
       }
       if (error.code === 'password_change_required') {
         setView('change');
+        return;
+      }
+      if (error.code === 'unsafe_sign_in_url') {
+        setView('unsafe');
         return;
       }
     }
@@ -165,6 +170,11 @@ export function LoginPage() {
           {view === 'unavailable' ? (
             <Banner tone="warning" role="alert" title={t('console.login.error.unavailable.title')}>
               <span>{t('console.login.error.unavailable.body')}</span>
+            </Banner>
+          ) : null}
+          {view === 'unsafe' ? (
+            <Banner tone="danger" role="alert" title={t('console.login.error.unsafe.title')}>
+              <span>{t('console.login.error.unsafe.body')}</span>
             </Banner>
           ) : null}
           {changing ? (

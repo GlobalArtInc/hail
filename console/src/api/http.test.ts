@@ -178,29 +178,55 @@ describe('HttpAdminApi sign-in', () => {
         sign_in_url: '/oauth/authorize?client_id=hail-console',
       }),
     );
+    const expected = `${window.location.origin}/oauth/authorize?client_id=hail-console`;
     expect(api.signInMode).toBe('redirect');
     await api.redirectToSignIn();
-    expect(navigate).toHaveBeenCalledWith('/oauth/authorize?client_id=hail-console');
+    expect(navigate).toHaveBeenCalledWith(expected);
     const absolute = build(() =>
       json(401, {
         type: 'about:blank',
         status: 401,
         code: 'unauthenticated',
-        sign_in_url: `${window.location.origin}/oauth/authorize?client_id=hail-console`,
+        sign_in_url: expected,
       }),
     );
     await absolute.api.redirectToSignIn();
-    expect(absolute.navigate).toHaveBeenCalledWith('/oauth/authorize?client_id=hail-console');
+    expect(absolute.navigate).toHaveBeenCalledWith(expected);
     await expect(api.signIn()).rejects.toMatchObject({ code: 'sign_in_uses_redirect' });
   });
 
-  it('refuses a sign-in address on another origin', async () => {
+  it('follows a relative sign-in address as an absolute one on the same origin', async () => {
     const { api, navigate } = build(() =>
       json(401, {
         type: 'about:blank',
         status: 401,
         code: 'unauthenticated',
-        sign_in_url: 'https://evil.example.net/oauth/authorize',
+        sign_in_url: '/oauth/authorize?x=1',
+      }),
+    );
+    await api.redirectToSignIn();
+    expect(navigate).toHaveBeenCalledWith(`${window.location.origin}/oauth/authorize?x=1`);
+  });
+
+  it.each([
+    'https://evil.example.net/oauth/authorize',
+    '//evil.example/x',
+    '/.//evil.example/x',
+    '/a/..//evil.example',
+    `${window.location.origin}//evil.example/x`,
+    'javascript:alert(1)',
+    '\\\\evil',
+    '/\\evil',
+    'data:text/html,hi',
+    'data:',
+    '',
+  ])('refuses the sign-in address %j', async (address) => {
+    const { api, navigate } = build(() =>
+      json(401, {
+        type: 'about:blank',
+        status: 401,
+        code: 'unauthenticated',
+        sign_in_url: address,
       }),
     );
     await expect(api.redirectToSignIn()).rejects.toMatchObject({ code: 'unsafe_sign_in_url' });

@@ -220,11 +220,26 @@ export class HttpAdminApi implements AdminApi {
 
   private sameOriginTarget(url: string): string {
     const origin = this.origin();
-    const target = new URL(url, origin);
-    if (target.origin !== origin) {
+    if (url.trim() === '' || url.includes('\\')) {
       throw problem(400, 'unsafe_sign_in_url');
     }
-    return target.pathname + target.search + target.hash;
+    let target: URL;
+    try {
+      target = new URL(url, origin);
+    } catch {
+      throw problem(400, 'unsafe_sign_in_url');
+    }
+    const schemeAllowed = target.protocol === 'https:' || target.protocol === 'http:';
+    const singleSlash = target.pathname.startsWith('/') && !target.pathname.startsWith('//');
+    if (
+      !schemeAllowed ||
+      target.origin !== origin ||
+      !singleSlash ||
+      target.pathname.includes('\\')
+    ) {
+      throw problem(400, 'unsafe_sign_in_url');
+    }
+    return target.href;
   }
 
   async signOut(): Promise<void> {

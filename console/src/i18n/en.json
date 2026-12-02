@@ -264,6 +264,8 @@
   "console.login.error.locked.title": "Too many attempts",
   "console.login.error.unavailable.body": "Try again in a minute.",
   "console.login.error.unavailable.title": "The server is busy",
+  "console.login.error.unsafe.body": "The server sent a sign-in address outside this console, so the console did not follow it. Ask the server administrator to check the server address settings.",
+  "console.login.error.unsafe.title": "Sign-in address refused",
   "console.login.footer": "Hail server {version}",
   "console.login.password": "Password",
   "console.login.password.required": "Enter your password.",
