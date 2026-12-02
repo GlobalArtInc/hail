@@ -7,9 +7,12 @@ use sqlx::{Acquire, PgExecutor, PgPool, Postgres};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::signin::FailureKey;
 use crate::store::audit::{self, AuditActor, NewAuditEvent};
 use crate::store::user_passwords::{self, PasswordRecord};
-use crate::store::{OrgScope, StoreError, authorization_codes, sessions, users};
+use crate::store::{
+    OrgScope, StoreError, authorization_codes, known_networks, sessions, signin_failures, users,
+};
 
 pub use hasher::{
     ALGORITHM, Check, HashCall, HashError, HashHook, HashSettings, HashTicket, MAX_ITERATIONS,
@@ -63,6 +66,7 @@ pub struct PasswordReset {
     pub record: PasswordRecord,
     pub revoked_sessions: u64,
     pub deleted_codes: u64,
+    pub forgotten_networks: u64,
 }
 
 pub fn plaintext(secret: &Secret) -> Zeroizing<Vec<u8>> {
@@ -99,6 +103,7 @@ pub async fn reset_password(
     db: &PgPool,
     scope: &OrgScope,
     hasher: &PasswordHasher,
+    failure_key: &FailureKey,
     reset: Reset<'_>,
 ) -> Result<PasswordReset, PasswordError> {
     let Reset {
@@ -116,6 +121,7 @@ pub async fn reset_password(
             .check(&normalize_password(password.expose()), &user.email)
             .map_err(PasswordError::Policy)?;
     }
+    let name_key = failure_key.name(scope, &normalize_username(&user.email));
     let normalized = non_blank(password)?;
     let hash = hasher.ticket()?.hash(normalized).await?;
     let mut tx = db.begin().await?;
@@ -124,6 +130,8 @@ pub async fn reset_password(
         authorization_codes::delete_unused_for_user(&mut *tx, scope, user_id).await?;
     users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
     let revoked_sessions = sessions::revoke_for_user(&mut *tx, scope, user_id).await?;
+    signin_failures::clear(&mut *tx, scope, &name_key).await?;
+    let forgotten_networks = known_networks::delete_for_user(&mut *tx, scope, user_id).await?;
     audit::append(
         &mut *tx,
         scope,
@@ -136,6 +144,7 @@ pub async fn reset_password(
                 "policy_checked": matches!(policy, PolicyCheck::Enforce(_)),
                 "revoked_sessions": revoked_sessions,
                 "deleted_codes": deleted_codes,
+                "forgotten_networks": forgotten_networks,
             }),
         },
     )
@@ -145,6 +154,7 @@ pub async fn reset_password(
         record,
         revoked_sessions,
         deleted_codes,
+        forgotten_networks,
     })
 }
 

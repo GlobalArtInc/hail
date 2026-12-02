@@ -11,7 +11,9 @@ use hail_proto::auth::{ChallengeRequest, ClientId, FormBody};
 use hail_server::discovery::PluginRegistry;
 use hail_server::http::{self, PeerAddr};
 use hail_server::oauth::OAuthState;
-use hail_server::passwords::{self, HashCall, HashHook, HashSettings, PasswordHasher};
+use hail_server::passwords::{
+    self, HashCall, HashHook, HashSettings, PasswordError, PasswordHasher, PasswordReset, Reset,
+};
 use hail_server::secrets::SecretStore;
 use hail_server::signin::{LockoutPolicy, NetworkGroup, SigninService, SigninSettings};
 use hail_server::store::refresh_families::TokenHash;
@@ -21,6 +23,7 @@ use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{ManualClock, TokenService};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::common::TestDb;
@@ -116,6 +119,22 @@ pub struct SigninHarness {
     pub signin: SigninService,
     pub secrets: Arc<dyn SecretStore>,
     pub router: Router,
+}
+
+pub async fn fail(harness: &SigninHarness, username: &str, times: usize, peer: &str) {
+    let mut started = harness.start_from(peer).await;
+    let mut used = 0;
+    for _ in 0..times {
+        if used == 4 {
+            started = harness.start_from(peer).await;
+            used = 0;
+        }
+        let reply = harness
+            .credentials_from(&started.session, username, "wrong guess", peer)
+            .await;
+        assert_step(&reply, "credentials", Some("invalid_credentials"));
+        used += 1;
+    }
 }
 
 pub fn first_form(client: &str, verifier: &str, device: Option<&str>) -> String {
@@ -236,6 +255,24 @@ impl SigninHarness {
         let key = self.signin.failure_key(&self.scope).await.unwrap();
         let address = peer.map(|peer| peer.parse::<SocketAddr>().unwrap().ip());
         key.network(&self.scope, username, &NetworkGroup::of(address))
+    }
+
+    pub async fn reset(&self, reset: Reset<'_>) -> Result<PasswordReset, PasswordError> {
+        let key = self.signin.failure_key(&self.scope).await.unwrap();
+        passwords::reset_password(&self.pool, &self.scope, self.signin.hasher(), &key, reset).await
+    }
+
+    pub async fn known_since(&self, username: &str, peer: &str) -> Option<OffsetDateTime> {
+        let key = self.signin.failure_key(&self.scope).await.unwrap();
+        let address = peer.parse::<SocketAddr>().unwrap().ip();
+        let known = key
+            .known_network(&self.scope, username, &NetworkGroup::of(Some(address)))
+            .unwrap();
+        sqlx::query_scalar("select last_success_at from known_network where network_key = $1")
+            .bind(known.as_slice())
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap()
     }
 
     pub async fn failures(&self, key: &TokenHash) -> Option<FailureState> {

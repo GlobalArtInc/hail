@@ -61,39 +61,31 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
         (code_of(&reply), started.verifier)
     };
     let policy = PasswordPolicy::default();
-    let weak = passwords::reset_password(
-        &harness.pool,
-        &harness.scope,
-        harness.signin.hasher(),
-        Reset {
+    let weak = harness
+        .reset(Reset {
             user_id: ada,
             password: &Secret::new("short"),
             must_change: true,
             policy: PolicyCheck::Enforce(&policy),
             actor: AuditActor::System,
-        },
-    )
-    .await;
+        })
+        .await;
     assert!(matches!(
         weak,
         Err(PasswordError::Policy(PolicyViolation::TooShort))
     ));
     assert_eq!(harness.device(&first.access).await.status, StatusCode::OK);
 
-    let reset = passwords::reset_password(
-        &harness.pool,
-        &harness.scope,
-        harness.signin.hasher(),
-        Reset {
+    let reset = harness
+        .reset(Reset {
             user_id: ada,
             password: &Secret::new("a temporary secret"),
             must_change: true,
             policy: PolicyCheck::Enforce(&policy),
             actor: AuditActor::User(admin),
-        },
-    )
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
     assert_eq!((reset.revoked_sessions, reset.deleted_codes), (2, 1));
     assert!(reset.record.must_change);
     for issued in [&first, &second] {
@@ -107,19 +99,15 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
         .await;
     assert_step(&reply, "change_password", None);
 
-    let skipped = passwords::reset_password(
-        &harness.pool,
-        &harness.scope,
-        harness.signin.hasher(),
-        Reset {
+    let skipped = harness
+        .reset(Reset {
             user_id: ada,
             password: &Secret::new("admin"),
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
-        },
-    )
-    .await;
+        })
+        .await;
     assert!(skipped.is_ok());
     let actors: Vec<String> = sqlx::query_scalar(
         "select actor from audit_event where action = 'password_reset' order by at, id",
@@ -128,19 +116,15 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
     .await
     .unwrap();
     assert_eq!(actors, vec![format!("user:{admin}"), "system".to_owned()]);
-    let missing = passwords::reset_password(
-        &harness.pool,
-        &harness.scope,
-        harness.signin.hasher(),
-        Reset {
+    let missing = harness
+        .reset(Reset {
             user_id: Uuid::now_v7(),
             password: &Secret::new(PASSWORD),
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
-        },
-    )
-    .await;
+        })
+        .await;
     assert!(matches!(missing, Err(PasswordError::UnknownUser)));
     harness.finish().await;
 }
@@ -183,20 +167,16 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
     .await;
     let bob = harness.user("bob@example.com", Some(PASSWORD), true).await;
     for round in 0..ROUNDS {
-        passwords::reset_password(
-            &harness.pool,
-            &harness.scope,
-            harness.signin.hasher(),
-            Reset {
+        harness
+            .reset(Reset {
                 user_id: bob,
                 password: &Secret::new(PASSWORD),
                 must_change: true,
                 policy: PolicyCheck::Skip,
                 actor: AuditActor::System,
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         let started = harness.start().await;
         let reply = harness
             .credentials(&started.session, "bob@example.com", PASSWORD)
@@ -220,18 +200,13 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
         });
         let reset = tokio::time::timeout(
             LIMIT,
-            passwords::reset_password(
-                &harness.pool,
-                &harness.scope,
-                harness.signin.hasher(),
-                Reset {
-                    user_id: bob,
-                    password: &Secret::new(PASSWORD),
-                    must_change: true,
-                    policy: PolicyCheck::Skip,
-                    actor: AuditActor::System,
-                },
-            ),
+            harness.reset(Reset {
+                user_id: bob,
+                password: &Secret::new(PASSWORD),
+                must_change: true,
+                policy: PolicyCheck::Skip,
+                actor: AuditActor::System,
+            }),
         )
         .await
         .unwrap_or_else(|_| panic!("round {round}: the reset hung"));

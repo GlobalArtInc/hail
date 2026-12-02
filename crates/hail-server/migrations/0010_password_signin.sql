@@ -54,3 +54,15 @@ create table signin_key (
     secret_ref text not null check (secret_ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
     created_at timestamptz not null default now()
 );
+
+create table known_network (
+    org_id uuid not null references organisation (id),
+    network_key bytea not null check (octet_length(network_key) = 32),
+    user_id uuid not null,
+    last_success_at timestamptz not null,
+    primary key (org_id, network_key),
+    foreign key (org_id, user_id) references app_user (org_id, id) on delete cascade
+);
+
+create index known_network_user_idx on known_network (org_id, user_id, last_success_at);
+create index known_network_last_idx on known_network (org_id, last_success_at);

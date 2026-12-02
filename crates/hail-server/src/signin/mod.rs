@@ -27,14 +27,14 @@ use crate::secrets::SecretStore;
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::auth_methods::{self, MethodRow};
 use crate::store::signin_sessions::{self, NewSigninSession, SigninSession, StepChange};
-use crate::store::{OrgScope, StoreError, signin_failures};
+use crate::store::{OrgScope, StoreError, known_networks, signin_failures};
 use crate::tokens::TokenService;
 use crate::tokens::codes::{self, CodeError, CodeParams};
 
 pub use key::{FailureKey, KEY_BYTES, KeyError, load_or_create as load_or_create_key};
 pub use lockout::{
-    DEFAULT_BASE, DEFAULT_MAX, DEFAULT_NAME_THRESHOLD, DEFAULT_THRESHOLD, DEFAULT_WINDOW,
-    LockoutPolicy, NetworkGroup,
+    DEFAULT_BASE, DEFAULT_KNOWN_NETWORK_TTL, DEFAULT_KNOWN_NETWORKS_PER_USER, DEFAULT_MAX,
+    DEFAULT_NAME_THRESHOLD, DEFAULT_THRESHOLD, DEFAULT_WINDOW, LockoutPolicy, NetworkGroup,
 };
 pub use password::{CHANGE_PASSWORD, CREDENTIALS, PASSWORD_STEPS, challenge as password_challenge};
 pub use session::{SESSION_BYTES, SESSION_LEN};
@@ -296,6 +296,7 @@ pub struct SigninCleanup {
     pub ran: bool,
     pub sessions: u64,
     pub failures: u64,
+    pub known_networks: u64,
 }
 
 #[derive(Default)]
@@ -652,13 +653,17 @@ impl SigninService {
             return Ok(SigninCleanup::default());
         }
         let sessions = signin_sessions::delete_inactive(&mut *tx, &scope, now).await?;
-        let stale_before = self.inner.settings.lockout.stale_before(now);
-        let failures = signin_failures::delete_stale(&mut *tx, &scope, stale_before).await?;
+        let lockout = self.inner.settings.lockout;
+        let failures =
+            signin_failures::delete_stale(&mut *tx, &scope, lockout.stale_before(now)).await?;
+        let known_networks =
+            known_networks::delete_stale(&mut *tx, &scope, lockout.known_since(now)).await?;
         tx.commit().await?;
         Ok(SigninCleanup {
             ran: true,
             sessions,
             failures,
+            known_networks,
         })
     }
 }

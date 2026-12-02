@@ -49,6 +49,8 @@ const DEFAULT_NAME_LOCKOUT_THRESHOLD: u32 = 100;
 const DEFAULT_LOCKOUT_BASE_SECS: u64 = 60;
 const DEFAULT_LOCKOUT_MAX_SECS: u64 = 900;
 const DEFAULT_FAILURE_WINDOW_SECS: u64 = 900;
+const DEFAULT_KNOWN_NETWORK_TTL_DAYS: u64 = 90;
+const DEFAULT_KNOWN_NETWORKS_PER_USER: u32 = 20;
 const ARGON2_MEMORY_KIB: RangeInclusive<u32> = 7 * 1024..=crate::passwords::MAX_MEMORY_KIB;
 const ARGON2_ITERATIONS: RangeInclusive<u32> = 1..=crate::passwords::MAX_ITERATIONS;
 const ARGON2_PARALLELISM: RangeInclusive<u32> = 1..=crate::passwords::MAX_PARALLELISM;
@@ -64,6 +66,8 @@ const NAME_LOCKOUT_THRESHOLD: RangeInclusive<u32> = 3..=100_000;
 const LOCKOUT_BASE_SECS: RangeInclusive<u64> = 1..=3600;
 const LOCKOUT_MAX_SECS: RangeInclusive<u64> = 1..=SECONDS_PER_DAY;
 const FAILURE_WINDOW_SECS: RangeInclusive<u64> = 60..=SECONDS_PER_DAY;
+const KNOWN_NETWORK_TTL_DAYS: RangeInclusive<u64> = 1..=365;
+const KNOWN_NETWORKS_PER_USER: RangeInclusive<u32> = 1..=1000;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -104,6 +108,8 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SIGNIN_LOCKOUT_BASE_SECS",
     "HAIL_SIGNIN_LOCKOUT_MAX_SECS",
     "HAIL_SIGNIN_FAILURE_WINDOW_SECS",
+    "HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS",
+    "HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -191,6 +197,8 @@ pub struct SigninConfig {
     pub lockout_base: Duration,
     pub lockout_max: Duration,
     pub failure_window: Duration,
+    pub known_network_ttl: Duration,
+    pub known_networks_per_user: u32,
 }
 
 fn default_hash_concurrency() -> usize {
@@ -215,6 +223,10 @@ impl Default for SigninConfig {
             lockout_base: Duration::from_secs(DEFAULT_LOCKOUT_BASE_SECS),
             lockout_max: Duration::from_secs(DEFAULT_LOCKOUT_MAX_SECS),
             failure_window: Duration::from_secs(DEFAULT_FAILURE_WINDOW_SECS),
+            known_network_ttl: Duration::from_secs(
+                DEFAULT_KNOWN_NETWORK_TTL_DAYS * SECONDS_PER_DAY,
+            ),
+            known_networks_per_user: DEFAULT_KNOWN_NETWORKS_PER_USER,
         }
     }
 }
@@ -247,6 +259,8 @@ impl SigninConfig {
                 base: signed(self.lockout_base),
                 max: signed(self.lockout_max),
                 window: signed(self.failure_window),
+                known_network_ttl: signed(self.known_network_ttl),
+                known_networks_per_user: self.known_networks_per_user,
             },
         }
     }
@@ -424,6 +438,8 @@ struct RawSignin {
     lockout_base_secs: Option<u64>,
     lockout_max_secs: Option<u64>,
     failure_window_secs: Option<u64>,
+    known_network_ttl_days: Option<u64>,
+    known_networks_per_user: Option<u32>,
 }
 
 impl RawSignin {
@@ -444,6 +460,8 @@ impl RawSignin {
             lockout_base_secs: top.lockout_base_secs.or(self.lockout_base_secs),
             lockout_max_secs: top.lockout_max_secs.or(self.lockout_max_secs),
             failure_window_secs: top.failure_window_secs.or(self.failure_window_secs),
+            known_network_ttl_days: top.known_network_ttl_days.or(self.known_network_ttl_days),
+            known_networks_per_user: top.known_networks_per_user.or(self.known_networks_per_user),
         }
     }
 }
@@ -764,6 +782,8 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             lockout_base_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_BASE_SECS")?,
             lockout_max_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_MAX_SECS")?,
             failure_window_secs: env_number(env, "HAIL_SIGNIN_FAILURE_WINDOW_SECS")?,
+            known_network_ttl_days: env_number(env, "HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS")?,
+            known_networks_per_user: env_number(env, "HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER")?,
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
@@ -1180,6 +1200,18 @@ fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
         DEFAULT_FAILURE_WINDOW_SECS,
         &FAILURE_WINDOW_SECS,
     )?;
+    let known_network_ttl_days = within(
+        "signin.known_network_ttl_days",
+        raw.known_network_ttl_days,
+        DEFAULT_KNOWN_NETWORK_TTL_DAYS,
+        &KNOWN_NETWORK_TTL_DAYS,
+    )?;
+    let known_networks_per_user = within(
+        "signin.known_networks_per_user",
+        raw.known_networks_per_user,
+        DEFAULT_KNOWN_NETWORKS_PER_USER,
+        &KNOWN_NETWORKS_PER_USER,
+    )?;
     Ok(SigninConfig {
         argon2_memory_kib,
         argon2_iterations,
@@ -1194,6 +1226,8 @@ fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
         lockout_base: Duration::from_secs(lockout_base),
         lockout_max: Duration::from_secs(lockout_max),
         failure_window: Duration::from_secs(failure_window),
+        known_network_ttl: Duration::from_secs(known_network_ttl_days * SECONDS_PER_DAY),
+        known_networks_per_user,
     })
 }
 
@@ -1853,13 +1887,18 @@ mod tests {
         assert_eq!(defaults.signin.failed_attempts_per_minute, 20);
         assert_eq!(defaults.signin.lockout_threshold, 10);
         assert_eq!(defaults.signin.name_lockout_threshold, 100);
+        assert_eq!(
+            defaults.signin.known_network_ttl,
+            Duration::from_secs(90 * 24 * 3600)
+        );
+        assert_eq!(defaults.signin.known_networks_per_user, 20);
         assert!(defaults.signin.hash_concurrency >= 1);
 
         let dir = tempfile::tempdir().unwrap();
         let path = write(
             &dir,
             "hail.toml",
-            "[signin]\nargon2_memory_kib = 47104\nargon2_iterations = 1\nlockout_threshold = 5\nhash_queue = 8\n",
+            "[signin]\nargon2_memory_kib = 47104\nargon2_iterations = 1\nlockout_threshold = 5\nhash_queue = 8\nknown_network_ttl_days = 30\n",
         );
         let config = Config::load(
             Some(&path),
@@ -1868,6 +1907,7 @@ mod tests {
                 ("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "7"),
                 ("HAIL_SIGNIN_HASH_CONCURRENCY", "3"),
                 ("HAIL_SIGNIN_LOCKOUT_MAX_SECS", "600"),
+                ("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "5"),
             ]),
         )
         .unwrap();
@@ -1880,6 +1920,9 @@ mod tests {
         let hash = config.signin.hash_settings();
         assert_eq!((hash.memory_kib, hash.concurrency), (47_104, 3));
         assert_eq!(config.signin.settings().lockout.threshold, 7);
+        let lockout = config.signin.settings().lockout;
+        assert_eq!(lockout.known_network_ttl, time::Duration::days(30));
+        assert_eq!(lockout.known_networks_per_user, 5);
     }
 
     #[test]
@@ -1896,6 +1939,13 @@ mod tests {
             ])
             .is_ok()
         );
+        for (days, kept) in [("1", "1"), ("365", "1000")] {
+            let edge = load(&[
+                ("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", days),
+                ("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", kept),
+            ]);
+            assert!(edge.is_ok(), "{days} {kept}");
+        }
         for (pairs, name) in [
             (
                 vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7167")],
@@ -1945,6 +1995,22 @@ mod tests {
             (
                 vec![("HAIL_SIGNIN_HASH_CONCURRENCY", "0")],
                 "signin.hash_concurrency",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", "0")],
+                "signin.known_network_ttl_days",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", "366")],
+                "signin.known_network_ttl_days",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "0")],
+                "signin.known_networks_per_user",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "1001")],
+                "signin.known_networks_per_user",
             ),
             (
                 vec![("HAIL_SIGNIN_HASH_QUEUE", "10001")],

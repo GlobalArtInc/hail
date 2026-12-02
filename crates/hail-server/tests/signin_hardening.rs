@@ -5,7 +5,7 @@ mod tokens_support;
 use std::sync::atomic::Ordering;
 
 use hail_proto::Secret;
-use hail_server::passwords::{self, PolicyCheck, Reset};
+use hail_server::passwords::{PolicyCheck, Reset};
 use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, user_passwords, users};
 use serde_json::json;
@@ -41,20 +41,16 @@ async fn a_password_reset_during_the_hash_check_issues_no_code() {
         .await
     });
     wait(&gate, |gate| &gate.entered).await;
-    passwords::reset_password(
-        &harness.pool,
-        &harness.scope,
-        harness.signin.hasher(),
-        Reset {
+    harness
+        .reset(Reset {
             user_id: ada,
             password: &Secret::new("a brand new secret"),
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
-        },
-    )
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
     wait(&gate, |gate| &gate.release).await;
     let reply = pending.await.unwrap();
     assert_step(&reply, "credentials", Some("invalid_credentials"));

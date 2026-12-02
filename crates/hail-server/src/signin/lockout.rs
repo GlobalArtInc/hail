@@ -7,6 +7,8 @@ pub const DEFAULT_NAME_THRESHOLD: u32 = 100;
 pub const DEFAULT_BASE: Duration = Duration::minutes(1);
 pub const DEFAULT_MAX: Duration = Duration::minutes(15);
 pub const DEFAULT_WINDOW: Duration = Duration::minutes(15);
+pub const DEFAULT_KNOWN_NETWORK_TTL: Duration = Duration::days(90);
+pub const DEFAULT_KNOWN_NETWORKS_PER_USER: u32 = 20;
 const MAX_DOUBLINGS: i32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub struct LockoutPolicy {
     pub base: Duration,
     pub max: Duration,
     pub window: Duration,
+    pub known_network_ttl: Duration,
+    pub known_networks_per_user: u32,
 }
 
 impl Default for LockoutPolicy {
@@ -26,6 +30,8 @@ impl Default for LockoutPolicy {
             base: DEFAULT_BASE,
             max: DEFAULT_MAX,
             window: DEFAULT_WINDOW,
+            known_network_ttl: DEFAULT_KNOWN_NETWORK_TTL,
+            known_networks_per_user: DEFAULT_KNOWN_NETWORKS_PER_USER,
         }
     }
 }
@@ -54,6 +60,14 @@ impl LockoutPolicy {
 
     pub fn stale_before(&self, now: OffsetDateTime) -> OffsetDateTime {
         now - self.window
+    }
+
+    pub fn known_since(&self, now: OffsetDateTime) -> OffsetDateTime {
+        now - self.known_network_ttl
+    }
+
+    pub fn kept_networks(&self) -> i64 {
+        i64::from(self.known_networks_per_user.max(1))
     }
 }
 

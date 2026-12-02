@@ -18,7 +18,7 @@ use crate::store::refresh_families::TokenHash;
 use crate::store::signin_failures::{self, Counter, Reservation, Trigger};
 use crate::store::user_passwords::{self, PasswordRecord};
 use crate::store::users::{self, User, UserStatus};
-use crate::store::{OrgScope, StoreError, authorization_codes, sessions};
+use crate::store::{OrgScope, StoreError, authorization_codes, known_networks, sessions};
 
 pub const CREDENTIALS: StepSpec = StepSpec {
     id: "credentials",
@@ -143,10 +143,18 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
     };
     let password = plaintext(password);
     let scope = attempt.scope();
-    let local_key = attempt
-        .failure_key()
-        .network(scope, &username, attempt.network());
-    let name_key = attempt.failure_key().name(scope, &username);
+    let now = attempt.now();
+    let lockout = settings.lockout;
+    let failure_key = attempt.failure_key();
+    let local_key = failure_key.network(scope, &username, attempt.network());
+    let name_key = failure_key.name(scope, &username);
+    let known_key = failure_key.known_network(scope, &username, attempt.network());
+    let known = match &known_key {
+        Some(key) => {
+            known_networks::is_known(service.pool(), scope, key, lockout.known_since(now)).await?
+        }
+        None => false,
+    };
     let hashing = if password.len() <= settings.policy.max_bytes {
         match ticket(attempt)? {
             Some(ticket) => Some(ticket),
@@ -155,27 +163,27 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
     } else {
         None
     };
-    let now = attempt.now();
-    let lockout = settings.lockout;
     let local_lock = move |failures: i32| now + lockout.lock_for(failures);
     let name_lock = move |_: i32| now + lockout.max;
+    let counters = [
+        Counter {
+            key: &local_key,
+            threshold: lockout.local_threshold(),
+            lock_until: &local_lock,
+        },
+        Counter {
+            key: &name_key,
+            threshold: lockout.name_threshold(),
+            lock_until: &name_lock,
+        },
+    ];
+    let reserved = if known { &counters[..1] } else { &counters[..] };
     let reservation = signin_failures::reserve(
         service.pool(),
         scope,
         now,
         lockout.stale_before(now),
-        &[
-            Counter {
-                key: &local_key,
-                threshold: lockout.local_threshold(),
-                lock_until: &local_lock,
-            },
-            Counter {
-                key: &name_key,
-                threshold: lockout.name_threshold(),
-                lock_until: &name_lock,
-            },
-        ],
+        reserved,
     )
     .await?;
     let triggered = match reservation {
@@ -188,7 +196,8 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
         attempt,
         Reserved {
             local: local_key,
-            name: name_key,
+            name: (!known).then_some(name_key),
+            known: known_key,
         },
     );
     let account = find_account(attempt, &username).await?;
@@ -318,7 +327,8 @@ async fn reject(
 #[derive(Clone, Copy)]
 struct Reserved {
     local: TokenHash,
-    name: TokenHash,
+    name: Option<TokenHash>,
+    known: Option<TokenHash>,
 }
 
 struct Hold {
@@ -382,7 +392,9 @@ async fn release_reserved(
 ) -> Result<(), StoreError> {
     let mut tx = pool.begin().await?;
     signin_failures::release(&mut *tx, scope, &keys.local, lockout.local_threshold()).await?;
-    signin_failures::release(&mut *tx, scope, &keys.name, lockout.name_threshold()).await?;
+    if let Some(name) = &keys.name {
+        signin_failures::release(&mut *tx, scope, name, lockout.name_threshold()).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -394,13 +406,9 @@ async fn forget(
     lockout: &LockoutPolicy,
 ) -> Result<(), StoreError> {
     signin_failures::clear(&mut *connection, scope, &keys.local).await?;
-    signin_failures::release(
-        &mut *connection,
-        scope,
-        &keys.name,
-        lockout.name_threshold(),
-    )
-    .await?;
+    if let Some(name) = &keys.name {
+        signin_failures::release(&mut *connection, scope, name, lockout.name_threshold()).await?;
+    }
     Ok(())
 }
 
@@ -448,6 +456,16 @@ async fn accept(
             .await;
     };
     forget(session.connection(), scope, &keys, &lockout).await?;
+    if let Some(known) = &keys.known {
+        known_networks::record(session.connection(), scope, known, user.id, attempt.now()).await?;
+        known_networks::keep_latest(
+            session.connection(),
+            scope,
+            user.id,
+            lockout.kept_networks(),
+        )
+        .await?;
+    }
     if let Some(hash) = rehash {
         user_passwords::rehash(session.connection(), scope, user.id, &current.hash, &hash).await?;
     }

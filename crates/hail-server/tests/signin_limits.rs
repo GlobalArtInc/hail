@@ -10,7 +10,7 @@ use hail_server::http::PeerAddr;
 use hail_server::passwords::{self, HashSettings, PasswordHasher};
 use hail_server::signin::{LockoutPolicy, SigninSettings};
 use signin_support::{
-    FAST_HASH, Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of,
+    FAST_HASH, Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, fail,
     next_form, recorder, without_session,
 };
 use time::Duration;
@@ -19,22 +19,6 @@ use tokens_support::{DESKTOP_CLIENT, form_request, send};
 const HOME: &str = "198.51.100.7:4000";
 const NEIGHBOUR: &str = "198.51.100.99:4000";
 const ELSEWHERE: &str = "203.0.113.5:4000";
-
-async fn fail(harness: &SigninHarness, username: &str, times: usize, peer: &str) {
-    let mut started = harness.start_from(peer).await;
-    let mut used = 0;
-    for _ in 0..times {
-        if used == 4 {
-            started = harness.start_from(peer).await;
-            used = 0;
-        }
-        let reply = harness
-            .credentials_from(&started.session, username, "wrong guess", peer)
-            .await;
-        assert_step(&reply, "credentials", Some("invalid_credentials"));
-        used += 1;
-    }
-}
 
 fn reasons(events: &[serde_json::Value]) -> Vec<String> {
     events

@@ -4,9 +4,9 @@ use common::TestDb;
 use hail_proto::profile::{CredentialMode, SipServer};
 use hail_server::store::{
     self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes,
-    devices, groups, identity_links, organisations, policies, refresh_families, sessions,
-    signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts, sip_servers,
-    user_passwords, users,
+    devices, groups, identity_links, known_networks, organisations, policies, refresh_families,
+    sessions, signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts,
+    sip_servers, user_passwords, users,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -17,8 +17,9 @@ const FOREIGN_HASH: [u8; 32] = [9; 32];
 const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
 const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
+const FOREIGN_NETWORK_KEY: [u8; 32] = [15; 32];
 
-const OWNED_TABLES: [&str; 22] = [
+const OWNED_TABLES: [&str; 23] = [
     "app_user",
     "app_group",
     "group_member",
@@ -41,6 +42,7 @@ const OWNED_TABLES: [&str; 22] = [
     "signin_session",
     "signin_failure",
     "signin_key",
+    "known_network",
 ];
 
 struct Foreign {
@@ -186,6 +188,11 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
             "insert into signin_key (org_id, secret_ref) \
              values ($1, '00000000-0000-7000-8000-000000000001')",
             vec![f.org],
+        ),
+        (
+            "insert into known_network (org_id, network_key, user_id, last_success_at) \
+             values ($1, decode(repeat('0f', 32), 'hex'), $2, now() - interval '400 days')",
+            vec![f.org, f.user],
         ),
     ];
     for (sql, ids) in statements {
@@ -634,6 +641,22 @@ async fn every_store_function_ignores_another_organisation() {
             .await
             .unwrap()
     );
+    let long_ago = now - Duration::days(1000);
+    assert!(
+        !known_networks::is_known(p, s, &FOREIGN_NETWORK_KEY, long_ago)
+            .await
+            .unwrap()
+    );
+    refused!(known_networks::record(p, s, &FOREIGN_NETWORK_KEY, f.user, now).await);
+    assert_eq!(
+        known_networks::keep_latest(p, s, f.user, 0).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        known_networks::delete_for_user(p, s, f.user).await.unwrap(),
+        0
+    );
+    assert_eq!(known_networks::delete_stale(p, s, now).await.unwrap(), 0);
 
     assert_eq!(fingerprint(&pool, f.org).await, before);
     pool.close().await;

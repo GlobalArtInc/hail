@@ -18,6 +18,7 @@ const KEY_LOCK: i64 = 0x6861_696c_5f73_6b79;
 const SECRET_TIMEOUT: Duration = Duration::from_secs(10);
 const NAME_CONTEXT: u8 = 0;
 const NETWORK_CONTEXT: u8 = 1;
+const KNOWN_NETWORK_CONTEXT: u8 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -81,10 +82,32 @@ impl FailureKey {
         normalized_name: &str,
         group: &NetworkGroup,
     ) -> TokenHash {
+        self.grouped(NETWORK_CONTEXT, scope, normalized_name, group)
+    }
+
+    pub fn known_network(
+        &self,
+        scope: &OrgScope,
+        normalized_name: &str,
+        group: &NetworkGroup,
+    ) -> Option<TokenHash> {
+        if *group == NetworkGroup::Unknown {
+            return None;
+        }
+        Some(self.grouped(KNOWN_NETWORK_CONTEXT, scope, normalized_name, group))
+    }
+
+    fn grouped(
+        &self,
+        domain: u8,
+        scope: &OrgScope,
+        normalized_name: &str,
+        group: &NetworkGroup,
+    ) -> TokenHash {
         let encoded = group.encode();
         let mut context = hmac::Context::with_key(&self.key);
         context.update(scope.org_id().as_bytes());
-        context.update(&[NETWORK_CONTEXT]);
+        context.update(&[domain]);
         context.update(&[u8::try_from(encoded.len()).unwrap_or(u8::MAX)]);
         context.update(&encoded);
         context.update(normalized_name.as_bytes());

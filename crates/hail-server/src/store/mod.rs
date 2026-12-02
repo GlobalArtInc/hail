@@ -7,6 +7,7 @@ pub mod devices;
 mod error;
 pub mod groups;
 pub mod identity_links;
+pub mod known_networks;
 pub mod organisations;
 pub mod policies;
 pub mod refresh_families;
