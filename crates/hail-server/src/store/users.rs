@@ -4,6 +4,7 @@ use sqlx::{Acquire, PgExecutor, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::user_passwords::PasswordRecord;
 use super::{OrgScope, StoreError, column, found, parsed, sessions};
 
 macro_rules! columns {
@@ -202,6 +203,58 @@ pub async fn set_status<'c>(
     }
     tx.commit().await?;
     Ok(user)
+}
+
+pub async fn find_for_sign_in<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    email: &str,
+) -> Result<Option<(User, Option<PasswordRecord>)>, StoreError> {
+    let row = sqlx::query(
+        "select u.id, u.email, u.display_name, u.status, u.attributes, u.must_change_password, \
+         u.dev_seeded, u.created_at, u.updated_at, p.user_id, p.hash, p.must_change, \
+         p.changed_at, p.created_at as password_created_at \
+         from app_user u left join user_password p on p.org_id = u.org_id and p.user_id = u.id \
+         where u.org_id = $1 and lower(u.email) = lower($2)",
+    )
+    .bind(scope.org_id())
+    .bind(email)
+    .fetch_optional(db)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let user = User::from_row(&row)?;
+    let password_user: Option<Uuid> = column(&row, "user_id")?;
+    let password = match password_user {
+        Some(user_id) => Some(PasswordRecord {
+            user_id,
+            hash: column(&row, "hash")?,
+            must_change: column(&row, "must_change")?,
+            changed_at: column(&row, "changed_at")?,
+            created_at: column(&row, "password_created_at")?,
+        }),
+        None => None,
+    };
+    Ok(Some((user, password)))
+}
+
+pub async fn set_must_change_password<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    must_change: bool,
+) -> Result<(), StoreError> {
+    let result = sqlx::query(
+        "update app_user set must_change_password = $3, updated_at = now() \
+         where org_id = $1 and id = $2",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(must_change)
+    .execute(db)
+    .await?;
+    super::one_affected(result)
 }
 
 pub async fn disable<'c>(

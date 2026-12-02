@@ -225,6 +225,17 @@ pub async fn revoke_for_device<'c>(
     Ok(revoked)
 }
 
+pub async fn revoke_for_user<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<u64, StoreError> {
+    let mut tx = db.begin().await?;
+    let revoked = revoke_user_sessions(&mut tx, scope, user_id).await?;
+    tx.commit().await?;
+    Ok(revoked)
+}
+
 pub(super) async fn revoke_device_sessions(
     connection: &mut PgConnection,
     scope: &OrgScope,

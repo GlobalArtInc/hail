@@ -12,9 +12,12 @@ pub mod policies;
 pub mod refresh_families;
 mod scope;
 pub mod sessions;
+pub mod signin_failures;
+pub mod signin_sessions;
 pub mod signing_keys;
 pub mod sip_accounts;
 pub mod sip_servers;
+pub mod user_passwords;
 pub mod users;
 
 use sqlx::postgres::{PgQueryResult, PgRow};
