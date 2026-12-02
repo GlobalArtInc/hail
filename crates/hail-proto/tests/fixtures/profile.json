@@ -28,12 +28,11 @@
       "call_display": "Example Corp",
       "credential_mode": "static",
       "requires": ["ice", "dtls-srtp"],
-      "edge": false,
       "unique_user_per_registration": false,
       "sip_server": {
         "id": "srv-1",
-        "label": "Main PBX",
         "domain": "pbx.example.com",
+        "label": "Main PBX",
         "port": 5061,
         "registrar": "sip:reg.example.com",
         "outbound_proxy": "sip:proxy.example.com",
@@ -43,7 +42,10 @@
         "transport": "tls",
         "srtp": "required",
         "allow_self_signed": false,
-        "ca_pin": "sha256:AAAA",
+        "ca_pins": [
+          "sha256:5K8Iv//GatrSNKQqMJMJ+xsFSkZ4Enr+9NUa7SNiCx4=",
+          "sha256:hJ7UU9VhCGtEEe5wE2bIppUxeEysvfYZYf4QkJFxN3s="
+        ],
         "rport": true,
         "keepalive": 30,
         "nat": { "mode": "stun", "urls": ["stun:stun.example.com:3478"] },
@@ -51,6 +53,28 @@
         "port_ranges": { "sip": { "min": 5060, "max": 5080 }, "rtp_audio": { "min": 10000, "max": 20000 } },
         "dial_plan": [ { "pattern": "9XXXXXXX", "replacement": "XXXXXXX", "action": "rewrite" } ],
         "voicemail_number": "*97",
+        "pai": false,
+        "dtmf": "rfc2833"
+      }
+    },
+    {
+      "id": "acc-2",
+      "aor": "sip:1001@edge.example.com",
+      "credential_mode": "edge",
+      "requires": ["edge"],
+      "edge": { "uri": "sips:edge.example.com" },
+      "unique_user_per_registration": false,
+      "sip_server": {
+        "id": "srv-2",
+        "domain": "edge.example.com",
+        "force_outbound_proxy": false,
+        "register": true,
+        "register_expires": 3600,
+        "transport": "auto",
+        "srtp": "optional",
+        "allow_self_signed": false,
+        "rport": true,
+        "nat": { "mode": "none" },
         "pai": false,
         "dtmf": "rfc2833"
       }

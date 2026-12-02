@@ -1,7 +1,0 @@
-{
-  "platform": "ios",
-  "app_version": "1.0.0",
-  "core_version": "1.0.0",
-  "model": "iPhone16,1",
-  "push": { "handle": "opaque-handle", "hpke_public_key": "BASE64KEY" }
-}

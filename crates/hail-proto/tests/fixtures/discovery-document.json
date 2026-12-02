@@ -9,6 +9,12 @@
     { "id": "corp-sso", "type": "oidc", "label": "Example SSO", "flow": "browser" },
     { "id": "ad", "type": "kerberos", "label": "Windows sign-in", "flow": "negotiate", "spn": "HTTP/hail.example.com" }
   ],
-  "endpoints": { "authorize": "/oauth/authorize", "token": "/oauth/token", "challenge": "/oauth/challenge" },
-  "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" }
+  "endpoints": {
+    "authorize": "/oauth/authorize",
+    "token": "/oauth/token",
+    "challenge": "/oauth/challenge",
+    "revoke": "/oauth/revoke"
+  },
+  "branding": { "logo": "/branding/logo.svg", "accent": "#0A66C2" },
+  "dpop_signing_alg_values_supported": ["ES256"]
 }

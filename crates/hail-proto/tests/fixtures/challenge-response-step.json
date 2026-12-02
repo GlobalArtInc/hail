@@ -1,4 +1,5 @@
 {
+  "status": "step",
   "auth_session": "sess-1",
   "step": "password",
   "fields": [
@@ -9,5 +10,6 @@
       "options": [ { "value": "totp", "label": "Authenticator app" }, { "value": "recovery", "label": "Recovery code" } ]
     }
   ],
-  "message": "Sign in to continue"
+  "message": "Sign in to continue",
+  "error": { "code": "invalid_credentials", "message": "Wrong username or password" }
 }

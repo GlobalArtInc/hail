@@ -1,7 +1,0 @@
-{
-  "grant_type": "authorization_code",
-  "client_id": "hail-desktop",
-  "code": "one-time-code",
-  "code_verifier": "verifier",
-  "redirect_uri": "http://127.0.0.1:49152/cb"
-}

@@ -1,1 +1,1 @@
-{ "code": "one-time-code" }
+{ "status": "code", "authorization_code": "one-time-code" }

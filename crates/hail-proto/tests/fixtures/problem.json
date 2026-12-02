@@ -1,0 +1,7 @@
+{
+  "type": "https://hail.example.com/problems/device-revoked",
+  "title": "Device revoked",
+  "status": 403,
+  "detail": "This installation has been signed out by an administrator",
+  "code": "device_revoked"
+}
