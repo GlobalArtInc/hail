@@ -1,3 +1,4 @@
+use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -6,6 +7,7 @@ use hail_proto::device::{Device, DeviceStatus, DeviceUpdate, HpkeSuite, Platform
 use serde_json::json;
 use uuid::Uuid;
 
+use super::BodyReaders;
 use crate::auth::{self, AuthContext, problem};
 use crate::http::{self, BodyError};
 use crate::store::audit::{self, NewAuditEvent};
@@ -147,6 +149,7 @@ fn details(update: DeviceUpdate) -> Result<DeviceDetails, ()> {
 
 pub async fn replace(
     State(tokens): State<TokenService>,
+    Extension(readers): Extension<BodyReaders>,
     context: AuthContext,
     request: Request,
 ) -> Response {
@@ -161,8 +164,9 @@ pub async fn replace(
             "The request body must be application/json",
         );
     }
-    let bytes = match http::read_body(body, MAX_BODY_BYTES).await {
+    let bytes = match http::read_body(&readers.0, body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
+        Err(BodyError::Busy) => return auth::unavailable(),
         Err(BodyError::Timeout) => {
             return problem(
                 StatusCode::REQUEST_TIMEOUT,

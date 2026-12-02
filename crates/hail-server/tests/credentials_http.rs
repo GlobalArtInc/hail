@@ -151,12 +151,12 @@ async fn direct_and_group_assignments_deliver_the_stored_password_and_audit_it()
     let metrics = send(&api, Request::get("/metrics").body(Body::empty()).unwrap()).await;
     assert!(
         metrics
-            .text
+            .raw()
             .contains("hail_credentials_delivered_total 2\n")
     );
     assert!(
         metrics
-            .text
+            .raw()
             .contains("hail_credentials_refused_total{reason=\"invalid_request\"} 2\n")
     );
     drop(api);
@@ -192,7 +192,7 @@ async fn unassigned_missing_foreign_and_malformed_accounts_get_the_same_404() {
     refused(first, StatusCode::NOT_FOUND, "account_not_found");
     for reply in &replies {
         assert_eq!(reply.status, first.status);
-        assert_eq!(reply.text, first.text);
+        assert_eq!(reply.raw(), first.raw());
         assert_eq!(reply.headers, first.headers);
     }
     assert_eq!(
@@ -374,7 +374,7 @@ async fn a_delivery_that_cannot_be_audited_is_withheld() {
     let metrics = send(&api, Request::get("/metrics").body(Body::empty()).unwrap()).await;
     assert!(
         metrics
-            .text
+            .raw()
             .contains("hail_credentials_refused_total{reason=\"audit_failed\"} 1\n")
     );
     drop(api);
@@ -400,7 +400,7 @@ async fn refused_requests_are_audited_at_a_bounded_rate() {
     let metrics = send(&api, Request::get("/metrics").body(Body::empty()).unwrap()).await;
     assert!(
         metrics
-            .text
+            .raw()
             .contains("hail_credentials_unaudited_denials_total 3\n")
     );
     drop(api);

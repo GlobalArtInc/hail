@@ -62,7 +62,7 @@ async fn the_profile_never_carries_secrets_or_unknown_fields() {
     .await;
     let access = h.sign_in(ada, None).await.access;
     let reply = get(&h, &access).await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
 
     let mut found = Vec::new();
     forbidden_in(&reply.body, &mut found);
@@ -75,7 +75,7 @@ async fn the_profile_never_carries_secrets_or_unknown_fields() {
         "policy-pass-1b",
         "ref-policy",
     ] {
-        assert!(!reply.text.contains(planted), "{planted}");
+        assert!(!reply.raw().contains(planted), "{planted}");
     }
     let reencoded = serde_json::to_value(parse(&reply)).unwrap();
     assert_eq!(reencoded, reply.body);
@@ -126,8 +126,8 @@ async fn another_organisation_never_reaches_the_profile() {
     }
 
     let after = get(&h, &access).await;
-    assert_eq!(after.text, before.text);
-    assert!(!after.text.contains("other"));
+    assert!(after.raw() == before.raw(), "the bodies differ");
+    assert!(!after.raw().contains("other"));
     assert_eq!(
         parse(&after).policy.recording,
         Some(hail_proto::profile::Recording::Off)
@@ -190,7 +190,7 @@ async fn broken_accounts_stay_as_needs_update_and_the_etag_is_stable() {
     let access = h.sign_in(ada, None).await.access;
     let reply = get(&h, &access).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert!(!reply.text.contains("quic") && !reply.text.contains("pbx-pass-77"));
+    assert!(!reply.raw().contains("quic") && !reply.raw().contains("pbx-pass-77"));
     assert_eq!(etag(&get(&h, &access).await), etag(&reply));
 
     let profile = parse(&reply);

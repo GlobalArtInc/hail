@@ -96,7 +96,7 @@ pub fn delivered(reply: &Reply) -> CredentialsResponse {
     assert_eq!(reply.status, StatusCode::OK, "{}", outcome(reply));
     assert_eq!(reply.headers[header::CONTENT_TYPE], "application/json");
     assert_never_cached(reply);
-    let response: CredentialsResponse = serde_json::from_str(&reply.text)
+    let response: CredentialsResponse = serde_json::from_str(reply.raw())
         .map_err(|_| "the credentials response does not parse")
         .unwrap();
     assert!(response.validate().is_ok());
@@ -114,7 +114,10 @@ pub fn refused(reply: &Reply, status: StatusCode, code: &str) {
     assert!(reply.body.get("detail").is_none(), "{}", outcome(reply));
     assert_never_cached(reply);
     for secret in [PASSWORD, SHARED_PASSWORD] {
-        assert!(!reply.text.contains(secret), "a refusal carried a password");
+        assert!(
+            !reply.raw().contains(secret),
+            "a refusal carried a password"
+        );
     }
 }
 

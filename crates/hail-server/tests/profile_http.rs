@@ -27,7 +27,7 @@ async fn an_empty_user_gets_the_organisation_policy_and_no_accounts() {
     let ada = h.user("ada@own.test").await;
     let access = h.sign_in(ada, None).await.access;
     let reply = get(&h, &access).await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
     assert_eq!(reply.headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(reply.headers[header::CACHE_CONTROL], NO_CACHE);
     let tag = etag(&reply);
@@ -129,13 +129,13 @@ async fn conditional_requests_answer_304_until_something_changes() {
     ] {
         let reply = fetch(&h, "GET", &access, &[("If-None-Match", &value)]).await;
         assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{value}");
-        assert!(reply.text.is_empty());
+        assert!(reply.raw().is_empty());
         assert_eq!(etag(&reply), tag);
         assert_eq!(reply.headers[header::CACHE_CONTROL], NO_CACHE);
     }
     let stale = fetch(&h, "GET", &access, &[("If-None-Match", "\"stale\"")]).await;
     assert_eq!(stale.status, StatusCode::OK);
-    assert_eq!(stale.text, first.text);
+    assert!(stale.raw() == first.raw(), "the bodies differ");
 
     policy(
         &h,
@@ -157,7 +157,7 @@ async fn conditional_requests_answer_304_until_something_changes() {
 
     let head = fetch(&h, "HEAD", &access, &[]).await;
     assert_eq!(head.status, StatusCode::OK);
-    assert!(head.text.is_empty());
+    assert!(head.raw().is_empty());
     assert_eq!(etag(&head), etag(&with_account));
     let tag = etag(&head);
     let head_304 = fetch(&h, "HEAD", &access, &[("If-None-Match", &tag)]).await;

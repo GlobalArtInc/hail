@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::BodyReaders;
 use crate::auth::{self, AuthContext, problem};
 use crate::config::CredentialsConfig;
 use crate::http::{self, BodyError};
@@ -412,12 +413,13 @@ fn invalid_request(status: StatusCode, code: &'static str, title: &'static str) 
 pub(super) async fn deliver(
     State(state): State<CredentialsState>,
     context: AuthContext,
+    Extension(readers): Extension<BodyReaders>,
     secrets: Option<Extension<Arc<dyn SecretStore>>>,
     id: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     let secrets = secrets.map(|Extension(secrets)| secrets);
-    match attempt(&state, &context, secrets.as_deref(), id, request).await {
+    match attempt(&state, &context, &readers, secrets.as_deref(), id, request).await {
         Ok(response) => {
             state.api.metrics.delivered.fetch_add(1, Ordering::Relaxed);
             response
@@ -435,6 +437,7 @@ pub(super) async fn deliver(
 async fn attempt(
     state: &CredentialsState,
     context: &AuthContext,
+    readers: &BodyReaders,
     secrets: Option<&dyn SecretStore>,
     id: Result<Path<String>, PathRejection>,
     request: Request,
@@ -451,7 +454,7 @@ async fn attempt(
     if let Admission::Limit { retry_after_secs } = admission {
         return Err(Refusal::Limited { retry_after_secs });
     }
-    empty_body(request).await?;
+    empty_body(readers, request).await?;
     let account_id = account_id(id).ok_or(Refusal::NotFound {
         account: None,
         cause: "invalid_account_id",
@@ -532,10 +535,11 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case(JSON))
 }
 
-async fn empty_body(request: Request) -> Result<(), Refusal> {
+async fn empty_body(readers: &BodyReaders, request: Request) -> Result<(), Refusal> {
     let (parts, body) = request.into_parts();
-    let bytes = match http::read_body(body, MAX_BODY_BYTES).await {
+    let bytes = match http::read_body(&readers.0, body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
+        Err(BodyError::Busy) => return Err(Refusal::Unavailable),
         Err(BodyError::Timeout) => {
             return Err(invalid_request(
                 StatusCode::REQUEST_TIMEOUT,

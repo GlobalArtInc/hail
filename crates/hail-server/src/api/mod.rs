@@ -4,11 +4,12 @@ mod profile;
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Extension, Router};
+use tokio::sync::Semaphore;
 
 use crate::auth;
 use crate::config::DiscoveryConfig;
@@ -22,6 +23,9 @@ pub const PROFILE_PATH: &str = "/api/v1/me/profile";
 pub const CREDENTIALS_PATH: &str = "/api/v1/me/accounts/{id}/credentials";
 const NO_STORE: &str = "no-store";
 const NO_CACHE: &str = "no-cache";
+
+#[derive(Clone)]
+struct BodyReaders(Arc<Semaphore>);
 
 async fn no_store(mut response: Response) -> Response {
     response
@@ -50,6 +54,7 @@ async fn no_store_on_failure(mut response: Response) -> Response {
 pub fn router<S>(
     tokens: TokenService,
     discovery: &DiscoveryConfig,
+    readers: Arc<Semaphore>,
     credentials: CredentialsApi,
 ) -> Router<S>
 where
@@ -62,6 +67,7 @@ where
             auth::require,
         ))
         .layer(middleware::map_response(no_store))
+        .layer(Extension(BodyReaders(readers.clone())))
         .with_state(tokens.clone());
     let settings = Arc::new(ProfileSettings::from_discovery(discovery));
     let state = profile::ProfileState {
@@ -85,6 +91,7 @@ where
             )),
         )
         .layer(middleware::map_response(never_cached))
+        .layer(Extension(BodyReaders(readers)))
         .with_state(credentials::CredentialsState {
             tokens,
             settings,

@@ -20,7 +20,7 @@ use super::jwt::{self, AUDIENCE, AccessClaims, EncodeError, Rejection, VerifiedA
 use super::keys::{KeyError, KeyRing, Purge, Rotation, Signer};
 use super::metrics::{GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN, TokenMetrics};
 use super::opaque::{self, RandomError};
-use crate::secrets::SecretStore;
+use crate::secrets::{SecretError, SecretStore};
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::devices::{self, DeviceStatus, NewDevice};
 use crate::store::refresh_families::{self, RotateOutcome};
@@ -31,7 +31,7 @@ use crate::store::{OrgScope, StoreError, authorization_codes};
 const TOUCH_INTERVAL: StdDuration = StdDuration::from_secs(60);
 const MAX_TOUCH_ENTRIES: usize = 100_000;
 const CODE_RETENTION: Duration = Duration::hours(1);
-const ROTATED_TOKEN_MARGIN: Duration = Duration::days(1);
+pub const ROTATED_TOKEN_MARGIN: Duration = Duration::days(1);
 const CLEANUP_LOCK: i64 = 0x6861_696c_5f67_6321;
 pub const CLEANUP_INTERVAL: StdDuration = StdDuration::from_secs(600);
 
@@ -52,7 +52,15 @@ impl TokenError {
         matches!(
             self,
             TokenError::Store(StoreError::Unavailable(_))
-                | TokenError::Keys(KeyError::Store(StoreError::Unavailable(_)))
+                | TokenError::Keys(
+                    KeyError::Store(StoreError::Unavailable(_))
+                        | KeyError::SecretTimeout
+                        | KeyError::Unusable { .. }
+                        | KeyError::Secret {
+                            source: SecretError::Database(_),
+                            ..
+                        }
+                )
         )
     }
 }
@@ -429,8 +437,14 @@ impl TokenService {
     }
 
     async fn touch_after_grant(&self, scope: &OrgScope, device_id: Uuid, info: &ClientInfo) {
-        if let Err(error) = self.touch_device(scope, device_id, info).await {
-            tracing::warn!(%device_id, %error, "cannot record device activity after a token grant");
+        match self.touch_device(scope, device_id, info).await {
+            Ok(()) => {}
+            Err(StoreError::NotFound) => {
+                tracing::debug!(%device_id, "the device was revoked before its activity was recorded");
+            }
+            Err(error) => {
+                tracing::warn!(%device_id, %error, "cannot record device activity after a token grant");
+            }
         }
     }
 
@@ -485,13 +499,10 @@ impl TokenService {
             None => None,
         };
         let replaced: Vec<String> = match device_id {
-            Some(device_id) => sessions::list_for_user(&mut *tx, &scope, code.user_id)
+            Some(device_id) => sessions::live_for_device(&mut *tx, &scope, device_id)
                 .await?
                 .into_iter()
-                .filter(|session| {
-                    session.device_id == Some(device_id) && session.revoked_at.is_none()
-                })
-                .map(|session| session.id.to_string())
+                .map(|id| id.to_string())
                 .collect(),
             None => Vec::new(),
         };
@@ -501,7 +512,7 @@ impl TokenService {
             client_id: code.client_id.as_str().to_owned(),
             expires_at: now + self.first_window(),
         };
-        let session = match sessions::create(&mut *tx, &scope, &new_session).await {
+        let session = match sessions::create_at(&mut *tx, &scope, &new_session, now).await {
             Ok(session) => session,
             Err(StoreError::Inactive) => {
                 tx.rollback().await?;

@@ -17,7 +17,7 @@ use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use hail_server::oauth::{OAuthLimits, OAuthState};
-use hail_server::secrets::{PgSecretStore, SecretFuture, SecretRef, SecretStore};
+use hail_server::secrets::{PgSecretStore, SecretError, SecretFuture, SecretRef, SecretStore};
 use hail_server::store::{self, OrgScope, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{CodeParams, ManualClock, TokenService, TokenSettings};
@@ -57,6 +57,7 @@ pub fn limits(failed_attempts_per_minute: u32, requests_per_minute: u32) -> OAut
         failed_attempts_per_minute,
         requests_per_minute,
         trusted_proxies: TrustedProxies::default(),
+        concurrent_bodies: http::MAX_CONCURRENT_BODIES,
     }
 }
 
@@ -87,11 +88,75 @@ pub fn lazy_pool() -> PgPool {
         .unwrap()
 }
 
+const SENSITIVE_FIELDS: [&str; 9] = [
+    "access_token",
+    "password",
+    "refresh_token",
+    "authorization_code",
+    "code",
+    "auth_session",
+    "token",
+    "handle",
+    "hpke_public_key",
+];
+
 pub struct Reply {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Value,
-    pub text: String,
+    raw: String,
+}
+
+fn redacted(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, field)| {
+                    let shown = match field {
+                        Value::String(text) if SENSITIVE_FIELDS.contains(&name.as_str()) => {
+                            Value::String(format!("<redacted, {} chars>", text.len()))
+                        }
+                        other => redacted(other),
+                    };
+                    (name.clone(), shown)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(redacted).collect()),
+        other => other.clone(),
+    }
+}
+
+impl Reply {
+    pub fn new(status: StatusCode, headers: HeaderMap, raw: String) -> Reply {
+        let body = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        Reply {
+            status,
+            headers,
+            body,
+            raw,
+        }
+    }
+
+    pub fn raw(&self) -> &str {
+        &self.raw
+    }
+
+    pub fn summary(&self) -> String {
+        let shown = if self.body.is_null() {
+            format!("<{} bytes, not JSON>", self.raw.len())
+        } else {
+            redacted(&self.body).to_string()
+        };
+        format!("status {}: {shown}", self.status.as_u16())
+    }
+}
+
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.summary())
+    }
 }
 
 pub async fn send(router: &Router, request: Request<Body>) -> Reply {
@@ -99,14 +164,8 @@ pub async fn send(router: &Router, request: Request<Body>) -> Reply {
     let status = response.status();
     let headers = response.headers().clone();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    let body = serde_json::from_str(&text).unwrap_or(Value::Null);
-    Reply {
-        status,
-        headers,
-        body,
-        text,
-    }
+    let raw = String::from_utf8(bytes.to_vec()).expect("the response body is not UTF-8");
+    Reply::new(status, headers, raw)
 }
 
 pub fn form_request(path: &str, form: &str, client: Option<&str>) -> Request<Body> {
@@ -266,7 +325,7 @@ impl Harness {
     pub async fn sign_in(&self, user_id: Uuid, device_id: Option<&str>) -> Issued {
         let (code, verifier) = self.code(user_id, "hail-desktop", device_id, None).await;
         let reply = self.exchange(&code, &verifier, Some(DESKTOP_CLIENT)).await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
         issued(&reply)
     }
 
@@ -327,7 +386,12 @@ pub fn assert_not_cached(reply: &Reply) {
 }
 
 pub fn assert_invalid_token(reply: &Reply) {
-    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.text);
+    assert_eq!(
+        reply.status,
+        StatusCode::UNAUTHORIZED,
+        "{}",
+        reply.summary()
+    );
     assert_eq!(
         reply.headers[header::WWW_AUTHENTICATE],
         r#"Bearer error="invalid_token""#
@@ -340,7 +404,7 @@ pub fn assert_invalid_token(reply: &Reply) {
 }
 
 pub fn assert_invalid_grant(reply: &Reply) {
-    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.text);
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.summary());
     assert_eq!(reply.body["error"], "invalid_grant");
     assert_not_cached(reply);
 }
@@ -381,5 +445,69 @@ impl SecretStore for HangingStore {
 
     fn delete<'a>(&'a self, _: &'a OrgScope, _: &'a str, _: &'a SecretRef) -> SecretFuture<'a, ()> {
         Box::pin(std::future::pending())
+    }
+}
+
+pub struct FlakyStore {
+    inner: PgSecretStore,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl FlakyStore {
+    pub fn new(inner: PgSecretStore) -> FlakyStore {
+        FlakyStore {
+            inner,
+            down: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_down(&self) -> bool {
+        self.down.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl SecretStore for FlakyStore {
+    fn put<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        plaintext: &'a [u8],
+    ) -> SecretFuture<'a, SecretRef> {
+        self.inner.put(scope, purpose, plaintext)
+    }
+
+    fn get<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, Zeroizing<Vec<u8>>> {
+        if self.is_down() {
+            return Box::pin(std::future::ready(Err(SecretError::NotFound)));
+        }
+        self.inner.get(scope, purpose, reference)
+    }
+
+    fn replace<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+        plaintext: &'a [u8],
+    ) -> SecretFuture<'a, ()> {
+        self.inner.replace(scope, purpose, reference, plaintext)
+    }
+
+    fn delete<'a>(
+        &'a self,
+        scope: &'a OrgScope,
+        purpose: &'a str,
+        reference: &'a SecretRef,
+    ) -> SecretFuture<'a, ()> {
+        self.inner.delete(scope, purpose, reference)
     }
 }

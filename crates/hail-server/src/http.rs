@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use sqlx::PgPool;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::api::{self, CredentialsApi, CredentialsMetrics};
 use crate::config::CredentialsConfig;
@@ -29,17 +29,22 @@ const SERVING: u8 = 1;
 const DRAINING: u8 = 2;
 
 pub const BODY_TIMEOUT: Duration = Duration::from_secs(10);
+pub const MAX_CONCURRENT_BODIES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerAddr(pub SocketAddr);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyError {
+    Busy,
     Timeout,
     Unreadable,
 }
 
-pub async fn read_body(body: Body, limit: usize) -> Result<Bytes, BodyError> {
+pub async fn read_body(readers: &Semaphore, body: Body, limit: usize) -> Result<Bytes, BodyError> {
+    let Ok(_permit) = readers.try_acquire() else {
+        return Err(BodyError::Busy);
+    };
     match tokio::time::timeout(BODY_TIMEOUT, to_bytes(body, limit)).await {
         Ok(Ok(bytes)) => Ok(bytes),
         Ok(Err(_)) => Err(BodyError::Unreadable),
@@ -135,9 +140,15 @@ pub fn app_router_with(
     let tokens = oauth.tokens().clone();
     let discovery = state.discovery.config.clone();
     let credential_metrics = credentials.metrics();
+    let readers = oauth.body_readers();
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
-        .merge(api::router(tokens.clone(), &discovery, credentials))
+        .merge(api::router(
+            tokens.clone(),
+            &discovery,
+            readers,
+            credentials,
+        ))
         .layer(Extension(tokens.metrics()))
         .layer(Extension(credential_metrics));
     with_instrumentation(router, state)
