@@ -45,12 +45,8 @@ import { useDebounced } from '../hooks/useDebounced';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
-import {
-  MIN_PASSWORD_LENGTH,
-  validateEmail,
-  validateNewPassword,
-  validateRequired,
-} from '../validation/rules';
+import { usePasswordMinLength } from '../hooks/usePasswordMinLength';
+import { validateEmail, validateNewPassword, validateRequired } from '../validation/rules';
 
 const PAGE_SIZE = 10;
 
@@ -76,6 +72,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
   const [groupId, setGroupId] = useState('');
   const [extension, setExtension] = useState('');
   const [errors, setErrors] = useState<FieldError[]>([]);
+  const minLength = usePasswordMinLength();
   const create = useIdempotentAction((key, request: CreateUserRequest) =>
     api.createUser(request, key),
   );
@@ -84,7 +81,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
     const local = [
       validateRequired(displayName, 'display_name'),
       validateEmail(email),
-      mode === 'set' ? validateNewPassword(password) : null,
+      mode === 'set' ? validateNewPassword(password, minLength) : null,
     ].filter((error): error is FieldError => error !== null);
     setErrors(local);
     if (local.length > 0) {
@@ -107,7 +104,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
   };
 
   const messages = messagesFor([...errors, ...(create.error?.fieldErrors ?? [])], CREATE_MESSAGES, {
-    n: MIN_PASSWORD_LENGTH,
+    n: minLength,
   });
   return (
     <Dialog
@@ -165,6 +162,7 @@ function CreateUserDialog({ groups, onClose, onCreated }: CreateUserDialogProps)
             label={t('console.users.field.password.input')}
             value={password}
             onValueChange={setPassword}
+            hint={t('console.users.field.password.min', { n: minLength })}
             error={messages.password}
           />
         ) : null}

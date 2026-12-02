@@ -58,6 +58,7 @@ import {
   validateAccountFields,
   validateCreateAccount,
   validateEmail,
+  passwordMinLength,
   validateNewPassword,
   validatePasswordSettings,
   validatePolicySettings,
@@ -216,6 +217,10 @@ export class MockAdminApi implements AdminApi {
     this.replays = emptyReplays();
   }
 
+  private minLength(data: MockData): number {
+    return passwordMinLength(this.methodList(data).items);
+  }
+
   private current(): MockData {
     return this.scenario() === 'empty' ? this.blank : this.seeded;
   }
@@ -304,7 +309,7 @@ export class MockAdminApi implements AdminApi {
 
   async changeInitialPassword(request: PasswordChangeRequest): Promise<Session> {
     await this.pause();
-    const error = validateNewPassword(request.new_password);
+    const error = validateNewPassword(request.new_password, this.minLength(this.current()));
     if (error !== null) {
       throw invalid([{ ...error, field: 'new_password' }]);
     }
@@ -468,15 +473,13 @@ export class MockAdminApi implements AdminApi {
   }
 
   private insertUser(data: MockData, request: CreateUserRequest): CreateUserResponse {
-    const minLength = data.methods[0]?.settings.min_length ?? 12;
     const errors = [
       validateRequired(request.display_name, 'display_name'),
       validateEmail(request.email),
-      request.password.mode === 'set' ? validateNewPassword(request.password.value) : null,
+      request.password.mode === 'set'
+        ? validateNewPassword(request.password.value, this.minLength(data))
+        : null,
     ].filter((error) => error !== null);
-    if (request.password.mode === 'set' && request.password.value.length < minLength) {
-      errors.push({ field: 'password', code: 'too_short' });
-    }
     throwIfInvalid(errors);
     const email = request.email.trim();
     if (data.users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
@@ -638,7 +641,7 @@ export class MockAdminApi implements AdminApi {
     return this.write((data) => {
       const user = findUser(data, id);
       if (request.password.mode === 'set') {
-        const error = validateNewPassword(request.password.value);
+        const error = validateNewPassword(request.password.value, this.minLength(data));
         throwIfInvalid(error === null ? [] : [error]);
       }
       user.password_changed_at = tick(data);

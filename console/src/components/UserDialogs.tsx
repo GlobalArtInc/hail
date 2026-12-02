@@ -4,7 +4,8 @@ import type { ApiError } from '../api/errors';
 import { useApi } from '../app/ApiProvider';
 import { useAction } from '../hooks/useAction';
 import { t } from '../i18n';
-import { MIN_PASSWORD_LENGTH, validateNewPassword } from '../validation/rules';
+import { usePasswordMinLength } from '../hooks/usePasswordMinLength';
+import { validateNewPassword } from '../validation/rules';
 import { Button } from './Button';
 import { Checkbox, Radio } from './Controls';
 import { Banner } from './Display';
@@ -76,6 +77,7 @@ export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDial
   const [value, setValue] = useState('');
   const [signOut, setSignOut] = useState(true);
   const [touched, setTouched] = useState(false);
+  const minLength = usePasswordMinLength();
   const reset = useAction(async (password: PasswordSpec) =>
     api.resetUserPassword(user.id, {
       password,
@@ -83,7 +85,9 @@ export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDial
       sign_out_devices: signOut,
     }),
   );
-  const passwordError = mode === 'set' ? validateNewPassword(value) : null;
+  const passwordError = mode === 'set' ? validateNewPassword(value, minLength) : null;
+  const serverTooShort =
+    reset.error?.fieldErrors.some((error) => error.field.startsWith('password')) === true;
   const submit = (): void => {
     setTouched(true);
     if (passwordError !== null) {
@@ -133,9 +137,10 @@ export function ResetPasswordDialog({ user, onClose, onDone }: ResetPasswordDial
           label={t('console.users.field.password.input')}
           value={value}
           onValueChange={setValue}
+          hint={t('console.users.field.password.min', { n: minLength })}
           error={
-            touched && passwordError !== null
-              ? t('console.users.field.password.length', { n: MIN_PASSWORD_LENGTH })
+            (touched && passwordError !== null) || serverTooShort
+              ? t('console.users.field.password.length', { n: minLength })
               : undefined
           }
         />

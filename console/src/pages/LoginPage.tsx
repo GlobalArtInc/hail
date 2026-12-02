@@ -13,7 +13,7 @@ import { TextField } from '../components/TextField';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
-import { MIN_PASSWORD_LENGTH } from '../validation/rules';
+import { DEFAULT_MIN_PASSWORD_LENGTH } from '../validation/rules';
 
 type LoginView = 'default' | 'error' | 'locked' | 'change' | 'loading' | 'unavailable' | 'unsafe';
 
@@ -112,7 +112,7 @@ export function LoginPage() {
     }, fail);
   };
 
-  const lengthOk = newPassword.length >= MIN_PASSWORD_LENGTH;
+  const lengthOk = newPassword.length >= DEFAULT_MIN_PASSWORD_LENGTH;
   const differs = newPassword !== '' && newPassword !== password;
 
   const submitChange = (event: SyntheticEvent): void => {
@@ -189,7 +189,7 @@ export function LoginPage() {
               <ul className="pw-rules" aria-label={t('console.login.change.title')}>
                 <li className={lengthOk ? 'ok' : undefined}>
                   <Icon name={lengthOk ? 'check' : 'minus'} size="sm" />
-                  {t('console.login.change.rule_length', { n: MIN_PASSWORD_LENGTH })}
+                  {t('console.login.change.rule_length', { n: DEFAULT_MIN_PASSWORD_LENGTH })}
                 </li>
                 <li className={differs ? 'ok' : undefined}>
                   <Icon name={differs ? 'check' : 'minus'} size="sm" />

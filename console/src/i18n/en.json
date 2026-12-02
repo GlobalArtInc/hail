@@ -631,6 +631,7 @@
   "console.users.field.password.hint": "The user must change it at first sign-in.",
   "console.users.field.password.input": "Password",
   "console.users.field.password.length": "Use at least {n} characters.",
+  "console.users.field.password.min": "At least {n} characters, as the password sign-in method requires.",
   "console.users.field.password.set": "Let me type a password",
   "console.users.filter.any_group": "All groups",
   "console.users.filter.any_status": "Any status",

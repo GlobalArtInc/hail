@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { expectNoViolations, renderRoute } from '../test/render';
+import { createApi, expectNoViolations, renderRoute } from '../test/render';
 
 describe('user card', () => {
   it('shows the profile, the accounts in app order, devices and activity', async () => {
@@ -63,6 +63,27 @@ describe('user card', () => {
     await user.type(within(dialog).getByLabelText('Password'), 'short');
     await user.click(within(dialog).getByRole('button', { name: 'Reset password' }));
     expect(within(dialog).getByText('Use at least 12 characters.')).toBeInTheDocument();
+  });
+
+  it('asks for the minimum length the password method sets', async () => {
+    const prepared = createApi();
+    const [method] = (await prepared.api.listAuthMethods()).items;
+    if (method?.settings === null || method === undefined) {
+      throw new Error('the seed has a password method');
+    }
+    await prepared.api.updateAuthMethod(
+      method.id,
+      { settings: { ...method.settings, min_length: 20 } },
+      method.etag,
+    );
+    const { user } = renderRoute('/users/usr_ana', { prepared });
+    await user.click(await screen.findByRole('button', { name: 'Reset password' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ana Ribeiro' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Let me type a password' }));
+    expect(await within(dialog).findByText(/^At least 20 characters/)).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Password'), 'fifteen-chars-1');
+    await user.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+    expect(within(dialog).getByText('Use at least 20 characters.')).toBeInTheDocument();
   });
 
   it('edits the profile', async () => {

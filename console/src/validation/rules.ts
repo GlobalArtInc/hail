@@ -1,4 +1,5 @@
 import type {
+  AuthMethod,
   CreateSipAccountRequest,
   FieldError,
   PasswordSettings,
@@ -18,7 +19,9 @@ const AOR_USER = /^[A-Za-z0-9._+-]{1,64}$/;
 const VERSION_RANGE =
   /^\s*(?:(?:>=|<=|>|<|=)?\s*\d+(?:\.\d+){0,2})(?:\s*,\s*(?:>=|<=|>|<|=)?\s*\d+(?:\.\d+){0,2})*\s*$/;
 
-export const MIN_PASSWORD_LENGTH = 12;
+export const DEFAULT_MIN_PASSWORD_LENGTH = 12;
+export const MIN_PASSWORD_LENGTH_FLOOR = 8;
+export const MIN_PASSWORD_LENGTH_CEILING = 128;
 
 function fieldError(field: string, code: FieldError['code']): FieldError {
   return { field, code };
@@ -129,7 +132,12 @@ export function validateCreateAccount(request: CreateSipAccountRequest): FieldEr
 
 export function validatePasswordSettings(settings: PasswordSettings): FieldError[] {
   const errors = [
-    validateRange(settings.min_length, 'settings.min_length', 8, 128),
+    validateRange(
+      settings.min_length,
+      'settings.min_length',
+      MIN_PASSWORD_LENGTH_FLOOR,
+      MIN_PASSWORD_LENGTH_CEILING,
+    ),
     validateRange(settings.lockout_after, 'settings.lockout_after', 3, 100),
     validateRange(settings.lockout_minutes, 'settings.lockout_minutes', 1, 1440),
   ];
@@ -157,11 +165,24 @@ export function validatePolicySettings(settings: PolicySettings): FieldError[] {
   return errors.filter((error): error is FieldError => error !== null);
 }
 
-export function validateNewPassword(value: string): FieldError | null {
+export function passwordMinLength(methods: readonly AuthMethod[]): number {
+  const value = methods.find((method) => method.type === 'password')?.settings?.min_length;
+  return value !== undefined &&
+    Number.isInteger(value) &&
+    value >= MIN_PASSWORD_LENGTH_FLOOR &&
+    value <= MIN_PASSWORD_LENGTH_CEILING
+    ? value
+    : DEFAULT_MIN_PASSWORD_LENGTH;
+}
+
+export function validateNewPassword(
+  value: string,
+  minLength: number = DEFAULT_MIN_PASSWORD_LENGTH,
+): FieldError | null {
   if (value === '') {
     return fieldError('password', 'required');
   }
-  return value.length >= MIN_PASSWORD_LENGTH ? null : fieldError('password', 'too_short');
+  return value.length >= minLength ? null : fieldError('password', 'too_short');
 }
 
 export function errorFor(errors: readonly FieldError[], field: string): FieldError | undefined {
