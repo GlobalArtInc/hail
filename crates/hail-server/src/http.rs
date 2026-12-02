@@ -127,10 +127,11 @@ pub fn main_router(state: AppState, serve_metrics: bool) -> Router {
 
 pub fn app_router(state: AppState, oauth: OAuthState, serve_metrics: bool) -> Router {
     let tokens = oauth.tokens().clone();
+    let discovery = state.discovery.config.clone();
     let readers = oauth.body_readers();
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
-        .merge(api::router(tokens.clone(), readers))
+        .merge(api::router(tokens.clone(), &discovery, readers))
         .layer(Extension(tokens.metrics()));
     with_instrumentation(router, state)
 }

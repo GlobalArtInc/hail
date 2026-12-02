@@ -284,6 +284,19 @@ unscoped query compiles) until stage 4 adds real tenants.
   audited event.
 - Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
   always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group
+  name and then id (compared byte by byte, so `Zulu` comes before `alpha`, and renaming a group can
+  change the result), then the user. A lower layer replaces a key set above it. `null` at a lower layer
+  means "inherit". A layer may lock keys (`locked_keys`); a locked key cannot be changed by any layer
+  below it, an attempt to do so is ignored and reported to the console, and a lock set by an earlier
+  group also binds later groups. A layer may set a key and lock it in the same step. `locked` is a
+  reserved key in settings. `codecs` is merged one level deep by context (`desktop`, `mobile_cellular`,
+  `mobile_wifi`): a lower layer replaces only the contexts it sets, and each list is replaced as a whole;
+  an empty list means "client defaults". Locking `codecs` locks every context, `codecs.<context>` locks
+  one. All other keys are merged flat. Values of the wrong shape fall back as described in §12 C-10.
+- An account the client cannot apply (server settings that fail validation, an edge account while the
+  server has no edge address) stays in the profile as a "needs update" element with only its `id` and
+  `label`; raw server settings are never copied into it.
 - WebSocket events: `profile_changed`, `session_revoked`, `device_revoked`, `directory_changed`,
   `resync`, `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id (§12 C-9).
 
@@ -630,7 +643,7 @@ Errors:
   same answer for an unknown user and a wrong password; `auth_session` stays valid.
 - Terminal: OAuth error object. `invalid_request` 400; `invalid_client` 401; `invalid_session` 400
   (unknown, expired or finished session: start again without `auth_session`); `access_denied` 403
-  (account disabled or locked, `error_description` shown to the user); `temporarily_unavailable` 429 or
+  (account disabled, answered only after the correct password so that it does not reveal which names exist; a locked account or name looks like any wrong password, `invalid_credentials`); `temporarily_unavailable` 429 or
   503 with `Retry-After` (rate limit, maintenance). Unknown error codes: generic failure showing
   `error_description`.
 - `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last

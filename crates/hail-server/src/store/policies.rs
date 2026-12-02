@@ -58,6 +58,12 @@ impl Policy {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayeredPolicy {
+    pub policy: Policy,
+    pub group_name: Option<String>,
+}
+
 pub async fn upsert<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
@@ -173,4 +179,32 @@ pub async fn delete<'c>(
         }
     };
     one_affected(result)
+}
+
+pub async fn layers_for_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Vec<LayeredPolicy>, StoreError> {
+    let rows = sqlx::query(
+        "select p.id, p.scope, p.scope_id, p.settings, p.locked_keys, p.created_at, p.updated_at, \
+         g.name as group_name from policy p \
+         left join app_group g on g.org_id = p.org_id and g.id = p.group_id \
+         where p.org_id = $1 and (p.scope = 'org' or (p.scope = 'user' and p.scope_id = $2) \
+         or (p.scope = 'group' and p.scope_id in \
+         (select m.group_id from group_member m where m.org_id = $1 and m.user_id = $2))) \
+         order by p.scope, g.name, p.scope_id nulls first",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(LayeredPolicy {
+                policy: Policy::from_row(row)?,
+                group_name: column(row, "group_name")?,
+            })
+        })
+        .collect()
 }
