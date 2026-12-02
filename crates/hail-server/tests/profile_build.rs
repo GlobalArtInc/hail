@@ -1,6 +1,7 @@
 use hail_proto::capabilities::Capability;
 use hail_proto::discovery::Branding;
-use hail_proto::profile::{CredentialMode, ManualAccounts, Profile};
+use hail_proto::profile::{AccountState, CredentialMode, ManualAccounts, Profile};
+use hail_proto::tolerant::UpdateReason;
 use hail_server::config::DiscoveryConfig;
 use hail_server::profile::{
     GroupLayer, PolicyLayer, PolicyLayers, ProfileInputs, ProfileSettings, assemble,
@@ -128,7 +129,7 @@ fn requires_follow_the_credential_mode_and_new_fields() {
     assert_eq!(parsed[2].requires, vec![Capability::Ice]);
     assert_eq!(parsed[3].requires, vec![Capability::Edge, Capability::Ice]);
     assert!(parsed[4].requires.is_empty());
-    assert!(built.skipped_accounts.is_empty());
+    assert!(built.unusable_accounts.is_empty());
 
     let body = serde_json::to_string(&built.profile).unwrap();
     let again: Profile = serde_json::from_str(&body).unwrap();
@@ -136,20 +137,72 @@ fn requires_follow_the_credential_mode_and_new_fields() {
 }
 
 #[test]
-fn accounts_that_cannot_be_expressed_are_skipped_and_reported() {
+fn accounts_that_cannot_be_applied_stay_in_the_profile_as_needing_an_update() {
     let accounts = vec![
         row(1, CredentialMode::Static, json!({})),
         row(2, CredentialMode::Edge, json!({})),
         row(3, CredentialMode::Static, json!({"transport": "quic"})),
         row(4, CredentialMode::Static, json!([1])),
-        row(5, CredentialMode::Static, json!({"srtp": 3})),
+        row(
+            5,
+            CredentialMode::Static,
+            json!({"srtp": 3, "password": "hunter2"}),
+        ),
+        row(6, CredentialMode::Static, json!({})),
     ];
     let built = assemble(&settings(), &inputs(accounts, PolicyLayers::default()));
-    assert_eq!(built.profile.accounts.len(), 1);
+    assert_eq!(built.profile.accounts.len(), 6);
     assert_eq!(
-        built.skipped_accounts,
+        built.unusable_accounts,
         (2..=5).map(Uuid::from_u128).collect::<Vec<_>>()
     );
+
+    let body = serde_json::to_string(&built.profile).unwrap();
+    for leaked in ["quic", "hunter2"] {
+        assert!(!body.contains(leaked), "{leaked}");
+    }
+    let raw: Value = serde_json::from_str(&body).unwrap();
+    let entries = raw["accounts"].as_array().unwrap();
+    assert_eq!(entries[1]["credential_mode"], "edge");
+    assert_eq!(entries[1]["requires"], json!(["edge"]));
+    assert!(entries[1].get("edge").is_none());
+    for index in [2, 3, 4] {
+        let id = Uuid::from_u128(index as u128 + 1).to_string();
+        assert_eq!(entries[index], json!({"id": id, "label": "Main"}));
+    }
+
+    let profile: Profile = serde_json::from_str(&body).unwrap();
+    let states = profile.account_states(&[Capability::Edge, Capability::Ice]);
+    assert_eq!(states.len(), 6);
+    assert!(matches!(states[0], AccountState::Ready(_)));
+    assert!(matches!(states[5], AccountState::Ready(_)));
+    let reasons: Vec<(Option<String>, UpdateReason)> = [1, 2, 3, 4]
+        .iter()
+        .map(|index| match &states[*index] {
+            AccountState::NeedsUpdate(update) => (update.id.clone(), update.reason.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        reasons[0],
+        (
+            Some(Uuid::from_u128(2).to_string()),
+            UpdateReason::EdgeMismatch
+        )
+    );
+    for (offset, (id, reason)) in reasons[1..].iter().enumerate() {
+        assert_eq!(
+            id.as_deref(),
+            Some(Uuid::from_u128(offset as u128 + 3).to_string().as_str())
+        );
+        assert_eq!(*reason, UpdateReason::InvalidField { path: "aor" });
+    }
+    match &states[1] {
+        AccountState::NeedsUpdate(update) => assert_eq!(update.label.as_deref(), Some("Main")),
+        other => panic!("{other:?}"),
+    }
+    let again = assemble(&settings(), &inputs(vec![], PolicyLayers::default()));
+    assert!(again.unusable_accounts.is_empty());
 }
 
 #[test]
@@ -170,7 +223,8 @@ fn server_columns_win_over_settings_and_ports_are_checked() {
     let mut huge = row(2, CredentialMode::Static, json!({}));
     huge.server.port = Some(70_000);
     let built = assemble(&settings(), &inputs(vec![huge], PolicyLayers::default()));
-    assert!(built.profile.accounts.is_empty());
+    assert_eq!(built.profile.accounts.len(), 1);
+    assert!(built.profile.accounts[0].parsed().is_none());
 }
 
 #[test]

@@ -170,21 +170,54 @@ async fn a_user_who_turns_inactive_after_authentication_gets_no_profile() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn broken_server_settings_skip_only_their_accounts() {
+async fn broken_accounts_stay_as_needs_update_and_the_etag_is_stable() {
     let h = Harness::new(4).await;
     let ada = h.user("ada@own.test").await;
     let good = server(&h, "pbx.example").await;
     let bad = server(&h, "old.example").await;
-    set_server_settings(&h, bad, json!({"transport": "quic"})).await;
+    set_server_settings(
+        &h,
+        bad,
+        json!({"transport": "quic", "password": "pbx-pass-77"}),
+    )
+    .await;
     let kept = account(&h, good, "sip:1@pbx.example").await;
-    let dropped = account(&h, bad, "sip:2@old.example").await;
-    assign_user(&h, kept, ada, 1).await;
-    assign_user(&h, dropped, ada, 2).await;
+    let broken = account(&h, bad, "sip:2@old.example").await;
+    let edge = account_with(&h, good, "sip:3@pbx.example", CredentialMode::Edge).await;
+    for (position, id) in [(1, kept), (2, broken), (3, edge)] {
+        assign_user(&h, id, ada, position).await;
+    }
     let access = h.sign_in(ada, None).await.access;
     let reply = get(&h, &access).await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(account_ids(&parse(&reply)), vec![kept.to_string()]);
-    assert!(!reply.text.contains("quic"));
+    assert!(!reply.text.contains("quic") && !reply.text.contains("pbx-pass-77"));
+    assert_eq!(etag(&get(&h, &access).await), etag(&reply));
+
+    let profile = parse(&reply);
+    assert_eq!(profile.accounts.len(), 3);
+    let states = profile.account_states(&[Capability::Edge]);
+    assert!(matches!(states[0], AccountState::Ready(_)));
+    for (state, id, reason) in [
+        (
+            &states[1],
+            broken,
+            UpdateReason::InvalidField { path: "aor" },
+        ),
+        (&states[2], edge, UpdateReason::EdgeMismatch),
+    ] {
+        match state {
+            AccountState::NeedsUpdate(update) => {
+                assert_eq!(update.id.as_deref(), Some(id.to_string().as_str()));
+                assert_eq!(update.reason, reason);
+                assert!(update.label.is_some());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        reply.body["accounts"][1],
+        json!({"id": broken.to_string(), "label": "old.example"})
+    );
     h.finish().await;
 }
 
@@ -205,9 +238,12 @@ async fn the_profile_parses_with_client_types_and_flags_unsupported_accounts() {
     let access = h.sign_in(ada, None).await.access;
     let reply = get(&h, &access).await;
     let profile = parse(&reply);
+    assert_eq!(profile.accounts.len(), 3);
+    assert_eq!(profile.accounts[0].parsed().unwrap().id, first.to_string());
+    assert_eq!(profile.accounts[1].parsed().unwrap().id, second.to_string());
     assert_eq!(
-        account_ids(&profile),
-        vec![first.to_string(), second.to_string()]
+        profile.accounts[2].needs_update().unwrap().id.as_deref(),
+        Some(edge.to_string().as_str())
     );
 
     let plain_client = profile.account_states(&[]);
@@ -222,11 +258,9 @@ async fn the_profile_parses_with_client_types_and_flags_unsupported_accounts() {
         other => panic!("{other:?}"),
     }
     let ice_client = profile.account_states(&[Capability::Ice]);
-    assert!(
-        ice_client
-            .iter()
-            .all(|state| matches!(state, AccountState::Ready(_)))
-    );
+    assert!(matches!(ice_client[0], AccountState::Ready(_)));
+    assert!(matches!(ice_client[1], AccountState::Ready(_)));
+    assert!(matches!(ice_client[2], AccountState::NeedsUpdate(_)));
     h.finish().await;
 }
 

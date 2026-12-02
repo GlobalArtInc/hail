@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 const LOCKED_KEY: &str = "locked";
+const CODECS_KEY: &str = "codecs";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PolicyLayer {
@@ -33,6 +34,15 @@ pub enum LayerSource {
     User,
 }
 
+impl std::fmt::Display for LayerSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LayerSource::Group(id) => write!(f, "group:{id}"),
+            LayerSource::User => f.write_str("user"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverrideAttempt {
     pub key: String,
@@ -54,16 +64,27 @@ struct Accumulator {
 }
 
 impl Accumulator {
+    fn attempt(&mut self, key: &str, source: Option<LayerSource>) {
+        if let Some(source) = source {
+            self.attempts.push(OverrideAttempt {
+                key: key.to_owned(),
+                source,
+            });
+        }
+    }
+
     fn apply(&mut self, layer: &PolicyLayer, source: Option<LayerSource>) {
         if let Value::Object(entries) = &layer.settings {
             for (key, value) in entries {
+                if key == LOCKED_KEY {
+                    continue;
+                }
+                if key == CODECS_KEY {
+                    self.apply_codecs(value, source);
+                    continue;
+                }
                 if self.locked.contains(key) {
-                    if let Some(source) = source {
-                        self.attempts.push(OverrideAttempt {
-                            key: key.clone(),
-                            source,
-                        });
-                    }
+                    self.attempt(key, source);
                     continue;
                 }
                 if value.is_null() {
@@ -73,6 +94,49 @@ impl Accumulator {
             }
         }
         self.locked.extend(layer.locked_keys.iter().cloned());
+    }
+
+    fn apply_codecs(&mut self, value: &Value, source: Option<LayerSource>) {
+        if self.locked.contains(CODECS_KEY) {
+            self.attempt(CODECS_KEY, source);
+            return;
+        }
+        match value {
+            Value::Null => {}
+            Value::Object(contexts) => {
+                let mut merged = match self.settings.get(CODECS_KEY) {
+                    Some(Value::Object(existing)) => existing.clone(),
+                    _ => Map::new(),
+                };
+                for (context, entry) in contexts {
+                    let key = format!("{CODECS_KEY}.{context}");
+                    if self.locked.contains(&key) {
+                        self.attempt(&key, source);
+                        continue;
+                    }
+                    if entry.is_null() {
+                        continue;
+                    }
+                    merged.insert(context.clone(), entry.clone());
+                }
+                if !merged.is_empty() {
+                    self.settings
+                        .insert(CODECS_KEY.to_owned(), Value::Object(merged));
+                }
+            }
+            other => {
+                let context_prefix = format!("{CODECS_KEY}.");
+                if self
+                    .locked
+                    .iter()
+                    .any(|key| key.starts_with(&context_prefix))
+                {
+                    self.attempt(CODECS_KEY, source);
+                } else {
+                    self.settings.insert(CODECS_KEY.to_owned(), other.clone());
+                }
+            }
+        }
     }
 }
 
@@ -156,6 +220,8 @@ mod tests {
     fn value(merged: &MergedPolicy, key: &str) -> Option<Value> {
         merged.settings.get(key).cloned()
     }
+
+    const CASE_COUNT: usize = 47;
 
     struct Case {
         name: &'static str,
@@ -503,19 +569,13 @@ mod tests {
                 attempts: vec![],
             },
             Case {
-                name: "objects are replaced as a whole, not merged",
+                name: "other objects are replaced as a whole, not merged",
                 layers: layers(
-                    Some(layer(
-                        json!({"codecs": {"desktop": {"audio": ["opus"]}, "mobile_wifi": {"audio": ["pcmu"]}}}),
-                        &[],
-                    )),
+                    Some(layer(json!({"future": {"a": 1, "b": 2}}), &[])),
                     vec![],
-                    Some(layer(
-                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
-                        &[],
-                    )),
+                    Some(layer(json!({"future": {"a": 3}}), &[])),
                 ),
-                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["pcma"]}})))],
+                expect: vec![("future", Some(json!({"a": 3})))],
                 locked: vec![],
                 attempts: vec![],
             },
@@ -573,13 +633,260 @@ mod tests {
                     ("a", LayerSource::User),
                 ],
             },
+            Case {
+                name: "codecs from organisation and user for different contexts are united",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"mobile_cellular": {"audio": ["opus"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![(
+                    "codecs",
+                    Some(
+                        json!({"mobile_cellular": {"audio": ["opus"]}, "desktop": {"audio": ["pcma"]}}),
+                    ),
+                )],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "a context set below replaces that context as a whole",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"], "video": ["vp8"]}, "mobile_wifi": {"audio": ["pcmu"]}}}),
+                        &[],
+                    )),
+                    vec![group(
+                        1,
+                        "a",
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                        &[],
+                    )],
+                    None,
+                ),
+                expect: vec![(
+                    "codecs",
+                    Some(
+                        json!({"desktop": {"audio": ["pcma"]}, "mobile_wifi": {"audio": ["pcmu"]}}),
+                    ),
+                )],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "locking codecs blocks every context below",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &["codecs"],
+                    )),
+                    vec![group(
+                        1,
+                        "a",
+                        json!({"codecs": {"mobile_wifi": {"audio": ["pcmu"]}}}),
+                        &[],
+                    )],
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["opus"]}})))],
+                locked: vec!["codecs"],
+                attempts: vec![
+                    ("codecs", LayerSource::Group(g1)),
+                    ("codecs", LayerSource::User),
+                ],
+            },
+            Case {
+                name: "locking one context leaves the other contexts free",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &["codecs.desktop"],
+                    )),
+                    vec![],
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}, "mobile_wifi": {"audio": ["pcmu"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![(
+                    "codecs",
+                    Some(
+                        json!({"desktop": {"audio": ["opus"]}, "mobile_wifi": {"audio": ["pcmu"]}}),
+                    ),
+                )],
+                locked: vec!["codecs.desktop"],
+                attempts: vec![("codecs.desktop", LayerSource::User)],
+            },
+            Case {
+                name: "a context lock without a value freezes the context as unset",
+                layers: layers(
+                    Some(layer(json!({}), &["codecs.mobile_cellular"])),
+                    vec![],
+                    Some(layer(
+                        json!({"codecs": {"mobile_cellular": {"audio": ["opus"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![("codecs", None)],
+                locked: vec!["codecs.mobile_cellular"],
+                attempts: vec![("codecs.mobile_cellular", LayerSource::User)],
+            },
+            Case {
+                name: "a context lock set by a group binds the user but not the group",
+                layers: layers(
+                    None,
+                    vec![group(
+                        1,
+                        "a",
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &["codecs.desktop"],
+                    )],
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["opus"]}})))],
+                locked: vec!["codecs.desktop"],
+                attempts: vec![("codecs.desktop", LayerSource::User)],
+            },
+            Case {
+                name: "null context inherits the upper context",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": {"desktop": null}}), &[])),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["opus"]}})))],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "null codecs inherits the whole upper value",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": null}), &[])),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["opus"]}})))],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "an empty list in a context is not inherited",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"], "video": ["vp8"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": {"desktop": {"audio": []}}}), &[])),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": []}})))],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "an unknown codec context is kept and can be locked",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"tv": {"audio": ["opus"]}}}),
+                        &["codecs.tv"],
+                    )),
+                    vec![],
+                    Some(layer(
+                        json!({"codecs": {"tv": {"audio": ["pcma"]}, "kiosk": {"audio": ["pcmu"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![(
+                    "codecs",
+                    Some(json!({"tv": {"audio": ["opus"]}, "kiosk": {"audio": ["pcmu"]}})),
+                )],
+                locked: vec!["codecs.tv"],
+                attempts: vec![("codecs.tv", LayerSource::User)],
+            },
+            Case {
+                name: "codecs of the wrong type replace the value when no context is locked",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": "all"}), &[])),
+                ),
+                expect: vec![("codecs", Some(json!("all")))],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "codecs of the wrong type cannot bypass a context lock",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}}}),
+                        &["codecs.desktop"],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": "all"}), &[])),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["opus"]}})))],
+                locked: vec!["codecs.desktop"],
+                attempts: vec![("codecs", LayerSource::User)],
+            },
+            Case {
+                name: "a context of the wrong type replaces only that context",
+                layers: layers(
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["opus"]}, "mobile_wifi": {"audio": ["pcmu"]}}}),
+                        &[],
+                    )),
+                    vec![],
+                    Some(layer(json!({"codecs": {"desktop": 7}}), &[])),
+                ),
+                expect: vec![(
+                    "codecs",
+                    Some(json!({"desktop": 7, "mobile_wifi": {"audio": ["pcmu"]}})),
+                )],
+                locked: vec![],
+                attempts: vec![],
+            },
+            Case {
+                name: "an object over wrongly typed codecs starts afresh",
+                layers: layers(
+                    Some(layer(json!({"codecs": "all"}), &[])),
+                    vec![],
+                    Some(layer(
+                        json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                        &[],
+                    )),
+                ),
+                expect: vec![("codecs", Some(json!({"desktop": {"audio": ["pcma"]}})))],
+                locked: vec![],
+                attempts: vec![],
+            },
         ]
     }
 
     #[test]
     fn merge_table() {
         let all = cases();
-        assert!(all.len() >= 25, "only {} cases", all.len());
+        assert_eq!(all.len(), CASE_COUNT);
         for case in all {
             let merged = merge(&case.layers);
             for (key, expected) in &case.expect {
@@ -669,6 +976,30 @@ mod tests {
     }
 
     #[test]
+    fn merged_codecs_reach_the_typed_policy() {
+        let merged = merge(&layers(
+            Some(layer(
+                json!({"codecs": {"mobile_cellular": {"audio": ["opus", "pcmu"]}}}),
+                &["codecs.mobile_cellular"],
+            )),
+            vec![],
+            Some(layer(
+                json!({"codecs": {"mobile_cellular": {"audio": ["pcma"]}, "desktop": {"audio": ["g722"], "video": ["vp8"]}}}),
+                &[],
+            )),
+        ));
+        let codecs = merged.policy.codecs.unwrap();
+        assert_eq!(
+            codecs.mobile_cellular.unwrap().audio,
+            vec![Codec::Opus, Codec::Pcmu]
+        );
+        let desktop = codecs.desktop.unwrap();
+        assert_eq!(desktop.audio, vec![Codec::G722]);
+        assert_eq!(desktop.video, vec![Codec::Vp8]);
+        assert!(codecs.mobile_wifi.is_none());
+    }
+
+    #[test]
     fn a_settings_key_named_locked_cannot_replace_the_computed_locks() {
         let merged = merge(&layers(
             Some(layer(json!({"locked": ["recording"]}), &["srtp_required"])),
@@ -676,6 +1007,7 @@ mod tests {
             None,
         ));
         assert_eq!(merged.policy.locked, vec!["srtp_required"]);
+        assert!(!merged.settings.contains_key("locked"));
     }
 
     #[test]

@@ -237,3 +237,49 @@ async fn disabled_users_and_revoked_sessions_get_401() {
     );
     h.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn codecs_merge_by_context_and_locks_follow_the_context() {
+    let h = Harness::new(4).await;
+    let ada = h.user("ada@own.test").await;
+    policy(
+        &h,
+        PolicyScope::Org,
+        json!({"codecs": {
+            "mobile_cellular": {"audio": ["opus", "pcmu"]},
+            "mobile_wifi": {"audio": ["opus"]}
+        }}),
+        &["codecs.mobile_cellular"],
+    )
+    .await;
+    policy(
+        &h,
+        PolicyScope::User(ada),
+        json!({"codecs": {
+            "desktop": {"audio": ["g722"]},
+            "mobile_cellular": {"audio": ["pcma"]}
+        }}),
+        &[],
+    )
+    .await;
+    let access = h.sign_in(ada, None).await.access;
+    let reply = get(&h, &access).await;
+    assert_eq!(
+        reply.body["policy"]["codecs"]["mobile_cellular"]["audio"],
+        json!(["opus", "pcmu"])
+    );
+    assert_eq!(
+        reply.body["policy"]["codecs"]["mobile_wifi"]["audio"],
+        json!(["opus"])
+    );
+    assert_eq!(
+        reply.body["policy"]["codecs"]["desktop"]["audio"],
+        json!(["g722"])
+    );
+    assert_eq!(
+        reply.body["policy"]["locked"],
+        json!(["codecs.mobile_cellular"])
+    );
+    h.finish().await;
+}

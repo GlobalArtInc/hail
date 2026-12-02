@@ -4,8 +4,8 @@ use hail_proto::profile::{
     Account, CredentialMode, DirectorySettings, Edge, ManualAccounts, NatMode, Organisation,
     Profile, SipServer, UpdateSettings, VoicemailSettings,
 };
-use hail_proto::tolerant::{Tolerant, Validate};
-use serde_json::Value;
+use hail_proto::tolerant::{NeedsUpdate, Tolerant, UpdateReason};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -15,7 +15,7 @@ use crate::store::policies::{self, PolicyScope};
 use crate::store::users::{self, UserStatus};
 use crate::store::{OrgScope, StoreError, organisations};
 
-use super::merge::{GroupLayer, OverrideAttempt, PolicyLayer, PolicyLayers, merge};
+use super::merge::{GroupLayer, MergedPolicy, OverrideAttempt, PolicyLayer, PolicyLayers, merge};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -61,7 +61,7 @@ pub struct ProfileInputs {
 pub struct BuiltProfile {
     pub profile: Profile,
     pub overridden_attempts: Vec<OverrideAttempt>,
-    pub skipped_accounts: Vec<Uuid>,
+    pub unusable_accounts: Vec<Uuid>,
 }
 
 pub async fn load(
@@ -103,19 +103,17 @@ pub async fn load(
     }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-enum SkipReason {
+#[derive(Debug, thiserror::Error)]
+enum Unusable {
     #[error("the SIP server settings cannot be expressed in the profile")]
     ServerSettings,
     #[error("the account uses the edge but no edge endpoint is configured")]
-    EdgeNotConfigured,
-    #[error("the account fails the profile rules")]
-    Invalid,
+    EdgeNotConfigured(Box<Account>),
 }
 
-fn sip_server(row: &ProfileAccountRow) -> Result<SipServer, SkipReason> {
+fn sip_server(row: &ProfileAccountRow) -> Result<SipServer, Unusable> {
     let Value::Object(mut fields) = row.server.settings.clone() else {
-        return Err(SkipReason::ServerSettings);
+        return Err(Unusable::ServerSettings);
     };
     fields.insert("id".to_owned(), Value::String(row.server.id.to_string()));
     fields.insert(
@@ -130,23 +128,17 @@ fn sip_server(row: &ProfileAccountRow) -> Result<SipServer, SkipReason> {
     if let Some(port) = row.server.port {
         fields.insert("port".to_owned(), Value::from(port));
     }
-    serde_json::from_value(Value::Object(fields)).map_err(|_| SkipReason::ServerSettings)
+    serde_json::from_value(Value::Object(fields)).map_err(|_| Unusable::ServerSettings)
 }
 
-fn account(row: &ProfileAccountRow, settings: &ProfileSettings) -> Result<Account, SkipReason> {
+fn account(row: &ProfileAccountRow, settings: &ProfileSettings) -> Result<Account, Unusable> {
     let sip_server = sip_server(row)?;
     let mut requires = Vec::new();
-    let edge = match row.credential_mode {
-        CredentialMode::Edge => {
-            let uri = settings
-                .edge_uri
-                .clone()
-                .ok_or(SkipReason::EdgeNotConfigured)?;
-            requires.push(Capability::Edge);
-            Some(Edge { uri })
-        }
-        CredentialMode::Static | CredentialMode::Ephemeral => None,
-    };
+    let mut edge = None;
+    if row.credential_mode == CredentialMode::Edge {
+        requires.push(Capability::Edge);
+        edge = settings.edge_uri.clone().map(|uri| Edge { uri });
+    }
     if sip_server.nat.mode == NatMode::Ice {
         requires.push(Capability::Ice);
     }
@@ -162,17 +154,48 @@ fn account(row: &ProfileAccountRow, settings: &ProfileSettings) -> Result<Accoun
         unique_user_per_registration: row.unique_user_per_registration,
         sip_server,
     };
-    account.validate().map_err(|_| SkipReason::Invalid)?;
+    if account.credential_mode == CredentialMode::Edge && account.edge.is_none() {
+        return Err(Unusable::EdgeNotConfigured(Box::new(account)));
+    }
     Ok(account)
 }
 
+fn needs_update(row: &ProfileAccountRow, reason: Unusable) -> Tolerant<Account> {
+    let id = row.id.to_string();
+    let label = row
+        .server
+        .label
+        .clone()
+        .unwrap_or_else(|| row.server.domain.clone());
+    let stub = json!({"id": id, "label": label});
+    let (update_reason, raw) = match reason {
+        Unusable::ServerSettings => (UpdateReason::InvalidField { path: "aor" }, stub),
+        Unusable::EdgeNotConfigured(account) => {
+            let raw = serde_json::to_value(account.as_ref()).unwrap_or_else(|error| {
+                tracing::error!(%error, "cannot encode an edge account");
+                stub
+            });
+            (UpdateReason::EdgeMismatch, raw)
+        }
+    };
+    Tolerant::NeedsUpdate(NeedsUpdate {
+        id: Some(id),
+        label: Some(label),
+        reason: update_reason,
+        raw,
+    })
+}
+
 pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProfile {
-    let merged = merge(&inputs.layers);
-    let mut policy = merged.policy;
+    let MergedPolicy {
+        mut policy,
+        overridden_attempts,
+        ..
+    } = merge(&inputs.layers);
     policy.manual_accounts.get_or_insert(ManualAccounts::Allow);
 
     let mut accounts = Vec::with_capacity(inputs.accounts.len());
-    let mut skipped_accounts = Vec::new();
+    let mut unusable_accounts = Vec::new();
     for row in &inputs.accounts {
         match account(row, settings) {
             Ok(account) => accounts.push(Tolerant::Parsed(account)),
@@ -181,11 +204,22 @@ pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProf
                     account_id = %row.id,
                     server_id = %row.server.id,
                     %reason,
-                    "skipping an account in the profile"
+                    "delivering an account as needing an update"
                 );
-                skipped_accounts.push(row.id);
+                unusable_accounts.push(row.id);
+                accounts.push(needs_update(row, reason));
             }
         }
+    }
+    for attempt in &overridden_attempts {
+        tracing::debug!(
+            key = %attempt.key,
+            layer = %attempt.source,
+            "a policy layer tried to override a locked key"
+        );
+    }
+    for account_id in &unusable_accounts {
+        tracing::debug!(%account_id, "account delivered as needing an update");
     }
 
     let profile = Profile {
@@ -207,7 +241,7 @@ pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProf
     };
     BuiltProfile {
         profile,
-        overridden_attempts: merged.overridden_attempts,
-        skipped_accounts,
+        overridden_attempts,
+        unusable_accounts,
     }
 }
