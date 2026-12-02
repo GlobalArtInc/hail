@@ -98,15 +98,13 @@ mod acl_tests {
     use std::sync::Arc;
 
     use serde_json::{Value, json};
-    use tauri::ipc::{CallbackFn, InvokeBody};
-    use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
-    use tauri::webview::InvokeRequest;
-    use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
+    use tauri::test::{MockRuntime, mock_builder};
+    use tauri::{App, Manager};
 
     use super::{context, invoke_handler};
     use crate::bridge::Bridge;
     use crate::commands::SharedBridge;
-    use crate::test_support::NullSink;
+    use crate::test_support::{NullSink, invoke, window};
 
     const COMMANDS: [&str; 5] = [
         "core_start",
@@ -123,32 +121,6 @@ mod acl_tests {
             .expect("mock app");
         app.manage::<SharedBridge>(Arc::new(Bridge::new(None, Arc::new(NullSink))));
         app
-    }
-
-    fn window(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
-        WebviewWindowBuilder::new(app, label, Default::default())
-            .build()
-            .expect("mock window")
-    }
-
-    fn invoke(
-        window: &WebviewWindow<MockRuntime>,
-        command: &str,
-        body: Value,
-    ) -> Result<Value, Value> {
-        get_ipc_response(
-            window,
-            InvokeRequest {
-                cmd: command.into(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: "tauri://localhost".parse().expect("url"),
-                body: InvokeBody::Json(body),
-                headers: Default::default(),
-                invoke_key: INVOKE_KEY.to_owned(),
-            },
-        )
-        .map(|response| response.deserialize::<Value>().expect("json response"))
     }
 
     fn denied(result: Result<Value, Value>) -> bool {

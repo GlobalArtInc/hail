@@ -95,3 +95,63 @@ pub async fn window_hide_incoming<R: Runtime>(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tauri::Manager;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    use super::SharedBridge;
+    use crate::bridge::{Bridge, CoreStatus, StopOutcome};
+    use crate::test_support::{NullSink, ScratchDir, invoke, window};
+    use crate::windows::{INCOMING, MAIN};
+
+    const STOP: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn commands_check_the_window_label_even_without_an_acl() {
+        let dir = ScratchDir::new("commands");
+        let bridge: SharedBridge = Arc::new(Bridge::new(
+            Some(dir.path().to_path_buf()),
+            Arc::new(NullSink),
+        ));
+        let app = mock_builder()
+            .invoke_handler(crate::invoke_handler())
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        app.manage(Arc::clone(&bridge));
+
+        for label in [INCOMING, "rogue"] {
+            let window = window(&app, label);
+            for (command, body) in [
+                ("core_start", json!({})),
+                ("tray_set_state", json!({"state": "offline"})),
+            ] {
+                assert_eq!(
+                    invoke(&window, command, body),
+                    Err(json!("forbidden")),
+                    "{label} {command}"
+                );
+            }
+        }
+        assert_eq!(bridge.status().status, CoreStatus::Stopped);
+
+        let main = window(&app, MAIN);
+        assert_eq!(
+            invoke(&main, "core_start", json!({})),
+            Ok(json!({"status": "running", "dataDirReady": true}))
+        );
+        assert_eq!(
+            invoke(&main, "tray_set_state", json!({"state": "offline"})),
+            Err(json!("failed"))
+        );
+        assert_eq!(
+            tauri::async_runtime::block_on(bridge.close(STOP)),
+            StopOutcome::Clean
+        );
+    }
+}

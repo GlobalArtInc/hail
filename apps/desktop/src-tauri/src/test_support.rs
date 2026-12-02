@@ -3,8 +3,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
-use tauri::{AppHandle, RunEvent};
+use serde_json::Value;
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{
+    INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+};
+use tauri::webview::InvokeRequest;
+use tauri::{App, AppHandle, RunEvent, WebviewWindow, WebviewWindowBuilder};
 
 use crate::bridge::{CoreEventPayload, EventSink};
 
@@ -87,4 +92,30 @@ where
     finished
         .recv_timeout(MOCK_RUN_LIMIT)
         .map_err(|error| format!("the mock app did not exit: {error}"))
+}
+
+pub fn window(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
+    WebviewWindowBuilder::new(app, label, Default::default())
+        .build()
+        .expect("mock window")
+}
+
+pub fn invoke(
+    window: &WebviewWindow<MockRuntime>,
+    command: &str,
+    body: Value,
+) -> Result<Value, Value> {
+    get_ipc_response(
+        window,
+        InvokeRequest {
+            cmd: command.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().expect("url"),
+            body: InvokeBody::Json(body),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        },
+    )
+    .map(|response| response.deserialize::<Value>().expect("json response"))
 }
