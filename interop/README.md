@@ -7,11 +7,11 @@ generated locally and never committed.
 ## Requirements
 
 - Podman with a compose provider (`podman compose`; the lab is tested with `docker-compose` v5 as the
-  provider, `podman-compose` also works). Docker itself is not used.
+  provider, `podman-compose` is not tested). Docker itself is not used.
 - `openssl` and `bash` on the host.
 - On Apple silicon the FreeSWITCH and Kamailio images are `linux/amd64` only and run under emulation.
-  FreeSWITCH can need up to a few minutes to become ready there; `up` waits up to
-  `INTEROP_WAIT_SECONDS` (default 420). On x86-64 Linux everything runs natively.
+  FreeSWITCH took from about 20 seconds to about 4 minutes to become ready there; `up` waits up to
+  `INTEROP_WAIT_SECONDS` (default 420). Native start on x86-64 Linux: not measured.
 
 ## Usage
 
@@ -19,12 +19,17 @@ generated locally and never committed.
 interop/run.sh up              # certificates, Asterisk, FreeSWITCH, Kamailio; waits until healthy
 interop/run.sh status
 interop/run.sh register-test   # SIPp registers 1001 over TLS on each PBX; non-zero exit on any failure
+interop/run.sh relay-test      # Kamailio must answer 403 to an in-dialog BYE routed to a foreign host
 interop/run.sh logs asterisk   # also freeswitch, kamailio, baresip; extra args go to compose logs (-f, --tail 50)
 interop/run.sh down            # stops all services, including optional profiles, and removes volumes
 ```
 
 `register-test` prints a table. `TLS-CERT` checks that the server certificate chains to the lab CA and
-matches the host name (`<pbx>.lab`); `REGISTER` is the SIPp digest registration over TLS.
+matches the host name (`<pbx>.lab`); `REGISTER` is the SIPp digest registration over TLS followed by
+an unregistration. On a failure the SIPp error log and the SIP responses seen are printed first.
+`register-test` and `relay-test` never regenerate certificates: with missing or expired certificates
+they ask for `run.sh up`. `up` regenerates certificates that expire within seven days and recreates the
+containers in that case.
 
 ## Ports
 
@@ -51,35 +56,51 @@ Inside the compose network the names `asterisk.lab`, `freeswitch.lab`, `kamailio
 Digest authentication on all three PBXs (realm `<pbx>.lab`). Asterisk and FreeSWITCH route 1000-1009
 to registered users; Kamailio does `lookup("location")` for registered users and nothing else.
 Asterisk and FreeSWITCH also have: `9196` echo, `9197` 1004 Hz tone, `9198` answers and waits.
+Up to 50 contacts per user are kept (Asterisk replaces the oldest).
 
 ## Certificates
 
 `certs/gen.sh` writes to `interop/.generated/` (git-ignored) and is a no-op while the files are valid for
-more than seven days; `certs/gen.sh --force` regenerates. Give clients `interop/.generated/ca.pem`.
-Per-PBX files are in `interop/.generated/<pbx>/`. The `sipp` directory holds the SIPp client certificate.
+more than seven days; `--force` regenerates, `--check` only tests validity. Give clients
+`interop/.generated/ca.pem`. Per-PBX files are in `interop/.generated/<pbx>/`; private keys are mode 0600,
+which works because every container runs its server as root. The `sipp` directory holds the SIPp client
+certificate.
+
+Server-side `verify_client=no` (Asterisk), `tls-verify-policy none` (FreeSWITCH) and
+`[server:default] verify_certificate = no` (Kamailio) only switch off client-certificate checks;
+clients do not present certificates. Outgoing TLS verification is on where it exists (Asterisk
+`verify_server=yes`, Kamailio `[client:default] verify_certificate = yes`).
 
 ## TLS, SRTP and NAT settings
 
-- TLS 1.2 or newer, no client certificate required.
-- SDES-SRTP is allowed, never required. Asterisk offers it optimistically and accepts both `RTP/AVP` and
-  `RTP/SAVP` offers. FreeSWITCH answers `RTP/SAVP` offers with SDES and plain `RTP/AVP` offers without
-  encryption; it rejects `a=crypto` inside an `RTP/AVP` media line, so clients must use `RTP/SAVP` for SRTP
-  there (baresip `mediaenc=srtp-mand`; `mediaenc=srtp` works on Asterisk only).
-- Symmetric RTP and NAT-friendly settings: Asterisk `rtp_symmetric`, `force_rport`, `rewrite_contact`,
-  `direct_media=no`; FreeSWITCH `NDLB-force-rport` and `aggressive-nat-detection`; Kamailio `force_rport`
-  and contact aliases (`add_contact_alias`, `handle_ruri_alias`), so calls reach clients over their
-  registration connection.
-- DTMF: RFC 4733 on every PBX. Codecs: PCMU, PCMA, G.722 on Asterisk and FreeSWITCH; Opus is configured on FreeSWITCH.
+- TLS 1.2 or newer, configured on all three.
+- SDES-SRTP is allowed, never required. Verified by a run: Asterisk answers `RTP/AVP` offers with
+  `a=crypto` and `RTP/SAVP` offers with SDES; FreeSWITCH answers `RTP/SAVP` offers with SDES. Verified
+  by a run: FreeSWITCH rejects `a=crypto` inside an `RTP/AVP` media line (answer `m=audio 0`), so clients
+  must use `RTP/SAVP` for SRTP there (baresip `mediaenc=srtp-mand`; `mediaenc=srtp` works on Asterisk
+  only). Not verified: that Asterisk offers SDES optimistically on calls it originates; any SDES offer
+  made by FreeSWITCH.
+- NAT-friendly settings are configured, not verified in a NAT scenario: Asterisk `rtp_symmetric`,
+  `force_rport`, `rewrite_contact`, `direct_media=no`; FreeSWITCH `NDLB-force-rport` and
+  `aggressive-nat-detection`; Kamailio `force_rport` and contact aliases (`add_contact_alias`,
+  `handle_ruri_alias`), so calls reach clients over their registration connection (verified between
+  two baresip instances on the lab network).
+- In-dialog requests relayed by Kamailio must go to `*.lab`, `localhost` or an RFC 1918 address;
+  anything else gets 403 (`relay-test`).
+- DTMF (RFC 4733) and codecs (PCMU, PCMA, G.722; Opus on FreeSWITCH) are configured, not verified.
 
 ## SIPp
 
-The `sipp` image is built from the SIPp 3.8.0 release (`sipp/Containerfile`). The Debian package
-(3.7.3) fails TLS handshakes against these servers, so it is not used.
+The `sipp` image is built from the SIPp 3.8.0 release (`sipp/Containerfile`), checked against a pinned
+SHA-256. The Debian package (3.7.3) fails TLS handshakes against these servers, so it is not used.
 
 Scenarios in `sipp/`:
 
-- `register.xml`: REGISTER, 401, REGISTER with digest, 200. Users from `users.csv` (first line is used with `-m 1`).
+- `register.xml`: REGISTER, 401, REGISTER with digest, 200, then the same two-step unregistration
+  (`Expires: 0`). Users from `users.csv` (first line is used with `-m 1`).
 - `call.xml`: INVITE with digest (401 or 407), 200, ACK, three seconds, BYE.
+- `relay.xml`: BYE with a forged To tag, a Route to the target and a request URI on 192.0.2.1; expects 403.
+- `run-scenario.sh`: wrapper that prints the SIPp error log and responses when a scenario fails.
 
 Run a scenario by hand (the lab must be up):
 
@@ -93,10 +114,11 @@ The domain is passed with `-key domain` and the dialled number with `-s`.
 
 ## baresip far end
 
-`baresip/Containerfile` builds baresip and libre v4.13.0 from source. `baresip/accounts` registers user
-1003 on all three PBXs over TLS with server verification (`/certs/ca.pem`), auto-answer on, audio from
-`ausine` (440 Hz) and written to `/tmp/baresip-rx.wav`. The control TCP port is 4444 inside the network
-(`ctrl_tcp`); `menu` and `debug_cmd` are loaded.
+`baresip/Containerfile` builds baresip and libre v4.13.0 from source archives checked against pinned
+SHA-256 values. `baresip/accounts` registers user 1003 on all three PBXs over TLS with server
+verification (`/certs/ca.pem`), auto-answer on, audio from `ausine` (440 Hz) and written to
+`/tmp/baresip-rx.wav`. The control TCP port is 4444 inside the network (`ctrl_tcp`); `menu` and
+`debug_cmd` are loaded.
 
 ```
 podman compose -f interop/compose.yaml --profile baresip up -d baresip
@@ -118,6 +140,27 @@ One-off calls from another user: mount your own `config` and `accounts` over `/e
 
 ## Images
 
-Pinned by tag and digest in `compose.yaml`: `docker.io/andrius/asterisk`, `docker.io/safarov/freeswitch`,
-`ghcr.io/kamailio/kamailio`. Base image of the SIPp and baresip builds: `debian:trixie-slim`, pinned by
-digest. These are test containers: they are not linked into Hail and not shipped (several are GPL).
+Pinned by tag and digest in `compose.yaml`: `docker.io/andrius/asterisk`, `ghcr.io/kamailio/kamailio`
+and `docker.io/safarov/freeswitch`. The FreeSWITCH image is a community build, not an official
+FreeSWITCH image, and it is `linux/amd64` only. To replace it, build your own image from the
+FreeSWITCH source or packages, keep `/etc/freeswitch` as
+the configuration directory, provide `fs_cli` for the healthcheck, and change the `image:` line (drop
+`platform: linux/amd64` for a native build). Base image of the SIPp and baresip builds:
+`debian:trixie-slim`, pinned by digest. These are test containers: they are not linked into Hail and
+not shipped (several are GPL).
+
+## Notes for the future interop suite
+
+- Media from the host does not work yet. The published RTP ports are reachable, but the SDP carries
+  container addresses. Asterisk needs `external_media_address` and `external_signaling_address` (plus
+  `local_net`) on the transport and FreeSWITCH needs `ext-rtp-ip` and `ext-sip-ip` in the profile, set to
+  an address the host can reach; neither is configured.
+- `kamailio.lab` does not resolve from the host and Kamailio advertises it in `Record-Route`; a client
+  on the host would need a hosts entry. `asterisk.lab` and `freeswitch.lab` are not advertised that way.
+- Recommended: run the client under test inside the compose network (`hail-interop_lab`), like SIPp and
+  baresip, so names, ports and media addresses are the real ones.
+- FreeSWITCH start time: about 20 seconds to about 4 minutes under qemu emulation on Apple silicon;
+  not measured natively.
+- Compose provider in CI: `podman compose` needs `docker-compose` or `podman-compose` installed. With
+  rootless Podman the `docker-compose` binary talks to the Podman socket through `podman compose`; not
+  verified in a CI environment. Published ports are bound to `127.0.0.1`.
