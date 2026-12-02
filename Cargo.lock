@@ -615,6 +615,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "hail-proto",
  "hyper",
  "hyper-util",
  "log",

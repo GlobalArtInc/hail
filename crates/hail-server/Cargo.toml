@@ -9,6 +9,7 @@ publish = false
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["matched-path", "tracing"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
+hail-proto = { path = "../hail-proto" }
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 log = "0.4.35"
