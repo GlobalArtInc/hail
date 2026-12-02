@@ -182,3 +182,21 @@ async fn the_api_answers_401_with_a_bearer_challenge() {
         assert_eq!(reply.body["code"], "invalid_token");
     }
 }
+
+#[tokio::test]
+async fn the_separate_metrics_listener_also_reports_token_metrics() {
+    let tokens = service();
+    let router = http::app_metrics_router(app_state(lazy_pool()), tokens.metrics());
+    let reply = send(
+        &router,
+        Request::get("/metrics").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(
+        reply.text.contains("hail_signing_key_rotations_total 0"),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("hail_db_pool_connections"));
+}
