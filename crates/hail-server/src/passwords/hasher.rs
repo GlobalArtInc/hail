@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use argon2::password_hash::Error as PhcError;
+use argon2::password_hash::phc::{Output, ParamsString, Salt};
 use argon2::{
-    Algorithm, Argon2, Params, PasswordHash, PasswordHasher as _, PasswordVerifier, Version,
+    ARGON2ID_IDENT, Algorithm, Argon2, Params, PasswordHash, PasswordHasher as _, PasswordVerifier,
+    Version,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -17,7 +19,6 @@ pub const MAX_MEMORY_KIB: u32 = 256 * 1024;
 pub const MAX_ITERATIONS: u32 = 10;
 pub const MAX_PARALLELISM: u32 = 16;
 pub const MAX_WORK: u64 = 1024 * 1024;
-const DUMMY_PASSWORD_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HashSettings {
@@ -189,6 +190,22 @@ impl Engine {
     }
 }
 
+fn unreachable_hash(params: &Params) -> Result<String, HashError> {
+    let mut salt = [0_u8; SALT_BYTES];
+    let mut output = [0_u8; OUTPUT_BYTES];
+    let random = SystemRandom::new();
+    random.fill(&mut salt).map_err(|_| HashError::Random)?;
+    random.fill(&mut output).map_err(|_| HashError::Random)?;
+    let phc = PasswordHash {
+        algorithm: ARGON2ID_IDENT,
+        version: Some(Version::V0x13 as u32),
+        params: ParamsString::try_from(params).map_err(|_| HashError::InvalidSettings)?,
+        salt: Some(Salt::new(&salt).map_err(|_| HashError::InvalidSettings)?),
+        hash: Some(Output::new(&output).map_err(|_| HashError::InvalidSettings)?),
+    };
+    Ok(phc.to_string())
+}
+
 struct Shared {
     engine: Engine,
     max_password_bytes: usize,
@@ -251,17 +268,12 @@ impl PasswordHasher {
             Some(OUTPUT_BYTES),
         )
         .map_err(|_| HashError::InvalidSettings)?;
-        let mut dummy_password = Zeroizing::new([0_u8; DUMMY_PASSWORD_BYTES]);
-        SystemRandom::new()
-            .fill(dummy_password.as_mut())
-            .map_err(|_| HashError::Random)?;
-        let mut engine = Engine {
+        let dummy = unreachable_hash(&params)?;
+        let engine = Engine {
             params,
-            dummy: String::new(),
-            hook: None,
+            dummy,
+            hook,
         };
-        engine.dummy = engine.hash(dummy_password.as_ref())?;
-        engine.hook = hook;
         let slots = settings
             .concurrency
             .checked_add(settings.queue)
@@ -435,6 +447,27 @@ mod tests {
 
     #[tokio::test]
     async fn the_dummy_check_runs_argon2_and_never_matches() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = calls.clone();
+        let hook: HashHook = Arc::new(move |call| recorded.lock().unwrap().push(call));
+        let observed = PasswordHasher::observed(&FAST, Some(hook)).unwrap();
+        assert!(calls.lock().unwrap().is_empty());
+        let verdict = observed
+            .ticket()
+            .unwrap()
+            .verify(None, bytes("anything"))
+            .await
+            .unwrap();
+        assert!(!verdict.matches);
+        let seen = calls.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![HashCall {
+                memory_kib: FAST.memory_kib,
+                iterations: FAST.iterations,
+                parallelism: FAST.parallelism,
+            }]
+        );
         let hasher = PasswordHasher::new(&FAST).unwrap();
         let verdict = hasher
             .ticket()
