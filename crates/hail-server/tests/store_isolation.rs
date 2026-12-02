@@ -3,9 +3,9 @@ mod common;
 use common::TestDb;
 use hail_proto::profile::{CredentialMode, SipServer};
 use hail_server::store::{
-    self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, devices, groups,
-    identity_links, organisations, policies, refresh_families, sessions, sip_accounts, sip_servers,
-    users,
+    self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes,
+    devices, groups, identity_links, organisations, policies, refresh_families, sessions,
+    signing_keys, sip_accounts, sip_servers, users,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -13,8 +13,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 const FOREIGN_HASH: [u8; 32] = [9; 32];
+const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
 
-const OWNED_TABLES: [&str; 15] = [
+const OWNED_TABLES: [&str; 17] = [
     "app_user",
     "app_group",
     "group_member",
@@ -30,6 +31,8 @@ const OWNED_TABLES: [&str; 15] = [
     "refresh_family",
     "refresh_token",
     "audit_event",
+    "signing_key",
+    "authorization_code",
 ];
 
 struct Foreign {
@@ -43,6 +46,7 @@ struct Foreign {
     device: Uuid,
     session: Uuid,
     family: Uuid,
+    code: Uuid,
 }
 
 async fn foreign_organisation(pool: &PgPool) -> Foreign {
@@ -57,6 +61,7 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
         device: Uuid::now_v7(),
         session: Uuid::now_v7(),
         family: Uuid::now_v7(),
+        code: Uuid::now_v7(),
     };
     let fresh = Uuid::now_v7;
     let statements: Vec<(&str, Vec<Uuid>)> = vec![
@@ -131,6 +136,23 @@ async fn foreign_organisation(pool: &PgPool) -> Foreign {
         (
             "insert into audit_event (id, org_id, actor, action) values ($2, $1, 'system', 'other.event')",
             vec![f.org, fresh()],
+        ),
+        (
+            "insert into signing_key (org_id, kid, public_key, secret_ref, retire_after) \
+             values ($1, repeat('K', 43), decode(repeat('0b', 32), 'hex'), 'other-active', now())",
+            vec![f.org],
+        ),
+        (
+            "insert into signing_key (org_id, kid, public_key, secret_ref, status, retire_after, \
+             retired_at, delete_after) values ($1, repeat('R', 43), decode(repeat('0c', 32), 'hex'), \
+             'other-retired', 'retired', now(), now(), now() - interval '1 hour')",
+            vec![f.org],
+        ),
+        (
+            "insert into authorization_code (id, org_id, hash, client_id, user_id, code_challenge, \
+             created_at, expires_at) values ($2, $1, decode(repeat('0a', 32), 'hex'), 'hail-desktop', \
+             $3, repeat('C', 43), now(), now() + interval '1 hour')",
+            vec![f.org, f.code, f.user],
         ),
     ];
     for (sql, ids) in statements {
@@ -433,6 +455,49 @@ async fn every_store_function_ignores_another_organisation() {
     refused!(refresh_families::create(p, s, f.session, &[7; 32]).await);
     nothing!(refresh_families::find(p, s, f.family).await);
     empty!(refresh_families::tokens(p, s, f.family).await);
+    nothing!(refresh_families::find_by_token(p, s, &FOREIGN_HASH).await);
+    nothing!(sessions::authorization(p, s, f.session).await);
+    let later = OffsetDateTime::now_utc() + Duration::days(9);
+    not_found!(sessions::extend(p, s, f.session, later).await);
+    let details = devices::DeviceDetails::default();
+    not_found!(devices::update_details(p, s, f.device, f.user, &details).await);
+
+    let now = OffsetDateTime::now_utc();
+    nothing!(signing_keys::active(p, s).await);
+    empty!(signing_keys::verifying(p, s, now).await);
+    empty!(signing_keys::list(p, s).await);
+    not_found!(signing_keys::retire(p, s, &"K".repeat(43), now, now).await);
+    nothing!(signing_keys::request_rotation(p, s, now).await);
+    empty!(signing_keys::delete_expired(p, s, later).await);
+    let own_key = signing_keys::NewSigningKey {
+        kid: "O".repeat(43),
+        public_key: [11; 32],
+        secret_ref: "own".to_owned(),
+        created_at: now,
+        retire_after: later,
+    };
+    signing_keys::insert_active(p, s, &own_key).await.unwrap();
+
+    nothing!(authorization_codes::find(p, s, &FOREIGN_CODE_HASH).await);
+    nothing!(authorization_codes::consume(p, s, &FOREIGN_CODE_HASH, now).await);
+    not_found!(authorization_codes::bind_session(p, s, f.code, f.session).await);
+    assert_eq!(
+        authorization_codes::delete_expired(p, s, later)
+            .await
+            .unwrap(),
+        0
+    );
+    let foreign_user_code = authorization_codes::NewAuthorizationCode {
+        hash: [12; 32],
+        client_id: "hail-desktop".to_owned(),
+        user_id: f.user,
+        code_challenge: "C".repeat(43),
+        device_id: None,
+        redirect_uri: None,
+        created_at: now,
+        expires_at: later,
+    };
+    refused!(authorization_codes::insert(p, s, &foreign_user_code).await);
     assert_eq!(
         refresh_families::rotate(p, s, &FOREIGN_HASH, &[8; 32])
             .await
