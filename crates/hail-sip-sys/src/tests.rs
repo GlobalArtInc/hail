@@ -53,11 +53,15 @@ fn concurrent_probes_are_serialised() {
     }
 }
 
+fn probe_slot() -> Slot {
+    acquire(Holder::Probe, PROBE_WAIT, true).expect("the engine slot is free")
+}
+
 #[test]
-fn probe_recovers_from_a_poisoned_lock() {
+fn probe_recovers_after_a_holder_panicked() {
     let poisoner = std::thread::spawn(|| {
-        let _lock = engine_lock();
-        panic!("poison the engine lock");
+        let _slot = probe_slot();
+        panic!("panic while holding the engine slot");
     });
     assert!(poisoner.join().is_err());
     let modules = engine_probe().expect("engine probe failed after poisoning");
@@ -70,7 +74,7 @@ fn probe_restores_the_sigpipe_disposition() {
         sigpipe_disposition().ok().map(|action| action.sa_sigaction)
     }
 
-    let lock = engine_lock();
+    let lock = probe_slot();
     let ignore = libc::sigaction {
         sa_sigaction: libc::SIG_IGN,
         ..unsafe { std::mem::zeroed() }
@@ -96,7 +100,7 @@ fn probe_releases_every_libre_allocation() {
         (code == 0).then_some(stat.blocks_cur)
     }
 
-    let lock = engine_lock();
+    let lock = probe_slot();
     let baseline = blocks();
     let rounds: Vec<_> = (0..25).map(|_| (probe_locked(&lock), blocks())).collect();
     drop(lock);
@@ -109,7 +113,7 @@ fn probe_releases_every_libre_allocation() {
 }
 
 #[test]
-fn a_held_lease_blocks_a_second_lease_and_the_probe() {
+fn a_running_engine_refuses_a_second_lease_and_times_out_the_probe() {
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
@@ -119,24 +123,55 @@ fn a_held_lease_blocks_a_second_lease_and_the_probe() {
         drop(lease);
     });
     held_rx.recv().expect("holder took the lease");
-    assert!(EngineLease::try_acquire().is_none());
-
-    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
-    let prober = std::thread::spawn(move || {
-        probe_tx
-            .send(engine_probe().map(sorted))
-            .expect("test thread is waiting");
-    });
-    let waited = probe_rx.recv_timeout(std::time::Duration::from_millis(300));
+    let began = std::time::Instant::now();
+    let second = EngineLease::acquire(std::time::Duration::from_secs(5));
+    let refused_after = began.elapsed();
+    let probe = engine_probe_within(std::time::Duration::from_millis(300));
     release_tx.send(()).expect("holder is waiting");
     holder.join().expect("holder panicked");
-    let probe = probe_rx
-        .recv_timeout(std::time::Duration::from_secs(30))
-        .expect("probe finished after the lease was released");
-    prober.join().expect("probe thread panicked");
 
-    assert!(waited.is_err(), "probe ran while the lease was held");
-    assert_eq!(probe.expect("engine probe failed"), expected_modules());
+    assert_eq!(second.err(), Some(LeaseError::EngineRunning));
+    assert!(
+        refused_after < std::time::Duration::from_secs(1),
+        "{refused_after:?}"
+    );
+    assert_eq!(probe, Err(ProbeError::Busy));
+    assert_eq!(
+        engine_probe()
+            .map(sorted)
+            .expect("probe after the engine stopped"),
+        expected_modules()
+    );
+}
+
+#[test]
+fn an_engine_lease_waits_for_a_running_probe() {
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let prober = std::thread::spawn(move || {
+        let slot = probe_slot();
+        held_tx.send(()).expect("test thread is waiting");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(slot);
+    });
+    held_rx.recv().expect("prober took the slot");
+    let lease = EngineLease::acquire(std::time::Duration::from_secs(10));
+    prober.join().expect("prober panicked");
+    assert!(lease.is_ok(), "{:?}", lease.err());
+    drop(lease);
+
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let prober = std::thread::spawn(move || {
+        let slot = probe_slot();
+        held_tx.send(()).expect("test thread is waiting");
+        release_rx.recv().expect("test thread releases the slot");
+        drop(slot);
+    });
+    held_rx.recv().expect("prober took the slot");
+    let lease = EngineLease::acquire(std::time::Duration::from_millis(200));
+    release_tx.send(()).expect("prober is waiting");
+    prober.join().expect("prober panicked");
+    assert_eq!(lease.err(), Some(LeaseError::ProbeRunning));
 }
 
 fn acquire_lease() -> EngineLease {
@@ -151,6 +186,32 @@ fn acquire_lease() -> EngineLease {
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+#[test]
+fn the_instance_module_is_built_but_not_probed() {
+    let names: Vec<String> = static_modules()
+        .expect("module table")
+        .into_iter()
+        .map(|module| module.name().expect("module name"))
+        .collect();
+    assert!(
+        names.iter().any(|name| name == INSTANCE_MODULE),
+        "{names:?}"
+    );
+    assert!(
+        !expected_modules()
+            .iter()
+            .any(|name| name == INSTANCE_MODULE)
+    );
+}
+
+#[test]
+fn the_mirrored_timer_matches_the_c_layout() {
+    let c_layout: Vec<usize> = (0..ffi::TMR_LAYOUT.len())
+        .map(|field| unsafe { ffi::hail_sip_tmr_layout(field) })
+        .collect();
+    assert_eq!(c_layout, ffi::TMR_LAYOUT);
 }
 
 #[test]

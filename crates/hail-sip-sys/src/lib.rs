@@ -12,13 +12,19 @@ use std::fmt;
 use std::io;
 use std::mem::MaybeUninit;
 use std::ptr;
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-static ENGINE_LOCK: Mutex<()> = Mutex::new(());
+static SLOT: Mutex<Holder> = Mutex::new(Holder::Free);
+static SLOT_FREED: Condvar = Condvar::new();
 
 const PROBE_CONFIG: &[u8] = b"sip_listen\t127.0.0.1:0\n";
 
 const MAX_STATIC_MODULES: usize = 64;
+
+pub const PROBE_WAIT: Duration = Duration::from_secs(10);
+
+pub const INSTANCE_MODULE: &str = "uuid";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -29,6 +35,7 @@ pub enum ProbeError {
     BaresipInit(i32),
     ModuleInit { module: String, code: i32 },
     ModuleTable,
+    Busy,
 }
 
 impl fmt::Display for ProbeError {
@@ -44,46 +51,116 @@ impl fmt::Display for ProbeError {
                 write!(f, "module {module} failed to initialise (error {code})")
             }
             Self::ModuleTable => f.write_str("baresip module table is malformed"),
+            Self::Busy => f.write_str("a SIP engine kept running for the whole probe wait"),
         }
     }
 }
 
 impl std::error::Error for ProbeError {}
 
-pub fn engine_probe() -> Result<Vec<String>, ProbeError> {
-    let lock = engine_lock();
-    probe_locked(&lock)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    Free,
+    Probe,
+    Engine,
 }
 
-fn probe_locked(_lock: &MutexGuard<'static, ()>) -> Result<Vec<String>, ProbeError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LeaseError {
+    EngineRunning,
+    ProbeRunning,
+}
+
+impl fmt::Display for LeaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EngineRunning => "a SIP engine is already running in this process",
+            Self::ProbeRunning => "an engine probe did not finish in time",
+        })
+    }
+}
+
+impl std::error::Error for LeaseError {}
+
+struct Slot {
+    _private: (),
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *slot_state() = Holder::Free;
+        SLOT_FREED.notify_all();
+    }
+}
+
+fn slot_state() -> MutexGuard<'static, Holder> {
+    SLOT.lock().unwrap_or_else(|poisoned| {
+        SLOT.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+fn acquire(kind: Holder, wait: Duration, wait_for_engine: bool) -> Result<Slot, Holder> {
+    let deadline = Instant::now() + wait;
+    let mut holder = slot_state();
+    loop {
+        match *holder {
+            Holder::Free => {
+                *holder = kind;
+                return Ok(Slot { _private: () });
+            }
+            Holder::Engine if !wait_for_engine => return Err(Holder::Engine),
+            busy => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(busy);
+                }
+                holder = SLOT_FREED
+                    .wait_timeout(holder, deadline - now)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        }
+    }
+}
+
+pub fn engine_probe() -> Result<Vec<String>, ProbeError> {
+    engine_probe_within(PROBE_WAIT)
+}
+
+pub fn engine_probe_within(wait: Duration) -> Result<Vec<String>, ProbeError> {
+    let slot = acquire(Holder::Probe, wait, true).map_err(|_| ProbeError::Busy)?;
+    probe_locked(&slot)
+}
+
+fn probe_locked(_slot: &Slot) -> Result<Vec<String>, ProbeError> {
     let mut session = Session::default();
     session.start()?;
     session.load_static_modules()?;
     session.loaded_modules()
 }
 
-fn engine_lock() -> MutexGuard<'static, ()> {
-    ENGINE_LOCK.lock().unwrap_or_else(|poisoned| {
-        ENGINE_LOCK.clear_poison();
-        poisoned.into_inner()
-    })
-}
-
 pub struct EngineLease {
-    _guard: MutexGuard<'static, ()>,
+    _slot: Slot,
 }
 
 impl EngineLease {
+    pub fn acquire(probe_wait: Duration) -> Result<EngineLease, LeaseError> {
+        acquire(Holder::Engine, probe_wait, false)
+            .map(|slot| EngineLease { _slot: slot })
+            .map_err(|holder| match holder {
+                Holder::Probe => LeaseError::ProbeRunning,
+                Holder::Engine | Holder::Free => LeaseError::EngineRunning,
+            })
+    }
+
     pub fn try_acquire() -> Option<EngineLease> {
-        let guard = match ENGINE_LOCK.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(poisoned)) => {
-                ENGINE_LOCK.clear_poison();
-                poisoned.into_inner()
-            }
-            Err(TryLockError::WouldBlock) => return None,
-        };
-        Some(EngineLease { _guard: guard })
+        EngineLease::acquire(Duration::ZERO).ok()
+    }
+
+    pub fn clear_instance_id(&self) {
+        unsafe { ffi::hail_sip_uuid_clear() };
     }
 }
 
@@ -137,6 +214,9 @@ pub fn allocated_blocks(_lease: &EngineLease) -> Option<usize> {
 
 fn load_static_modules() -> Result<(), ProbeError> {
     for module in static_modules()? {
+        if module.name()? == INSTANCE_MODULE {
+            continue;
+        }
         let mut handle: *mut ffi::Mod = ptr::null_mut();
         let code = unsafe { ffi::mod_add(&mut handle, module.export()) };
         if code != 0 {

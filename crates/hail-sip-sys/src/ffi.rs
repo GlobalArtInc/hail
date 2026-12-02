@@ -1,4 +1,5 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::mem::{offset_of, size_of};
 
 pub const LEVEL_WARN: c_int = 2;
 
@@ -123,6 +124,29 @@ impl Tmr {
     }
 }
 
+pub const TMR_LAYOUT: [usize; 8] = [
+    size_of::<Tmr>(),
+    offset_of!(Tmr, _le),
+    offset_of!(Tmr, _llock),
+    offset_of!(Tmr, _th),
+    offset_of!(Tmr, _arg),
+    offset_of!(Tmr, _jfs),
+    offset_of!(Tmr, _file),
+    offset_of!(Tmr, _line),
+];
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(TMR_LAYOUT[0] == 80);
+    assert!(TMR_LAYOUT[1] == 0);
+    assert!(TMR_LAYOUT[2] == 32);
+    assert!(TMR_LAYOUT[3] == 40);
+    assert!(TMR_LAYOUT[4] == 48);
+    assert!(TMR_LAYOUT[5] == 56);
+    assert!(TMR_LAYOUT[6] == 64);
+    assert!(TMR_LAYOUT[7] == 72);
+};
+
 #[cfg(debug_assertions)]
 #[repr(C)]
 #[derive(Default)]
@@ -168,6 +192,7 @@ unsafe extern "C" {
     pub fn tls_add_capem(tls: *const Tls, capem: *const c_char) -> c_int;
 
     pub fn conf_configure_buf(buf: *const u8, sz: usize) -> c_int;
+    pub fn conf_path_set(path: *const c_char) -> c_int;
     pub fn conf_config() -> *mut Config;
     pub fn conf_close();
 
@@ -204,6 +229,7 @@ unsafe extern "C" {
     pub fn ua_answer(ua: *mut Ua, call: *mut Call, vmode: c_int) -> c_int;
     pub fn ua_hangup(ua: *mut Ua, call: *mut Call, scode: u16, reason: *const c_char);
 
+    pub fn account_set_auth_user(acc: *mut Account, user: *const c_char) -> c_int;
     pub fn account_set_auth_pass(acc: *mut Account, pass: *const c_char) -> c_int;
 
     pub fn call_peeruri(call: *const Call) -> *const c_char;
@@ -216,6 +242,9 @@ unsafe extern "C" {
     pub fn bevent_get_ua(event: *const Bevent) -> *mut Ua;
     pub fn bevent_get_text(event: *const Bevent) -> *const c_char;
     pub fn bevent_str(ev: c_int) -> *const c_char;
+
+    pub fn hail_sip_tmr_layout(field: usize) -> usize;
+    pub fn hail_sip_uuid_clear();
 
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;
