@@ -157,9 +157,21 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
 
 ### Tokens and sessions
 
-- Access token: JWT signed with Ed25519 (EdDSA), 10 minutes, claims `sub`, `org`, `dev`, `sid`.
-  Sensitive endpoints (profile, credentials, events) also check that the session is live, so revocation
-  takes effect immediately there.
+- Access token: JWT (`typ` `at+jwt`, RFC 9068) signed with Ed25519 (EdDSA, `kid` required, no other
+  algorithm accepted), 10 minutes (`tokens.access_ttl_secs`, 60 to 3600), claims `iss`, `sub`, `aud`
+  (`hail-api`), `exp`, `iat`, `jti`, `sid`, `client_id` and, for app clients, `did`. The organisation
+  is implicit while there is one (S-ADR-7). Every request under `/api/v1` also checks in the database
+  that the session, the device and the user are live, so revocation takes effect at once.
+- Signing keys: one active Ed25519 key per organisation; the private key lives in the secret store
+  (purpose `signing_key`). The server rotates it every `tokens.signing_key_rotation_days` (default 30);
+  a retired key verifies tokens only until the last token it signed expires, then it is deleted.
+  `hail-server tokens rotate-key` rotates by hand; with `--purge-old --yes` it also drops the retired keys
+  at once (other replicas notice within a minute), which invalidates every token they signed.
+- Limits: the token endpoints count failed attempts (`tokens.failed_attempts_per_minute`, default 30
+  per client address and client ID) and all requests (`tokens.requests_per_minute`, default 600 per
+  address) in memory per replica. The client address is the connection address unless the connection comes
+  from a proxy listed in `server.trusted_proxies` (CIDR list, default empty); then the rightmost untrusted
+  `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute lifetime
   from policy (default 180 days). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
