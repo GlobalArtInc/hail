@@ -4,12 +4,15 @@ mod config;
 mod engine;
 mod error;
 mod event;
+mod reason;
 mod runtime;
 mod secret;
 mod uri;
 
 #[cfg(test)]
 mod tests;
+
+pub use uuid::Uuid;
 
 pub use crate::config::{
     AccountConfig, AudioConfig, Codec, EngineConfig, MAX_ACCOUNTS, MAX_CALLS, SrtpMode, TlsPolicy,
@@ -18,7 +21,8 @@ pub use crate::config::{
 pub use crate::engine::{AccountId, CallId, Reply, SipEngine};
 pub use crate::error::{EngineError, Limit, Operation, Stage};
 pub use crate::event::{
-    CallState, EngineEvent, EventStream, RegistrationState, StopReason, TerminationReason,
+    AccountSummary, CallDirection, CallPhase, CallState, CallSummary, EngineEvent, EventStream,
+    RegistrationFailure, RegistrationState, Snapshot, StopReason, TerminationReason,
 };
 pub use crate::secret::Secret;
 pub use crate::uri::MAX_URI_LEN;

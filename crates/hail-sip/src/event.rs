@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -35,7 +37,21 @@ pub enum RegistrationState {
     Registering,
     Registered,
     Unregistered,
-    Failed { reason: String },
+    #[non_exhaustive]
+    Failed {
+        reason: RegistrationFailure,
+        detail: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegistrationFailure {
+    AuthRejected,
+    TlsVerification,
+    Timeout,
+    Network,
+    Other(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +65,7 @@ pub enum CallState {
     Terminated {
         reason: TerminationReason,
         sip_status: Option<u16>,
+        detail: String,
     },
 }
 
@@ -57,10 +74,15 @@ pub enum CallState {
 pub enum TerminationReason {
     LocalHangup,
     LocalReject,
+    RemoteHangup,
+    Rejected { status: u16 },
+    Busy,
+    NoAnswer,
+    Failed,
+    Network,
     AccountRemoved,
     EngineShutdown,
-    SetupFailed,
-    Closed(String),
+    Other(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +91,49 @@ pub enum StopReason {
     Requested,
     Dropped,
     Fault,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Snapshot {
+    pub accounts: Vec<AccountSummary>,
+    pub calls: Vec<CallSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AccountSummary {
+    pub account: AccountId,
+    pub aor: String,
+    pub registration: Option<RegistrationState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CallSummary {
+    pub call: CallId,
+    pub account: AccountId,
+    pub direction: CallDirection,
+    pub phase: CallPhase,
+    pub peer: String,
+    pub started: SystemTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CallDirection {
+    Incoming,
+    Outgoing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CallPhase {
+    Incoming,
+    Calling,
+    Ringing,
+    EarlyMedia,
+    Established,
 }
 
 #[derive(Debug)]

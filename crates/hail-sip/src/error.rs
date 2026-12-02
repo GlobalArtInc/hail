@@ -15,6 +15,10 @@ pub enum EngineError {
     Stopped,
     #[error("another SIP engine is running in this process")]
     AlreadyRunning,
+    #[error("an engine probe is still running in this process")]
+    ProbeRunning,
+    #[error("SRTP keys would be sent over a TLS connection whose server is not verified")]
+    InsecureTlsWithSrtp,
     #[error("the engine did not start in time")]
     StartTimeout,
     #[error("not supported on this platform: {0}")]
@@ -66,6 +70,7 @@ pub enum Stage {
     Modules,
     EventHandler,
     MessageQueue,
+    InstanceId,
 }
 
 impl fmt::Display for Stage {
@@ -79,6 +84,7 @@ impl fmt::Display for Stage {
             Stage::Modules => "module initialisation",
             Stage::EventHandler => "event handler registration",
             Stage::MessageQueue => "command queue",
+            Stage::InstanceId => "instance identifier",
         })
     }
 }

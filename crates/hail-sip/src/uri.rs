@@ -90,16 +90,23 @@ impl fmt::Display for SipUri {
 }
 
 pub(crate) fn parse_user(text: &str) -> Option<String> {
+    let valid = !text.is_empty() && text.len() <= MAX_USER_LEN && text.bytes().all(user_byte);
+    valid.then(|| text.to_owned())
+}
+
+pub(crate) fn parse_auth_user(text: &str) -> Option<String> {
     let valid = !text.is_empty()
         && text.len() <= MAX_USER_LEN
-        && text.bytes().all(|b| {
-            b.is_ascii_alphanumeric()
-                || matches!(
-                    b,
-                    b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' | b'+'
-                )
-        });
+        && text.bytes().all(|b| user_byte(b) || b == b'@');
     valid.then(|| text.to_owned())
+}
+
+fn user_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' | b'+'
+        )
 }
 
 fn split_scheme(text: &str) -> Option<(Scheme, &str)> {

@@ -1,32 +1,44 @@
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::io;
+use std::fs;
+use std::io::{self, Write as _};
 use std::mem::MaybeUninit;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
-use hail_sip_sys::{EngineLease, ffi};
+use hail_sip_sys::{EngineLease, INSTANCE_MODULE, LeaseError, ffi};
 use tokio::sync::{broadcast, watch};
 
 use crate::config::{
-    MAX_ACCOUNTS, MAX_CALLS, PreparedAccount, PreparedEngine, TlsTrust, reject_status,
+    Instance, MAX_ACCOUNTS, MAX_CALLS, PreparedAccount, PreparedEngine, TlsTrust, reject_status,
 };
 use crate::engine::{AccountId, CallId, Command, Shared, StopKind, Waker, answer};
 use crate::error::{EngineError, Limit, Operation, Stage, check, check_start};
-use crate::event::{CallState, EngineEvent, RegistrationState, StopReason, TerminationReason};
+use crate::event::{
+    AccountSummary, CallDirection, CallPhase, CallState, CallSummary, EngineEvent,
+    RegistrationState, Snapshot, StopReason, TerminationReason,
+};
+use crate::reason;
 
 const BACKSTOP_MS: u64 = 1_000;
 const MAX_TEXT_CHARS: usize = 256;
 const MAX_COMMANDS_PER_WAKE: usize = 64;
 const MAX_LIST_WALK: usize = 4_096;
 const TIMER_TAG: &CStr = c"hail-sip";
+const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 thread_local! {
     static ENGINE_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn on_engine_thread() -> bool {
+    ENGINE_THREAD.try_with(Cell::get).unwrap_or(false)
 }
 
 pub(crate) struct Setup {
@@ -82,14 +94,21 @@ fn run_engine(
     shared: Arc<Shared>,
     ready: &Sender<Result<(), EngineError>>,
 ) {
-    let Some(lease) = EngineLease::try_acquire() else {
-        send_ready(ready, Err(EngineError::AlreadyRunning));
-        return;
+    let lease = match EngineLease::acquire(PROBE_WAIT) {
+        Ok(lease) => lease,
+        Err(LeaseError::ProbeRunning) => {
+            send_ready(ready, Err(EngineError::ProbeRunning));
+            return;
+        }
+        Err(_) => {
+            send_ready(ready, Err(EngineError::AlreadyRunning));
+            return;
+        }
     };
     let _thread = ThreadMark::enter();
     let ctx = Box::new(EngineCtx::new(shared, commands, events));
     let reason = {
-        let mut runtime = Runtime::new(&ctx);
+        let mut runtime = Runtime::new(&ctx, &lease);
         if let Err(error) = runtime.start(prepared) {
             drop(runtime);
             ctx.finish(StopReason::Fault);
@@ -153,6 +172,16 @@ enum Phase {
 }
 
 impl Phase {
+    fn public(self) -> CallPhase {
+        match self {
+            Phase::Incoming => CallPhase::Incoming,
+            Phase::Outgoing => CallPhase::Calling,
+            Phase::Ringing => CallPhase::Ringing,
+            Phase::Early => CallPhase::EarlyMedia,
+            Phase::Established => CallPhase::Established,
+        }
+    }
+
     fn state(self) -> Option<CallState> {
         match self {
             Phase::Incoming => None,
@@ -173,6 +202,8 @@ struct Ending {
 struct AccountEntry {
     ua: NonNull<ffi::Ua>,
     registration: Option<RegistrationState>,
+    aor: String,
+    tls: bool,
 }
 
 struct CallEntry {
@@ -180,11 +211,35 @@ struct CallEntry {
     account: AccountId,
     phase: Phase,
     ending: Option<Ending>,
+    direction: CallDirection,
+    peer: String,
+    started: SystemTime,
+}
+
+impl CallEntry {
+    fn new(
+        call: NonNull<ffi::Call>,
+        account: AccountId,
+        phase: Phase,
+        direction: CallDirection,
+        peer: String,
+    ) -> CallEntry {
+        CallEntry {
+            call,
+            account,
+            phase,
+            ending: None,
+            direction,
+            peer,
+            started: SystemTime::now(),
+        }
+    }
 }
 
 struct Connecting {
     call: CallId,
     account: AccountId,
+    peer: String,
     bound: bool,
     closed: bool,
 }
@@ -305,6 +360,7 @@ impl EngineCtx {
 
     fn on_backstop(&self) {
         self.start_timer(&self.backstop, BACKSTOP_MS, on_backstop);
+        self.shared.clear_wake();
         self.service();
     }
 
@@ -362,9 +418,7 @@ impl EngineCtx {
                 }
             }
             Command::UnregisterAccount { account, reply } => {
-                if !reply.is_closed() {
-                    answer(reply, self.unregister_account(account));
-                }
+                answer(reply, self.unregister_account(account));
             }
             Command::UpdateAccount {
                 account,
@@ -394,13 +448,14 @@ impl EngineCtx {
                 status,
                 reply,
             } => {
-                if !reply.is_closed() {
-                    answer(reply, self.reject_call(call, status));
-                }
+                answer(reply, self.reject_call(call, status));
             }
             Command::Hangup { call, reply } => {
+                answer(reply, self.hangup_call(call));
+            }
+            Command::Snapshot { reply } => {
                 if !reply.is_closed() {
-                    answer(reply, self.hangup_call(call));
+                    answer(reply, Ok(self.snapshot()));
                 }
             }
             #[cfg(test)]
@@ -421,6 +476,8 @@ impl EngineCtx {
                 AccountEntry {
                     ua,
                     registration: None,
+                    aor: prepared.aor.clone(),
+                    tls: prepared.tls,
                 },
             );
             account
@@ -466,6 +523,8 @@ impl EngineCtx {
                 return Err(EngineError::UnknownAccount);
             };
             entry.registration = None;
+            entry.aor.clone_from(&prepared.aor);
+            entry.tls = prepared.tls;
             std::mem::replace(&mut entry.ua, fresh)
         };
         destroy_user_agent(previous);
@@ -511,6 +570,7 @@ impl EngineCtx {
             state.connecting = Some(Connecting {
                 call,
                 account,
+                peer: target.to_string_lossy().into_owned(),
                 bound: false,
                 closed: false,
             });
@@ -533,7 +593,12 @@ impl EngineCtx {
             if bound && !closed {
                 let removed = self.state.borrow_mut().calls.remove(&call);
                 if removed.is_some() {
-                    self.emit_terminated(call, TerminationReason::SetupFailed, None);
+                    self.emit_terminated(
+                        call,
+                        TerminationReason::Failed,
+                        None,
+                        "call setup failed".to_owned(),
+                    );
                 }
             }
             return Err(EngineError::Sip {
@@ -545,14 +610,16 @@ impl EngineCtx {
             let Some(handle) = NonNull::new(raw) else {
                 return Err(EngineError::Internal);
             };
+            let peer = target.to_string_lossy().into_owned();
             self.state.borrow_mut().calls.insert(
                 call,
-                CallEntry {
-                    call: handle,
+                CallEntry::new(
+                    handle,
                     account,
-                    phase: Phase::Outgoing,
-                    ending: None,
-                },
+                    Phase::Outgoing,
+                    CallDirection::Outgoing,
+                    peer,
+                ),
             );
             self.emit(EngineEvent::CallState {
                 call,
@@ -670,27 +737,76 @@ impl EngineCtx {
         let removed = self.state.borrow_mut().calls.remove(&call);
         if let Some(entry) = removed {
             let ending = entry.ending.unwrap_or(Ending {
-                reason: TerminationReason::Closed("the call no longer exists".to_owned()),
+                reason: TerminationReason::Failed,
                 sip_status: None,
             });
-            self.emit_terminated(call, ending.reason, ending.sip_status);
+            self.emit_terminated(
+                call,
+                ending.reason,
+                ending.sip_status,
+                "the call no longer exists".to_owned(),
+            );
         }
     }
 
-    fn emit_terminated(&self, call: CallId, reason: TerminationReason, sip_status: Option<u16>) {
+    fn emit_terminated(
+        &self,
+        call: CallId,
+        reason: TerminationReason,
+        sip_status: Option<u16>,
+        detail: String,
+    ) {
         self.emit(EngineEvent::CallState {
             call,
-            state: CallState::Terminated { reason, sip_status },
+            state: CallState::Terminated {
+                reason,
+                sip_status,
+                detail,
+            },
         });
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let state = self.state.borrow();
+        Snapshot {
+            accounts: state
+                .accounts
+                .iter()
+                .map(|(account, entry)| AccountSummary {
+                    account: *account,
+                    aor: entry.aor.clone(),
+                    registration: entry.registration.clone(),
+                })
+                .collect(),
+            calls: state
+                .calls
+                .iter()
+                .map(|(call, entry)| CallSummary {
+                    call: *call,
+                    account: entry.account,
+                    direction: entry.direction,
+                    phase: entry.phase.public(),
+                    peer: entry.peer.clone(),
+                    started: entry.started,
+                })
+                .collect(),
+        }
     }
 
     fn on_event(&self, value: c_int, event: *mut ffi::Bevent) {
         match value {
-            ffi::BEVENT_REGISTERING => self.on_registration(event, RegistrationState::Registering),
-            ffi::BEVENT_REGISTER_OK => self.on_registration(event, RegistrationState::Registered),
+            ffi::BEVENT_REGISTERING => {
+                self.on_registration(event, |_| RegistrationState::Registering);
+            }
+            ffi::BEVENT_REGISTER_OK => {
+                self.on_registration(event, |_| RegistrationState::Registered);
+            }
             ffi::BEVENT_REGISTER_FAIL => {
-                let reason = unsafe { event_text(event) };
-                self.on_registration(event, RegistrationState::Failed { reason });
+                let detail = unsafe { event_text(event) };
+                self.on_registration(event, |tls| RegistrationState::Failed {
+                    reason: reason::registration_failure(&detail, tls),
+                    detail,
+                });
             }
             ffi::BEVENT_CALL_INCOMING => self.on_incoming(event),
             ffi::BEVENT_CALL_OUTGOING => self.on_progress(event, Phase::Outgoing),
@@ -702,9 +818,13 @@ impl EngineCtx {
         }
     }
 
-    fn on_registration(&self, event: *mut ffi::Bevent, registration: RegistrationState) {
+    fn on_registration(
+        &self,
+        event: *mut ffi::Bevent,
+        make: impl FnOnce(bool) -> RegistrationState,
+    ) {
         let ua = unsafe { ffi::bevent_get_ua(event) };
-        let account = {
+        let (account, registration) = {
             let mut state = self.state.borrow_mut();
             let Some(account) = state.account_by_ua(ua) else {
                 return;
@@ -712,11 +832,12 @@ impl EngineCtx {
             let Some(entry) = state.accounts.get_mut(&account) else {
                 return;
             };
+            let registration = make(entry.tls);
             if entry.registration.as_ref() == Some(&registration) {
                 return;
             }
             entry.registration = Some(registration.clone());
-            account
+            (account, registration)
         };
         self.emit(EngineEvent::Registration {
             account,
@@ -743,12 +864,13 @@ impl EngineCtx {
             let call = CallId(state.allocate_id());
             state.calls.insert(
                 call,
-                CallEntry {
-                    call: handle,
+                CallEntry::new(
+                    handle,
                     account,
-                    phase: Phase::Incoming,
-                    ending: None,
-                },
+                    Phase::Incoming,
+                    CallDirection::Incoming,
+                    peer.clone(),
+                ),
             );
             (call, account)
         };
@@ -777,14 +899,10 @@ impl EngineCtx {
                     }
                     connecting.bound = true;
                     let (call, account) = (connecting.call, connecting.account);
+                    let peer = connecting.peer.clone();
                     state.calls.insert(
                         call,
-                        CallEntry {
-                            call: handle,
-                            account,
-                            phase,
-                            ending: None,
-                        },
+                        CallEntry::new(handle, account, phase, CallDirection::Outgoing, peer),
                     );
                     drop(state);
                     self.emit(EngineEvent::CallState {
@@ -829,11 +947,12 @@ impl EngineCtx {
             }
             (call, entry)
         };
-        let ending = entry.ending.unwrap_or(Ending {
-            reason: TerminationReason::Closed(text),
-            sip_status: (status != 0).then_some(status),
+        let sip_status = (status != 0).then_some(status);
+        let ending = entry.ending.unwrap_or_else(|| Ending {
+            reason: reason::termination(&text, sip_status),
+            sip_status,
         });
-        self.emit_terminated(call, ending.reason, ending.sip_status);
+        self.emit_terminated(call, ending.reason, ending.sip_status, text);
     }
 
     fn prepare_teardown(&self) {
@@ -864,7 +983,7 @@ impl EngineCtx {
                 reason: TerminationReason::EngineShutdown,
                 sip_status: None,
             });
-            self.emit_terminated(call, ending.reason, ending.sip_status);
+            self.emit_terminated(call, ending.reason, ending.sip_status, String::new());
         }
         for account in accounts.into_keys() {
             self.emit(EngineEvent::Registration {
@@ -887,7 +1006,10 @@ fn create_user_agent(prepared: &PreparedAccount) -> Result<NonNull<ffi::Ua>, Eng
     let code = if account.is_null() {
         libc::EINVAL
     } else {
-        unsafe { ffi::account_set_auth_pass(account, prepared.password_ptr()) }
+        match unsafe { ffi::account_set_auth_user(account, prepared.auth_user.as_ptr()) } {
+            0 => unsafe { ffi::account_set_auth_pass(account, prepared.password_ptr()) },
+            code => code,
+        }
     };
     if code != 0 {
         destroy_user_agent(ua);
@@ -949,8 +1071,7 @@ unsafe fn event_text(event: *mut ffi::Bevent) -> String {
 }
 
 unsafe fn dispatch(arg: *mut c_void, callback: Callback, handler: impl FnOnce(&EngineCtx)) {
-    let on_engine_thread = ENGINE_THREAD.try_with(Cell::get).unwrap_or(false);
-    if arg.is_null() || !on_engine_thread {
+    if arg.is_null() || !on_engine_thread() {
         return;
     }
     let ctx = unsafe { &*arg.cast::<EngineCtx>() };
@@ -985,6 +1106,7 @@ unsafe extern "C" fn on_deadline(arg: *mut c_void) {
 
 struct Runtime<'a> {
     ctx: &'a EngineCtx,
+    lease: &'a EngineLease,
     log_level: Option<c_int>,
     sigpipe: Option<libc::sigaction>,
     libre: bool,
@@ -999,9 +1121,10 @@ struct Runtime<'a> {
 }
 
 impl<'a> Runtime<'a> {
-    fn new(ctx: &'a EngineCtx) -> Runtime<'a> {
+    fn new(ctx: &'a EngineCtx, lease: &'a EngineLease) -> Runtime<'a> {
         Runtime {
             ctx,
+            lease,
             log_level: None,
             sigpipe: None,
             libre: false,
@@ -1017,6 +1140,7 @@ impl<'a> Runtime<'a> {
     }
 
     fn start(&mut self, prepared: &PreparedEngine) -> Result<(), EngineError> {
+        self.lease.clear_instance_id();
         self.log_level = Some(unsafe { ffi::log_level_get() });
         unsafe {
             ffi::log_level_set(ffi::LEVEL_WARN);
@@ -1045,8 +1169,19 @@ impl<'a> Runtime<'a> {
             Stage::UserAgents,
         )?;
 
+        if let Some(instance) = &prepared.instance {
+            write_instance_file(instance).map_err(|error| EngineError::Start {
+                stage: Stage::InstanceId,
+                code: error.raw_os_error().unwrap_or(libc::EIO),
+            })?;
+            check_start(
+                unsafe { ffi::conf_path_set(instance.dir_text.as_ptr()) },
+                Stage::InstanceId,
+            )?;
+        }
+
         self.modules = true;
-        load_modules()?;
+        load_modules(prepared.instance.is_some())?;
 
         if let Some(trust) = &prepared.trust {
             install_trust(trust)?;
@@ -1103,6 +1238,7 @@ impl Drop for Runtime<'_> {
                 ffi::ua_close();
             }
         }
+        self.lease.clear_instance_id();
         if self.exit_handler {
             unsafe { ffi::uag_set_exit_handler(None, ptr::null_mut()) };
         }
@@ -1143,12 +1279,16 @@ impl Drop for Runtime<'_> {
     }
 }
 
-fn load_modules() -> Result<(), EngineError> {
-    let modules = hail_sip_sys::static_modules().map_err(|_| EngineError::Start {
+fn load_modules(with_instance: bool) -> Result<(), EngineError> {
+    let invalid = |_| EngineError::Start {
         stage: Stage::Modules,
         code: libc::EINVAL,
-    })?;
+    };
+    let modules = hail_sip_sys::static_modules().map_err(invalid)?;
     for module in modules {
+        if !with_instance && module.name().map_err(invalid)? == INSTANCE_MODULE {
+            continue;
+        }
         let mut handle = ptr::null_mut();
         check_start(
             unsafe { ffi::mod_add(&mut handle, module.export()) },
@@ -1193,6 +1333,36 @@ fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
         }
     }
     Ok(())
+}
+
+fn write_instance_file(instance: &Instance) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&instance.dir)?;
+    let target = instance.dir.join("uuid");
+    let staging = instance
+        .dir
+        .join(format!(".uuid.{}.tmp", std::process::id()));
+    match fs::remove_file(&staging) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&staging)
+        .and_then(|mut file| {
+            file.write_all(instance.uuid.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&staging, &target));
+    if written.is_err() && staging.exists() {
+        fs::remove_file(&staging)?;
+    }
+    written
 }
 
 pub(crate) fn pem_certificate(der: &[u8]) -> Result<CString, EngineError> {

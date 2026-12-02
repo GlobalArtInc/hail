@@ -2,17 +2,19 @@ use std::ffi::CString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{EngineError, Limit};
 use crate::secret::Secret;
-use crate::uri::{Endpoint, MAX_USER_LEN, Scheme, SipUri, parse_user};
+use crate::uri::{Endpoint, MAX_USER_LEN, Scheme, SipUri, parse_auth_user};
 
 pub const MAX_ACCOUNTS: usize = 16;
 pub const MAX_CALLS: usize = 8;
 
 const MAX_USER_AGENT_LEN: usize = 128;
 const MAX_AUDIO_PATH_LEN: usize = 120;
+const MAX_DATA_DIR_LEN: usize = 200;
 const MAX_PASSWORD_LEN: usize = 256;
 const MAX_EVENT_BUFFER: usize = 65_536;
 const MAX_COMMAND_QUEUE: usize = 1_024;
@@ -29,6 +31,8 @@ pub struct EngineConfig {
     pub event_buffer: usize,
     pub command_queue: usize,
     pub audio: AudioConfig,
+    pub data_dir: PathBuf,
+    pub instance_uuid: Option<Uuid>,
 }
 
 impl EngineConfig {
@@ -46,6 +50,8 @@ impl Default for EngineConfig {
             event_buffer: EngineConfig::DEFAULT_EVENT_BUFFER,
             command_queue: EngineConfig::DEFAULT_COMMAND_QUEUE,
             audio: AudioConfig::Platform,
+            data_dir: PathBuf::new(),
+            instance_uuid: None,
         }
     }
 }
@@ -139,6 +145,7 @@ pub struct AccountConfig {
     pub register_expires: u32,
     pub stun_server: Option<String>,
     pub codecs: Vec<Codec>,
+    pub outbound: bool,
 }
 
 impl AccountConfig {
@@ -156,6 +163,7 @@ impl AccountConfig {
             register_expires: AccountConfig::DEFAULT_REGISTER_EXPIRES,
             stun_server: None,
             codecs: Codec::DEFAULT_ORDER.to_vec(),
+            outbound: false,
         }
     }
 }
@@ -166,17 +174,37 @@ pub(crate) struct PreparedEngine {
     pub(crate) trust: Option<TlsTrust>,
     pub(crate) event_buffer: usize,
     pub(crate) command_queue: usize,
+    pub(crate) instance: Option<Instance>,
+    pub(crate) policy: AccountPolicy,
+}
+
+pub(crate) struct Instance {
+    pub(crate) dir: PathBuf,
+    pub(crate) dir_text: CString,
+    pub(crate) uuid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AccountPolicy {
+    pub(crate) tls_policy: TlsPolicy,
+    pub(crate) has_instance: bool,
 }
 
 pub(crate) struct PreparedAccount {
     pub(crate) line: CString,
+    pub(crate) auth_user: CString,
     pub(crate) password: Zeroizing<Vec<u8>>,
+    pub(crate) aor: String,
+    pub(crate) tls: bool,
+    pub(crate) srtp: bool,
+    pub(crate) outbound: bool,
 }
 
 impl std::fmt::Debug for PreparedAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedAccount")
             .field("line", &self.line)
+            .field("auth_user", &self.auth_user)
             .finish_non_exhaustive()
     }
 }
@@ -185,6 +213,21 @@ impl PreparedAccount {
     pub(crate) fn password_ptr(&self) -> *const core::ffi::c_char {
         self.password.as_ptr().cast()
     }
+}
+
+pub(crate) fn check_policy(
+    account: &PreparedAccount,
+    policy: AccountPolicy,
+) -> Result<(), EngineError> {
+    if account.srtp && policy.tls_policy == TlsPolicy::AllowInsecureTls {
+        return Err(EngineError::InsecureTlsWithSrtp);
+    }
+    if account.outbound && !policy.has_instance {
+        return Err(EngineError::InvalidConfig(
+            "outbound needs an engine instance_uuid",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, EngineError> {
@@ -214,12 +257,45 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
     let conf = render_engine_conf(config.tls_policy, &config.audio)?;
     let user_agent = CString::new(user_agent.as_str())
         .map_err(|_| EngineError::InvalidConfig("user_agent contains NUL"))?;
+    let instance = match config.instance_uuid {
+        Some(uuid) => Some(prepare_instance(&config.data_dir, uuid)?),
+        None => None,
+    };
     Ok(PreparedEngine {
         conf: conf.into_bytes(),
         user_agent,
         trust,
         event_buffer: config.event_buffer,
         command_queue: config.command_queue,
+        policy: AccountPolicy {
+            tls_policy: config.tls_policy,
+            has_instance: instance.is_some(),
+        },
+        instance,
+    })
+}
+
+fn prepare_instance(dir: &Path, uuid: Uuid) -> Result<Instance, EngineError> {
+    let text = dir
+        .to_str()
+        .ok_or(EngineError::InvalidConfig("data_dir must be UTF-8"))?;
+    if !dir.is_absolute() {
+        return Err(EngineError::InvalidConfig(
+            "data_dir must be an absolute path when instance_uuid is set",
+        ));
+    }
+    if text.len() > MAX_DATA_DIR_LEN {
+        return Err(EngineError::LimitExceeded(Limit::FieldLength));
+    }
+    if dir.exists() && !dir.is_dir() {
+        return Err(EngineError::InvalidConfig("data_dir is not a directory"));
+    }
+    let dir_text =
+        CString::new(text).map_err(|_| EngineError::InvalidConfig("data_dir contains NUL"))?;
+    Ok(Instance {
+        dir: dir.to_path_buf(),
+        dir_text,
+        uuid: uuid.hyphenated().to_string(),
     })
 }
 
@@ -354,7 +430,7 @@ pub(crate) fn prepare_account(config: &AccountConfig) -> Result<PreparedAccount,
         Some(name) if name.len() > MAX_USER_LEN => {
             return Err(EngineError::LimitExceeded(Limit::FieldLength));
         }
-        Some(name) => parse_user(name).ok_or(EngineError::InvalidArgument(
+        Some(name) => parse_auth_user(name).ok_or(EngineError::InvalidArgument(
             "auth_user has invalid characters",
         ))?,
         None => user.clone(),
@@ -368,12 +444,22 @@ pub(crate) fn prepare_account(config: &AccountConfig) -> Result<PreparedAccount,
     };
 
     let mut line = format!(
-        "<{scheme}:{user}@{registrar};transport={transport}>;auth_user={auth_user};regint={};answermode=manual;mwi=no;call_transfer=no;audio_codecs={codecs}",
+        "<{scheme}:{user}@{registrar};transport={transport}>;regint={};answermode=manual;mwi=no;call_transfer=no;audio_codecs={codecs}",
         config.register_expires
     );
-    if let Some(proxy) = &config.outbound_proxy {
-        let proxy = Endpoint::parse(proxy, "outbound_proxy must be host[:port]")?;
+    let proxy = match &config.outbound_proxy {
+        Some(proxy) => Some(Endpoint::parse(
+            proxy,
+            "outbound_proxy must be host[:port]",
+        )?),
+        None if config.outbound => Some(registrar.clone()),
+        None => None,
+    };
+    if let Some(proxy) = proxy {
         line.push_str(&format!(";outbound=\"sip:{proxy};transport={transport}\""));
+    }
+    if config.outbound {
+        line.push_str(";sipnat=outbound");
     }
     match config.srtp {
         SrtpMode::Off => {}
@@ -388,7 +474,17 @@ pub(crate) fn prepare_account(config: &AccountConfig) -> Result<PreparedAccount,
     let password = prepare_password(&config.password)?;
     let line =
         CString::new(line).map_err(|_| EngineError::InvalidArgument("account contains NUL"))?;
-    Ok(PreparedAccount { line, password })
+    let auth_user = CString::new(auth_user)
+        .map_err(|_| EngineError::InvalidArgument("auth_user has invalid characters"))?;
+    Ok(PreparedAccount {
+        line,
+        auth_user,
+        password,
+        aor: format!("{scheme}:{user}@{registrar}"),
+        tls: config.transport == Transport::Tls,
+        srtp: config.srtp != SrtpMode::Off,
+        outbound: config.outbound,
+    })
 }
 
 fn codec_list(codecs: &[Codec]) -> Result<String, EngineError> {

@@ -660,6 +660,7 @@ dependencies = [
  "rustls-native-certs",
  "thiserror",
  "tokio",
+ "uuid",
  "zeroize",
 ]
 

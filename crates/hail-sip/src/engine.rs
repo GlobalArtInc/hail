@@ -14,14 +14,14 @@ use hail_sip_sys::ffi;
 use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::config::{
-    AccountConfig, EngineConfig, PreparedAccount, prepare_account, prepare_engine, prepare_target,
-    reject_status,
+    AccountConfig, AccountPolicy, EngineConfig, PreparedAccount, check_policy, prepare_account,
+    prepare_engine, prepare_target, reject_status,
 };
 use crate::error::{EngineError, Stage};
-use crate::event::EventStream;
+use crate::event::{EventStream, Snapshot};
 use crate::runtime;
 
-const START_TIMEOUT: Duration = Duration::from_secs(10);
+const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DROP_WAIT: Duration = Duration::from_millis(2_500);
 pub(crate) const WAKE_ID: i32 = 1;
 
@@ -77,6 +77,9 @@ pub(crate) enum Command {
         call: CallId,
         reply: Responder<()>,
     },
+    Snapshot {
+        reply: Responder<Snapshot>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -88,6 +91,9 @@ impl Command {
                 answer(reply, Err(error));
             }
             Command::Call { reply, .. } => {
+                answer(reply, Err(error));
+            }
+            Command::Snapshot { reply } => {
                 answer(reply, Err(error));
             }
             Command::UnregisterAccount { reply, .. }
@@ -201,6 +207,9 @@ impl Shared {
         if self.wake_pending.swap(true, Ordering::SeqCst) {
             return;
         }
+        if lost_wake::take() {
+            return;
+        }
         let guard = self.waker.lock().unwrap_or_else(PoisonError::into_inner);
         let pushed = match guard.as_ref() {
             Some(waker) => {
@@ -267,6 +276,7 @@ impl<T> Future for Reply<T> {
 pub struct SipEngine {
     commands: SyncSender<Command>,
     shared: Arc<Shared>,
+    policy: AccountPolicy,
     stopped: watch::Receiver<bool>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -282,6 +292,7 @@ impl fmt::Debug for SipEngine {
 impl SipEngine {
     pub fn start(config: EngineConfig) -> Result<(SipEngine, EventStream), EngineError> {
         let prepared = prepare_engine(&config)?;
+        let policy = prepared.policy;
         let (command_tx, command_rx) = mpsc::sync_channel(prepared.command_queue);
         let (event_tx, event_rx) = broadcast::channel(prepared.event_buffer);
         let (stopped_tx, stopped_rx) = watch::channel(false);
@@ -307,6 +318,7 @@ impl SipEngine {
                 SipEngine {
                     commands: command_tx,
                     shared,
+                    policy,
                     stopped: stopped_rx,
                     thread: Mutex::new(Some(thread)),
                 },
@@ -329,6 +341,7 @@ impl SipEngine {
 
     pub fn register_account(&self, config: AccountConfig) -> Result<Reply<AccountId>, EngineError> {
         let account = Box::new(prepare_account(&config)?);
+        check_policy(&account, self.policy)?;
         self.submit(|reply| Command::RegisterAccount { account, reply })
     }
 
@@ -342,6 +355,7 @@ impl SipEngine {
         config: AccountConfig,
     ) -> Result<Reply<()>, EngineError> {
         let config = Box::new(prepare_account(&config)?);
+        check_policy(&config, self.policy)?;
         self.submit(|reply| Command::UpdateAccount {
             account,
             config,
@@ -375,14 +389,18 @@ impl SipEngine {
         self.submit(|reply| Command::Hangup { call, reply })
     }
 
-    pub async fn shutdown(&self) {
+    pub fn snapshot(&self) -> Result<Reply<Snapshot>, EngineError> {
+        self.submit(|reply| Command::Snapshot { reply })
+    }
+
+    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
         self.shared.request_stop(StopKind::Requested);
         let mut stopped = self.stopped.clone();
-        if stopped.wait_for(|done| *done).await.is_err() {
-            debug_assert!(
-                self.shared.is_done(),
-                "engine signal dropped before it stopped"
-            );
+        let shared = Arc::clone(&self.shared);
+        async move {
+            if stopped.wait_for(|done| *done).await.is_err() {
+                debug_assert!(shared.is_done(), "engine signal dropped before it stopped");
+            }
         }
     }
 
@@ -438,6 +456,9 @@ impl SipEngine {
 impl Drop for SipEngine {
     fn drop(&mut self) {
         self.shared.request_stop(StopKind::Dropped);
+        if runtime::on_engine_thread() {
+            return;
+        }
         let done = self.shared.wait_done(DROP_WAIT);
         let thread = self
             .thread
@@ -453,4 +474,30 @@ impl Drop for SipEngine {
 fn join_engine_thread(thread: JoinHandle<()>) {
     let joined = thread.join();
     debug_assert!(joined.is_ok(), "the engine thread panicked");
+}
+
+#[cfg(test)]
+pub(crate) mod lost_wake {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+    pub(crate) fn arm(count: usize) {
+        PENDING.store(count, Ordering::SeqCst);
+    }
+
+    pub(super) fn take() -> bool {
+        PENDING
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    }
+}
+
+#[cfg(not(test))]
+mod lost_wake {
+    pub(super) fn take() -> bool {
+        false
+    }
 }

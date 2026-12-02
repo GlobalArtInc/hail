@@ -155,6 +155,31 @@ fn stopped(event: &EngineEvent) -> bool {
     matches!(event, EngineEvent::EngineStopped { .. })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Seen {
+    Ended(CallId, TerminationReason, Option<u16>),
+    Unregistered(AccountId),
+    Stopped(StopReason),
+    Other,
+}
+
+fn seen(event: &EngineEvent) -> Seen {
+    match event {
+        EngineEvent::CallState {
+            call,
+            state: CallState::Terminated {
+                reason, sip_status, ..
+            },
+        } => Seen::Ended(*call, reason.clone(), *sip_status),
+        EngineEvent::Registration {
+            account,
+            state: RegistrationState::Unregistered,
+        } => Seen::Unregistered(*account),
+        EngineEvent::EngineStopped { reason } => Seen::Stopped(*reason),
+        _ => Seen::Other,
+    }
+}
+
 struct Armed;
 
 impl Armed {
@@ -199,7 +224,7 @@ fn account_line_is_built_from_validated_parts() {
     let prepared = prepare_account(&account).expect("valid account");
     assert_eq!(
         prepared.line.to_str().expect("utf-8"),
-        "<sip:1001@asterisk.lab:5061;transport=tls>;auth_user=1001;regint=600;answermode=manual;mwi=no;call_transfer=no;audio_codecs=PCMU/8000/1,opus/48000/2;outbound=\"sip:proxy.lab:5070;transport=tls\";mediaenc=srtp;medianat=stun;stunserver=\"stun:stun.lab\""
+        "<sip:1001@asterisk.lab:5061;transport=tls>;regint=600;answermode=manual;mwi=no;call_transfer=no;audio_codecs=PCMU/8000/1,opus/48000/2;outbound=\"sip:proxy.lab:5070;transport=tls\";mediaenc=srtp;medianat=stun;stunserver=\"stun:stun.lab\""
     );
     assert_eq!(&prepared.password[..], format!("{PASSWORD}\0").as_bytes());
 }
@@ -421,6 +446,16 @@ fn engine_configuration_is_validated() {
             }),
             EngineError::InvalidConfig(
                 "audio file path must be absolute without whitespace, commas or semicolons",
+            ),
+        ),
+        (
+            "relative data dir",
+            Box::new(|c| {
+                c.data_dir = "relative".into();
+                c.instance_uuid = Some(Uuid::nil());
+            }),
+            EngineError::InvalidConfig(
+                "data_dir must be an absolute path when instance_uuid is set",
             ),
         ),
         (
@@ -814,14 +849,15 @@ fn registration_failure_is_reported() {
         );
         let Some(EngineEvent::Registration {
             account,
-            state: RegistrationState::Failed { reason },
+            state: RegistrationState::Failed { reason, detail },
         }) = seen.last()
         else {
             panic!("{seen:?}");
         };
         assert_eq!(*account, id);
-        assert!(!reason.is_empty());
-        assert!(!reason.contains(PASSWORD));
+        assert_eq!(*reason, RegistrationFailure::Network, "{detail}");
+        assert!(!detail.is_empty());
+        assert!(!detail.contains(PASSWORD));
         engine.shutdown().await;
     });
 }
@@ -856,39 +892,18 @@ fn shutdown_ends_calls_then_accounts() {
         assert!(received.contains("INVITE sip:2002@"), "{received}");
         assert!(!received.contains(PASSWORD));
         engine.shutdown().await;
-        let seen = until(&mut events, stopped).await;
-        let ends: Vec<&EngineEvent> = seen
+        let ends: Vec<Seen> = until(&mut events, stopped)
+            .await
             .iter()
-            .filter(|event| {
-                matches!(
-                    event,
-                    EngineEvent::CallState {
-                        state: CallState::Terminated { .. },
-                        ..
-                    } | EngineEvent::Registration {
-                        state: RegistrationState::Unregistered,
-                        ..
-                    } | EngineEvent::EngineStopped { .. }
-                )
-            })
+            .map(seen)
+            .filter(|seen| *seen != Seen::Other)
             .collect();
         assert_eq!(
             ends,
             vec![
-                &EngineEvent::CallState {
-                    call,
-                    state: CallState::Terminated {
-                        reason: TerminationReason::EngineShutdown,
-                        sip_status: None
-                    }
-                },
-                &EngineEvent::Registration {
-                    account,
-                    state: RegistrationState::Unregistered
-                },
-                &EngineEvent::EngineStopped {
-                    reason: StopReason::Requested
-                },
+                Seen::Ended(call, TerminationReason::EngineShutdown, None),
+                Seen::Unregistered(account),
+                Seen::Stopped(StopReason::Requested),
             ]
         );
     });
@@ -1026,16 +1041,10 @@ fn unregistering_an_account_ends_its_calls_first() {
             )
         })
         .await;
-        let terminated = seen.iter().position(|event| {
-            *event
-                == EngineEvent::CallState {
-                    call,
-                    state: CallState::Terminated {
-                        reason: TerminationReason::AccountRemoved,
-                        sip_status: None,
-                    },
-                }
-        });
+        let terminated = seen
+            .iter()
+            .map(self::seen)
+            .position(|event| event == Seen::Ended(call, TerminationReason::AccountRemoved, None));
         assert_eq!(terminated, Some(seen.len() - 2), "{seen:?}");
         assert_eq!(
             engine.hangup(call).expect("queued").await,
@@ -1127,4 +1136,584 @@ fn updating_an_account_keeps_its_id_and_reregisters() {
         );
         engine.shutdown().await;
     });
+}
+
+#[test]
+fn an_abandoned_hangup_or_unregister_still_runs() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let sink = sink();
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        let account = engine
+            .register_account(udp_account(&sink))
+            .expect("queued")
+            .await
+            .expect("registered");
+        let call = engine
+            .call(account, &target(&sink))
+            .expect("queued")
+            .await
+            .expect("calling");
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        engine
+            .submit_test(Box::new(move || {
+                release_rx
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("test releases the engine");
+            }))
+            .expect("stall queued");
+        drop(engine.hangup(call).expect("queued"));
+        drop(engine.unregister_account(account).expect("queued"));
+        release_tx.send(()).expect("engine is stalled");
+        let ends: Vec<Seen> = until(&mut events, |event| {
+            matches!(seen(event), Seen::Unregistered(_))
+        })
+        .await
+        .iter()
+        .map(seen)
+        .filter(|event| *event != Seen::Other)
+        .collect();
+        assert_eq!(
+            ends,
+            vec![
+                Seen::Ended(call, TerminationReason::LocalHangup, None),
+                Seen::Unregistered(account),
+            ]
+        );
+        let snapshot = engine.snapshot().expect("queued").await.expect("snapshot");
+        assert!(snapshot.calls.is_empty(), "{snapshot:?}");
+        assert!(snapshot.accounts.is_empty(), "{snapshot:?}");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_lost_wakeup_is_recovered_by_the_backstop_timer() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let (engine, _events) = start(config(&scratch));
+    let (ran_tx, ran_rx) = mpsc::channel();
+    crate::engine::lost_wake::arm(1);
+    let submitted = Instant::now();
+    let first = ran_tx.clone();
+    engine
+        .submit_test(Box::new(move || {
+            first.send(Instant::now()).expect("test is waiting");
+        }))
+        .expect("queued");
+    let ran = ran_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the backstop ran the command");
+    let delay = ran.duration_since(submitted);
+    assert!(delay <= Duration::from_millis(1_200), "{delay:?}");
+    for _ in 0..3 {
+        let next = ran_tx.clone();
+        let began = Instant::now();
+        engine
+            .submit_test(Box::new(move || {
+                next.send(Instant::now()).expect("test is waiting");
+            }))
+            .expect("queued");
+        let ran = ran_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the command ran");
+        let delay = ran.duration_since(began);
+        assert!(delay < Duration::from_millis(200), "{delay:?}");
+    }
+    crate::engine::lost_wake::arm(0);
+    block_on(engine.shutdown());
+}
+
+#[test]
+fn the_backstop_never_runs_a_command_twice() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let (engine, _events) = start(config(&scratch));
+    let runs = std::sync::Arc::new(AtomicUsize::new(0));
+    crate::engine::lost_wake::arm(1);
+    for _ in 0..2 {
+        let counter = std::sync::Arc::clone(&runs);
+        engine
+            .submit_test(Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }))
+            .expect("queued");
+        std::thread::sleep(Duration::from_millis(2_500));
+    }
+    crate::engine::lost_wake::arm(0);
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    block_on(engine.shutdown());
+}
+
+#[test]
+fn unsafe_characters_are_rejected_before_the_queue() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let (engine, _events) = start(config(&scratch));
+    block_on(engine.shutdown());
+    let mut base = AccountConfig::new("sip:1001@example.com", Secret::new(PASSWORD));
+    base.transport = Transport::Udp;
+    base.srtp = SrtpMode::Off;
+    let rejected = |result: Result<(), EngineError>| {
+        matches!(
+            result,
+            Err(EngineError::InvalidArgument(_) | EngineError::LimitExceeded(_))
+        )
+    };
+    for bad in [";", ",", "\"", " ", ">", "<", "\r", "\n", "\0", "%0d%0a"] {
+        let mut accounts = Vec::new();
+        let mut account = base.clone();
+        account.aor = format!("sip:10{bad}01@example.com");
+        accounts.push(("aor user", account));
+        let mut account = base.clone();
+        account.aor = format!("sip:1001@exa{bad}mple.com");
+        accounts.push(("aor host", account));
+        let mut account = base.clone();
+        account.auth_user = Some(format!("10{bad}01"));
+        accounts.push(("auth_user", account));
+        let mut account = base.clone();
+        account.outbound_proxy = Some(format!("pro{bad}xy.example.com:5060"));
+        accounts.push(("outbound proxy", account));
+        for (field, account) in accounts {
+            assert!(
+                rejected(engine.register_account(account.clone()).map(drop)),
+                "{field} with {bad:?} was queued"
+            );
+            assert!(
+                rejected(engine.update_account(AccountId(1), account).map(drop)),
+                "{field} with {bad:?} was queued for update"
+            );
+        }
+        for target in [
+            format!("sip:91{bad}96@asterisk.lab"),
+            format!("sip:9196@aster{bad}isk.lab"),
+        ] {
+            assert!(
+                rejected(engine.call(AccountId(1), &target).map(drop)),
+                "target {target:?} was queued"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_auth_user_may_contain_an_at_sign_and_stays_out_of_the_account_line() {
+    let mut account = AccountConfig::new("sip:1001@example.com", Secret::new(PASSWORD));
+    account.auth_user = Some("1001@pbx.example.com".to_owned());
+    let prepared = prepare_account(&account).expect("valid account");
+    assert_eq!(prepared.auth_user.to_str(), Ok("1001@pbx.example.com"));
+    let line = prepared.line.to_str().expect("utf-8");
+    assert!(!line.contains("auth_user"), "{line}");
+    assert!(!line.contains("pbx.example.com"), "{line}");
+}
+
+#[test]
+fn srtp_is_refused_on_an_engine_that_does_not_verify_tls() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let closed = closed_tcp_address();
+    let mut account = AccountConfig::new(format!("sip:1001@{closed}"), Secret::new(PASSWORD));
+    let (insecure, _events) = start(config(&scratch));
+    for mode in [SrtpMode::Optional, SrtpMode::Required] {
+        account.srtp = mode;
+        assert_eq!(
+            insecure.register_account(account.clone()).err(),
+            Some(EngineError::InsecureTlsWithSrtp)
+        );
+        assert_eq!(
+            insecure.update_account(AccountId(1), account.clone()).err(),
+            Some(EngineError::InsecureTlsWithSrtp)
+        );
+    }
+    account.srtp = SrtpMode::Off;
+    block_on(async {
+        insecure
+            .register_account(account.clone())
+            .expect("queued")
+            .await
+            .expect("plain media on an insecure engine");
+        insecure.shutdown().await;
+    });
+    drop(insecure);
+
+    let verified = EngineConfig {
+        audio: file_audio(&scratch),
+        ..EngineConfig::default()
+    };
+    let (engine, _events) = start(verified);
+    account.srtp = SrtpMode::Required;
+    block_on(async {
+        engine
+            .register_account(account)
+            .expect("queued")
+            .await
+            .expect("SRTP on a verifying engine");
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_snapshot_restores_the_state_after_skipped_events() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let sink = sink();
+    let began = std::time::SystemTime::now();
+    let (engine, mut events) = start(EngineConfig {
+        event_buffer: 2,
+        ..config(&scratch)
+    });
+    block_on(async {
+        let mut accounts = Vec::new();
+        for _ in 0..3 {
+            accounts.push(
+                engine
+                    .register_account(udp_account(&sink))
+                    .expect("queued")
+                    .await
+                    .expect("registered"),
+            );
+        }
+        let mut calls = Vec::new();
+        for account in [accounts[0], accounts[0], accounts[1], accounts[2]] {
+            calls.push(
+                engine
+                    .call(account, &target(&sink))
+                    .expect("queued")
+                    .await
+                    .expect("calling"),
+            );
+        }
+        engine
+            .hangup(calls[0])
+            .expect("queued")
+            .await
+            .expect("hung up");
+        engine
+            .unregister_account(accounts[2])
+            .expect("queued")
+            .await
+            .expect("unregistered");
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(EngineEvent::EventsSkipped { .. })
+        ));
+        let snapshot = engine.snapshot().expect("queued").await.expect("snapshot");
+        let account_ids: Vec<AccountId> = snapshot.accounts.iter().map(|a| a.account).collect();
+        assert_eq!(account_ids, accounts[..2]);
+        for summary in &snapshot.accounts {
+            assert_eq!(summary.aor, format!("sip:1001@{}", address(&sink)));
+            assert_eq!(summary.registration, Some(RegistrationState::Registering));
+        }
+        let call_ids: Vec<CallId> = snapshot.calls.iter().map(|c| c.call).collect();
+        assert_eq!(call_ids, calls[1..3]);
+        for (summary, owner) in snapshot.calls.iter().zip([accounts[0], accounts[1]]) {
+            assert_eq!(summary.account, owner);
+            assert_eq!(summary.direction, CallDirection::Outgoing);
+            assert_eq!(summary.phase, CallPhase::Calling);
+            assert_eq!(summary.peer, target(&sink));
+            assert!(summary.started >= began);
+        }
+        let shown = format!("{snapshot:?}");
+        assert!(!shown.contains(PASSWORD));
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn failure_texts_map_to_typed_reasons() {
+    use crate::reason::{registration_failure, termination};
+    let errno = |text: &str, code: i32| format!("{text} [{code}]");
+    let registrations = [
+        (
+            "401 Unauthorized".to_owned(),
+            true,
+            RegistrationFailure::AuthRejected,
+        ),
+        (
+            "403 Forbidden".to_owned(),
+            false,
+            RegistrationFailure::AuthRejected,
+        ),
+        (
+            "407 Proxy Authentication Required".to_owned(),
+            false,
+            RegistrationFailure::AuthRejected,
+        ),
+        (
+            "408 Request Timeout".to_owned(),
+            false,
+            RegistrationFailure::Timeout,
+        ),
+        (
+            errno("Protocol error", libc::EPROTO),
+            true,
+            RegistrationFailure::TlsVerification,
+        ),
+        (
+            errno("Connection timed out", libc::ETIMEDOUT),
+            true,
+            RegistrationFailure::Timeout,
+        ),
+        (
+            errno("Connection refused", libc::ECONNREFUSED),
+            false,
+            RegistrationFailure::Network,
+        ),
+        (
+            errno("No such file or directory", libc::ENOENT),
+            false,
+            RegistrationFailure::Network,
+        ),
+    ];
+    for (text, tls, expected) in registrations {
+        assert_eq!(registration_failure(&text, tls), expected, "{text}");
+    }
+    let plain_protocol_error = errno("Protocol error", libc::EPROTO);
+    assert_eq!(
+        registration_failure(&plain_protocol_error, false),
+        RegistrationFailure::Other(plain_protocol_error.clone())
+    );
+    assert_eq!(
+        registration_failure("503 Service Unavailable", false),
+        RegistrationFailure::Other("503 Service Unavailable".to_owned())
+    );
+
+    let reset = errno("Connection reset by peer", libc::ECONNRESET);
+    let terminations = [
+        (reset.clone(), None, TerminationReason::RemoteHangup),
+        (
+            format!("{reset},SIP;cause=200"),
+            None,
+            TerminationReason::RemoteHangup,
+        ),
+        (
+            "486 Busy Here".to_owned(),
+            Some(486),
+            TerminationReason::Busy,
+        ),
+        (
+            "600 Busy Everywhere".to_owned(),
+            None,
+            TerminationReason::Busy,
+        ),
+        (
+            "480 Temporarily Unavailable".to_owned(),
+            Some(480),
+            TerminationReason::NoAnswer,
+        ),
+        (
+            "408 Request Timeout".to_owned(),
+            Some(408),
+            TerminationReason::NoAnswer,
+        ),
+        (
+            "487 Request Terminated".to_owned(),
+            Some(487),
+            TerminationReason::NoAnswer,
+        ),
+        (
+            "404 Not Found".to_owned(),
+            Some(404),
+            TerminationReason::Rejected { status: 404 },
+        ),
+        (
+            "603 Decline".to_owned(),
+            Some(603),
+            TerminationReason::Rejected { status: 603 },
+        ),
+        (
+            "Local timeout".to_owned(),
+            None,
+            TerminationReason::NoAnswer,
+        ),
+        (
+            "rtp stream error".to_owned(),
+            Some(701),
+            TerminationReason::Failed,
+        ),
+        (
+            errno("Connection timed out", libc::ETIMEDOUT),
+            None,
+            TerminationReason::Network,
+        ),
+        (plain_protocol_error, None, TerminationReason::Network),
+        (
+            "something odd".to_owned(),
+            None,
+            TerminationReason::Other("something odd".to_owned()),
+        ),
+    ];
+    for (text, status, expected) in terminations {
+        assert_eq!(termination(&text, status), expected, "{text} {status:?}");
+    }
+}
+
+#[test]
+fn an_outbound_account_registers_with_the_instance_id_from_the_data_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let sink = sink();
+    sink.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let uuid = Uuid::from_u128(0x0123_4567_89ab_4cde_8f01_2345_6789_abcd);
+    let data_dir = scratch.0.join("data");
+    let mut with_instance = config(&scratch);
+    with_instance.data_dir = data_dir.clone();
+    with_instance.instance_uuid = Some(uuid);
+    let (engine, _events) = start(with_instance);
+    let file = data_dir.join("uuid");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("uuid file"),
+        uuid.hyphenated().to_string()
+    );
+    assert_eq!(
+        std::fs::metadata(&file)
+            .expect("uuid metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let mut outbound = udp_account(&sink);
+    outbound.outbound = true;
+    block_on(async {
+        engine
+            .register_account(outbound.clone())
+            .expect("queued")
+            .await
+            .expect("registered");
+        let mut packet = [0u8; 4096];
+        let len = sink.recv(&mut packet).expect("REGISTER");
+        let register = String::from_utf8_lossy(&packet[..len]).into_owned();
+        assert!(register.starts_with("REGISTER "), "{register}");
+        assert!(
+            register.contains(&format!("+sip.instance=\"<urn:uuid:{uuid}>\"")),
+            "{register}"
+        );
+        assert!(register.contains("reg-id=1"), "{register}");
+        engine.shutdown().await;
+    });
+    drop(engine);
+
+    let quiet = self::sink();
+    quiet
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let (engine, _events) = start(config(&scratch));
+    assert_eq!(
+        engine.register_account(outbound).err(),
+        Some(EngineError::InvalidConfig(
+            "outbound needs an engine instance_uuid"
+        ))
+    );
+    block_on(async {
+        engine
+            .register_account(udp_account(&quiet))
+            .expect("queued")
+            .await
+            .expect("registered");
+        let mut packet = [0u8; 4096];
+        let len = quiet.recv(&mut packet).expect("REGISTER");
+        let register = String::from_utf8_lossy(&packet[..len]).into_owned();
+        assert!(register.starts_with("REGISTER "), "{register}");
+        assert!(!register.contains("sip.instance"), "{register}");
+        engine.shutdown().await;
+    });
+
+    let mut relative = config(&scratch);
+    relative.data_dir = "data".into();
+    relative.instance_uuid = Some(uuid);
+    assert_eq!(
+        SipEngine::start(relative).err(),
+        Some(EngineError::InvalidConfig(
+            "data_dir must be an absolute path when instance_uuid is set"
+        ))
+    );
+}
+
+#[test]
+fn an_engine_waits_for_a_running_probe_instead_of_failing() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let probing = std::sync::Arc::clone(&stop);
+    let prober = std::thread::spawn(move || {
+        let mut probes = 0;
+        while !probing.load(Ordering::SeqCst) && probes < 200 {
+            hail_sip_sys::engine_probe().expect("probe");
+            probes += 1;
+        }
+        probes
+    });
+    for _ in 0..5 {
+        let (engine, _events) = SipEngine::start(config(&scratch)).expect("start while probes run");
+        block_on(engine.shutdown());
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert!(prober.join().expect("prober") > 0);
+}
+
+#[test]
+fn dropping_the_engine_on_its_own_thread_does_not_wait_for_itself() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let (engine, mut events) = start(config(&scratch));
+    let engine = std::sync::Arc::new(engine);
+    let last = std::sync::Arc::clone(&engine);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    engine
+        .submit_test(Box::new(move || {
+            release_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("test releases the engine");
+            let began = Instant::now();
+            drop(last);
+            dropped_tx.send(began.elapsed()).expect("test is waiting");
+        }))
+        .expect("queued");
+    drop(engine);
+    release_tx.send(()).expect("engine is stalled");
+    let elapsed = dropped_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the drop returned");
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    block_on(async {
+        let seen = until(&mut events, stopped).await;
+        assert_eq!(
+            seen.last(),
+            Some(&EngineEvent::EngineStopped {
+                reason: StopReason::Dropped
+            })
+        );
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hail_sip_sys::EngineLease::try_acquire().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the engine thread kept the lease"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_abandoned_shutdown_still_stops_the_engine() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let (engine, mut events) = start(config(&scratch));
+    drop(engine.shutdown());
+    block_on(async {
+        let seen = until(&mut events, stopped).await;
+        assert_eq!(
+            seen.last(),
+            Some(&EngineEvent::EngineStopped {
+                reason: StopReason::Requested
+            })
+        );
+    });
+    assert!(engine.is_stopped());
 }
