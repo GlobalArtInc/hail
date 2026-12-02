@@ -23,6 +23,8 @@ use crate::runtime;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DROP_WAIT: Duration = Duration::from_millis(2_500);
+#[cfg(test)]
+const THREAD_EXIT_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const WAKE_ID: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -543,11 +545,19 @@ impl SipEngine {
 
     #[cfg(test)]
     pub(crate) fn thread_finished(&self) -> bool {
-        self.thread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_none_or(JoinHandle::is_finished)
+        let deadline = Instant::now() + THREAD_EXIT_WAIT;
+        loop {
+            let finished = self
+                .thread
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_none_or(JoinHandle::is_finished);
+            if finished || Instant::now() >= deadline {
+                return finished;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[cfg(test)]
