@@ -5,6 +5,8 @@ binary="${1:?usage: single-instance.sh <path to the hail-desktop binary>}"
 socket="/tmp/dev_globalart_hail_si.sock"
 logs="$(mktemp -d "${TMPDIR:-/tmp}/hail-single-instance.XXXXXX")"
 first=""
+second=""
+launched=""
 
 fail() {
   echo "single-instance: $*" >&2
@@ -15,8 +17,13 @@ fail() {
 }
 
 cleanup() {
-  if [ -n "$first" ] && kill -0 "$first" 2>/dev/null; then
-    kill -KILL "$first" 2>/dev/null || true
+  for pid in "$first" "$second"; do
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+  if [ -n "$launched" ]; then
+    rm -f "$socket"
   fi
   rm -rf "$logs"
 }
@@ -34,7 +41,9 @@ wait_for_exit() {
 if pgrep -x hail-desktop >/dev/null; then
   fail "another hail-desktop is already running"
 fi
+rm -f "$socket"
 
+launched=1
 "$binary" >"$logs/first.log" 2>&1 &
 first=$!
 for _ in $(seq 1 150); do
@@ -54,6 +63,7 @@ set +e
 wait "$second"
 second_status=$?
 set -e
+second=""
 [ "$second_status" -eq 0 ] || fail "the second instance exited with $second_status"
 kill -0 "$first" 2>/dev/null || fail "the first instance exited after the second launch"
 echo "single-instance: second launch exited with 0, first instance $first still running"
