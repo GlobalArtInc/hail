@@ -1,0 +1,5 @@
+<configuration name="opus.conf" description="Opus codec">
+  <settings>
+    <param name="use-vbr" value="0"/>
+  </settings>
+</configuration>
