@@ -503,6 +503,21 @@ account templates. Strings through OwnLate.
   never stored with the dumps; losing it makes stored SIP passwords and the relay key unrecoverable
   (re-register with the relay; devices re-send handles on next launch).
 - **Observability.** Prometheus metrics, JSON logs, optional OpenTelemetry traces.
+- **Image and probes.** Build the server image with `podman build --format docker`: the default OCI
+  format drops `HEALTHCHECK`. The image runs as a non-root user without a shell; `hail-server
+  healthcheck` is its health command. In Kubernetes use a `startupProbe` on `/healthz` with headroom for
+  migrations, a `readinessProbe` on `/readyz` and a `livenessProbe` on `/healthz`. `/healthz` answers as
+  soon as the listener is up, before the database is reachable; `/readyz` answers 503 while starting and
+  while draining.
+- **Shutdown.** On SIGTERM the server reports not ready for `server.drain_secs` (default 5) so load
+  balancers drop the replica, then stops accepting and waits for requests in flight up to
+  `server.shutdown_timeout_secs` (default 30). A second signal exits immediately.
+  `terminationGracePeriodSeconds` must be at least `drain_secs` + `shutdown_timeout_secs` plus margin.
+- **Metrics port.** The image serves metrics on `:9090` (`HAIL_SERVER_METRICS_LISTEN`) and exposes only
+  the API port. Do not publish the metrics port outside the monitoring network.
+- **Database transport and secrets.** For a database outside the local host put `sslmode=verify-full`
+  in the connection URL. Files named by `*_file` settings should be readable only by the service user
+  (mode 0400); in Podman and Kubernetes mount them as secrets.
 
 ## 11. Server security
 
