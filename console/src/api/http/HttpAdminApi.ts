@@ -52,7 +52,6 @@ export const IF_MATCH_HEADER = 'If-Match';
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-type QueryValue = string | number | boolean | undefined;
 
 interface RequestOptions {
   query?: object;
@@ -115,14 +114,35 @@ function queryString(query: object | undefined): string {
     return '';
   }
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query as Record<string, QueryValue>)) {
-    if (value === undefined || value === '') {
-      continue;
+  for (const [key, raw] of Object.entries(query)) {
+    const value: unknown = raw;
+    if (typeof value === 'string' ? value !== '' : typeof value === 'number') {
+      params.set(key, String(value));
+    } else if (typeof value === 'boolean') {
+      params.set(key, String(value));
     }
-    params.set(key, String(value));
   }
   const text = params.toString();
   return text === '' ? '' : `?${text}`;
+}
+
+function parseDiscovery(value: unknown): DiscoveryDocument | null {
+  if (typeof value !== 'object' || value === null || !('issuer' in value) || !('name' in value)) {
+    return null;
+  }
+  const { issuer, name } = value;
+  if (typeof issuer !== 'string' || typeof name !== 'string') {
+    return null;
+  }
+  return { issuer, name, dev_mode: 'dev_mode' in value && value.dev_mode === true };
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
 }
 
 function segment(value: string): string {
@@ -213,29 +233,58 @@ export class HttpAdminApi implements AdminApi {
     return this.receive(method, path, options);
   }
 
-  private async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+  private async succeed(method: Method, path: string, options: RequestOptions): Promise<Received> {
     const received = await this.exchange(method, path, options);
     if (!received.ok) {
       throw new ApiError(parseProblem(bodyValue(received.body), received.status));
     }
-    if (received.body.kind === 'empty') {
-      return undefined as T;
+    return received;
+  }
+
+  private async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+    const received = await this.succeed(method, path, options);
+    if (received.body.kind !== 'json' || received.body.value === null) {
+      throw problem(received.status, 'invalid_response');
     }
-    return bodyValue(received.body) as T;
+    return received.body.value as T;
+  }
+
+  private async requestVoid(
+    method: Method,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<void> {
+    await this.succeed(method, path, options);
   }
 
   async getSignInInfo(): Promise<SignInInfo> {
-    const response = await this.fetcher(this.discoveryPath, {
-      headers: { Accept: 'application/json' },
-    });
+    let response: Response;
+    try {
+      response = await this.fetcher(this.discoveryPath, {
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw problem(0, 'network_error');
+    }
     if (!response.ok) {
       throw new ApiError(parseProblem(null, response.status));
     }
-    const document = (await response.json()) as DiscoveryDocument;
+    let value: unknown;
+    try {
+      value = await response.json();
+    } catch {
+      throw problem(response.status, 'invalid_response');
+    }
+    const document = parseDiscovery(value);
+    const address = document === null ? null : hostOf(document.issuer);
+    if (document === null || address === null) {
+      throw problem(response.status, 'invalid_response');
+    }
     return {
       organisation_name: document.name,
       dev_mode: document.dev_mode === true,
-      server_address: new URL(document.issuer).host,
+      server_address: address,
       server_version: null,
     };
   }
@@ -296,7 +345,7 @@ export class HttpAdminApi implements AdminApi {
   }
 
   async signOut(): Promise<void> {
-    await this.request<undefined>('POST', '/session/sign-out');
+    await this.requestVoid('POST', '/session/sign-out');
     this.csrfToken = null;
   }
 
@@ -353,7 +402,7 @@ export class HttpAdminApi implements AdminApi {
   }
 
   deleteGroup(id: Id, etag: Etag): Promise<void> {
-    return this.request('DELETE', `/groups/${segment(id)}`, { etag });
+    return this.requestVoid('DELETE', `/groups/${segment(id)}`, { etag });
   }
 
   listGroupMembers(id: Id, query: GroupMemberQuery): Promise<Page<UserRef>> {
@@ -361,11 +410,11 @@ export class HttpAdminApi implements AdminApi {
   }
 
   addGroupMember(groupId: Id, userId: Id): Promise<void> {
-    return this.request('PUT', `/groups/${segment(groupId)}/members/${segment(userId)}`);
+    return this.requestVoid('PUT', `/groups/${segment(groupId)}/members/${segment(userId)}`);
   }
 
   removeGroupMember(groupId: Id, userId: Id): Promise<void> {
-    return this.request('DELETE', `/groups/${segment(groupId)}/members/${segment(userId)}`);
+    return this.requestVoid('DELETE', `/groups/${segment(groupId)}/members/${segment(userId)}`);
   }
 
   listSipServers(query: PageQuery): Promise<Page<SipServerSummary>> {
@@ -385,7 +434,7 @@ export class HttpAdminApi implements AdminApi {
   }
 
   deleteSipServer(id: Id, etag: Etag): Promise<void> {
-    return this.request('DELETE', `/sip-servers/${segment(id)}`, { etag });
+    return this.requestVoid('DELETE', `/sip-servers/${segment(id)}`, { etag });
   }
 
   listSipAccounts(query: SipAccountListQuery): Promise<Page<SipAccount>> {
@@ -405,7 +454,7 @@ export class HttpAdminApi implements AdminApi {
   }
 
   deleteSipAccount(id: Id, etag: Etag): Promise<void> {
-    return this.request('DELETE', `/sip-accounts/${segment(id)}`, { etag });
+    return this.requestVoid('DELETE', `/sip-accounts/${segment(id)}`, { etag });
   }
 
   createAssignment(
@@ -424,7 +473,7 @@ export class HttpAdminApi implements AdminApi {
   }
 
   deleteAssignment(id: Id, etag: Etag): Promise<void> {
-    return this.request('DELETE', `/assignments/${segment(id)}`, { etag });
+    return this.requestVoid('DELETE', `/assignments/${segment(id)}`, { etag });
   }
 
   listAuthMethods(): Promise<ListResponse<AuthMethod>> {

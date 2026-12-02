@@ -33,7 +33,7 @@ function writeStorage(key: string, value: string): void {
 }
 
 export function isScenario(value: string | null): value is Scenario {
-  return value !== null && (SCENARIOS as readonly string[]).includes(value);
+  return value !== null && SCENARIOS.some((scenario) => scenario === value);
 }
 
 function initialState(): MockControlState {

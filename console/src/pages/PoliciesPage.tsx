@@ -27,6 +27,7 @@ import { useAction } from '../hooks/useAction';
 import { useLoadMore } from '../hooks/useLoadMore';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
+import { parseChoice } from '../hooks/useUrlState';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
@@ -171,7 +172,10 @@ function RowView({ row, layerType, scope, draft, effective, onDraft, onValidity 
         disabled={!editable}
         value={current('manual_accounts')}
         onChange={(event) => {
-          setKey({ manual_accounts: event.target.value as ManualAccounts });
+          const chosen = parseChoice(event.target.value, MANUAL_OPTIONS);
+          if (chosen !== undefined) {
+            setKey({ manual_accounts: chosen });
+          }
         }}
         options={MANUAL_OPTIONS.map((option) => ({ value: option, label: t(MANUAL_KEYS[option]) }))}
       />
@@ -290,7 +294,10 @@ function RowView({ row, layerType, scope, draft, effective, onDraft, onValidity 
           disabled={!editable}
           value={current('auto_update')}
           onChange={(event) => {
-            setKey({ auto_update: event.target.value as AutoUpdate });
+            const chosen = parseChoice(event.target.value, UPDATE_OPTIONS);
+            if (chosen !== undefined) {
+              setKey({ auto_update: chosen });
+            }
           }}
           options={UPDATE_OPTIONS.map((option) => ({
             value: option,

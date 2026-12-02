@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { Button } from './Button';
@@ -189,11 +190,27 @@ export interface SkeletonProps {
   height?: number | undefined;
 }
 
+function cssLength(value: number | string | undefined): string {
+  if (value === undefined) {
+    return '';
+  }
+  return typeof value === 'number' ? `${String(value)}px` : value;
+}
+
 export function Skeleton({ width, large, height }: SkeletonProps) {
+  const size = useCallback(
+    (node: HTMLSpanElement | null) => {
+      if (node !== null) {
+        node.style.width = cssLength(width);
+        node.style.height = cssLength(height);
+      }
+    },
+    [width, height],
+  );
   return (
     <span
+      ref={size}
       className={large === true ? 'skeleton skeleton-lg' : 'skeleton'}
-      style={{ width, height }}
       aria-hidden="true"
     />
   );
@@ -215,7 +232,7 @@ export function TableSkeleton({ label, columns, rows = 6 }: TableSkeletonProps) 
       <p className="visually-hidden" role="status">
         {label}
       </p>
-      <table className="table">
+      <table className="table" aria-hidden="true">
         <thead>
           <tr>
             {columnIds.map((column) => (

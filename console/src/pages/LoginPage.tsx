@@ -32,6 +32,21 @@ interface LocationState {
   expired?: boolean;
 }
 
+function isConsolePath(path: string): boolean {
+  return path.startsWith('/') && !path.startsWith('//') && !path.includes('\\');
+}
+
+function readLocationState(state: unknown): LocationState {
+  if (typeof state !== 'object' || state === null) {
+    return {};
+  }
+  const from = 'from' in state && typeof state.from === 'string' ? state.from : '';
+  return {
+    ...(isConsolePath(from) ? { from } : {}),
+    expired: 'expired' in state && state.expired === true,
+  };
+}
+
 function presetView(): LoginView {
   if (apiMode !== 'mock') {
     return 'default';
@@ -59,9 +74,9 @@ export function LoginPage() {
   const [lockMinutes, setLockMinutes] = useState(15);
   const [missing, setMissing] = useState<readonly ('username' | 'password')[]>([]);
 
-  const locationState = location.state as LocationState | null;
-  const destination = locationState?.from ?? '/';
-  const expired = locationState?.expired === true;
+  const locationState = readLocationState(location.state);
+  const destination = locationState.from ?? '/';
+  const expired = locationState.expired === true;
   const organisation = info.data?.organisation_name ?? '';
   const redirectMode = api.signInMode === 'redirect';
 

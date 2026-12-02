@@ -39,6 +39,10 @@ function toIso(local: string): string | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
+function zoneOf(entry: AuditEntry): string {
+  return timeZoneLabel(new Date(entry.time));
+}
+
 interface ResultCellProps {
   entry: AuditEntry;
 }
@@ -91,6 +95,8 @@ export function AuditPage() {
     { keepPrevious: true },
   );
   const page = audit.data;
+  const newest = page?.items[0];
+  const pageZone = newest === undefined ? timeZoneLabel() : zoneOf(newest);
   const firstWithDiff = page?.items.find((entry) => entry.details.diff.length > 0)?.id;
 
   const isOpen = (id: string): boolean =>
@@ -204,7 +210,8 @@ export function AuditPage() {
       ) : (
         <>
           <div className="table-wrap" aria-busy={audit.refreshing ? 'true' : undefined}>
-            <table className="table table-cards" aria-label={t('console.audit.title')}>
+            <table className="table table-cards">
+              <caption className="visually-hidden">{t('console.audit.title')}</caption>
               <thead>
                 <tr>
                   <th scope="col" aria-sort="descending">
@@ -239,6 +246,9 @@ export function AuditPage() {
                               }}
                             />
                             <span>{formatDateTimeSeconds(entry.time)}</span>
+                            {zoneOf(entry) === pageZone ? null : (
+                              <span className="muted">{zoneOf(entry)}</span>
+                            )}
                           </div>
                         </td>
                         <td data-label={t('console.audit.col.actor')}>
@@ -286,7 +296,7 @@ export function AuditPage() {
             </table>
           </div>
           <Pagination
-            summary={t('console.audit.page_info', { count: PAGE_SIZE, tz: timeZoneLabel() })}
+            summary={t('console.audit.page_info', { count: PAGE_SIZE, tz: pageZone })}
             previousLabel={t('console.audit.newer')}
             nextLabel={t('console.audit.older')}
             hasPrevious={pager.hasPrevious}

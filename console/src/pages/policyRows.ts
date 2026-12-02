@@ -102,7 +102,7 @@ export function withRowLock(
 
 export function withoutRow(row: PolicyRow, input: PolicyLayerInput): PolicyLayerInput {
   const settings: PolicySettings = Object.fromEntries(
-    Object.entries(input.settings).filter(([key]) => !row.keys.includes(key as PolicyKey)),
+    Object.entries(input.settings).filter(([key]) => !row.keys.some((rowKey) => rowKey === key)),
   );
   return { settings, locked_keys: withRowLock(row, input.locked_keys, false) };
 }

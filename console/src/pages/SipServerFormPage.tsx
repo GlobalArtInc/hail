@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import type { FieldError, SipServer } from '../api/contract';
+import type { Dtmf, FieldError, SipServer } from '../api/contract';
 import { useApi } from '../app/ApiProvider';
 import { Button, IconButton, LinkButton } from '../components/Button';
 import { SegmentedControl, Radio, Switch } from '../components/Controls';
@@ -18,11 +18,14 @@ import { useToast } from '../components/Toast';
 import { done, useAction, useIdempotentAction } from '../hooks/useAction';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
+import { parseChoice } from '../hooks/useUrlState';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
 import { emptyForm, parseForm, toForm } from './sipServerForm';
 import type { SipFormState } from './sipServerForm';
+
+const DTMF_MODES: readonly Dtmf[] = ['rfc2833', 'info', 'inband'];
 
 const MESSAGES: FieldMessages = {
   label: 'console.sip.field.label.required',
@@ -497,7 +500,10 @@ function SipServerForm({ server }: SipServerFormProps) {
               hint={t('console.sip.field.dtmf.hint')}
               value={form.dtmf}
               onChange={(event) => {
-                patch({ dtmf: event.target.value as SipFormState['dtmf'] });
+                const chosen = parseChoice(event.target.value, DTMF_MODES);
+                if (chosen !== undefined) {
+                  patch({ dtmf: chosen });
+                }
               }}
               options={[
                 { value: 'rfc2833', label: t('console.sip.dtmf.rfc2833') },

@@ -34,7 +34,8 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   return (
     <div className="table-wrap" aria-busy={busy === true ? 'true' : undefined}>
-      <table className="table table-cards" aria-label={label}>
+      <table className="table table-cards">
+        <caption className="visually-hidden">{label}</caption>
         <thead>
           <tr>
             {columns.map((column) => (

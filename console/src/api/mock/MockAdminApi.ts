@@ -9,6 +9,7 @@ import type {
 import type {
   Assignment,
   AttentionItem,
+  AuditDiffRow,
   AuditEntry,
   AuditQuery,
   AuthMethod,
@@ -26,6 +27,8 @@ import type {
   GroupMemberQuery,
   GroupSummary,
   Id,
+  JsonObject,
+  JsonValue,
   ListResponse,
   Overview,
   Page,
@@ -170,20 +173,31 @@ const SIGNED_OUT = 'signed-out';
 const STORAGE_KEY = 'hail-console-mock-session';
 const DAY_MS = 24 * 3600 * 1000;
 
-function diffOf(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-): AuditEntry['details']['diff'] {
-  const rows: AuditEntry['details']['diff'] = [];
-  for (const field of Object.keys(after)) {
-    const left = JSON.stringify(before[field] ?? null);
-    const right = JSON.stringify(after[field] ?? null);
-    if (left !== right) {
-      rows.push({
-        field,
-        before: JSON.parse(left) as never,
-        after: JSON.parse(right) as never,
-      });
+function toJson(value: unknown): JsonValue {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(toJson);
+  }
+  if (typeof value === 'object' && value !== null) {
+    const result: JsonObject = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = toJson(item);
+    }
+    return result;
+  }
+  return null;
+}
+
+function diffOf(before: object, after: object): AuditDiffRow[] {
+  const previous = new Map<string, unknown>(Object.entries(before));
+  const rows: AuditDiffRow[] = [];
+  for (const [field, value] of Object.entries(after)) {
+    const left = toJson(previous.get(field));
+    const right = toJson(value);
+    if (JSON.stringify(left) !== JSON.stringify(right)) {
+      rows.push({ field, before: left, after: right });
     }
   }
   return rows;
@@ -889,10 +903,7 @@ export class MockAdminApi implements AdminApi {
       const server = findServer(data, id);
       requireMatch(etagOf('server', server.id, server.version), etag);
       throwIfInvalid(validateSipServerFields(fields));
-      const diff = diffOf(
-        server.fields as unknown as Record<string, unknown>,
-        fields as unknown as Record<string, unknown>,
-      );
+      const diff = diffOf(server.fields, fields);
       server.fields = structuredClone(fields);
       server.version += 1;
       server.updated_at = tick(data);
@@ -1053,7 +1064,7 @@ export class MockAdminApi implements AdminApi {
       }
       throwIfInvalid(errors);
       findServer(data, request.sip_server_id);
-      const before = { ...account.fields } as unknown as Record<string, unknown>;
+      const before = { ...account.fields };
       account.fields = {
         sip_server_id: request.sip_server_id,
         user: request.user,
@@ -1061,7 +1072,7 @@ export class MockAdminApi implements AdminApi {
         display_name: request.display_name.trim(),
         call_display: request.call_display === '' ? null : request.call_display,
       };
-      const diff = diffOf(before, account.fields as unknown as Record<string, unknown>);
+      const diff = diffOf(before, account.fields);
       account.updated_at = tick(data);
       if (request.password !== undefined) {
         account.password_set = true;
@@ -1228,7 +1239,7 @@ export class MockAdminApi implements AdminApi {
         enabled: method.enabled,
         label: method.label,
         ...method.settings,
-      } as Record<string, unknown>;
+      };
       if (request.enabled !== undefined) {
         method.enabled = request.enabled;
       }
@@ -1376,7 +1387,7 @@ export class MockAdminApi implements AdminApi {
       );
       requireMatch(current, etag);
       this.validateLayer(input);
-      const before = stored.settings as Record<string, unknown>;
+      const before = stored.settings;
       const next: PolicyRecord = {
         settings: cleanSettings(input.settings),
         locked_keys: POLICY_KEYS.filter((item) => input.locked_keys.includes(item)),

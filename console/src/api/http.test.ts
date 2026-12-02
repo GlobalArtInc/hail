@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isApiError } from './errors';
 import { HttpAdminApi } from './http/HttpAdminApi';
-import type { Session } from './contract';
+import type { Session, SipServerFields } from './contract';
 
 interface Recorded {
   url: string;
@@ -16,6 +16,26 @@ const SESSION: Session = {
   dev_mode: false,
   organisation_name: 'Org',
   server: { version: '1', address: 'h.example.com' },
+};
+
+const FIELDS: SipServerFields = {
+  label: 'Main',
+  domain: 'pbx.example.com',
+  port: null,
+  registrar: null,
+  outbound_proxy: null,
+  register: true,
+  register_expires: 3600,
+  transport: 'tls',
+  srtp: 'required',
+  allow_self_signed: false,
+  ca_pins: [],
+  rport: true,
+  keepalive: null,
+  nat: { mode: 'none', urls: [] },
+  dtmf: 'rfc2833',
+  voicemail_number: null,
+  credential_mode: 'static',
 };
 
 function json(status: number, body: unknown, contentType = 'application/json'): Response {
@@ -70,7 +90,7 @@ describe('HttpAdminApi requests', () => {
       request.url.endsWith('/session') ? json(200, SESSION) : json(200, {}),
     );
     await api.createGroup({ name: 'N' }, 'key-1');
-    await api.updateSipServer('s1', {} as never, '"v3"');
+    await api.updateSipServer('s1', FIELDS, '"v3"');
     await api.revokeDevice('d1');
     const [, create, update, revoke] = calls;
     expect(create?.headers.get('Idempotency-Key')).toBe('key-1');
@@ -140,6 +160,22 @@ describe('HttpAdminApi errors', () => {
     expect(error.code).toBe('validation_failed');
     expect(error.requestId).toBe('R9');
     expect(error.fieldErrors).toEqual([{ field: 'domain', code: 'invalid' }]);
+  });
+
+  it('reports a success without a JSON body as a broken response', async () => {
+    const { api } = build(() => new Response('<html>ok</html>', { status: 200 }));
+    const error = await api.getOverview().catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.problem).toMatchObject({
+      status: 200,
+      code: 'invalid_response',
+    });
+  });
+
+  it('reports an unreachable or broken discovery document', async () => {
+    const offline = new HttpAdminApi({ fetch: () => Promise.reject(new TypeError('offline')) });
+    await expect(offline.getSignInInfo()).rejects.toMatchObject({ code: 'network_error' });
+    const { api } = build(() => json(200, { issuer: 'not a url', name: 'Org' }));
+    await expect(api.getSignInInfo()).rejects.toMatchObject({ code: 'invalid_response' });
   });
 
   it('does not trust an error body that is not a problem', async () => {
