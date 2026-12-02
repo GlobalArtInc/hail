@@ -457,6 +457,16 @@ async fn every_store_function_ignores_another_organisation() {
     nothing!(refresh_families::find(p, s, f.family).await);
     empty!(refresh_families::tokens(p, s, f.family).await);
     nothing!(refresh_families::find_by_token(p, s, &FOREIGN_HASH).await);
+    assert_eq!(
+        refresh_families::delete_rotated_before(
+            p,
+            s,
+            OffsetDateTime::now_utc() + Duration::days(9)
+        )
+        .await
+        .unwrap(),
+        0
+    );
     nothing!(sessions::authorization(p, s, f.session).await);
     let later = OffsetDateTime::now_utc() + Duration::days(9);
     not_found!(sessions::extend(p, s, f.session, later).await);
@@ -470,6 +480,7 @@ async fn every_store_function_ignores_another_organisation() {
     not_found!(signing_keys::retire(p, s, &"K".repeat(43), now, now).await);
     nothing!(signing_keys::request_rotation(p, s, now).await);
     empty!(signing_keys::delete_expired(p, s, later).await);
+    empty!(signing_keys::delete_retired(p, s).await);
     let own_key = signing_keys::NewSigningKey {
         kid: "O".repeat(43),
         public_key: [11; 32],
@@ -480,7 +491,13 @@ async fn every_store_function_ignores_another_organisation() {
     signing_keys::insert_active(p, s, &own_key).await.unwrap();
 
     nothing!(authorization_codes::find(p, s, &FOREIGN_CODE_HASH).await);
-    nothing!(authorization_codes::consume(p, s, &FOREIGN_CODE_HASH, now).await);
+    let foreign_match = authorization_codes::CodeMatch {
+        client_id: "hail-desktop",
+        redirect_uri: None,
+        code_challenge: &"C".repeat(43),
+    };
+    nothing!(authorization_codes::consume(p, s, &FOREIGN_CODE_HASH, now, &foreign_match).await);
+    nothing!(authorization_codes::record_failure(p, s, f.code, now, 5).await);
     not_found!(authorization_codes::bind_session(p, s, f.code, f.session).await);
     assert_eq!(
         authorization_codes::delete_expired(p, s, later)

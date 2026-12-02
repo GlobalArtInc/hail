@@ -34,6 +34,7 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
 
     let shown = harness.device(&first.access).await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.text);
+    assert_eq!(shown.headers[axum::http::header::CACHE_CONTROL], "no-store");
     assert_eq!(shown.body["id"], device_id.as_str());
     assert_eq!(shown.body["platform"], "macos");
     assert_eq!(shown.body["status"], "active");
@@ -93,7 +94,12 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
     assert_eq!(unknown.status, StatusCode::OK);
 
     let actions = harness.audit_actions().await;
-    for action in ["token_issued", "token_refreshed", "session_revoked"] {
+    for action in [
+        "token_issued",
+        "token_refreshed",
+        "session_revoked",
+        "device_updated",
+    ] {
         assert!(actions.iter().any(|seen| seen == action), "{actions:?}");
     }
     let audit = harness.audit_text().await;
@@ -106,70 +112,62 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
         assert!(!audit.contains(secret.as_str()));
     }
     assert!(!audit.contains(code.expose()) && !audit.contains(&verifier));
+    assert!(!audit.contains("sealed-handle"));
+    assert!(!audit.contains("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"));
     harness.finish().await;
+}
+
+async fn exchange_as(
+    harness: &Harness,
+    client: &str,
+    code: &Secret,
+    verifier: &str,
+    redirect: Option<&str>,
+) -> tokens_support::Reply {
+    let header = if client == "hail-cli" {
+        CLI_CLIENT
+    } else {
+        DESKTOP_CLIENT
+    };
+    harness
+        .post(
+            "/oauth/token",
+            &code_form(client, code, verifier, redirect),
+            Some(header),
+        )
+        .await
 }
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn pkce_client_and_redirect_must_match_and_a_failed_attempt_burns_the_code() {
+async fn pkce_client_and_redirect_must_match_and_mismatches_do_not_burn_the_code() {
     let harness = Harness::new(4).await;
     let user = harness.user("bob@own.test").await;
-
-    let (code, verifier) = harness.code(user, "hail-desktop", None, None).await;
+    let (code, verifier) = harness
+        .code(user, "hail-desktop", None, Some(LOOPBACK))
+        .await;
     let wrong = format!("{}x", &verifier[..verifier.len() - 1]);
-    assert_invalid_grant(&harness.exchange(&code, &wrong, Some(DESKTOP_CLIENT)).await);
-    assert_invalid_grant(
-        &harness
-            .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
-            .await,
-    );
-
-    let (code, verifier) = harness.code(user, "hail-desktop", None, None).await;
-    let other_client = harness
-        .post(
-            "/oauth/token",
-            &code_form("hail-cli", &code, &verifier, None),
-            Some(CLI_CLIENT),
-        )
-        .await;
-    assert_invalid_grant(&other_client);
-
-    let (code, verifier) = harness
-        .code(user, "hail-desktop", None, Some(LOOPBACK))
-        .await;
-    let other_redirect = harness
-        .post(
-            "/oauth/token",
-            &code_form(
-                "hail-desktop",
-                &code,
-                &verifier,
-                Some("http://127.0.0.1:53112/cb"),
-            ),
-            Some(DESKTOP_CLIENT),
-        )
-        .await;
-    assert_invalid_grant(&other_redirect);
-
-    let (code, verifier) = harness
-        .code(user, "hail-desktop", None, Some(LOOPBACK))
-        .await;
-    assert_invalid_grant(
-        &harness
-            .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
-            .await,
-    );
-
-    let (code, verifier) = harness
-        .code(user, "hail-desktop", None, Some(LOOPBACK))
-        .await;
-    let matching = harness
-        .post(
-            "/oauth/token",
-            &code_form("hail-desktop", &code, &verifier, Some(LOOPBACK)),
-            Some(DESKTOP_CLIENT),
-        )
-        .await;
+    let attempts = [
+        ("hail-desktop", wrong.as_str(), Some(LOOPBACK)),
+        ("hail-cli", verifier.as_str(), Some(LOOPBACK)),
+        (
+            "hail-desktop",
+            verifier.as_str(),
+            Some("http://127.0.0.1:53112/cb"),
+        ),
+        ("hail-desktop", verifier.as_str(), None),
+    ];
+    for (client, verifier, redirect) in attempts {
+        assert_invalid_grant(&exchange_as(&harness, client, &code, verifier, redirect).await);
+    }
+    let attempts: i32 = sqlx::query_scalar(
+        "select failed_attempts from authorization_code where consumed_at is null",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .unwrap();
+    assert_eq!(attempts, 4);
+    let matching = exchange_as(&harness, "hail-desktop", &code, &verifier, Some(LOOPBACK)).await;
     assert_eq!(matching.status, StatusCode::OK, "{}", matching.text);
 
     let unknown = Secret::new("A".repeat(43));
@@ -178,6 +176,37 @@ async fn pkce_client_and_redirect_must_match_and_a_failed_attempt_burns_the_code
             .exchange(&unknown, &verifier, Some(DESKTOP_CLIENT))
             .await,
     );
+    assert!(
+        !harness
+            .audit_text()
+            .await
+            .contains("authorization_code_abuse")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn five_failed_exchanges_burn_the_code_and_are_audited() {
+    let harness = Harness::new(4).await;
+    let user = harness.user("bea@own.test").await;
+    let (code, verifier) = harness.code(user, "hail-desktop", None, None).await;
+    let wrong = format!("{}x", &verifier[..verifier.len() - 1]);
+    for _ in 0..5 {
+        assert_invalid_grant(&harness.exchange(&code, &wrong, Some(DESKTOP_CLIENT)).await);
+    }
+    assert_invalid_grant(
+        &harness
+            .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
+            .await,
+    );
+    let audit = harness.audit_text().await;
+    assert_eq!(
+        audit.matches("authorization_code_abuse").count(),
+        1,
+        "{audit}"
+    );
+    assert!(!audit.contains(code.expose()) && !audit.contains(&verifier));
     harness.finish().await;
 }
 
@@ -280,6 +309,14 @@ async fn a_reused_refresh_token_revokes_the_family_and_is_audited() {
     let second = issued(&harness.refresh(&first.refresh).await);
 
     assert_invalid_grant(&harness.refresh(&first.refresh).await);
+    let (family_revoked, session_revoked): (bool, bool) = sqlx::query_as(
+        "select f.revoked_at is not null, s.revoked_at is not null from refresh_family f \
+         join session s on s.id = f.session_id",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .unwrap();
+    assert!(family_revoked && session_revoked);
     assert_invalid_grant(&harness.refresh(&second.refresh).await);
     assert_invalid_token(&harness.device(&second.access).await);
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::secrets::{KEK_A, KEK_B, store};
+use common::secrets::{KEK_B, store};
 use hail_server::store::signing_keys::{self, SigningKeyStatus};
 use hail_server::tokens::jwt::Rejection;
 use hail_server::tokens::keys::RETIRED_KEY_GRACE;
@@ -15,16 +15,9 @@ use hail_server::tokens::{AccessError, AccessRejection, ManualClock, TokenServic
 use ring::rand::SystemRandom;
 use ring::signature::Ed25519KeyPair;
 use time::Duration;
-use tokens_support::{DESKTOP_CLIENT, Harness, issued, settings};
+use tokens_support::{DESKTOP_CLIENT, Harness, count, issued, secret_store, settings};
 
 const SIGNING_SECRETS: &str = "select count(*) from secret where purpose = 'signing_key'";
-
-async fn signing_secrets(harness: &Harness) -> i64 {
-    sqlx::query_scalar(SIGNING_SECRETS)
-        .fetch_one(&harness.pool)
-        .await
-        .unwrap()
-}
 
 fn kid_of(token: &str) -> String {
     let header = token.split('.').next().unwrap();
@@ -67,13 +60,15 @@ async fn tokens_of_a_retired_key_verify_until_the_key_is_removed() {
         rejection(harness.tokens.verify_access_token(&before.access).await),
         AccessRejection::Token(Rejection::UnknownKey)
     );
-    harness.tokens.maintain().await.unwrap();
+    let cleanup = harness.tokens.clean_up().await.unwrap();
+    assert!(cleanup.ran);
+    assert_eq!(cleanup.keys, 1);
     let keys = signing_keys::list(&harness.pool, &harness.scope)
         .await
         .unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].kid, rotation.kid);
-    assert_eq!(signing_secrets(&harness).await, 1);
+    assert_eq!(count(&harness.pool, SIGNING_SECRETS).await, 1);
 
     let fresh = harness.sign_in(ada, None).await;
     assert_eq!(kid_of(&fresh.access), rotation.kid);
@@ -87,7 +82,7 @@ async fn tokens_of_a_retired_key_verify_until_the_key_is_removed() {
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn two_servers_on_an_empty_table_create_exactly_one_active_key() {
     let harness = Harness::new(4).await;
-    let shared = Arc::new(store(&harness.pool, KEK_A, &[]));
+    let shared = secret_store(&harness.pool);
     for _ in 0..5 {
         sqlx::query("delete from signing_key")
             .execute(&harness.pool)
@@ -116,7 +111,7 @@ async fn two_servers_on_an_empty_table_create_exactly_one_active_key() {
             .unwrap();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].status, SigningKeyStatus::Active);
-        assert_eq!(signing_secrets(&harness).await, 1);
+        assert_eq!(count(&harness.pool, SIGNING_SECRETS).await, 1);
     }
     harness.finish().await;
 }
@@ -255,6 +250,63 @@ async fn tokens_signed_by_a_foreign_key_are_rejected_whatever_their_kid() {
     assert_eq!(
         harness.device(&signed_in.access).await.status,
         StatusCode::OK
+    );
+    harness.finish().await;
+}
+
+fn rotate_key(harness: &Harness, flags: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hail-server"))
+        .args(["tokens", "rotate-key"])
+        .args(flags)
+        .env_clear()
+        .env("HAIL_DATABASE_URL", &harness.database.url)
+        .env("HAIL_SECRETS_KEK", common::secrets::KEK_A)
+        .env("HAIL_LOG_LEVEL", "warn")
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn purging_old_keys_needs_confirmation_and_refuses_every_earlier_token() {
+    let harness = Harness::new(4).await;
+    let ada = harness.user("ada@own.test").await;
+    let before = harness.sign_in(ada, None).await;
+    harness.tokens.rotate_signing_key().await.unwrap();
+    let unconfirmed = rotate_key(&harness, &["--purge-old"]);
+    assert!(!unconfirmed.status.success());
+    assert!(String::from_utf8_lossy(&unconfirmed.stderr).contains("--yes"));
+    assert_eq!(
+        count(&harness.pool, "select count(*) from signing_key").await,
+        2
+    );
+
+    let purged = rotate_key(&harness, &["--purge-old", "--yes"]);
+    assert!(purged.status.success(), "{purged:?}");
+    let keys = signing_keys::list(&harness.pool, &harness.scope)
+        .await
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(count(&harness.pool, SIGNING_SECRETS).await, 1);
+    assert!(String::from_utf8_lossy(&purged.stdout).contains(&keys[0].kid));
+
+    let fresh = TokenService::new(
+        harness.pool.clone(),
+        settings(),
+        Arc::new(ManualClock::starting_now()),
+        secret_store(&harness.pool),
+    )
+    .unwrap();
+    assert_eq!(
+        rejection(fresh.verify_access_token(&before.access).await),
+        AccessRejection::Token(Rejection::UnknownKey)
+    );
+    fresh.prepare().await.unwrap();
+    assert!(
+        harness
+            .audit_text()
+            .await
+            .contains("cli signing_keys_purged")
     );
     harness.finish().await;
 }

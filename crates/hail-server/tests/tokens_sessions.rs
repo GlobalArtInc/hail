@@ -24,6 +24,12 @@ async fn devices_are_reused_only_by_their_user_while_active() {
     let again = harness.sign_in(ada, Some(&device)).await;
     assert_eq!(again.device_id.as_deref(), Some(device.as_str()));
     assert_invalid_token(&harness.device(&first.access).await);
+    let audit = harness.audit_text().await;
+    assert_eq!(
+        audit.matches("device_session_replaced").count(),
+        1,
+        "{audit}"
+    );
     assert_eq!(harness.device(&again.access).await.status, StatusCode::OK);
 
     let foreign = harness.sign_in(bob, Some(&device)).await;
@@ -229,5 +235,35 @@ async fn tokens_codes_and_verifiers_never_reach_logs_or_debug_output() {
         assert!(!logs.contains(secret), "a secret reached the logs");
         assert!(!printed.contains(secret), "a secret reached debug output");
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_device_update_whose_body_stops_arriving_is_answered_with_408() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let harness = Harness::new(4).await;
+    let ada = harness.user("ada@own.test").await;
+    let signed_in = harness.sign_in(ada, None).await;
+    let (address, mut servers) = tokens_support::serve_router(harness.router.clone()).await;
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "PUT /api/v1/me/device HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {}\r\nhail-client: {DESKTOP_CLIENT}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{\"model\":",
+        signed_in.access
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut response = vec![0; 2048];
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        stream.read(&mut response),
+    )
+    .await
+    .expect("the server kept waiting for the body")
+    .unwrap();
+    let text = String::from_utf8_lossy(&response[..read]).to_string();
+    assert!(text.starts_with("HTTP/1.1 408"), "{text}");
+    assert!(text.contains("body_timeout"), "{text}");
+    servers.shut_down(std::time::Duration::from_secs(1)).await;
     harness.finish().await;
 }

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,12 +11,13 @@ use hail_proto::Secret;
 use hail_proto::auth::{
     AuthorizationCodeGrant, ClientId, FormBody, RefreshTokenGrant, RevokeRequest, TokenRequest,
 };
+use hail_server::config::TrustedProxies;
 use hail_server::config::{DiscoveryConfig, TokenConfig};
 use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
-use hail_server::oauth::OAuthState;
-use hail_server::secrets::PgSecretStore;
+use hail_server::oauth::{OAuthLimits, OAuthState};
+use hail_server::secrets::{PgSecretStore, SecretFuture, SecretRef, SecretStore};
 use hail_server::store::{self, OrgScope, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{CodeParams, ManualClock, TokenService, TokenSettings};
@@ -24,6 +26,10 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use hail_server::serve::{ConnectionLimits, Servers};
+use tokio::net::TcpListener;
 
 use crate::common::TestDb;
 use crate::common::secrets::{KEK_A, store};
@@ -46,8 +52,32 @@ pub fn app_state(pool: PgPool) -> AppState {
     }
 }
 
-pub fn router(pool: PgPool, tokens: TokenService, rate_limit: u32) -> Router {
-    http::app_router(app_state(pool), OAuthState::new(tokens, rate_limit), true)
+pub fn limits(failed_attempts_per_minute: u32, requests_per_minute: u32) -> OAuthLimits {
+    OAuthLimits {
+        failed_attempts_per_minute,
+        requests_per_minute,
+        trusted_proxies: TrustedProxies::default(),
+    }
+}
+
+pub fn router(pool: PgPool, tokens: TokenService, limits: OAuthLimits) -> Router {
+    http::app_router(app_state(pool), OAuthState::new(tokens, limits), true)
+}
+
+pub fn secret_store(pool: &PgPool) -> Arc<dyn SecretStore> {
+    Arc::new(store(pool, KEK_A, &[]))
+}
+
+pub fn service_with(
+    pool: &PgPool,
+    clock: Arc<ManualClock>,
+    secrets: Arc<dyn SecretStore>,
+) -> TokenService {
+    TokenService::new(pool.clone(), settings(), clock, secrets).unwrap()
+}
+
+pub async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
 pub fn lazy_pool() -> PgPool {
@@ -172,7 +202,7 @@ impl Harness {
         let secrets = Arc::new(store(&pool, KEK_A, &[]));
         let tokens =
             TokenService::new(pool.clone(), settings(), clock.clone(), secrets.clone()).unwrap();
-        let router = router(pool.clone(), tokens.clone(), 10_000);
+        let router = router(pool.clone(), tokens.clone(), limits(10_000, 100_000));
         Harness {
             database,
             pool,
@@ -313,4 +343,43 @@ pub fn assert_invalid_grant(reply: &Reply) {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.text);
     assert_eq!(reply.body["error"], "invalid_grant");
     assert_not_cached(reply);
+}
+
+pub async fn serve_router(router: Router) -> (SocketAddr, Servers) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut servers = Servers::new(ConnectionLimits::default());
+    servers.spawn(listener, router);
+    (address, servers)
+}
+
+pub struct HangingStore;
+
+impl SecretStore for HangingStore {
+    fn put<'a>(&'a self, _: &'a OrgScope, _: &'a str, _: &'a [u8]) -> SecretFuture<'a, SecretRef> {
+        Box::pin(std::future::pending())
+    }
+
+    fn get<'a>(
+        &'a self,
+        _: &'a OrgScope,
+        _: &'a str,
+        _: &'a SecretRef,
+    ) -> SecretFuture<'a, Zeroizing<Vec<u8>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn replace<'a>(
+        &'a self,
+        _: &'a OrgScope,
+        _: &'a str,
+        _: &'a SecretRef,
+        _: &'a [u8],
+    ) -> SecretFuture<'a, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn delete<'a>(&'a self, _: &'a OrgScope, _: &'a str, _: &'a SecretRef) -> SecretFuture<'a, ()> {
+        Box::pin(std::future::pending())
+    }
 }
