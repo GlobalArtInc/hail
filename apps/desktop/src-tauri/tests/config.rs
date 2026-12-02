@@ -88,3 +88,17 @@ fn no_dangerous_plugins_or_features_are_linked() {
         assert!(!tauri.contains(feature), "tauri feature {feature} enabled");
     }
 }
+
+#[test]
+fn the_core_event_name_matches_the_frontend_contract() {
+    let path = root().join("../src/backend/tauri/contract.ts");
+    let contract = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    let declaration = format!(
+        "export const CORE_EVENT_NAME = '{}';",
+        hail_desktop::CORE_EVENT
+    );
+    assert!(
+        contract.lines().any(|line| line.trim() == declaration),
+        "contract.ts must declare {declaration}"
+    );
+}
