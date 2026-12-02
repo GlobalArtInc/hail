@@ -3,6 +3,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::app_menu;
 use crate::error::{ErrorCode, report};
 use crate::windows;
 
@@ -107,7 +108,7 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         ITEM_OPEN => windows::show_main(app),
         ITEM_SETTINGS => windows::open_settings(app),
         ITEM_QUIT => app.exit(0),
-        ITEM_DND | ITEM_STATUS => {}
+        ITEM_DND | ITEM_STATUS | app_menu::ITEM_QUIT => {}
         other => report("tray menu", &format_args!("unknown item {other}")),
     }
 }

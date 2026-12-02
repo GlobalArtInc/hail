@@ -1,3 +1,4 @@
+mod app_menu;
 mod bridge;
 mod commands;
 mod error;
@@ -76,6 +77,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             windows::show_main(app);
         }))
+        .menu(app_menu::build)
+        .on_menu_event(app_menu::on_menu_event)
         .invoke_handler(invoke_handler())
         .on_window_event(lifecycle::on_window_event)
         .setup(setup)
