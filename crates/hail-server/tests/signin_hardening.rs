@@ -202,6 +202,34 @@ async fn passwords_match_in_nfkc_form() {
     harness.finish().await;
 }
 
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn set_and_reset_store_passwords_in_nfkc_form() {
+    let harness = SigninHarness::new().await;
+    let ada = harness
+        .user(
+            "ada@example.com",
+            Some("\u{ff50}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}\u{3000}\u{ff4c}\u{ff4f}\u{ff4e}\u{ff47}\u{ff45}\u{ff52}"),
+            false,
+        )
+        .await;
+    harness.sign_in("ada@example.com", "password longer").await;
+    harness
+        .reset(Reset {
+            user_id: ada,
+            password: &Secret::new("cafe\u{301} cre\u{300}me bru\u{302}le\u{301}e"),
+            must_change: false,
+            policy: PolicyCheck::Skip,
+            actor: AuditActor::System,
+        })
+        .await
+        .unwrap();
+    harness
+        .sign_in("ada@example.com", "caf\u{e9} cr\u{e8}me br\u{fb}l\u{e9}e")
+        .await;
+    harness.finish().await;
+}
+
 async fn at_change_step(harness: &SigninHarness) -> signin_support::Started {
     let started = harness.start().await;
     let reply = harness
