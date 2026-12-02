@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, de};
 use sqlx::postgres::PgConnectOptions;
 use tracing::level_filters::LevelFilter;
 use url::Url;
+use zeroize::Zeroizing;
 
 pub const ENV_PREFIX: &str = "HAIL_";
 
@@ -23,6 +24,8 @@ const DEFAULT_MIN_CLIENT_VERSION: &str = "1.0.0";
 const DEFAULT_SERVER_NAME: &str = "Hail";
 const MAX_NAME_CHARS: usize = 100;
 const MAX_LOGO_CHARS: usize = 2048;
+const DEFAULT_ORGANISATION_SLUG: &str = "default";
+const MAX_SLUG_CHARS: usize = 63;
 const DEFAULT_ACCESS_TTL_SECS: u64 = 600;
 const DEFAULT_REFRESH_TTL_SECS: u64 = 30 * 24 * 3600;
 const DEFAULT_SIGNING_KEY_ROTATION_DAYS: u64 = 30;
@@ -43,11 +46,16 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_DISCOVERY_MIN_CLIENT_VERSION",
     "HAIL_DISCOVERY_BRANDING_NAME",
     "HAIL_DISCOVERY_BRANDING_LOGO",
+    "HAIL_ORGANISATION_NAME",
+    "HAIL_ORGANISATION_SLUG",
     "HAIL_DATABASE_URL",
     "HAIL_DATABASE_URL_FILE",
     "HAIL_DATABASE_MAX_CONNECTIONS",
     "HAIL_LOG_LEVEL",
     "HAIL_LOG_FORMAT",
+    "HAIL_SECRETS_KEK",
+    "HAIL_SECRETS_KEK_FILE",
+    "HAIL_SECRETS_PREVIOUS_KEKS_FILES",
     "HAIL_TOKENS_ACCESS_TTL_SECS",
     "HAIL_TOKENS_REFRESH_TTL_SECS",
     "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
@@ -85,6 +93,27 @@ impl fmt::Debug for Secret {
     }
 }
 
+#[derive(Clone)]
+pub enum KekSource {
+    Value(Zeroizing<String>),
+    File(PathBuf),
+}
+
+impl fmt::Debug for KekSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KekSource::Value(_) => f.write_str("Value(<redacted>)"),
+            KekSource::File(path) => f.debug_tuple("File").field(path).finish(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SecretsConfig {
+    pub kek: Option<KekSource>,
+    pub previous_keks_files: Vec<PathBuf>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
     Json,
@@ -95,8 +124,10 @@ pub enum LogFormat {
 pub struct Config {
     pub server: ServerConfig,
     pub discovery: DiscoverySettings,
+    pub organisation: OrganisationConfig,
     pub database: DatabaseConfig,
     pub log: LogConfig,
+    pub secrets: SecretsConfig,
     pub tokens: TokenConfig,
 }
 
@@ -138,6 +169,12 @@ pub struct DiscoverySettings {
 }
 
 #[derive(Debug, Clone)]
+pub struct OrganisationConfig {
+    pub name: String,
+    pub slug: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct DiscoveryConfig {
     pub issuer: Issuer,
     pub name: String,
@@ -162,8 +199,10 @@ pub struct LogConfig {
 struct RawConfig {
     server: RawServer,
     discovery: RawDiscovery,
+    organisation: RawOrganisation,
     database: RawDatabase,
     log: RawLog,
+    secrets: RawSecrets,
     tokens: RawTokens,
 }
 
@@ -195,6 +234,13 @@ struct RawDiscovery {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
+struct RawOrganisation {
+    name: Option<String>,
+    slug: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
 struct RawBranding {
     name: Option<String>,
     logo: Option<String>,
@@ -216,6 +262,15 @@ struct RawLog {
     format: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawSecrets {
+    #[serde(deserialize_with = "wiped_secret_string")]
+    kek: Option<Zeroizing<String>>,
+    kek_file: Option<PathBuf>,
+    previous_keks_files: Option<Vec<PathBuf>>,
+}
+
 fn secret_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -225,6 +280,13 @@ where
         Some(toml::Value::String(value)) => Ok(Some(value)),
         Some(_) => Err(de::Error::custom("must be a string")),
     }
+}
+
+fn wiped_secret_string<'de, D>(deserializer: D) -> Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(secret_string(deserializer)?.map(Zeroizing::new))
 }
 
 impl RawConfig {
@@ -248,6 +310,11 @@ impl RawConfig {
                     .or(self.database.max_connections),
             }
         };
+        let (kek, kek_file) = if top.secrets.kek.is_some() || top.secrets.kek_file.is_some() {
+            (top.secrets.kek, top.secrets.kek_file)
+        } else {
+            (self.secrets.kek, self.secrets.kek_file)
+        };
         RawConfig {
             server: RawServer {
                 listen: top.server.listen.or(self.server.listen),
@@ -269,10 +336,22 @@ impl RawConfig {
                     logo: top.discovery.branding.logo.or(self.discovery.branding.logo),
                 },
             },
+            organisation: RawOrganisation {
+                name: top.organisation.name.or(self.organisation.name),
+                slug: top.organisation.slug.or(self.organisation.slug),
+            },
             database,
             log: RawLog {
                 level: top.log.level.or(self.log.level),
                 format: top.log.format.or(self.log.format),
+            },
+            secrets: RawSecrets {
+                kek,
+                kek_file,
+                previous_keks_files: top
+                    .secrets
+                    .previous_keks_files
+                    .or(self.secrets.previous_keks_files),
             },
             tokens: RawTokens {
                 access_ttl_secs: top.tokens.access_ttl_secs.or(self.tokens.access_ttl_secs),
@@ -297,6 +376,15 @@ impl RawConfig {
         }
         Ok(())
     }
+
+    fn check_kek_exclusive(&self, source: &str) -> Result<(), ConfigError> {
+        if self.secrets.kek.is_some() && self.secrets.kek_file.is_some() {
+            return Err(ConfigError::Invalid(format!(
+                "secrets kek and kek_file are both set in {source}; set only one"
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
@@ -314,6 +402,12 @@ pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
         env.insert(key.to_owned(), value);
     }
     Ok(env)
+}
+
+pub fn forget_secret_env(env: &mut BTreeMap<String, String>) {
+    if let Some(value) = env.remove("HAIL_SECRETS_KEK") {
+        drop(Zeroizing::new(value));
+    }
 }
 
 pub fn unknown_env_keys(env: &BTreeMap<String, String>) -> Vec<&str> {
@@ -337,6 +431,25 @@ fn env_number<T: FromStr>(
         .transpose()
 }
 
+fn env_path_list(
+    env: &BTreeMap<String, String>,
+    name: &str,
+) -> Result<Option<Vec<PathBuf>>, ConfigError> {
+    let Some(value) = env.get(name) else {
+        return Ok(None);
+    };
+    if value.trim().is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let paths: Vec<PathBuf> = std::env::split_paths(value).collect();
+    if paths.iter().any(|path| path.as_os_str().is_empty()) {
+        return Err(ConfigError::Invalid(format!(
+            "{name} has an empty entry; separate paths with the platform path separator (`:` on Unix)"
+        )));
+    }
+    Ok(Some(paths))
+}
+
 fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
     let text = |name: &str| env.get(name).cloned();
     let layer = RawConfig {
@@ -354,6 +467,10 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
                 logo: text("HAIL_DISCOVERY_BRANDING_LOGO"),
             },
         },
+        organisation: RawOrganisation {
+            name: text("HAIL_ORGANISATION_NAME"),
+            slug: text("HAIL_ORGANISATION_SLUG"),
+        },
         database: RawDatabase {
             url: text("HAIL_DATABASE_URL"),
             url_file: text("HAIL_DATABASE_URL_FILE").map(PathBuf::from),
@@ -363,6 +480,11 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             level: text("HAIL_LOG_LEVEL"),
             format: text("HAIL_LOG_FORMAT"),
         },
+        secrets: RawSecrets {
+            kek: text("HAIL_SECRETS_KEK").map(Zeroizing::new),
+            kek_file: text("HAIL_SECRETS_KEK_FILE").map(PathBuf::from),
+            previous_keks_files: env_path_list(env, "HAIL_SECRETS_PREVIOUS_KEKS_FILES")?,
+        },
         tokens: RawTokens {
             access_ttl_secs: env_number(env, "HAIL_TOKENS_ACCESS_TTL_SECS")?,
             refresh_ttl_secs: env_number(env, "HAIL_TOKENS_REFRESH_TTL_SECS")?,
@@ -371,6 +493,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
+    layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
     Ok(layer)
 }
 
@@ -401,6 +524,7 @@ pub fn load_listen(
 fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
     let layer: RawConfig = read_toml(path)?;
     layer.check_secret_exclusive("the config file")?;
+    layer.check_kek_exclusive("the config file")?;
     Ok(layer)
 }
 
@@ -470,6 +594,23 @@ fn resolve_database_url(database: &RawDatabase) -> Result<Secret, ConfigError> {
     Ok(Secret(value))
 }
 
+fn resolve_secrets(secrets: RawSecrets) -> Result<SecretsConfig, ConfigError> {
+    let kek = match (secrets.kek, secrets.kek_file) {
+        (Some(value), None) => Some(KekSource::Value(value)),
+        (None, Some(path)) => Some(KekSource::File(path)),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(ConfigError::Invalid(
+                "secrets kek and kek_file are both set; set only one".to_owned(),
+            ));
+        }
+    };
+    Ok(SecretsConfig {
+        kek,
+        previous_keks_files: secrets.previous_keks_files.unwrap_or_default(),
+    })
+}
+
 fn parse_public_url(value: &str) -> Result<Issuer, ConfigError> {
     value.trim().parse().map_err(|_| {
         ConfigError::Invalid(
@@ -483,14 +624,65 @@ fn has_unsafe_char(value: &str) -> bool {
     value.chars().any(char::is_control)
 }
 
-fn parse_name(value: &str) -> Result<String, ConfigError> {
+fn parse_name(key: &str, value: &str) -> Result<String, ConfigError> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS || has_unsafe_char(name) {
         return Err(ConfigError::Invalid(format!(
-            "discovery.branding.name must be 1 to {MAX_NAME_CHARS} characters without control characters"
+            "{key} must be 1 to {MAX_NAME_CHARS} characters without control characters"
         )));
     }
     Ok(name.to_owned())
+}
+
+fn slug_from_name(name: &str) -> String {
+    let mut slug = String::new();
+    for character in name.chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let end = slug.len().min(MAX_SLUG_CHARS);
+    slug[..end].trim_end_matches('-').to_owned()
+}
+
+fn parse_slug(value: &str) -> Result<String, ConfigError> {
+    let slug = value.trim();
+    let valid = !slug.is_empty()
+        && slug.len() <= MAX_SLUG_CHARS
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if valid {
+        Ok(slug.to_owned())
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "organisation.slug must be 1 to {MAX_SLUG_CHARS} characters of a-z, 0-9 and `-`, not starting or ending with `-`"
+        )))
+    }
+}
+
+fn parse_organisation(raw: &RawOrganisation) -> Result<OrganisationConfig, ConfigError> {
+    let name = raw
+        .name
+        .as_deref()
+        .map(|value| parse_name("organisation.name", value))
+        .transpose()?;
+    let slug = match (raw.slug.as_deref(), name.as_deref()) {
+        (Some(value), _) => parse_slug(value)?,
+        (None, Some(name)) => Some(slug_from_name(name))
+            .filter(|derived| !derived.is_empty())
+            .unwrap_or_else(|| DEFAULT_ORGANISATION_SLUG.to_owned()),
+        (None, None) => DEFAULT_ORGANISATION_SLUG.to_owned(),
+    };
+    Ok(OrganisationConfig {
+        name: name.unwrap_or_else(|| DEFAULT_SERVER_NAME.to_owned()),
+        slug,
+    })
 }
 
 fn parse_min_client_version(value: &str) -> Result<String, ConfigError> {
@@ -678,7 +870,7 @@ impl Config {
             .transpose()?;
         let discovery = DiscoverySettings {
             name: match raw.discovery.branding.name.as_deref() {
-                Some(value) => parse_name(value)?,
+                Some(value) => parse_name("discovery.branding.name", value)?,
                 None => DEFAULT_SERVER_NAME.to_owned(),
             },
             min_client_version: match raw.discovery.min_client_version.as_deref() {
@@ -693,6 +885,8 @@ impl Config {
                 .map(parse_logo)
                 .transpose()?,
         };
+
+        let organisation = parse_organisation(&raw.organisation)?;
 
         let max_connections = raw
             .database
@@ -717,6 +911,7 @@ impl Config {
             None => LogFormat::Json,
             Some(value) => parse_format(value)?,
         };
+        let secrets = resolve_secrets(raw.secrets)?;
         let tokens = parse_tokens(&raw.tokens)?;
 
         Ok(Config {
@@ -728,11 +923,13 @@ impl Config {
                 public_url,
             },
             discovery,
+            organisation,
             database: DatabaseConfig {
                 url,
                 max_connections,
             },
             log: LogConfig { level, format },
+            secrets,
             tokens,
         })
     }
@@ -1017,6 +1214,100 @@ mod tests {
     }
 
     #[test]
+    fn secrets_load_from_file_and_env_with_one_kek_source_per_layer() {
+        const KEK: &str = "q83vASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4k=";
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[database]\nurl = \"{ENV_URL}\"\n[secrets]\nkek = \"{KEK}\"\nprevious_keks_files = [\"/run/old-1\", \"/run/old-2\"]\n"
+            ),
+        );
+        let from_file = Config::load(Some(&path), &BTreeMap::new()).unwrap();
+        assert!(
+            matches!(&from_file.secrets.kek, Some(KekSource::Value(value)) if value.as_str() == KEK)
+        );
+        assert_eq!(
+            from_file.secrets.previous_keks_files,
+            vec![PathBuf::from("/run/old-1"), PathBuf::from("/run/old-2")]
+        );
+        assert!(!format!("{from_file:?}").contains(&KEK[..20]));
+
+        let overridden = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_SECRETS_KEK_FILE", "/run/kek"),
+                ("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "/run/a:/run/b"),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            matches!(&overridden.secrets.kek, Some(KekSource::File(file)) if file == Path::new("/run/kek"))
+        );
+        assert_eq!(
+            overridden.secrets.previous_keks_files,
+            vec![PathBuf::from("/run/a"), PathBuf::from("/run/b")]
+        );
+        let cleared = Config::load(
+            Some(&path),
+            &env(&[("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "")]),
+        )
+        .unwrap();
+        assert!(cleared.secrets.previous_keks_files.is_empty());
+
+        let none = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert!(none.secrets.kek.is_none() && none.secrets.previous_keks_files.is_empty());
+
+        let both = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SECRETS_KEK", KEK),
+                ("HAIL_SECRETS_KEK_FILE", "/run/kek"),
+            ]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            both.contains("both set") && !both.contains(&KEK[..20]),
+            "{both}"
+        );
+        let empty_entry = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "/run/a::/run/b"),
+            ]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(empty_entry.contains("empty entry"), "{empty_entry}");
+        let path = write(&dir, "wrong.toml", "[secrets]\nkek = 918273645546372819\n");
+        let wrong_type = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            wrong_type.contains("must be a string") && !wrong_type.contains("918273645546372819"),
+            "{wrong_type}"
+        );
+    }
+
+    #[test]
+    fn the_kek_value_leaves_the_environment_map_once_loaded() {
+        const KEK: &str = "q83vASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4k=";
+        let mut variables = env(&[("HAIL_DATABASE_URL", ENV_URL), ("HAIL_SECRETS_KEK", KEK)]);
+        let config = Config::load(None, &variables).unwrap();
+        forget_secret_env(&mut variables);
+        assert!(!variables.contains_key("HAIL_SECRETS_KEK"));
+        assert!(variables.contains_key("HAIL_DATABASE_URL"));
+        assert!(
+            matches!(&config.secrets.kek, Some(KekSource::Value(value)) if value.as_str() == KEK)
+        );
+        assert!(!format!("{variables:?} {config:?}").contains(&KEK[..20]));
+    }
+
+    #[test]
     fn token_settings_default_and_load_from_file_and_env() {
         let defaults = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
         assert_eq!(defaults.tokens, TokenConfig::default());
@@ -1106,5 +1397,106 @@ mod tests {
         let config = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
         let printed = format!("{config:?}");
         assert!(!printed.contains("env_pass_4c1"));
+    }
+
+    #[test]
+    fn organisation_defaults_derive_the_slug_and_validate() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all))
+        };
+        let defaults = load(&[]).unwrap().organisation;
+        assert_eq!(
+            (defaults.name.as_str(), defaults.slug.as_str()),
+            ("Hail", "default")
+        );
+        let derived = load(&[("HAIL_ORGANISATION_NAME", "  Acme Telecom, Inc.  ")])
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (derived.name.as_str(), derived.slug.as_str()),
+            ("Acme Telecom, Inc.", "acme-telecom-inc")
+        );
+        let unconvertible = load(&[("HAIL_ORGANISATION_NAME", "Телеком")])
+            .unwrap()
+            .organisation;
+        assert_eq!(unconvertible.slug, "default");
+        let explicit = load(&[
+            ("HAIL_ORGANISATION_NAME", "Acme"),
+            ("HAIL_ORGANISATION_SLUG", "acme-eu"),
+        ])
+        .unwrap()
+        .organisation;
+        assert_eq!(explicit.slug, "acme-eu");
+        for bad in ["", "Acme", "-acme", "acme-", "a_b", &"a".repeat(64)] {
+            let error = load(&[("HAIL_ORGANISATION_SLUG", bad)])
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("organisation.slug"), "{bad}: {error}");
+        }
+        let error = load(&[("HAIL_ORGANISATION_NAME", " ")])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("organisation.name"), "{error}");
+    }
+
+    #[test]
+    fn organisation_toml_layer_loses_to_env_per_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nname = \"From File\"\nslug = \"from-file\"\n",
+        );
+        let from_file = Config::load(Some(&path), &BTreeMap::new())
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (from_file.name.as_str(), from_file.slug.as_str()),
+            ("From File", "from-file")
+        );
+        let mixed = Config::load(Some(&path), &env(&[("HAIL_ORGANISATION_NAME", "From Env")]))
+            .unwrap()
+            .organisation;
+        assert_eq!(
+            (mixed.name.as_str(), mixed.slug.as_str()),
+            ("From Env", "from-file")
+        );
+        let derived = write(
+            &dir,
+            "name-only.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nname = \"Derived Name\"\n",
+        );
+        let slug_from_env = Config::load(
+            Some(&derived),
+            &env(&[("HAIL_ORGANISATION_SLUG", "env-slug")]),
+        )
+        .unwrap()
+        .organisation;
+        assert_eq!(slug_from_env.slug, "env-slug");
+        let unknown = write(
+            &dir,
+            "unknown.toml",
+            "[database]\nurl = \"postgres://u:p@h/db\"\n[organisation]\nlabel = \"x\"\n",
+        );
+        assert!(Config::load(Some(&unknown), &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn organisation_name_length_boundary_is_one_hundred_characters() {
+        let load = |name: &str| {
+            Config::load(
+                None,
+                &env(&[
+                    ("HAIL_DATABASE_URL", ENV_URL),
+                    ("HAIL_ORGANISATION_NAME", name),
+                ]),
+            )
+        };
+        let longest = "a".repeat(100);
+        assert_eq!(load(&longest).unwrap().organisation.name, longest);
+        let error = load(&"a".repeat(101)).unwrap_err().to_string();
+        assert!(error.contains("organisation.name"), "{error}");
     }
 }

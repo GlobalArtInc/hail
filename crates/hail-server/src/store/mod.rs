@@ -21,7 +21,7 @@ use sqlx::postgres::{PgQueryResult, PgRow};
 use sqlx::{Decode, Postgres, Row, Type};
 
 pub use error::StoreError;
-pub use scope::{OrgScope, ensure_single_organisation};
+pub use scope::{OrgScope, ensure_single_organisation, ensure_single_organisation_in};
 
 fn column<'r, T>(row: &'r PgRow, name: &'static str) -> Result<T, StoreError>
 where

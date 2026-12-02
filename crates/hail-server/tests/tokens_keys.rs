@@ -7,15 +7,24 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::secrets::{KEK_A, KEK_B, store};
 use hail_server::store::signing_keys::{self, SigningKeyStatus};
 use hail_server::tokens::jwt::Rejection;
 use hail_server::tokens::keys::RETIRED_KEY_GRACE;
-use hail_server::tokens::secrets_contract::{MemorySecretStore, SecretStore};
 use hail_server::tokens::{AccessError, AccessRejection, ManualClock, TokenService};
 use ring::rand::SystemRandom;
 use ring::signature::Ed25519KeyPair;
 use time::Duration;
 use tokens_support::{DESKTOP_CLIENT, Harness, issued, settings};
+
+const SIGNING_SECRETS: &str = "select count(*) from secret where purpose = 'signing_key'";
+
+async fn signing_secrets(harness: &Harness) -> i64 {
+    sqlx::query_scalar(SIGNING_SECRETS)
+        .fetch_one(&harness.pool)
+        .await
+        .unwrap()
+}
 
 fn kid_of(token: &str) -> String {
     let header = token.split('.').next().unwrap();
@@ -64,7 +73,7 @@ async fn tokens_of_a_retired_key_verify_until_the_key_is_removed() {
         .unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].kid, rotation.kid);
-    assert_eq!(harness.secrets.len(), 1);
+    assert_eq!(signing_secrets(&harness).await, 1);
 
     let fresh = harness.sign_in(ada, None).await;
     assert_eq!(kid_of(&fresh.access), rotation.kid);
@@ -78,9 +87,13 @@ async fn tokens_of_a_retired_key_verify_until_the_key_is_removed() {
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn two_servers_on_an_empty_table_create_exactly_one_active_key() {
     let harness = Harness::new(4).await;
-    let shared = Arc::new(MemorySecretStore::new());
+    let shared = Arc::new(store(&harness.pool, KEK_A, &[]));
     for _ in 0..5 {
         sqlx::query("delete from signing_key")
+            .execute(&harness.pool)
+            .await
+            .unwrap();
+        sqlx::query("delete from secret where purpose = 'signing_key'")
             .execute(&harness.pool)
             .await
             .unwrap();
@@ -103,11 +116,7 @@ async fn two_servers_on_an_empty_table_create_exactly_one_active_key() {
             .unwrap();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].status, SigningKeyStatus::Active);
-        assert_eq!(shared.len(), 1);
-        shared
-            .delete(&harness.scope, &keys[0].secret_ref.parse().unwrap())
-            .await
-            .unwrap();
+        assert_eq!(signing_secrets(&harness).await, 1);
     }
     harness.finish().await;
 }
@@ -178,7 +187,7 @@ async fn a_server_without_the_private_key_refuses_to_issue_but_still_verifies() 
         harness.pool.clone(),
         settings(),
         Arc::new(ManualClock::starting_now()),
-        Arc::new(MemorySecretStore::new()),
+        Arc::new(store(&harness.pool, KEK_B, &[])),
     )
     .unwrap();
     let error = stranger.prepare().await.unwrap_err().to_string();

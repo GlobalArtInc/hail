@@ -518,6 +518,23 @@ account templates. Strings through OwnLate.
 - **Database transport and secrets.** For a database outside the local host put `sslmode=verify-full`
   in the connection URL. Files named by `*_file` settings should be readable only by the service user
   (mode 0400); in Podman and Kubernetes mount them as secrets.
+- **Organisation.** `[organisation] name` (default "Hail") and `slug` (default derived from the name,
+  else `default`; `HAIL_ORGANISATION_NAME`, `HAIL_ORGANISATION_SLUG`). The server creates the single
+  organisation and the `local` password sign-in method on first start; later starts change nothing, and a
+  method an administrator disabled stays disabled. A `local` method deleted by hand is created again at the
+  next start.
+- **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
+  encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
+  `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the
+  process environment) and, only while rotating, `previous_keks_files`. `hail-server keys generate --out
+  <file>` writes a new key with mode 0600 and never prints it; `keys status` lists fingerprints and how many
+  secrets each wraps; `keys check` verifies that every stored secret opens. The server refuses to start when
+  a stored secret cannot be opened. Back the KEK up separately from database dumps: without it the stored
+  passwords are lost.
+- **KEK rotation.** Generate a new key; on every replica set `kek_file` to the new key and
+  `previous_keks_files` to the old one and restart; run `hail-server keys rotate` once (it re-wraps data
+  keys, never re-encrypts data, and can be repeated); when `keys status` shows only the new fingerprint,
+  remove `previous_keks_files`.
 
 ## 11. Server security
 

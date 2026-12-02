@@ -205,7 +205,7 @@ async fn tokens_codes_and_verifiers_never_reach_logs_or_debug_output() {
         .await
         .unwrap_err();
     let printed = format!(
-        "{:?} {error} {error:?} {:?} {:?}",
+        "{:?} {error} {error:?} {:?}",
         hail_server::tokens::IssuedTokens {
             access_token: hail_proto::Secret::new(first.access.clone()),
             refresh_token: hail_proto::Secret::new(first.refresh.clone()),
@@ -213,7 +213,6 @@ async fn tokens_codes_and_verifiers_never_reach_logs_or_debug_output() {
             device_id: None,
         },
         grant,
-        harness.secrets,
     );
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("refresh token presented again"), "{logs}");

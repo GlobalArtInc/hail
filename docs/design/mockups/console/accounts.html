@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIP accounts · Hail console</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="../mock.css">
+<script src="../mock.js" defer></script>
+</head>
+<body class="console">
+<a class="skip-link" href="#main"><span data-i18n="console.common.skip">Skip to content</span></a>
+<div class="console-head">
+<div class="dev-banner dev-only" role="status"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="console.dev.banner">Development mode. This server is for local testing only and must not hold real accounts.</span></div>
+<header class="topbar">
+<input type="checkbox" id="nav-toggle" class="visually-hidden" aria-controls="sidebar">
+<label for="nav-toggle" class="btn btn-ghost btn-icon nav-burger" title="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg><span class="visually-hidden">Menu</span></label>
+<a class="brand" href="overview.html"><svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="9" fill="var(--color-accent-solid)"/><path d="M10 8v16M10 17.5c0-3 2-5 4.5-5S19 14.5 19 17.5V24" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M21.5 7.5a5 5 0 0 1 3 3" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span>Hail</span><span class="brand-sub">Example Corp</span></a>
+<span class="spacer"></span>
+<span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span>
+<details class="user-menu">
+<summary aria-label="Account menu"><span class="avatar">RC</span><span class="user-name">Rui Costa</span><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+<div class="menu-pop" role="menu">
+<p class="menu-meta"><span data-i18n="console.user_menu.signed_in_as">Signed in as rui.costa@example.com</span><br><span data-i18n="console.roles.admin">Administrator</span></p>
+<hr>
+<button type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z"/></svg><span data-i18n="console.user_menu.appearance">Appearance: follow system</span></button>
+<button type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg><span data-i18n="console.user_menu.language">Language: English</span></button>
+<hr>
+<a href="login.html" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/></svg><span data-i18n="console.user_menu.sign_out">Sign out</span></a>
+</div>
+</details>
+</header>
+</div>
+<div class="layout">
+<label for="nav-toggle" class="nav-scrim"><span class="visually-hidden">Close menu</span></label>
+<nav class="sidebar" id="sidebar" aria-label="Main navigation">
+<div class="row" style="justify-content:flex-end"><label for="nav-toggle" class="btn btn-ghost btn-icon sidebar-close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="visually-hidden">Close menu</span></label></div>
+<ul class="nav" >
+<li><a href="overview.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="5" rx="1.5"/><rect x="13" y="11" width="7" height="9" rx="1.5"/><rect x="4" y="15" width="7" height="5" rx="1.5"/></svg><span data-i18n="console.nav.overview">Overview</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.people"><span data-i18n="console.nav.section.people">People</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.people">
+<li><a href="users.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span data-i18n="console.nav.users">Users</span></a></li>
+<li><a href="groups.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span data-i18n="console.nav.groups">Groups</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.telephony"><span data-i18n="console.nav.section.telephony">Telephony</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.telephony">
+<li><a href="sip-servers.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg><span data-i18n="console.nav.sip_servers">SIP servers</span></a></li>
+<li><a href="accounts.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h10"/></svg><span data-i18n="console.nav.accounts">SIP accounts</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.access"><span data-i18n="console.nav.section.access">Access</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.access">
+<li><a href="methods.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/></svg><span data-i18n="console.nav.methods">Sign-in methods</span></a></li>
+<li><a href="policies.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="14" r="2" fill="currentColor"/><circle cx="12" cy="8" r="2" fill="currentColor"/><circle cx="19" cy="16" r="2" fill="currentColor"/></svg><span data-i18n="console.nav.policies">Policies</span></a></li>
+<li><a href="devices.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19"/></svg><span data-i18n="console.nav.devices">Devices</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.records"><span data-i18n="console.nav.section.records">Records</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.records">
+<li><a href="audit.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M15 3.5V8h4M9.5 12h5M9.5 16h5"/></svg><span data-i18n="console.nav.audit">Audit log</span></a></li>
+</ul>
+<div class="sidebar-foot">
+<span><span data-i18n="console.footer.version">Hail server 1.0.0</span></span>
+<span class="mono">hail.example.com</span>
+<a href="#"><span data-i18n="console.footer.docs">Administrator guide</span></a>
+</div>
+</nav>
+<main id="main" class="content" tabindex="-1">
+<div class="content-inner">
+<div class="page-head"><div><h1><span data-i18n="console.accounts.title">SIP accounts</span></h1><p><span data-i18n="console.accounts.description">Lines on your PBXs and who gets them. Assign an account to a person, or to a group to make it a shared line.</span></p></div><div class="actions"><button type="button" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="console.accounts.add">Add SIP account</span></button></div></div><div class="toolbar" data-state="default password loading"><div class="input-search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input class="input" type="search" placeholder="Search by name, address or user" aria-label="Search by name, address or user"></div>
+<select class="select" aria-label="SIP server"><option>All SIP servers</option><option>Main PBX</option></select>
+<label class="check"><input type="checkbox"> <span><span data-i18n="console.accounts.filter.unassigned">Unassigned only</span></span></label>
+<span class="toolbar-count"><span data-i18n="console.accounts.count">6 accounts</span></span></div>
+<div class="split" data-state="default password">
+<div class="table-wrap"><table class="table table-cards"><thead><tr><th aria-sort="ascending" scope="col"><button type="button"><span data-i18n="console.accounts.col.account">Account</span><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5L12 5l5.5 5.5"/></svg></button></th><th scope="col"><span data-i18n="console.accounts.col.server">SIP server</span></th><th scope="col"><span data-i18n="console.accounts.col.assigned">Assigned to</span></th><th scope="col"><span data-i18n="console.accounts.col.password">Password</span></th></tr></thead><tbody><tr aria-selected="true"><td class="cell-primary"><div class="cell-main"><a href="?state=default">Sales queue</a><span class="mono muted">sip:2000@pbx.example.com</span></div></td>
+<td data-label="SIP server">Main PBX</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Sales</span></div></td><td data-label="Password"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored">Stored</span></span></td></tr><tr><td class="cell-primary"><div class="cell-main"><a href="?state=default">Sales line</a><span class="mono muted">sip:2001@pbx.example.com</span></div></td>
+<td data-label="SIP server">Main PBX</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>Ana Ribeiro</span></div></td><td data-label="Password"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored">Stored</span></span></td></tr><tr><td class="cell-primary"><div class="cell-main"><a href="?state=default">Support desk</a><span class="mono muted">sip:3000@pbx.example.com</span></div></td>
+<td data-label="SIP server">Main PBX</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Support</span> <span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Night shift</span></div></td><td data-label="Password"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored">Stored</span></span></td></tr><tr><td class="cell-primary"><div class="cell-main"><a href="?state=default">Priya Nair</a><span class="mono muted">sip:2002@pbx.example.com</span></div></td>
+<td data-label="SIP server">Main PBX</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>Priya Nair</span></div></td><td data-label="Password"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored">Stored</span></span></td></tr><tr><td class="cell-primary"><div class="cell-main"><a href="?state=default">Lisbon reception</a><span class="mono muted">sip:100@branch-pbx.example.com</span></div></td>
+<td data-label="SIP server">Branch office</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="badge badge-warning"><span data-i18n="console.accounts.unassigned">Unassigned</span></span></div></td><td data-label="Password"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored">Stored</span></span></td></tr><tr><td class="cell-primary"><div class="cell-main"><a href="?state=default">Fax gateway test</a><span class="mono muted">sip:9001@lab.example.net</span></div></td>
+<td data-label="SIP server">Lab Asterisk</td>
+<td data-label="Assigned to"><div class="row row-wrap" style="gap:4px"><span class="badge badge-warning"><span data-i18n="console.accounts.unassigned">Unassigned</span></span></div></td><td data-label="Password"><span class="badge badge-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="console.accounts.password.missing">Not set</span></span></td></tr></tbody></table></div>
+<section class="card panel" aria-labelledby="ac-panel" data-state="default password">
+<div class="card-head"><h2 id="ac-panel">Sales queue</h2><button type="button" class="btn btn-sm btn-danger-ghost"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></svg><span data-i18n="console.common.delete">Delete</span></button></div>
+<div class="card-body stack">
+<div class="field"><label class="label" for="ac-srv"><span data-i18n="console.accounts.col.server">SIP server</span></label><select class="select" id="ac-srv"><option>Main PBX · pbx.example.com</option></select></div>
+<div class="field"><label class="label" for="ac-aor"><span data-i18n="console.accounts.field.aor">SIP address</span></label><div class="input-group"><input class="input input-mono" id="ac-aor" value="2000"><span class="btn" style="cursor:default" aria-hidden="true">@pbx.example.com</span></div><p class="hint" id="ac-aor-hint"><span data-i18n="console.accounts.field.aor.hint">The user part of the address, usually the extension.</span></p></div>
+<div class="field"><label class="label" for="ac-auth"><span data-i18n="console.accounts.col.auth_user">Auth username</span></label><input class="input input-mono" id="ac-auth" value="2000"><p class="hint" id="ac-auth-hint"><span data-i18n="console.accounts.field.auth.hint">Leave equal to the extension unless the PBX uses a separate login.</span></p></div>
+<div class="field"><label class="label" for="ac-name"><span data-i18n="console.accounts.field.display_name">Name in the app</span></label><input class="input" id="ac-name" value="Sales queue"></div>
+<div class="field"><label class="label" for="ac-cd"><span data-i18n="console.accounts.field.call_display">Caller name sent to others</span> <span class="optional"><span data-i18n="console.common.optional">(optional)</span></span></label><input class="input" id="ac-cd" value="Example Corp Sales"></div>
+<div class="field"><span class="label"><span data-i18n="console.accounts.col.password">Password</span></span>
+<div class="row" data-state="default"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span data-i18n="console.accounts.password.stored_on">Stored · changed 30 Nov 2026</span></span><a class="btn btn-sm" href="?state=password"><span data-i18n="console.accounts.password.replace">Replace</span></a></div>
+<div data-state="password" hidden class="stack" style="gap:var(--space-2)"><input class="input" type="password" value="xxxxxxxxxxxx" aria-label="New password" autocomplete="new-password"><p class="hint"><span data-i18n="console.accounts.password.write_only">Passwords are write-only: nobody can read them back here. Devices fetch the new one within seconds.</span></p></div>
+</div>
+<div class="row"><h3 class="section-title" style="flex:1"><span data-i18n="console.accounts.assignments">Assigned to</span></h3><button type="button" class="btn btn-sm"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="console.accounts.assign">Assign</span></button></div>
+<ul class="order-list"><li><span class="avatar" style="width:32px;height:32px"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg></span><div><strong>Sales</strong><span><span data-i18n="console.accounts.assignee.group">Group · 7 members</span></span></div>
+<label class="row" style="gap:6px;font-size:var(--text-data)"><span><span data-i18n="console.accounts.position">Position</span></span><input class="input num" style="width:64px;min-height:32px" value="2" inputmode="numeric" aria-label="Position in the app for Sales"></label>
+<button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Unassign Sales"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></li><li><span class="avatar" style="width:32px;height:32px"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><div><strong>Sofia Lindqvist</strong><span><span data-i18n="console.accounts.assignee.user">User</span></span></div>
+<label class="row" style="gap:6px;font-size:var(--text-data)"><span><span data-i18n="console.accounts.position">Position</span></span><input class="input num" style="width:64px;min-height:32px" value="3" inputmode="numeric" aria-label="Position in the app for Sofia Lindqvist"></label>
+<button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Unassign Sofia Lindqvist"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></li></ul>
+<p class="hint"><span data-i18n="console.accounts.position.hint">Position sets where this line appears in each person&#x27;s account list. Lower comes first.</span></p>
+</div>
+<div class="form-foot"><button type="button" class="btn"><span data-i18n="console.common.cancel">Cancel</span></button><button type="button" class="btn btn-primary"><span data-i18n="console.common.save">Save changes</span></button></div>
+</section>
+</div>
+<div class="table-wrap" data-state="loading" hidden aria-busy="true">
+<p class="visually-hidden" role="status"><span data-i18n="console.accounts.loading">Loading SIP accounts</span></p>
+<table class="table" aria-hidden="true"><thead><tr><th><span class="skeleton" style="width:60px"></span></th><th><span class="skeleton" style="width:77px"></span></th><th><span class="skeleton" style="width:94px"></span></th><th><span class="skeleton" style="width:61px"></span></th></tr></thead><tbody><tr><td><span class="skeleton skeleton-lg" style="width:168px"></span></td><td><span class="skeleton" style="width:194px"></span></td><td><span class="skeleton" style="width:110px"></span></td><td><span class="skeleton" style="width:136px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:97px"></span></td><td><span class="skeleton" style="width:136px"></span></td><td><span class="skeleton" style="width:175px"></span></td><td><span class="skeleton" style="width:104px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:136px"></span></td><td><span class="skeleton" style="width:188px"></span></td><td><span class="skeleton" style="width:130px"></span></td><td><span class="skeleton" style="width:182px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:175px"></span></td><td><span class="skeleton" style="width:130px"></span></td><td><span class="skeleton" style="width:195px"></span></td><td><span class="skeleton" style="width:150px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:104px"></span></td><td><span class="skeleton" style="width:182px"></span></td><td><span class="skeleton" style="width:150px"></span></td><td><span class="skeleton" style="width:118px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:143px"></span></td><td><span class="skeleton" style="width:124px"></span></td><td><span class="skeleton" style="width:105px"></span></td><td><span class="skeleton" style="width:196px"></span></td></tr></tbody></table>
+</div>
+<div class="card" data-state="empty" hidden>
+<div class="empty">
+<div class="empty-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h10"/></svg></div>
+<h2><span data-i18n="console.accounts.empty.title">No SIP accounts yet</span></h2>
+<p><span data-i18n="console.accounts.empty.body">Each account is one line on a PBX: an address, an auth username and a password. Add a SIP server first if you haven&#x27;t.</span></p>
+<div class="actions"><button type="button" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="console.accounts.add">Add SIP account</span></button><a class="btn" href="sip-servers.html"><span data-i18n="console.accounts.empty.servers">Open SIP servers</span></a></div>
+</div>
+</div>
+<div class="card" data-state="error" hidden role="alert">
+<div class="empty empty-error">
+<div class="empty-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 16h.01"/></svg></div>
+<h2><span data-i18n="console.accounts.error.title">Couldn&#x27;t load SIP accounts</span></h2>
+<p><span data-i18n="console.common.error.body">The server could not complete the request. Nothing was changed. Try again; if it keeps failing, check the server logs with the request ID below.</span></p>
+<p class="problem"><span data-i18n="console.common.error.code">Error service_unavailable · request 01JDZ4M2Q8</span></p>
+<div class="actions"><button type="button" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5l1.7-2M20 20v-4.5h-4.5"/></svg><span data-i18n="console.common.retry">Try again</span></button></div>
+</div>
+</div>
+</div>
+</main>
+</div>
+
+
+<details class="mock-panel">
+<summary>Mockup controls</summary>
+<div class="mock-body">
+<fieldset><legend>Theme</legend>
+<label><input type="radio" name="mock-theme" id="mock-theme-auto" value="auto" checked> System</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-light" value="light"> Light</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-dark" value="dark"> Dark</label>
+</fieldset>
+<label><input type="checkbox" id="mock-dev"> Server reports <code>dev_mode: true</code></label>
+<div><p class="mock-note">State</p><div class="mock-states"><a href="?state=default">Default</a><a href="?state=empty">Empty</a><a href="?state=loading">Loading</a><a href="?state=error">Error</a><a href="?state=password">Replace password</a></div></div>
+
+<a href="../index.html">All mockups</a>
+</div>
+</details>
+</body>
+</html>

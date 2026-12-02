@@ -40,7 +40,7 @@ fn free_port() -> u16 {
 
 async fn count_backends(pool: &PgPool, filter: &str) -> i64 {
     sqlx::query_scalar(AssertSqlSafe(format!(
-        "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and {filter}"
+        "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle' and {filter}"
     )))
     .fetch_one(pool)
     .await
@@ -98,6 +98,7 @@ impl Instance {
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
             .env("HAIL_SERVER_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
             .env("HAIL_LOG_LEVEL", "info")
+            .env("HAIL_SECRETS_KEK", common::TEST_KEK)
             .envs(extra_env.iter().copied())
             .stdout(File::create(&log).unwrap())
             .stderr(Stdio::inherit())

@@ -15,9 +15,9 @@ use hail_server::discovery::DiscoveryState;
 use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use hail_server::oauth::OAuthState;
+use hail_server::secrets::PgSecretStore;
 use hail_server::store::{self, OrgScope, users};
 use hail_server::tokens::codes::s256_challenge;
-use hail_server::tokens::secrets_contract::MemorySecretStore;
 use hail_server::tokens::{CodeParams, ManualClock, TokenService, TokenSettings};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -26,6 +26,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::common::TestDb;
+use crate::common::secrets::{KEK_A, store};
 
 pub const ISSUER: &str = "https://hail.example.com";
 pub const DESKTOP_CLIENT: &str =
@@ -154,7 +155,7 @@ pub struct Harness {
     pub pool: PgPool,
     pub scope: OrgScope,
     pub clock: Arc<ManualClock>,
-    pub secrets: Arc<MemorySecretStore>,
+    pub secrets: Arc<PgSecretStore>,
     pub tokens: TokenService,
     pub router: Router,
 }
@@ -168,7 +169,7 @@ impl Harness {
             .await
             .unwrap();
         let clock = Arc::new(ManualClock::starting_now());
-        let secrets = Arc::new(MemorySecretStore::new());
+        let secrets = Arc::new(store(&pool, KEK_A, &[]));
         let tokens =
             TokenService::new(pool.clone(), settings(), clock.clone(), secrets.clone()).unwrap();
         let router = router(pool.clone(), tokens.clone(), 10_000);

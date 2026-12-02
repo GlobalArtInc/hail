@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audit log · Hail console</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="../mock.css">
+<script src="../mock.js" defer></script>
+</head>
+<body class="console">
+<a class="skip-link" href="#main"><span data-i18n="console.common.skip">Skip to content</span></a>
+<div class="console-head">
+<div class="dev-banner dev-only" role="status"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="console.dev.banner">Development mode. This server is for local testing only and must not hold real accounts.</span></div>
+<header class="topbar">
+<input type="checkbox" id="nav-toggle" class="visually-hidden" aria-controls="sidebar">
+<label for="nav-toggle" class="btn btn-ghost btn-icon nav-burger" title="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg><span class="visually-hidden">Menu</span></label>
+<a class="brand" href="overview.html"><svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="9" fill="var(--color-accent-solid)"/><path d="M10 8v16M10 17.5c0-3 2-5 4.5-5S19 14.5 19 17.5V24" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M21.5 7.5a5 5 0 0 1 3 3" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span>Hail</span><span class="brand-sub">Example Corp</span></a>
+<span class="spacer"></span>
+<span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span>
+<details class="user-menu">
+<summary aria-label="Account menu"><span class="avatar">RC</span><span class="user-name">Rui Costa</span><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+<div class="menu-pop" role="menu">
+<p class="menu-meta"><span data-i18n="console.user_menu.signed_in_as">Signed in as rui.costa@example.com</span><br><span data-i18n="console.roles.admin">Administrator</span></p>
+<hr>
+<button type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z"/></svg><span data-i18n="console.user_menu.appearance">Appearance: follow system</span></button>
+<button type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg><span data-i18n="console.user_menu.language">Language: English</span></button>
+<hr>
+<a href="login.html" role="menuitem"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/></svg><span data-i18n="console.user_menu.sign_out">Sign out</span></a>
+</div>
+</details>
+</header>
+</div>
+<div class="layout">
+<label for="nav-toggle" class="nav-scrim"><span class="visually-hidden">Close menu</span></label>
+<nav class="sidebar" id="sidebar" aria-label="Main navigation">
+<div class="row" style="justify-content:flex-end"><label for="nav-toggle" class="btn btn-ghost btn-icon sidebar-close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="visually-hidden">Close menu</span></label></div>
+<ul class="nav" >
+<li><a href="overview.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="5" rx="1.5"/><rect x="13" y="11" width="7" height="9" rx="1.5"/><rect x="4" y="15" width="7" height="5" rx="1.5"/></svg><span data-i18n="console.nav.overview">Overview</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.people"><span data-i18n="console.nav.section.people">People</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.people">
+<li><a href="users.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span data-i18n="console.nav.users">Users</span></a></li>
+<li><a href="groups.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span data-i18n="console.nav.groups">Groups</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.telephony"><span data-i18n="console.nav.section.telephony">Telephony</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.telephony">
+<li><a href="sip-servers.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg><span data-i18n="console.nav.sip_servers">SIP servers</span></a></li>
+<li><a href="accounts.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h10"/></svg><span data-i18n="console.nav.accounts">SIP accounts</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.access"><span data-i18n="console.nav.section.access">Access</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.access">
+<li><a href="methods.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/></svg><span data-i18n="console.nav.methods">Sign-in methods</span></a></li>
+<li><a href="policies.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="14" r="2" fill="currentColor"/><circle cx="12" cy="8" r="2" fill="currentColor"/><circle cx="19" cy="16" r="2" fill="currentColor"/></svg><span data-i18n="console.nav.policies">Policies</span></a></li>
+<li><a href="devices.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19"/></svg><span data-i18n="console.nav.devices">Devices</span></a></li>
+</ul>
+<p class="nav-title" id="console.nav.section.records"><span data-i18n="console.nav.section.records">Records</span></p>
+<ul class="nav" aria-labelledby="console.nav.section.records">
+<li><a href="audit.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M15 3.5V8h4M9.5 12h5M9.5 16h5"/></svg><span data-i18n="console.nav.audit">Audit log</span></a></li>
+</ul>
+<div class="sidebar-foot">
+<span><span data-i18n="console.footer.version">Hail server 1.0.0</span></span>
+<span class="mono">hail.example.com</span>
+<a href="#"><span data-i18n="console.footer.docs">Administrator guide</span></a>
+</div>
+</nav>
+<main id="main" class="content" tabindex="-1">
+<div class="content-inner">
+<div class="page-head"><div><h1><span data-i18n="console.audit.title">Audit log</span></h1><p><span data-i18n="console.audit.description">Sign-ins, password deliveries, device changes and every administrator change. Entries can&#x27;t be edited or deleted.</span></p></div></div><div class="toolbar" data-state="default empty loading" role="search">
+<select class="select" aria-label="Period"><option>Last 24 hours</option><option>Last 7 days</option><option>Last 30 days</option><option>Custom range…</option></select>
+<div class="input-search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input class="input" type="search" placeholder="Actor or target" aria-label="Actor or target"></div>
+<select class="select" aria-label="Action"><option>All actions</option><option>Sign-ins</option><option>Devices</option><option>Password deliveries</option><option>Admin changes</option><option>Server events</option></select>
+<select class="select" aria-label="Result"><option>Any result</option><option>Success</option><option>Failure</option></select>
+</div>
+<div data-state="default">
+<div class="table-wrap"><table class="table table-cards"><thead><tr><th aria-sort="descending" scope="col"><button type="button"><span data-i18n="console.audit.col.time">Time</span><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M6.5 13.5L12 19l5.5-5.5"/></svg></button></th><th scope="col"><span data-i18n="console.audit.col.actor">Actor</span></th><th scope="col"><span data-i18n="console.audit.col.action">Action</span></th><th scope="col"><span data-i18n="console.audit.col.target">Target</span></th><th scope="col"><span data-i18n="console.audit.col.source">Source</span></th><th scope="col"><span data-i18n="console.audit.col.result">Result</span></th></tr></thead><tbody><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="true" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9.5l6 6 6-6"/></svg></button><span>2 Dec 2026, 10:12:04</span></div></td><td data-label="Actor">Rui Costa</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.sip_server_updated">Changed SIP server</span></span><code>sip_server.updated</code></div></td><td data-label="Target">Main PBX</td>
+<td data-label="Source" class="mono">203.0.113.24</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr class="audit-detail"><td colspan="6"><div class="stack"><div class="diff" role="table" aria-label="Changes">
+<div class="h" role="columnheader"><span data-i18n="console.audit.diff.field">Field</span></div><div class="h" role="columnheader"><span data-i18n="console.audit.diff.before">Before</span></div><div class="h" role="columnheader"><span data-i18n="console.audit.diff.after">After</span></div>
+<div class="key">srtp</div><div class="before">optional</div><div class="after">required</div>
+<div class="key">ca_pins</div><div class="before">[]</div><div class="after">["sha256:Q2hh…ISE="]</div>
+<div class="key">allow_self_signed</div><div class="before">true</div><div class="after">false</div>
+</div><p class="hint"><span data-i18n="console.audit.diff.secrets">Secrets are never stored in the log; a changed password shows as “changed”.</span> · <span data-i18n="console.audit.request">Request 01JDZ5A9F1</span></p></div></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>2 Dec 2026, 09:41:37</span></div></td><td data-label="Actor">Ana Ribeiro</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.credentials">Received password for Sales line</span></span><code>credentials.delivered</code></div></td><td data-label="Target">Sales line · MacBook Pro</td>
+<td data-label="Source" class="mono">198.51.100.17</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>2 Dec 2026, 09:41:35</span></div></td><td data-label="Actor">Ana Ribeiro</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.sign_in">Signed in on MacBook Pro</span></span><code>auth.sign_in</code></div></td><td data-label="Target">MacBook Pro</td>
+<td data-label="Source" class="mono">198.51.100.17</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>2 Dec 2026, 09:12:50</span></div></td><td data-label="Actor"><span class="muted"><span data-i18n="console.audit.actor.unknown">Unknown user</span></span></td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.sign_in_failed">Sign-in failed</span></span><code>auth.sign_in_failed</code></div></td><td data-label="Target">lena.novak@example.com</td>
+<td data-label="Source" class="mono">192.0.2.201</td><td data-label="Result"><span class="badge badge-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg><span data-i18n="console.audit.result.fail">Failure</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>2 Dec 2026, 08:00:00</span></div></td><td data-label="Actor"><span class="muted"><span data-i18n="console.audit.actor.server">Server</span></span></td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.server_start">Server started</span></span><code>server.started</code></div></td><td data-label="Target">hail-server 1.0.0</td>
+<td data-label="Source" class="mono">—</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>1 Dec 2026, 18:22:10</span></div></td><td data-label="Actor">Rui Costa</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.device_revoked">Revoked device</span></span><code>device.revoked</code></div></td><td data-label="Target">Kwame Mensah · MacBook Pro</td>
+<td data-label="Source" class="mono">203.0.113.24</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>1 Dec 2026, 18:21:55</span></div></td><td data-label="Actor">Rui Costa</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.user_disabled">Disabled user</span></span><code>user.disabled</code></div></td><td data-label="Target">Kwame Mensah</td>
+<td data-label="Source" class="mono">203.0.113.24</td><td data-label="Result"><span class="badge badge-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.audit.result.ok">Success</span></span></td></tr><tr><td class="cell-primary num"><div class="row"><button type="button" class="btn btn-ghost btn-icon btn-sm" aria-expanded="false" aria-label="Details"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button><span>1 Dec 2026, 03:00:12</span></div></td><td data-label="Actor">Priya Nair</td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.token_reuse">Refresh token reused; sessions revoked</span></span><code>auth.token_reuse</code></div></td><td data-label="Target">hail-cli on build-07</td>
+<td data-label="Source" class="mono">192.0.2.88</td><td data-label="Result"><span class="badge badge-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg><span data-i18n="console.audit.result.fail">Failure</span></span></td></tr><tr class="dev-only"><td class="cell-primary num"><div class="row"><span style="width:32px"></span><span>2 Dec 2026, 08:00:00</span></div></td><td data-label="Actor"><span class="muted"><span data-i18n="console.audit.actor.server">Server</span></span></td>
+<td data-label="Action"><div class="audit-action"><span><span data-i18n="console.audit.action.dev_mode">Development mode on</span></span><code>dev_mode_enabled</code></div></td><td data-label="Target"><span data-i18n="console.audit.dev_mode.target">allow_remote: false</span></td><td data-label="Source" class="mono">—</td><td data-label="Result"><span class="badge badge-dev"><span data-i18n="common.dev.badge">DEV</span></span></td></tr></tbody></table></div>
+<div class="pagination"><span><span data-i18n="console.audit.page_info">Newest first · 50 per page · times in UTC+00:00</span></span><div class="pager"><button class="btn btn-sm" disabled><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 6l-6 6 6 6"/></svg><span data-i18n="console.audit.newer">Newer</span></button><button class="btn btn-sm"><span data-i18n="console.audit.older">Older</span><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 6l6 6-6 6"/></svg></button></div></div>
+</div>
+<div class="table-wrap" data-state="loading" hidden aria-busy="true">
+<p class="visually-hidden" role="status"><span data-i18n="console.audit.loading">Loading audit log</span></p>
+<table class="table" aria-hidden="true"><thead><tr><th><span class="skeleton" style="width:60px"></span></th><th><span class="skeleton" style="width:77px"></span></th><th><span class="skeleton" style="width:94px"></span></th><th><span class="skeleton" style="width:61px"></span></th><th><span class="skeleton" style="width:78px"></span></th><th><span class="skeleton" style="width:95px"></span></th></tr></thead><tbody><tr><td><span class="skeleton skeleton-lg" style="width:168px"></span></td><td><span class="skeleton" style="width:194px"></span></td><td><span class="skeleton" style="width:110px"></span></td><td><span class="skeleton" style="width:136px"></span></td><td><span class="skeleton" style="width:162px"></span></td><td><span class="skeleton" style="width:188px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:97px"></span></td><td><span class="skeleton" style="width:136px"></span></td><td><span class="skeleton" style="width:175px"></span></td><td><span class="skeleton" style="width:104px"></span></td><td><span class="skeleton" style="width:143px"></span></td><td><span class="skeleton" style="width:182px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:136px"></span></td><td><span class="skeleton" style="width:188px"></span></td><td><span class="skeleton" style="width:130px"></span></td><td><span class="skeleton" style="width:182px"></span></td><td><span class="skeleton" style="width:124px"></span></td><td><span class="skeleton" style="width:176px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:175px"></span></td><td><span class="skeleton" style="width:130px"></span></td><td><span class="skeleton" style="width:195px"></span></td><td><span class="skeleton" style="width:150px"></span></td><td><span class="skeleton" style="width:105px"></span></td><td><span class="skeleton" style="width:170px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:104px"></span></td><td><span class="skeleton" style="width:182px"></span></td><td><span class="skeleton" style="width:150px"></span></td><td><span class="skeleton" style="width:118px"></span></td><td><span class="skeleton" style="width:196px"></span></td><td><span class="skeleton" style="width:164px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:143px"></span></td><td><span class="skeleton" style="width:124px"></span></td><td><span class="skeleton" style="width:105px"></span></td><td><span class="skeleton" style="width:196px"></span></td><td><span class="skeleton" style="width:177px"></span></td><td><span class="skeleton" style="width:158px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:182px"></span></td><td><span class="skeleton" style="width:176px"></span></td><td><span class="skeleton" style="width:170px"></span></td><td><span class="skeleton" style="width:164px"></span></td><td><span class="skeleton" style="width:158px"></span></td><td><span class="skeleton" style="width:152px"></span></td></tr><tr><td><span class="skeleton skeleton-lg" style="width:111px"></span></td><td><span class="skeleton" style="width:118px"></span></td><td><span class="skeleton" style="width:125px"></span></td><td><span class="skeleton" style="width:132px"></span></td><td><span class="skeleton" style="width:139px"></span></td><td><span class="skeleton" style="width:146px"></span></td></tr></tbody></table>
+</div>
+<div class="card" data-state="empty" hidden><div class="empty"><div class="empty-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M15 3.5V8h4M9.5 12h5M9.5 16h5"/></svg></div><h2><span data-i18n="console.audit.empty.title">No events match these filters</span></h2><p><span data-i18n="console.audit.empty.body">Widen the period or clear the filters. Events are kept for as long as the database keeps them.</span></p><div class="actions"><a class="btn" href="?state=default"><span data-i18n="console.common.clear_filters">Clear filters</span></a></div></div></div>
+<div class="card" data-state="error" hidden role="alert">
+<div class="empty empty-error">
+<div class="empty-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 16h.01"/></svg></div>
+<h2><span data-i18n="console.audit.error.title">Couldn&#x27;t load the audit log</span></h2>
+<p><span data-i18n="console.common.error.body">The server could not complete the request. Nothing was changed. Try again; if it keeps failing, check the server logs with the request ID below.</span></p>
+<p class="problem"><span data-i18n="console.common.error.code">Error service_unavailable · request 01JDZ4M2Q8</span></p>
+<div class="actions"><button type="button" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5l1.7-2M20 20v-4.5h-4.5"/></svg><span data-i18n="console.common.retry">Try again</span></button></div>
+</div>
+</div>
+</div>
+</main>
+</div>
+
+
+<details class="mock-panel">
+<summary>Mockup controls</summary>
+<div class="mock-body">
+<fieldset><legend>Theme</legend>
+<label><input type="radio" name="mock-theme" id="mock-theme-auto" value="auto" checked> System</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-light" value="light"> Light</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-dark" value="dark"> Dark</label>
+</fieldset>
+<label><input type="checkbox" id="mock-dev"> Server reports <code>dev_mode: true</code></label>
+<div><p class="mock-note">State</p><div class="mock-states"><a href="?state=default">Default</a><a href="?state=empty">Empty</a><a href="?state=loading">Loading</a><a href="?state=error">Error</a></div></div>
+
+<a href="../index.html">All mockups</a>
+</div>
+</details>
+</body>
+</html>

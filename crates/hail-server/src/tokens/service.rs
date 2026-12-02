@@ -20,7 +20,7 @@ use super::jwt::{self, AUDIENCE, AccessClaims, EncodeError, Rejection, VerifiedA
 use super::keys::{KeyError, KeyRing, Rotation, Signer};
 use super::metrics::{GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN, TokenMetrics};
 use super::opaque::{self, RandomError};
-use super::secrets_contract::SecretStore;
+use crate::secrets::SecretStore;
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::devices::{self, DeviceStatus, NewDevice};
 use crate::store::refresh_families::{self, RotateOutcome};

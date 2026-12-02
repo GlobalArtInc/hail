@@ -15,7 +15,7 @@ use uuid::Uuid;
 const FOREIGN_HASH: [u8; 32] = [9; 32];
 const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
 
-const OWNED_TABLES: [&str; 17] = [
+const OWNED_TABLES: [&str; 18] = [
     "app_user",
     "app_group",
     "group_member",
@@ -31,6 +31,7 @@ const OWNED_TABLES: [&str; 17] = [
     "refresh_family",
     "refresh_token",
     "audit_event",
+    "secret",
     "signing_key",
     "authorization_code",
 ];

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Menu bar · Hail for macOS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="macos.css">
+<link rel="stylesheet" href="../mock.css">
+<script src="../mock.js" defer></script>
+</head>
+<body class="desk">
+<main class="stage">
+<figure class="shot" data-state="default"><figcaption class="shot-caption">Menu bar item, open <span>status menu</span></figcaption><div class="screen" style="height:520px"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span>
+<span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01"/></svg><span class="status-item" aria-expanded="true" role="button" aria-label="Hail status menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z" fill="currentColor" stroke="none"/></svg><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span><span class="num">Wed 2 Dec 10:14</span></span></div><div class="nsmenu" role="menu" style="right:118px" aria-label="Hail status menu">
+<div class="mi head"><span class="dot dot-success"></span><span data-i18n="app.status.registered">Ready for calls</span></div><div class="mi info"><span class="dot dot-success"></span>Sales line<small><span data-i18n="app.account.registered">Registered</span></small></div><div class="mi info"><span class="dot dot-success"></span>Sales queue<small><span data-i18n="app.account.registered">Registered</span></small></div><div class="mi info"><span class="dot dot-success"></span>Personal<small><span data-i18n="app.account.registered">Registered</span></small></div>
+<div class="mi info dev-only"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="app.dev.menu">Development server</span></div>
+<hr>
+<div class="mi hover"><span data-i18n="app.menu.new_call">New Call…</span><span class="k">⌘N</span></div>
+<div class="mi"><span class="chk"></span><span data-i18n="app.dnd">Do Not Disturb</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.open">Open Hail</span><span class="k">⌘0</span></div>
+<div class="mi"><span data-i18n="app.menu.diagnostics">Call Diagnostics</span></div>
+<div class="mi"><span data-i18n="app.menu.settings">Settings…</span><span class="k">⌘,</span></div>
+<hr>
+<div class="mi info"><span data-i18n="app.menu.signed_in">Signed in to hail.example.com</span></div>
+<div class="mi"><span data-i18n="app.menu.quit">Quit Hail</span><span class="k">⌘Q</span></div>
+</div></div></figure><figure class="shot" data-state="unregistered" hidden><figcaption class="shot-caption">Menu bar item, open <span>status menu</span></figcaption><div class="screen" style="height:520px"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span>
+<span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01"/></svg><span class="status-item" aria-expanded="true" role="button" aria-label="Hail status menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span><span class="num">Wed 2 Dec 10:14</span></span></div><div class="nsmenu" role="menu" style="right:118px" aria-label="Hail status menu">
+<div class="mi head"><span class="dot dot-danger"></span><span data-i18n="app.status.unregistered">1 account isn&#x27;t registered</span></div><div class="mi info"><span class="dot dot-danger"></span>Sales line<small><span data-i18n="app.account.failed">Registration failed</span></small></div><div class="mi info"><span class="dot dot-success"></span>Sales queue<small><span data-i18n="app.account.registered">Registered</span></small></div><div class="mi info"><span class="dot dot-success"></span>Personal<small><span data-i18n="app.account.registered">Registered</span></small></div><div class="mi"><span data-i18n="app.status.retry">Retry registration</span></div>
+<div class="mi info dev-only"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="app.dev.menu">Development server</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.new_call">New Call…</span><span class="k">⌘N</span></div>
+<div class="mi"><span class="chk"></span><span data-i18n="app.dnd">Do Not Disturb</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.open">Open Hail</span><span class="k">⌘0</span></div>
+<div class="mi"><span data-i18n="app.menu.diagnostics">Call Diagnostics</span></div>
+<div class="mi"><span data-i18n="app.menu.settings">Settings…</span><span class="k">⌘,</span></div>
+<hr>
+<div class="mi info"><span data-i18n="app.menu.signed_in">Signed in to hail.example.com</span></div>
+<div class="mi"><span data-i18n="app.menu.quit">Quit Hail</span><span class="k">⌘Q</span></div>
+</div></div></figure><figure class="shot" data-state="offline" hidden><figcaption class="shot-caption">Menu bar item, open <span>status menu</span></figcaption><div class="screen" style="height:520px"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span>
+<span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M14.5 10.4A10 10 0 0 1 19 13M2 9.5a15 15 0 0 1 4.5-2.8M11 5.6a15 15 0 0 1 11 3.9M12 20h.01"/></svg><span class="status-item" aria-expanded="true" role="button" aria-label="Hail status menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/><path d="M3 3l18 18"/></svg><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span><span class="num">Wed 2 Dec 10:14</span></span></div><div class="nsmenu" role="menu" style="right:118px" aria-label="Hail status menu">
+<div class="mi head"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M14.5 10.4A10 10 0 0 1 19 13M2 9.5a15 15 0 0 1 4.5-2.8M11 5.6a15 15 0 0 1 11 3.9M12 20h.01"/></svg><span data-i18n="app.status.offline">No network connection</span></div><div class="mi info"><span class="dot dot-ring"></span>Sales line<small><span data-i18n="app.account.waiting_network">Waiting for network</span></small></div><div class="mi info"><span class="dot dot-ring"></span>Sales queue<small><span data-i18n="app.account.waiting_network">Waiting for network</span></small></div><div class="mi info"><span class="dot dot-ring"></span>Personal<small><span data-i18n="app.account.waiting_network">Waiting for network</span></small></div>
+<div class="mi info dev-only"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="app.dev.menu">Development server</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.new_call">New Call…</span><span class="k">⌘N</span></div>
+<div class="mi"><span class="chk"></span><span data-i18n="app.dnd">Do Not Disturb</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.open">Open Hail</span><span class="k">⌘0</span></div>
+<div class="mi"><span data-i18n="app.menu.diagnostics">Call Diagnostics</span></div>
+<div class="mi"><span data-i18n="app.menu.settings">Settings…</span><span class="k">⌘,</span></div>
+<hr>
+<div class="mi info"><span data-i18n="app.menu.signed_in">Signed in to hail.example.com</span></div>
+<div class="mi"><span data-i18n="app.menu.quit">Quit Hail</span><span class="k">⌘Q</span></div>
+</div></div></figure><figure class="shot" data-state="update" hidden><figcaption class="shot-caption">Menu bar item, open <span>status menu</span></figcaption><div class="screen" style="height:520px"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span>
+<span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01"/></svg><span class="status-item" aria-expanded="true" role="button" aria-label="Hail status menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/><circle cx="19" cy="5" r="3.5" fill="currentColor" stroke="none"/></svg><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span><span class="num">Wed 2 Dec 10:14</span></span></div><div class="nsmenu" role="menu" style="right:118px" aria-label="Hail status menu">
+<div class="mi head"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="app.status.update">Update required for Example Corp lines</span></div><div class="mi info"><span class="dot dot-ring"></span>Sales line<small><span data-i18n="app.account.paused">Paused until update</span></small></div><div class="mi info"><span class="dot dot-ring"></span>Sales queue<small><span data-i18n="app.account.paused">Paused until update</span></small></div><div class="mi info"><span class="dot dot-success"></span>Personal<small><span data-i18n="app.account.registered">Registered</span></small></div><div class="mi hover"><span data-i18n="app.status.install">Update Hail to 1.2.0…</span></div>
+<div class="mi info dev-only"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="app.dev.menu">Development server</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.new_call">New Call…</span><span class="k">⌘N</span></div>
+<div class="mi"><span class="chk"></span><span data-i18n="app.dnd">Do Not Disturb</span></div>
+<hr>
+<div class="mi"><span data-i18n="app.menu.open">Open Hail</span><span class="k">⌘0</span></div>
+<div class="mi"><span data-i18n="app.menu.diagnostics">Call Diagnostics</span></div>
+<div class="mi"><span data-i18n="app.menu.settings">Settings…</span><span class="k">⌘,</span></div>
+<hr>
+<div class="mi info"><span data-i18n="app.menu.signed_in">Signed in to hail.example.com</span></div>
+<div class="mi"><span data-i18n="app.menu.quit">Quit Hail</span><span class="k">⌘Q</span></div>
+</div></div></figure><figure class="shot"><figcaption class="shot-caption">Menu bar icon states <span>template image, one colour; state is told by shape</span></figcaption><div class="legend" style="width:1180px">
+<div><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z" fill="currentColor" stroke="none"/></svg><span data-i18n="app.status.legend.ok">Filled: all accounts registered</span></div>
+<div><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.status.legend.unregistered">Outline: an account isn&#x27;t registered</span></div>
+<div><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/><path d="M3 3l18 18"/></svg><span data-i18n="app.status.legend.offline">Crossed: no network</span></div>
+<div><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/><circle cx="19" cy="5" r="3.5" fill="currentColor" stroke="none"/></svg><span data-i18n="app.status.legend.update">Dot: update required</span></div></div></figure>
+</main>
+
+<details class="mock-panel">
+<summary>Mockup controls</summary>
+<div class="mock-body">
+<fieldset><legend>Theme</legend>
+<label><input type="radio" name="mock-theme" id="mock-theme-auto" value="auto" checked> System</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-light" value="light"> Light</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-dark" value="dark"> Dark</label>
+</fieldset>
+<label><input type="checkbox" id="mock-dev"> Server reports <code>dev_mode: true</code></label>
+<div><p class="mock-note">State</p><div class="mock-states"><a href="?state=default">Registered</a><a href="?state=unregistered">Not registered</a><a href="?state=offline">No network</a><a href="?state=update">Update required</a></div></div>
+<p class="mock-note">The menu is a native NSMenu: the system sets its font size. Drawn here at 15 px.</p>
+<a href="../index.html">All mockups</a>
+</div>
+</details>
+</body>
+</html>

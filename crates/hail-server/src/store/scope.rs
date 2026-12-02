@@ -1,4 +1,4 @@
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::StoreError;
@@ -37,26 +37,34 @@ pub async fn ensure_single_organisation(
     slug: &str,
 ) -> Result<OrgScope, StoreError> {
     let mut tx = pool.begin().await?;
+    let (scope, _) = ensure_single_organisation_in(&mut tx, name, slug).await?;
+    tx.commit().await?;
+    Ok(scope)
+}
+
+pub async fn ensure_single_organisation_in(
+    tx: &mut Transaction<'_, Postgres>,
+    name: &str,
+    slug: &str,
+) -> Result<(OrgScope, bool), StoreError> {
     sqlx::query("select pg_advisory_xact_lock($1)")
         .bind(ORGANISATION_LOCK)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let ids: Vec<Uuid> = sqlx::query_scalar("select id from organisation limit 2")
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
-    let scope = match OrgScope::from_ids(&ids) {
+    match OrgScope::from_ids(&ids) {
         Err(StoreError::NoOrganisation) => {
             let org_id = Uuid::now_v7();
             sqlx::query("insert into organisation (id, name, slug) values ($1, $2, $3)")
                 .bind(org_id)
                 .bind(name)
                 .bind(slug)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
-            OrgScope { org_id }
+            Ok((OrgScope { org_id }, true))
         }
-        other => other?,
-    };
-    tx.commit().await?;
-    Ok(scope)
+        other => Ok((other?, false)),
+    }
 }

@@ -15,12 +15,11 @@ use zeroize::Zeroizing;
 
 use super::clock::Clock;
 use super::opaque::sha256;
-use super::secrets_contract::{SecretError, SecretRef, SecretStore};
+use crate::secrets::{PURPOSE_SIGNING_KEY, SecretError, SecretRef, SecretStore};
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::signing_keys::{self, NewSigningKey, SigningKey, SigningKeyStatus};
 use crate::store::{OrgScope, StoreError};
 
-pub const SIGNING_KEY_PURPOSE: &str = "signing_key";
 pub const RETIRED_KEY_GRACE: Duration = Duration::minutes(5);
 pub const KEY_SET_MAX_AGE: StdDuration = StdDuration::from_secs(60);
 const MISSING_KID_RELOAD: StdDuration = StdDuration::from_secs(1);
@@ -284,7 +283,7 @@ impl KeyRing {
         })?;
         let pkcs8 = self
             .secrets
-            .get(scope, &reference)
+            .get(scope, PURPOSE_SIGNING_KEY, &reference)
             .await
             .map_err(|source| KeyError::Secret {
                 kid: key.kid.clone(),
@@ -402,7 +401,11 @@ impl KeyRing {
     }
 
     async fn discard(&self, scope: &OrgScope, reference: &SecretRef) {
-        if let Err(error) = self.secrets.delete(scope, reference).await {
+        if let Err(error) = self
+            .secrets
+            .delete(scope, PURPOSE_SIGNING_KEY, reference)
+            .await
+        {
             tracing::warn!(
                 secret_ref = %reference,
                 %error,
@@ -415,7 +418,7 @@ impl KeyRing {
         let candidate = Candidate::generate()?;
         let reference = self
             .secrets
-            .put(scope, SIGNING_KEY_PURPOSE, &candidate.pkcs8)
+            .put(scope, PURPOSE_SIGNING_KEY, &candidate.pkcs8)
             .await
             .map_err(KeyError::StoreSecret)?;
         Ok((candidate, reference))
@@ -573,7 +576,11 @@ impl KeyRing {
         for key in &removed {
             match SecretRef::from_str(&key.secret_ref) {
                 Ok(reference) => {
-                    if let Err(error) = self.secrets.delete(scope, &reference).await {
+                    if let Err(error) = self
+                        .secrets
+                        .delete(scope, PURPOSE_SIGNING_KEY, &reference)
+                        .await
+                    {
                         tracing::warn!(
                             kid = %key.kid,
                             secret_ref = %reference,

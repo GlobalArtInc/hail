@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Example Corp · Hail</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="../mock.css">
+<script src="../mock.js" defer></script>
+</head>
+<body class="auth-page">
+<div class="dev-banner dev-only" role="status"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><span data-i18n="console.dev.banner">Development mode. This server is for local testing only and must not hold real accounts.</span></div>
+<main class="auth-main" id="main">
+<div class="card auth-card">
+<header>
+<svg class="brand-mark" width="40" height="40" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="9" fill="var(--color-accent-solid)"/><path d="M10 8v16M10 17.5c0-3 2-5 4.5-5S19 14.5 19 17.5V24" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M21.5 7.5a5 5 0 0 1 3 3" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>
+<span class="chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span class="mono">hail.example.com</span></span>
+<h1 data-state="default error locked loading unavailable"><span data-i18n="console.login.title">Sign in to Example Corp</span></h1>
+<h1 data-state="change" hidden><span data-i18n="console.login.change.title">Choose a new password</span></h1>
+<p class="org" data-state="default error locked loading unavailable"><span data-i18n="console.login.subtitle">Use your Hail account. This page belongs to the server shown above.</span></p>
+<p class="org" data-state="change" hidden><span data-i18n="console.login.change.subtitle">Your administrator set a temporary password. Replace it before you continue.</span></p>
+</header>
+<div class="banner banner-danger" data-state="error" hidden role="alert"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 16h.01"/></svg><div class="banner-body"><span><span data-i18n="console.login.error.invalid">Wrong username or password.</span></span></div></div>
+<div class="banner banner-danger" data-state="locked" hidden role="alert"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><div class="banner-body"><span class="banner-title"><span data-i18n="console.login.error.locked.title">Too many attempts</span></span><span><span data-i18n="console.login.error.locked.body">Sign-in is paused for this account. Try again in 15 minutes or ask your administrator.</span></span></div></div>
+<div class="banner banner-warning" data-state="unavailable" hidden role="alert"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg><div class="banner-body"><span class="banner-title"><span data-i18n="console.login.error.unavailable.title">The server is busy</span></span><span><span data-i18n="console.login.error.unavailable.body">Try again in a minute.</span></span></div></div>
+<form data-state="default error locked loading unavailable">
+<div class="field"><label class="label" for="li-user"><span data-i18n="console.login.username">Username or e-mail</span></label><input class="input" id="li-user" autocomplete="username" value="rui.costa@example.com"></div>
+<div class="field"><label class="label" for="li-pw"><span data-i18n="console.login.password">Password</span></label><input class="input" id="li-pw" type="password" autocomplete="current-password" value="xxxxxxxxxx"></div>
+<button type="button" class="btn btn-primary btn-lg" data-state="default error locked unavailable"><span data-i18n="console.login.submit">Sign in</span></button>
+<button type="button" class="btn btn-primary btn-lg" aria-busy="true" disabled data-state="loading" hidden><span class="spinner" style="border-top-color:currentColor"></span><span data-i18n="console.login.submitting">Signing in…</span></button>
+</form>
+<form data-state="change" hidden>
+<div class="field"><label class="label" for="lc-new"><span data-i18n="console.login.change.new">New password</span></label><input class="input" id="lc-new" type="password" autocomplete="new-password" value="xxxxxxxxxxxxxx" aria-describedby="lc-rules"></div>
+<ul class="pw-rules" id="lc-rules"><li class="ok"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span data-i18n="console.login.change.rule_length">At least 12 characters</span></li><li><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg><span data-i18n="console.login.change.rule_differs">Different from the temporary password</span></li></ul>
+<div class="field"><label class="label" for="lc-rep"><span data-i18n="console.login.change.repeat">Repeat new password</span></label><input class="input" id="lc-rep" type="password" autocomplete="new-password"></div>
+<button type="button" class="btn btn-primary btn-lg"><span data-i18n="console.login.change.submit">Save and continue</span></button>
+</form>
+</div>
+</main>
+<footer class="auth-foot"><span data-i18n="console.login.footer">Hail server 1.0.0</span></footer>
+
+<details class="mock-panel">
+<summary>Mockup controls</summary>
+<div class="mock-body">
+<fieldset><legend>Theme</legend>
+<label><input type="radio" name="mock-theme" id="mock-theme-auto" value="auto" checked> System</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-light" value="light"> Light</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-dark" value="dark"> Dark</label>
+</fieldset>
+<label><input type="checkbox" id="mock-dev"> Server reports <code>dev_mode: true</code></label>
+<div><p class="mock-note">State</p><div class="mock-states"><a href="?state=default">Default</a><a href="?state=error">Wrong password</a><a href="?state=locked">Locked out</a><a href="?state=change">Forced password change</a><a href="?state=loading">Submitting</a><a href="?state=unavailable">Server busy</a></div></div>
+<p class="mock-note">This page is served by the server itself, also for the app&#x27;s browser sign-in.</p>
+<a href="../index.html">All mockups</a>
+</div>
+</details>
+</body>
+</html>

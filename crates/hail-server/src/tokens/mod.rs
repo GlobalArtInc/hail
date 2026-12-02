@@ -6,7 +6,6 @@ pub mod jwt;
 pub mod keys;
 pub mod metrics;
 mod opaque;
-pub mod secrets_contract;
 mod service;
 
 use hail_proto::discovery::Issuer;

@@ -13,7 +13,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hail_server::http::{self, PeerAddr};
 use hail_server::oauth::OAuthState;
 use hail_server::oauth::rate_limit::RateLimiter;
-use hail_server::tokens::secrets_contract::MemorySecretStore;
 use hail_server::tokens::{ManualClock, TokenService};
 use tokens_support::{
     DESKTOP_CLIENT, Reply, app_state, assert_not_cached, form_request, lazy_pool, send, settings,
@@ -24,7 +23,11 @@ fn service() -> TokenService {
         lazy_pool(),
         settings(),
         Arc::new(ManualClock::starting_now()),
-        Arc::new(MemorySecretStore::new()),
+        Arc::new(common::secrets::store(
+            &lazy_pool(),
+            common::secrets::KEK_A,
+            &[],
+        )),
     )
     .unwrap()
 }
