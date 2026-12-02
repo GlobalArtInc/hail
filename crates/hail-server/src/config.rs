@@ -39,6 +39,28 @@ const FAILED_ATTEMPTS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
 const REQUESTS_PER_MINUTE: RangeInclusive<u32> = 1..=1_000_000;
 const SECONDS_PER_DAY: u64 = 24 * 3600;
 const MAX_TRUSTED_PROXIES: usize = 64;
+const DEFAULT_ARGON2_MEMORY_KIB: u32 = 19 * 1024;
+const DEFAULT_ARGON2_ITERATIONS: u32 = 2;
+const DEFAULT_ARGON2_PARALLELISM: u32 = 1;
+const DEFAULT_HASH_QUEUE: usize = 64;
+const DEFAULT_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE: u32 = 20;
+const DEFAULT_LOCKOUT_THRESHOLD: u32 = 10;
+const DEFAULT_LOCKOUT_BASE_SECS: u64 = 60;
+const DEFAULT_LOCKOUT_MAX_SECS: u64 = 900;
+const DEFAULT_FAILURE_WINDOW_SECS: u64 = 900;
+const ARGON2_MEMORY_KIB: RangeInclusive<u32> = 7 * 1024..=crate::passwords::MAX_MEMORY_KIB;
+const ARGON2_ITERATIONS: RangeInclusive<u32> = 1..=crate::passwords::MAX_ITERATIONS;
+const ARGON2_PARALLELISM: RangeInclusive<u32> = 1..=crate::passwords::MAX_PARALLELISM;
+const ARGON2_MIN_WORK: u64 = 7 * 1024 * 5;
+const HASH_CONCURRENCY: RangeInclusive<usize> = 1..=256;
+const HASH_QUEUE: RangeInclusive<usize> = 0..=10_000;
+const MAX_PASSWORD_BYTES: RangeInclusive<usize> = 64..=4096;
+const MIN_PASSWORD_CHARS: RangeInclusive<usize> = 8..=128;
+const SIGNIN_FAILED_ATTEMPTS_PER_MINUTE: RangeInclusive<u32> = 1..=10_000;
+const LOCKOUT_THRESHOLD: RangeInclusive<u32> = 3..=1000;
+const LOCKOUT_BASE_SECS: RangeInclusive<u64> = 1..=3600;
+const LOCKOUT_MAX_SECS: RangeInclusive<u64> = 1..=SECONDS_PER_DAY;
+const FAILURE_WINDOW_SECS: RangeInclusive<u64> = 60..=SECONDS_PER_DAY;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -66,6 +88,18 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
     "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE",
     "HAIL_TOKENS_REQUESTS_PER_MINUTE",
+    "HAIL_SIGNIN_ARGON2_MEMORY_KIB",
+    "HAIL_SIGNIN_ARGON2_ITERATIONS",
+    "HAIL_SIGNIN_ARGON2_PARALLELISM",
+    "HAIL_SIGNIN_HASH_CONCURRENCY",
+    "HAIL_SIGNIN_HASH_QUEUE",
+    "HAIL_SIGNIN_MAX_PASSWORD_BYTES",
+    "HAIL_SIGNIN_MIN_PASSWORD_CHARS",
+    "HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE",
+    "HAIL_SIGNIN_LOCKOUT_THRESHOLD",
+    "HAIL_SIGNIN_LOCKOUT_BASE_SECS",
+    "HAIL_SIGNIN_LOCKOUT_MAX_SECS",
+    "HAIL_SIGNIN_FAILURE_WINDOW_SECS",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +169,80 @@ pub struct Config {
     pub log: LogConfig,
     pub secrets: SecretsConfig,
     pub tokens: TokenConfig,
+    pub signin: SigninConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SigninConfig {
+    pub argon2_memory_kib: u32,
+    pub argon2_iterations: u32,
+    pub argon2_parallelism: u32,
+    pub hash_concurrency: usize,
+    pub hash_queue: usize,
+    pub max_password_bytes: usize,
+    pub min_password_chars: usize,
+    pub failed_attempts_per_minute: u32,
+    pub lockout_threshold: u32,
+    pub lockout_base: Duration,
+    pub lockout_max: Duration,
+    pub failure_window: Duration,
+}
+
+fn default_hash_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .clamp(*HASH_CONCURRENCY.start(), *HASH_CONCURRENCY.end())
+}
+
+impl Default for SigninConfig {
+    fn default() -> SigninConfig {
+        SigninConfig {
+            argon2_memory_kib: DEFAULT_ARGON2_MEMORY_KIB,
+            argon2_iterations: DEFAULT_ARGON2_ITERATIONS,
+            argon2_parallelism: DEFAULT_ARGON2_PARALLELISM,
+            hash_concurrency: default_hash_concurrency(),
+            hash_queue: DEFAULT_HASH_QUEUE,
+            max_password_bytes: crate::passwords::DEFAULT_MAX_BYTES,
+            min_password_chars: crate::passwords::DEFAULT_MIN_CHARS,
+            failed_attempts_per_minute: DEFAULT_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE,
+            lockout_threshold: DEFAULT_LOCKOUT_THRESHOLD,
+            lockout_base: Duration::from_secs(DEFAULT_LOCKOUT_BASE_SECS),
+            lockout_max: Duration::from_secs(DEFAULT_LOCKOUT_MAX_SECS),
+            failure_window: Duration::from_secs(DEFAULT_FAILURE_WINDOW_SECS),
+        }
+    }
+}
+
+fn signed(value: Duration) -> time::Duration {
+    time::Duration::seconds(i64::try_from(value.as_secs()).unwrap_or(i64::MAX))
+}
+
+impl SigninConfig {
+    pub fn hash_settings(&self) -> crate::passwords::HashSettings {
+        crate::passwords::HashSettings {
+            memory_kib: self.argon2_memory_kib,
+            iterations: self.argon2_iterations,
+            parallelism: self.argon2_parallelism,
+            concurrency: self.hash_concurrency,
+            queue: self.hash_queue,
+            max_password_bytes: self.max_password_bytes,
+        }
+    }
+
+    pub fn settings(&self) -> crate::signin::SigninSettings {
+        crate::signin::SigninSettings {
+            policy: crate::passwords::PasswordPolicy {
+                min_chars: self.min_password_chars,
+                max_bytes: self.max_password_bytes,
+            },
+            lockout: crate::signin::LockoutPolicy {
+                threshold: self.lockout_threshold,
+                base: signed(self.lockout_base),
+                max: signed(self.lockout_max),
+                window: signed(self.failure_window),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +398,45 @@ struct RawConfig {
     log: RawLog,
     secrets: RawSecrets,
     tokens: RawTokens,
+    signin: RawSignin,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawSignin {
+    argon2_memory_kib: Option<u32>,
+    argon2_iterations: Option<u32>,
+    argon2_parallelism: Option<u32>,
+    hash_concurrency: Option<usize>,
+    hash_queue: Option<usize>,
+    max_password_bytes: Option<usize>,
+    min_password_chars: Option<usize>,
+    failed_attempts_per_minute: Option<u32>,
+    lockout_threshold: Option<u32>,
+    lockout_base_secs: Option<u64>,
+    lockout_max_secs: Option<u64>,
+    failure_window_secs: Option<u64>,
+}
+
+impl RawSignin {
+    fn overlay(self, top: RawSignin) -> RawSignin {
+        RawSignin {
+            argon2_memory_kib: top.argon2_memory_kib.or(self.argon2_memory_kib),
+            argon2_iterations: top.argon2_iterations.or(self.argon2_iterations),
+            argon2_parallelism: top.argon2_parallelism.or(self.argon2_parallelism),
+            hash_concurrency: top.hash_concurrency.or(self.hash_concurrency),
+            hash_queue: top.hash_queue.or(self.hash_queue),
+            max_password_bytes: top.max_password_bytes.or(self.max_password_bytes),
+            min_password_chars: top.min_password_chars.or(self.min_password_chars),
+            failed_attempts_per_minute: top
+                .failed_attempts_per_minute
+                .or(self.failed_attempts_per_minute),
+            lockout_threshold: top.lockout_threshold.or(self.lockout_threshold),
+            lockout_base_secs: top.lockout_base_secs.or(self.lockout_base_secs),
+            lockout_max_secs: top.lockout_max_secs.or(self.lockout_max_secs),
+            failure_window_secs: top.failure_window_secs.or(self.failure_window_secs),
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -458,6 +605,7 @@ impl RawConfig {
                     .requests_per_minute
                     .or(self.tokens.requests_per_minute),
             },
+            signin: self.signin.overlay(top.signin),
         }
     }
 
@@ -592,6 +740,20 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             signing_key_rotation_days: env_number(env, "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS")?,
             failed_attempts_per_minute: env_number(env, "HAIL_TOKENS_FAILED_ATTEMPTS_PER_MINUTE")?,
             requests_per_minute: env_number(env, "HAIL_TOKENS_REQUESTS_PER_MINUTE")?,
+        },
+        signin: RawSignin {
+            argon2_memory_kib: env_number(env, "HAIL_SIGNIN_ARGON2_MEMORY_KIB")?,
+            argon2_iterations: env_number(env, "HAIL_SIGNIN_ARGON2_ITERATIONS")?,
+            argon2_parallelism: env_number(env, "HAIL_SIGNIN_ARGON2_PARALLELISM")?,
+            hash_concurrency: env_number(env, "HAIL_SIGNIN_HASH_CONCURRENCY")?,
+            hash_queue: env_number(env, "HAIL_SIGNIN_HASH_QUEUE")?,
+            max_password_bytes: env_number(env, "HAIL_SIGNIN_MAX_PASSWORD_BYTES")?,
+            min_password_chars: env_number(env, "HAIL_SIGNIN_MIN_PASSWORD_CHARS")?,
+            failed_attempts_per_minute: env_number(env, "HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE")?,
+            lockout_threshold: env_number(env, "HAIL_SIGNIN_LOCKOUT_THRESHOLD")?,
+            lockout_base_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_BASE_SECS")?,
+            lockout_max_secs: env_number(env, "HAIL_SIGNIN_LOCKOUT_MAX_SECS")?,
+            failure_window_secs: env_number(env, "HAIL_SIGNIN_FAILURE_WINDOW_SECS")?,
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
@@ -901,6 +1063,111 @@ fn parse_tokens(raw: &RawTokens) -> Result<TokenConfig, ConfigError> {
     })
 }
 
+fn parse_signin(raw: &RawSignin) -> Result<SigninConfig, ConfigError> {
+    let defaults = SigninConfig::default();
+    let argon2_memory_kib = within(
+        "signin.argon2_memory_kib",
+        raw.argon2_memory_kib,
+        DEFAULT_ARGON2_MEMORY_KIB,
+        &ARGON2_MEMORY_KIB,
+    )?;
+    let argon2_iterations = within(
+        "signin.argon2_iterations",
+        raw.argon2_iterations,
+        DEFAULT_ARGON2_ITERATIONS,
+        &ARGON2_ITERATIONS,
+    )?;
+    let argon2_parallelism = within(
+        "signin.argon2_parallelism",
+        raw.argon2_parallelism,
+        DEFAULT_ARGON2_PARALLELISM,
+        &ARGON2_PARALLELISM,
+    )?;
+    if u64::from(argon2_memory_kib) * u64::from(argon2_iterations) < ARGON2_MIN_WORK {
+        return Err(ConfigError::Invalid(format!(
+            "signin.argon2_memory_kib times signin.argon2_iterations must be at least {ARGON2_MIN_WORK} (OWASP minimum, for example 19456 KiB with 2 iterations)"
+        )));
+    }
+    let hash_concurrency = within(
+        "signin.hash_concurrency",
+        raw.hash_concurrency,
+        defaults.hash_concurrency,
+        &HASH_CONCURRENCY,
+    )?;
+    let hash_queue = within(
+        "signin.hash_queue",
+        raw.hash_queue,
+        DEFAULT_HASH_QUEUE,
+        &HASH_QUEUE,
+    )?;
+    let max_password_bytes = within(
+        "signin.max_password_bytes",
+        raw.max_password_bytes,
+        defaults.max_password_bytes,
+        &MAX_PASSWORD_BYTES,
+    )?;
+    let min_password_chars = within(
+        "signin.min_password_chars",
+        raw.min_password_chars,
+        defaults.min_password_chars,
+        &MIN_PASSWORD_CHARS,
+    )?;
+    if min_password_chars > max_password_bytes {
+        return Err(ConfigError::Invalid(
+            "signin.min_password_chars must not exceed signin.max_password_bytes".to_owned(),
+        ));
+    }
+    let failed_attempts_per_minute = within(
+        "signin.failed_attempts_per_minute",
+        raw.failed_attempts_per_minute,
+        DEFAULT_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE,
+        &SIGNIN_FAILED_ATTEMPTS_PER_MINUTE,
+    )?;
+    let lockout_threshold = within(
+        "signin.lockout_threshold",
+        raw.lockout_threshold,
+        DEFAULT_LOCKOUT_THRESHOLD,
+        &LOCKOUT_THRESHOLD,
+    )?;
+    let lockout_base = within(
+        "signin.lockout_base_secs",
+        raw.lockout_base_secs,
+        DEFAULT_LOCKOUT_BASE_SECS,
+        &LOCKOUT_BASE_SECS,
+    )?;
+    let lockout_max = within(
+        "signin.lockout_max_secs",
+        raw.lockout_max_secs,
+        DEFAULT_LOCKOUT_MAX_SECS,
+        &LOCKOUT_MAX_SECS,
+    )?;
+    if lockout_max < lockout_base {
+        return Err(ConfigError::Invalid(
+            "signin.lockout_max_secs must not be shorter than signin.lockout_base_secs".to_owned(),
+        ));
+    }
+    let failure_window = within(
+        "signin.failure_window_secs",
+        raw.failure_window_secs,
+        DEFAULT_FAILURE_WINDOW_SECS,
+        &FAILURE_WINDOW_SECS,
+    )?;
+    Ok(SigninConfig {
+        argon2_memory_kib,
+        argon2_iterations,
+        argon2_parallelism,
+        hash_concurrency,
+        hash_queue,
+        max_password_bytes,
+        min_password_chars,
+        failed_attempts_per_minute,
+        lockout_threshold,
+        lockout_base: Duration::from_secs(lockout_base),
+        lockout_max: Duration::from_secs(lockout_max),
+        failure_window: Duration::from_secs(failure_window),
+    })
+}
+
 fn parse_trusted_proxies(entries: Option<&[String]>) -> Result<TrustedProxies, ConfigError> {
     let entries = entries.unwrap_or_default();
     if entries.len() > MAX_TRUSTED_PROXIES {
@@ -1036,6 +1303,7 @@ impl Config {
         };
         let secrets = resolve_secrets(raw.secrets)?;
         let tokens = parse_tokens(&raw.tokens)?;
+        let signin = parse_signin(&raw.signin)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1056,6 +1324,7 @@ impl Config {
             log: LogConfig { level, format },
             secrets,
             tokens,
+            signin,
         })
     }
 }
@@ -1536,6 +1805,145 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("longer than"));
+    }
+
+    #[test]
+    fn signin_settings_default_to_owasp_argon2_and_load_from_file_and_env() {
+        let defaults = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert_eq!(defaults.signin, SigninConfig::default());
+        assert_eq!(
+            (
+                defaults.signin.argon2_memory_kib,
+                defaults.signin.argon2_iterations,
+                defaults.signin.argon2_parallelism
+            ),
+            (19_456, 2, 1)
+        );
+        assert_eq!(defaults.signin.max_password_bytes, 1024);
+        assert_eq!(defaults.signin.min_password_chars, 12);
+        assert_eq!(defaults.signin.failed_attempts_per_minute, 20);
+        assert_eq!(defaults.signin.lockout_threshold, 10);
+        assert!(defaults.signin.hash_concurrency >= 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[signin]\nargon2_memory_kib = 47104\nargon2_iterations = 1\nlockout_threshold = 5\nhash_queue = 8\n",
+        );
+        let config = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "7"),
+                ("HAIL_SIGNIN_HASH_CONCURRENCY", "3"),
+                ("HAIL_SIGNIN_LOCKOUT_MAX_SECS", "600"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.signin.argon2_memory_kib, 47_104);
+        assert_eq!(config.signin.argon2_iterations, 1);
+        assert_eq!(config.signin.lockout_threshold, 7);
+        assert_eq!(config.signin.hash_concurrency, 3);
+        assert_eq!(config.signin.hash_queue, 8);
+        assert_eq!(config.signin.lockout_max, Duration::from_secs(600));
+        let hash = config.signin.hash_settings();
+        assert_eq!((hash.memory_kib, hash.concurrency), (47_104, 3));
+        assert_eq!(config.signin.settings().lockout.threshold, 7);
+    }
+
+    #[test]
+    fn signin_settings_outside_their_bounds_are_rejected() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all)).map(|config| config.signin)
+        };
+        assert!(
+            load(&[
+                ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7168"),
+                ("HAIL_SIGNIN_ARGON2_ITERATIONS", "5")
+            ])
+            .is_ok()
+        );
+        for (pairs, name) in [
+            (
+                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7167")],
+                "signin.argon2_memory_kib",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "1048577")],
+                "signin.argon2_memory_kib",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_ITERATIONS", "0")],
+                "signin.argon2_iterations",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_PARALLELISM", "17")],
+                "signin.argon2_parallelism",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7168"),
+                    ("HAIL_SIGNIN_ARGON2_ITERATIONS", "4"),
+                ],
+                "OWASP",
+            ),
+            (
+                vec![("HAIL_SIGNIN_HASH_CONCURRENCY", "0")],
+                "signin.hash_concurrency",
+            ),
+            (
+                vec![("HAIL_SIGNIN_HASH_QUEUE", "10001")],
+                "signin.hash_queue",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "63")],
+                "signin.max_password_bytes",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "4097")],
+                "signin.max_password_bytes",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MIN_PASSWORD_CHARS", "7")],
+                "signin.min_password_chars",
+            ),
+            (
+                vec![("HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE", "0")],
+                "signin.failed_attempts_per_minute",
+            ),
+            (
+                vec![("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "2")],
+                "signin.lockout_threshold",
+            ),
+            (
+                vec![("HAIL_SIGNIN_LOCKOUT_BASE_SECS", "0")],
+                "signin.lockout_base_secs",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_LOCKOUT_BASE_SECS", "120"),
+                    ("HAIL_SIGNIN_LOCKOUT_MAX_SECS", "60"),
+                ],
+                "signin.lockout_max_secs",
+            ),
+            (
+                vec![("HAIL_SIGNIN_FAILURE_WINDOW_SECS", "59")],
+                "signin.failure_window_secs",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_MIN_PASSWORD_CHARS", "100"),
+                    ("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "64"),
+                ],
+                "signin.min_password_chars",
+            ),
+        ] {
+            let error = load(&pairs).unwrap_err().to_string();
+            assert!(error.contains(name), "{pairs:?}: {error}");
+        }
     }
 
     #[test]

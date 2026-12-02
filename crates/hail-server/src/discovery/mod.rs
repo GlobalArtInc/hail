@@ -17,7 +17,9 @@ pub use document::{
 };
 pub use handler::{CACHE_CONTROL, DISCOVERY_PATH, discovery};
 pub use pg::PgMethodSource;
-pub use plugin::{AuthMethodPlugin, DuplicateKind, PasswordPlugin, PluginError, PluginRegistry};
+pub use plugin::{
+    AuthMethodPlugin, ChallengeFuture, DuplicateKind, PasswordPlugin, PluginError, PluginRegistry,
+};
 pub use source::{MethodRow, MethodRows, MethodSource, NoMethods, SourceError, StaticMethods};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

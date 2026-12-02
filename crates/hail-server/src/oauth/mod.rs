@@ -1,3 +1,4 @@
+mod challenge;
 pub mod rate_limit;
 
 use std::net::IpAddr;
@@ -15,8 +16,9 @@ use hail_proto::auth::{
 };
 
 use crate::config::{TokenConfig, TrustedProxies};
-use crate::discovery::{REVOKE_PATH, TOKEN_PATH};
+use crate::discovery::{CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH};
 use crate::http::{self, BodyError, PeerAddr};
+use crate::signin::SigninService;
 use crate::tokens::client::{self, ClientHeaderError};
 use crate::tokens::metrics::{ENDPOINT_REVOKE, ENDPOINT_TOKEN};
 use crate::tokens::{GrantError, TokenError, TokenService};
@@ -24,6 +26,7 @@ use crate::tokens::{GrantError, TokenError, TokenService};
 use rate_limit::{ANY_CLIENT, Decision, LimitKey, RateLimiter};
 
 pub const MAX_FORM_BYTES: usize = 16 * 1024;
+pub const DEFAULT_CHALLENGE_FAILURES_PER_MINUTE: u32 = 20;
 const FORM_TYPE: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 const NO_STORE: &str = "no-store";
@@ -53,6 +56,8 @@ pub struct OAuthState {
     failures: Arc<RateLimiter>,
     requests: Arc<RateLimiter>,
     trusted_proxies: Arc<TrustedProxies>,
+    signin: Option<SigninService>,
+    challenge_failures: Arc<RateLimiter>,
 }
 
 impl OAuthState {
@@ -62,7 +67,21 @@ impl OAuthState {
             failures: Arc::new(RateLimiter::per_minute(limits.failed_attempts_per_minute)),
             requests: Arc::new(RateLimiter::per_minute(limits.requests_per_minute)),
             trusted_proxies: Arc::new(limits.trusted_proxies),
+            signin: None,
+            challenge_failures: Arc::new(RateLimiter::per_minute(
+                DEFAULT_CHALLENGE_FAILURES_PER_MINUTE,
+            )),
         }
+    }
+
+    pub fn with_signin(
+        mut self,
+        signin: SigninService,
+        challenge_failures_per_minute: u32,
+    ) -> OAuthState {
+        self.signin = Some(signin);
+        self.challenge_failures = Arc::new(RateLimiter::per_minute(challenge_failures_per_minute));
+        self
     }
 
     pub fn tokens(&self) -> &TokenService {
@@ -107,10 +126,15 @@ pub fn router<S>(state: OAuthState) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    Router::new()
+    let router = Router::new()
         .route(TOKEN_PATH, post(token))
-        .route(REVOKE_PATH, post(revoke))
-        .with_state(state)
+        .route(REVOKE_PATH, post(revoke));
+    let router = if state.signin.is_some() {
+        router.route(CHALLENGE_PATH, post(challenge::challenge))
+    } else {
+        router
+    };
+    router.with_state(state)
 }
 
 fn no_store_headers() -> [(header::HeaderName, HeaderValue); 2] {
