@@ -1,0 +1,125 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect crates
+        id: crates
+        shell: bash
+        run: |
+          if compgen -G "crates/*/Cargo.toml" > /dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No crates/*/Cargo.toml yet: Rust checks skipped"
+          fi
+      - name: Install toolchain
+        if: steps.crates.outputs.present == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.crates.outputs.present == 'true'
+      - uses: taiki-e/install-action@v2.90.12
+        if: steps.crates.outputs.present == 'true'
+        with:
+          tool: cargo-deny@0.20.2
+      - name: fmt
+        if: steps.crates.outputs.present == 'true'
+        run: cargo fmt --all --check
+      - name: clippy
+        if: steps.crates.outputs.present == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        if: steps.crates.outputs.present == 'true'
+        run: cargo test --workspace
+      - name: deny
+        if: steps.crates.outputs.present == 'true'
+        run: cargo deny check
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect packages
+        id: packages
+        shell: bash
+        run: |
+          if compgen -G "apps/*/package.json" > /dev/null \
+            || compgen -G "packages/*/package.json" > /dev/null \
+            || [ -f console/package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No workspace package.json yet: Node checks skipped"
+          fi
+      - uses: pnpm/action-setup@v6.1.1
+        if: steps.packages.outputs.present == 'true'
+      - uses: actions/setup-node@v7.2.0
+        if: steps.packages.outputs.present == 'true'
+        with:
+          node-version: 24
+      - name: install
+        if: steps.packages.outputs.present == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: lint
+        if: steps.packages.outputs.present == 'true'
+        run: pnpm lint
+      - name: typecheck
+        if: steps.packages.outputs.present == 'true'
+        run: pnpm typecheck
+      - name: test
+        if: steps.packages.outputs.present == 'true'
+        run: pnpm test
+      - name: licenses
+        if: steps.packages.outputs.present == 'true'
+        run: node scripts/check-npm-licenses.mjs
+
+  dco:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check sign-off
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            range="${PR_BASE}..${PR_HEAD}"
+          elif [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            range="${PUSH_AFTER}^!"
+          else
+            range="${PUSH_BEFORE}..${PUSH_AFTER}"
+          fi
+          .github/scripts/dco-check.sh "$range"
