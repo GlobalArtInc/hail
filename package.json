@@ -1,0 +1,12 @@
+{
+  "name": "hail",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "licenses:check": "node scripts/check-npm-licenses.mjs"
+  }
+}
