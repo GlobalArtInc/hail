@@ -235,7 +235,7 @@ several identity links (local password + SSO).
 | IdentityLink | user_id, method_id, subject | Unique per method + subject |
 | AuthMethod | id, type, config (jsonb, secrets encrypted), order, enabled | One row per discovery entry |
 | SipServer | id, label, domain, port (null = SRV/NAPTR), registrar, outbound_proxy, force_outbound_proxy, register (on/off), register_expires, transport (auto / udp / tcp / tls), srtp (off / optional / required), allow_self_signed, ca_pins, rport, keepalive, nat (none / stun / ice / turn, urls, credential ref), custom_dns[2], port_ranges (sip, rtp_audio, rtp_video), dial_plan, voicemail number, pai, dtmf, codecs | PBX connection profile. Field set checked against the Bria Solo dashboard, see 6.1 |
-| SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, edge on/off, unique_user_per_registration | Concrete line |
+| SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, edge on/off, unique_user_per_registration | Concrete line. `credential_mode` is stored per account (not null, default `static`); the SIP server's `default_credential_mode` (added with the admin API, S11b) only seeds new accounts of that server (S-ADR-4) |
 | AccountTemplate (stage 3) | sip_server_id, AOR/auth patterns with `${attr}` | Generates accounts from user attributes |
 | Assignment | account_id, user_id or group_id, order | Group assignment = shared line |
 | Policy | scope (org / group / user), settings (jsonb), locked keys | Merge: org < group < user; locked keys cannot be overridden lower |
