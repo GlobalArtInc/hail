@@ -1,4 +1,4 @@
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use crate::tests::peer::{Message, Peer};
@@ -12,7 +12,7 @@ pub(crate) struct Bench {
     pub(crate) engine: SipEngine,
     pub(crate) events: EventStream,
     pub(crate) account: AccountId,
-    _registrar: UdpSocket,
+    pub(crate) registrar: UdpSocket,
     _scratch: Scratch,
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn bench(adjust: impl FnOnce(&mut EngineConfig, &mut AccountConfig)) 
         engine,
         events,
         account,
-        _registrar: registrar,
+        registrar,
         _scratch: scratch,
     }
 }
@@ -114,4 +114,29 @@ pub(crate) fn ended(call: CallId) -> impl Fn(&EngineEvent) -> bool {
 
 pub(crate) fn sipfrag(status: &str) -> impl Fn(&Message) -> bool + '_ {
     move |message| message.is("NOTIFY") && message.body().starts_with(&format!("SIP/2.0 {status}"))
+}
+
+pub(crate) fn engine_contact(registrar: &UdpSocket) -> (SocketAddr, String) {
+    registrar
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("registrar timeout");
+    let mut buffer = [0u8; 65_535];
+    loop {
+        let (len, source) = registrar
+            .recv_from(&mut buffer)
+            .expect("a REGISTER from the engine");
+        let register = Message {
+            text: String::from_utf8_lossy(&buffer[..len]).into_owned(),
+            source,
+        };
+        if !register.is("REGISTER") {
+            continue;
+        }
+        let contact = register.header("Contact").unwrap_or_default();
+        let uri = contact
+            .split_once('<')
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map_or(contact, |(uri, _)| uri);
+        return (source, uri.to_owned());
+    }
 }

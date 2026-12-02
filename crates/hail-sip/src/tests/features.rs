@@ -1,5 +1,6 @@
 mod dtmf;
 mod hold;
+mod incoming_dialog;
 mod lifecycle;
 mod support;
 mod transfer_in;

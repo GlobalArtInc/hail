@@ -260,6 +260,49 @@ impl Peer {
         self.send(&text, engine);
     }
 
+    pub(crate) fn call_in(
+        &mut self,
+        engine: SocketAddr,
+        contact: &str,
+        call_id: &str,
+        from: &str,
+        tag: &str,
+    ) -> Message {
+        self.cseq += 1;
+        let cseq = self.cseq;
+        let local = self.address();
+        let uri = self.uri();
+        let media = self.rtp.local_addr().expect("media address");
+        let ip = media.ip();
+        let sdp = format!(
+            "v=0\r\no=peer 1 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {} RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\na=sendrecv\r\n",
+            media.port()
+        );
+        let local_party = format!("<{from}>;tag={tag}");
+        let text = format!(
+            "INVITE {contact} SIP/2.0\r\nVia: SIP/2.0/UDP {local};branch=z9hG4bKin{}{cseq};rport\r\nMax-Forwards: 70\r\nFrom: {local_party}\r\nTo: <{contact}>\r\nCall-ID: {call_id}\r\nCSeq: {cseq} INVITE\r\nContact: <{uri}>\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+            self.tag,
+            sdp.len()
+        );
+        self.send(&text, engine);
+        let ringing = self.next(|message| {
+            message.answers("INVITE") && message.status().is_some_and(|status| status > 100)
+        });
+        let target = ringing.header("Contact").unwrap_or_default();
+        let target = target
+            .split_once('<')
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map_or(target, |(uri, _)| uri);
+        self.dialog = Some(Dialog {
+            call_id: call_id.to_owned(),
+            local: local_party,
+            remote: ringing.header("To").unwrap_or_default().to_owned(),
+            contact: target.to_owned(),
+            engine,
+        });
+        ringing
+    }
+
     pub(crate) fn engine(&self) -> SocketAddr {
         self.dialog.as_ref().expect("an established dialog").engine
     }
