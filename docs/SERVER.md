@@ -643,7 +643,7 @@ Errors:
   same answer for an unknown user and a wrong password; `auth_session` stays valid.
 - Terminal: OAuth error object. `invalid_request` 400; `invalid_client` 401; `invalid_session` 400
   (unknown, expired or finished session: start again without `auth_session`); `access_denied` 403
-  (account disabled or locked, `error_description` shown to the user); `temporarily_unavailable` 429 or
+  (account disabled, answered only after the correct password so that it does not reveal which names exist; a locked account or name looks like any wrong password, `invalid_credentials`); `temporarily_unavailable` 429 or
   503 with `Retry-After` (rate limit, maintenance). Unknown error codes: generic failure showing
   `error_description`.
 - `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last
