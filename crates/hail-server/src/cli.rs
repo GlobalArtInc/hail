@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::config::{self, Config};
+use crate::secrets::command as keys;
 use crate::{healthcheck, logging, serve};
 
 #[derive(Parser)]
@@ -31,6 +32,36 @@ pub enum Command {
     Migrate,
     #[command(about = "Exit 0 if /healthz on the local listener answers 200, 1 otherwise")]
     Healthcheck,
+    #[command(
+        subcommand,
+        about = "Manage the key encryption keys of the secret store"
+    )]
+    Keys(KeysCommand),
+}
+
+#[derive(Subcommand)]
+pub enum KeysCommand {
+    #[command(
+        about = "Write a new random key encryption key to a new file readable only by its owner"
+    )]
+    Generate {
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "File to create; an existing file is never overwritten"
+        )]
+        out: PathBuf,
+    },
+    #[command(
+        about = "Show the configured key encryption keys and how many secrets each one wraps"
+    )]
+    Status,
+    #[command(
+        about = "Check that the configured keys open the stored secrets, as serve does at start"
+    )]
+    Check,
+    #[command(about = "Re-wrap every data key under the current key encryption key")]
+    Rotate,
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
@@ -43,6 +74,10 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
         Command::Serve => serve::serve(&start(path, &env)?).await,
         Command::Migrate => serve::migrate(&start(path, &env)?).await,
+        Command::Keys(KeysCommand::Generate { out }) => keys::generate(&out),
+        Command::Keys(KeysCommand::Status) => keys::status(&start(path, &env)?).await,
+        Command::Keys(KeysCommand::Check) => keys::check(&start(path, &env)?).await,
+        Command::Keys(KeysCommand::Rotate) => keys::rotate(&start(path, &env)?).await,
     }
 }
 

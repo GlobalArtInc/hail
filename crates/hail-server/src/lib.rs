@@ -6,5 +6,6 @@ pub mod healthcheck;
 pub mod http;
 pub mod logging;
 pub mod metrics;
+pub mod secrets;
 pub mod serve;
 pub mod store;

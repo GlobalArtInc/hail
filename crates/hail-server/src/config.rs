@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, de};
 use sqlx::postgres::PgConnectOptions;
 use tracing::level_filters::LevelFilter;
 use url::Url;
+use zeroize::Zeroizing;
 
 pub const ENV_PREFIX: &str = "HAIL_";
 
@@ -39,6 +40,9 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_DATABASE_MAX_CONNECTIONS",
     "HAIL_LOG_LEVEL",
     "HAIL_LOG_FORMAT",
+    "HAIL_SECRETS_KEK",
+    "HAIL_SECRETS_KEK_FILE",
+    "HAIL_SECRETS_PREVIOUS_KEKS_FILES",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -72,6 +76,27 @@ impl fmt::Debug for Secret {
     }
 }
 
+#[derive(Clone)]
+pub enum KekSource {
+    Value(Zeroizing<String>),
+    File(PathBuf),
+}
+
+impl fmt::Debug for KekSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KekSource::Value(_) => f.write_str("Value(<redacted>)"),
+            KekSource::File(path) => f.debug_tuple("File").field(path).finish(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SecretsConfig {
+    pub kek: Option<KekSource>,
+    pub previous_keks_files: Vec<PathBuf>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
     Json,
@@ -84,6 +109,7 @@ pub struct Config {
     pub discovery: DiscoverySettings,
     pub database: DatabaseConfig,
     pub log: LogConfig,
+    pub secrets: SecretsConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +155,7 @@ struct RawConfig {
     discovery: RawDiscovery,
     database: RawDatabase,
     log: RawLog,
+    secrets: RawSecrets,
 }
 
 #[derive(Deserialize, Default)]
@@ -171,6 +198,15 @@ struct RawLog {
     format: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawSecrets {
+    #[serde(deserialize_with = "secret_string")]
+    kek: Option<String>,
+    kek_file: Option<PathBuf>,
+    previous_keks_files: Option<Vec<PathBuf>>,
+}
+
 fn secret_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -203,6 +239,11 @@ impl RawConfig {
                     .or(self.database.max_connections),
             }
         };
+        let (kek, kek_file) = if top.secrets.kek.is_some() || top.secrets.kek_file.is_some() {
+            (top.secrets.kek, top.secrets.kek_file)
+        } else {
+            (self.secrets.kek, self.secrets.kek_file)
+        };
         RawConfig {
             server: RawServer {
                 listen: top.server.listen.or(self.server.listen),
@@ -229,6 +270,14 @@ impl RawConfig {
                 level: top.log.level.or(self.log.level),
                 format: top.log.format.or(self.log.format),
             },
+            secrets: RawSecrets {
+                kek,
+                kek_file,
+                previous_keks_files: top
+                    .secrets
+                    .previous_keks_files
+                    .or(self.secrets.previous_keks_files),
+            },
         }
     }
 
@@ -236,6 +285,15 @@ impl RawConfig {
         if self.database.url.is_some() && self.database.url_file.is_some() {
             return Err(ConfigError::Invalid(format!(
                 "database url and url_file are both set in {source}; set only one"
+            )));
+        }
+        Ok(())
+    }
+
+    fn check_kek_exclusive(&self, source: &str) -> Result<(), ConfigError> {
+        if self.secrets.kek.is_some() && self.secrets.kek_file.is_some() {
+            return Err(ConfigError::Invalid(format!(
+                "secrets kek and kek_file are both set in {source}; set only one"
             )));
         }
         Ok(())
@@ -280,6 +338,25 @@ fn env_number<T: FromStr>(
         .transpose()
 }
 
+fn env_path_list(
+    env: &BTreeMap<String, String>,
+    name: &str,
+) -> Result<Option<Vec<PathBuf>>, ConfigError> {
+    let Some(value) = env.get(name) else {
+        return Ok(None);
+    };
+    if value.trim().is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let paths: Vec<PathBuf> = std::env::split_paths(value).collect();
+    if paths.iter().any(|path| path.as_os_str().is_empty()) {
+        return Err(ConfigError::Invalid(format!(
+            "{name} has an empty entry; separate paths with the platform path separator (`:` on Unix)"
+        )));
+    }
+    Ok(Some(paths))
+}
+
 fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
     let text = |name: &str| env.get(name).cloned();
     let layer = RawConfig {
@@ -306,8 +383,14 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             level: text("HAIL_LOG_LEVEL"),
             format: text("HAIL_LOG_FORMAT"),
         },
+        secrets: RawSecrets {
+            kek: text("HAIL_SECRETS_KEK"),
+            kek_file: text("HAIL_SECRETS_KEK_FILE").map(PathBuf::from),
+            previous_keks_files: env_path_list(env, "HAIL_SECRETS_PREVIOUS_KEKS_FILES")?,
+        },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
+    layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
     Ok(layer)
 }
 
@@ -338,6 +421,7 @@ pub fn load_listen(
 fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
     let layer: RawConfig = read_toml(path)?;
     layer.check_secret_exclusive("the config file")?;
+    layer.check_kek_exclusive("the config file")?;
     Ok(layer)
 }
 
@@ -405,6 +489,23 @@ fn resolve_database_url(database: &RawDatabase) -> Result<Secret, ConfigError> {
         ));
     }
     Ok(Secret(value))
+}
+
+fn resolve_secrets(secrets: RawSecrets) -> Result<SecretsConfig, ConfigError> {
+    let kek = match (secrets.kek, secrets.kek_file) {
+        (Some(value), None) => Some(KekSource::Value(Zeroizing::new(value))),
+        (None, Some(path)) => Some(KekSource::File(path)),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(ConfigError::Invalid(
+                "secrets kek and kek_file are both set; set only one".to_owned(),
+            ));
+        }
+    };
+    Ok(SecretsConfig {
+        kek,
+        previous_keks_files: secrets.previous_keks_files.unwrap_or_default(),
+    })
 }
 
 fn parse_public_url(value: &str) -> Result<Issuer, ConfigError> {
@@ -595,6 +696,7 @@ impl Config {
             None => LogFormat::Json,
             Some(value) => parse_format(value)?,
         };
+        let secrets = resolve_secrets(raw.secrets)?;
 
         Ok(Config {
             server: ServerConfig {
@@ -610,6 +712,7 @@ impl Config {
                 max_connections,
             },
             log: LogConfig { level, format },
+            secrets,
         })
     }
 }
@@ -890,6 +993,86 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn secrets_load_from_file_and_env_with_one_kek_source_per_layer() {
+        const KEK: &str = "q83vASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4k=";
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[database]\nurl = \"{ENV_URL}\"\n[secrets]\nkek = \"{KEK}\"\nprevious_keks_files = [\"/run/old-1\", \"/run/old-2\"]\n"
+            ),
+        );
+        let from_file = Config::load(Some(&path), &BTreeMap::new()).unwrap();
+        assert!(
+            matches!(&from_file.secrets.kek, Some(KekSource::Value(value)) if value.as_str() == KEK)
+        );
+        assert_eq!(
+            from_file.secrets.previous_keks_files,
+            vec![PathBuf::from("/run/old-1"), PathBuf::from("/run/old-2")]
+        );
+        assert!(!format!("{from_file:?}").contains(&KEK[..20]));
+
+        let overridden = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_SECRETS_KEK_FILE", "/run/kek"),
+                ("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "/run/a:/run/b"),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            matches!(&overridden.secrets.kek, Some(KekSource::File(file)) if file == Path::new("/run/kek"))
+        );
+        assert_eq!(
+            overridden.secrets.previous_keks_files,
+            vec![PathBuf::from("/run/a"), PathBuf::from("/run/b")]
+        );
+        let cleared = Config::load(
+            Some(&path),
+            &env(&[("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "")]),
+        )
+        .unwrap();
+        assert!(cleared.secrets.previous_keks_files.is_empty());
+
+        let none = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert!(none.secrets.kek.is_none() && none.secrets.previous_keks_files.is_empty());
+
+        let both = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SECRETS_KEK", KEK),
+                ("HAIL_SECRETS_KEK_FILE", "/run/kek"),
+            ]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            both.contains("both set") && !both.contains(&KEK[..20]),
+            "{both}"
+        );
+        let empty_entry = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SECRETS_PREVIOUS_KEKS_FILES", "/run/a::/run/b"),
+            ]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(empty_entry.contains("empty entry"), "{empty_entry}");
+        let path = write(&dir, "wrong.toml", "[secrets]\nkek = 42\n");
+        let wrong_type = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            wrong_type.contains("must be a string") && !wrong_type.contains("42"),
+            "{wrong_type}"
+        );
     }
 
     #[test]
