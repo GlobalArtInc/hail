@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<scenario name="in-dialog request routed to a foreign host must be refused">
+  <send retrans="500">
+    <![CDATA[
+      BYE sip:victim@192.0.2.1:5060 SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch];rport
+      From: <sip:[field0]@[domain]>;tag=[pid]SIPpTag77[call_number]
+      To: <sip:victim@192.0.2.1>;tag=forged
+      Call-ID: [call_id]
+      Route: <sip:[domain]:[remote_port];transport=[transport];lr>
+      CSeq: 1 BYE
+      Max-Forwards: 70
+      User-Agent: SIPp-Hail-Interop
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="100" optional="true"/>
+
+  <recv response="403"/>
+</scenario>
