@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 
 use axum::Router;
 use hail_proto::Secret;
@@ -45,6 +46,37 @@ pub struct Options {
     pub challenge_failures: u32,
     pub connections: u32,
     pub hook: Option<HashHook>,
+}
+
+pub struct Gate {
+    pub armed: AtomicBool,
+    pub entered: Barrier,
+    pub release: Barrier,
+}
+
+pub fn gate() -> (Arc<Gate>, HashHook) {
+    let gate = Arc::new(Gate {
+        armed: AtomicBool::new(false),
+        entered: Barrier::new(2),
+        release: Barrier::new(2),
+    });
+    let held = gate.clone();
+    let hook: HashHook = Arc::new(move |_| {
+        if held.armed.swap(false, Ordering::SeqCst) {
+            held.entered.wait();
+            held.release.wait();
+        }
+    });
+    (gate, hook)
+}
+
+pub async fn wait(gate: &Arc<Gate>, pick: fn(&Gate) -> &Barrier) {
+    let gate = gate.clone();
+    tokio::task::spawn_blocking(move || {
+        pick(&gate).wait();
+    })
+    .await
+    .unwrap();
 }
 
 pub fn recorder() -> (Arc<Mutex<Vec<HashCall>>>, HashHook) {

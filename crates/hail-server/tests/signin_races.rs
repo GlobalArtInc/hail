@@ -2,13 +2,17 @@ mod common;
 mod signin_support;
 mod tokens_support;
 
+use std::sync::atomic::Ordering;
 use std::time::Duration as StdDuration;
 
 use hail_proto::Secret;
 use hail_server::passwords::{self, PolicyCheck, Reset};
 use hail_server::store::audit::AuditActor;
 use hail_server::store::users;
-use signin_support::{PASSWORD, SigninHarness, Started, code_of, next_form};
+use signin_support::{
+    Options, PASSWORD, SigninHarness, Started, assert_oauth_error, assert_step, code_of, gate,
+    next_form, wait,
+};
 use sqlx::PgConnection;
 use tokens_support::{DESKTOP_CLIENT, Reply, assert_invalid_grant};
 
@@ -156,5 +160,77 @@ async fn a_forced_change_revokes_a_code_issued_while_it_waited_for_the_password_
     let code = code_of(&pending.await.unwrap());
     assert_invalid_grant(&harness.exchange(&code, &signing.verifier).await);
     drop(gate);
+    harness.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_right_password_for_a_session_settled_meanwhile_gives_its_reservation_back() {
+    let (gate, hook) = gate();
+    let harness = SigninHarness::with(Options {
+        hook: Some(hook),
+        ..Options::default()
+    })
+    .await;
+    harness.user("ada@example.com", Some(PASSWORD), false).await;
+    let started = harness.start().await;
+    gate.armed.store(true, Ordering::SeqCst);
+    let pending = sign_in_held(&harness, &started, "ada@example.com");
+    wait(&gate, |gate| &gate.entered).await;
+    let form = next_form(
+        "hail-desktop",
+        &started.session,
+        &[("username", "ada@example.com"), ("password", PASSWORD)],
+    );
+    assert_oauth_error(&harness.post(&form, None).await, 400, "invalid_request");
+    wait(&gate, |gate| &gate.release).await;
+    assert_oauth_error(&pending.await.unwrap(), 400, "invalid_session");
+    assert_eq!(
+        harness.count("select count(*) from signin_failure").await,
+        0
+    );
+    harness.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_attempt_cancelled_before_its_verdict_gives_back_only_its_own_reservation() {
+    let (gate, hook) = gate();
+    let harness = SigninHarness::with(Options {
+        hook: Some(hook),
+        ..Options::default()
+    })
+    .await;
+    harness.user("ada@example.com", Some(PASSWORD), false).await;
+    let started = harness.start().await;
+    for _ in 0..3 {
+        let reply = harness
+            .credentials(&started.session, "ada@example.com", "wrong guess")
+            .await;
+        assert_step(&reply, "credentials", Some("invalid_credentials"));
+    }
+    let local = harness.network_key("ada@example.com", None).await;
+    let name = harness.name_key("ada@example.com").await;
+    gate.armed.store(true, Ordering::SeqCst);
+    let pending = sign_in_held(&harness, &started, "ada@example.com");
+    wait(&gate, |gate| &gate.entered).await;
+    assert_eq!(harness.failures(&local).await.unwrap().count, 4);
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    wait(&gate, |gate| &gate.release).await;
+    for _ in 0..1000 {
+        if harness.failures(&local).await.map(|state| state.count) == Some(3) {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(20)).await;
+    }
+    assert_eq!(harness.failures(&local).await.unwrap().count, 3);
+    assert_eq!(harness.failures(&name).await.unwrap().count, 3);
+    assert_eq!(
+        harness
+            .count("select failed_inputs::bigint from signin_session")
+            .await,
+        3
+    );
     harness.finish().await;
 }

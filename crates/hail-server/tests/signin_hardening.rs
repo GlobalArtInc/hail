@@ -2,50 +2,18 @@ mod common;
 mod signin_support;
 mod tokens_support;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::Ordering;
 
 use hail_proto::Secret;
-use hail_server::passwords::{self, HashHook, PolicyCheck, Reset};
+use hail_server::passwords::{self, PolicyCheck, Reset};
 use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, user_passwords, users};
 use serde_json::json;
 use signin_support::{
-    Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, first_form,
-    next_form,
+    Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, first_form, gate,
+    next_form, wait,
 };
 use tokens_support::{DESKTOP_CLIENT, assert_invalid_grant, verifier};
-
-struct Gate {
-    armed: AtomicBool,
-    entered: Barrier,
-    release: Barrier,
-}
-
-fn gate() -> (Arc<Gate>, HashHook) {
-    let gate = Arc::new(Gate {
-        armed: AtomicBool::new(false),
-        entered: Barrier::new(2),
-        release: Barrier::new(2),
-    });
-    let held = gate.clone();
-    let hook: HashHook = Arc::new(move |_| {
-        if held.armed.swap(false, Ordering::SeqCst) {
-            held.entered.wait();
-            held.release.wait();
-        }
-    });
-    (gate, hook)
-}
-
-async fn wait(gate: &Arc<Gate>, pick: fn(&Gate) -> &Barrier) {
-    let gate = gate.clone();
-    tokio::task::spawn_blocking(move || {
-        pick(&gate).wait();
-    })
-    .await
-    .unwrap();
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]

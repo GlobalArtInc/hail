@@ -1,12 +1,14 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
+use sqlx::{PgConnection, PgPool};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use super::{
-    FieldSpec, InputKind, LockedSession, MAX_USERNAME_BYTES, PASSWORD_CHANGED, SIGN_IN_FAILED,
-    SIGN_IN_LOCKED, SigninError, StepAttempt, StepFailure, StepResult, StepSpec, has_control, text,
+    FieldSpec, InputKind, LockedSession, LockoutPolicy, MAX_USERNAME_BYTES, PASSWORD_CHANGED,
+    SIGN_IN_FAILED, SIGN_IN_LOCKED, SigninError, StepAttempt, StepFailure, StepResult, StepSpec,
+    has_control, text,
 };
 use crate::passwords::{
     HashError, HashTicket, PolicyViolation, Replacement, normalize_password, normalize_username,
@@ -16,7 +18,7 @@ use crate::store::refresh_families::TokenHash;
 use crate::store::signin_failures::{self, Counter, Reservation, Trigger};
 use crate::store::user_passwords::{self, PasswordRecord};
 use crate::store::users::{self, User, UserStatus};
-use crate::store::{authorization_codes, sessions};
+use crate::store::{OrgScope, StoreError, authorization_codes, sessions};
 
 pub const CREDENTIALS: StepSpec = StepSpec {
     id: "credentials",
@@ -176,14 +178,21 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
         ],
     )
     .await?;
-    let account = find_account(attempt, &username).await?;
-    let user_id = account.as_ref().map(|(user, _)| user.id);
     let triggered = match reservation {
         Reservation::Locked => {
             return reject(attempt, Rejection::plain(Reason::Locked, None)).await;
         }
         Reservation::Admitted { triggered } => triggered,
     };
+    let hold = Hold::new(
+        attempt,
+        Reserved {
+            local: local_key,
+            name: name_key,
+        },
+    );
+    let account = find_account(attempt, &username).await?;
+    let user_id = account.as_ref().map(|(user, _)| user.id);
     let reason = match &account {
         None => Reason::UnknownUser,
         Some((_, None)) => Reason::NoPassword,
@@ -196,6 +205,7 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
         triggered,
     };
     let Some(hashing) = hashing else {
+        hold.spend();
         return reject(attempt, rejection).await;
     };
     let stored = account
@@ -209,20 +219,23 @@ async fn credentials(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninErro
                 user_id = ?user_id,
                 "the stored password hash cannot be used; reset the password"
             );
+            hold.spend();
             return reject(attempt, rejection).await;
         }
-        Err(HashError::TooLong) => return reject(attempt, rejection).await,
+        Err(HashError::TooLong) => {
+            hold.spend();
+            return reject(attempt, rejection).await;
+        }
         Err(error) => return Err(SigninError::Hash(error)),
     };
     match account {
         Some((user, Some(record))) if verdict.matches => {
-            let keys = Reserved {
-                local: local_key,
-                name: name_key,
-            };
-            accept(attempt, &keys, rejection, user, record, verdict.rehash).await
+            accept(attempt, hold, rejection, user, record, verdict.rehash).await
         }
-        _ => reject(attempt, rejection).await,
+        _ => {
+            hold.spend();
+            reject(attempt, rejection).await
+        }
     }
 }
 
@@ -302,24 +315,116 @@ async fn reject(
         .await
 }
 
+#[derive(Clone, Copy)]
 struct Reserved {
     local: TokenHash,
     name: TokenHash,
 }
 
+struct Hold {
+    pool: PgPool,
+    scope: OrgScope,
+    keys: Reserved,
+    lockout: LockoutPolicy,
+    armed: bool,
+}
+
+impl Hold {
+    fn new(attempt: &StepAttempt<'_>, keys: Reserved) -> Hold {
+        Hold {
+            pool: attempt.service().pool().clone(),
+            scope: attempt.scope().clone(),
+            keys,
+            lockout: attempt.service().settings().lockout,
+            armed: true,
+        }
+    }
+
+    fn spend(mut self) {
+        self.armed = false;
+    }
+
+    fn verified(mut self) -> Reserved {
+        self.armed = false;
+        self.keys
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!("a sign-in failure reservation stays counted: no runtime to return it");
+            return;
+        };
+        runtime.spawn(give_back(
+            self.pool.clone(),
+            self.scope.clone(),
+            self.keys,
+            self.lockout,
+        ));
+    }
+}
+
+async fn give_back(pool: PgPool, scope: OrgScope, keys: Reserved, lockout: LockoutPolicy) {
+    if let Err(error) = release_reserved(&pool, &scope, &keys, &lockout).await {
+        tracing::warn!(%error, "cannot return a sign-in failure reservation");
+    }
+}
+
+async fn release_reserved(
+    pool: &PgPool,
+    scope: &OrgScope,
+    keys: &Reserved,
+    lockout: &LockoutPolicy,
+) -> Result<(), StoreError> {
+    let mut tx = pool.begin().await?;
+    signin_failures::release(&mut *tx, scope, &keys.local, lockout.local_threshold()).await?;
+    signin_failures::release(&mut *tx, scope, &keys.name, lockout.name_threshold()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn forget(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    keys: &Reserved,
+    lockout: &LockoutPolicy,
+) -> Result<(), StoreError> {
+    signin_failures::clear(&mut *connection, scope, &keys.local).await?;
+    signin_failures::release(
+        &mut *connection,
+        scope,
+        &keys.name,
+        lockout.name_threshold(),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn accept(
     attempt: &StepAttempt<'_>,
-    keys: &Reserved,
+    hold: Hold,
     rejection: Rejection,
     user: User,
     record: PasswordRecord,
     rehash: Option<String>,
 ) -> Result<StepResult, SigninError> {
     let scope = attempt.scope();
+    let lockout = attempt.service().settings().lockout;
     let mut session = match attempt.lock().await? {
         Ok(session) => session,
-        Err(settled) => return Ok(settled),
+        Err(settled) => {
+            let keys = hold.verified();
+            let mut tx = attempt.service().pool().begin().await?;
+            forget(&mut tx, scope, &keys, &lockout).await?;
+            tx.commit().await?;
+            return Ok(settled);
+        }
     };
+    let keys = hold.verified();
     let current = if rehash.is_some() {
         user_passwords::find_for_update(session.connection(), scope, user.id).await?
     } else {
@@ -342,9 +447,7 @@ async fn accept(
             .fail(&CREDENTIALS, StepFailure::invalid_credentials())
             .await;
     };
-    signin_failures::clear(session.connection(), scope, &keys.local).await?;
-    let name_threshold = attempt.service().settings().lockout.name_threshold();
-    signin_failures::release(session.connection(), scope, &keys.name, name_threshold).await?;
+    forget(session.connection(), scope, &keys, &lockout).await?;
     if let Some(hash) = rehash {
         user_passwords::rehash(session.connection(), scope, user.id, &current.hash, &hash).await?;
     }
