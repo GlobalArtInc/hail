@@ -1,15 +1,30 @@
 {
+  "$defs": {
+    "EventType": {
+      "examples": [
+        "profile_changed",
+        "session_revoked",
+        "device_revoked",
+        "directory_changed",
+        "resync",
+        "push_test",
+        "call_log_changed"
+      ],
+      "type": "string"
+    },
+    "Timestamp": {
+      "format": "date-time",
+      "type": "string"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "EventEnvelope",
-  "type": "object",
   "properties": {
     "data": true,
     "id": {
       "type": "string"
     },
     "time": {
-      "type": "string",
-      "format": "date-time"
+      "$ref": "#/$defs/Timestamp"
     },
     "type": {
       "$ref": "#/$defs/EventType"
@@ -20,17 +35,6 @@
     "type",
     "time"
   ],
-  "$defs": {
-    "EventType": {
-      "type": "string",
-      "examples": [
-        "profile_changed",
-        "session_revoked",
-        "device_revoked",
-        "directory_changed",
-        "push_test",
-        "call_log_changed"
-      ]
-    }
-  }
+  "title": "EventEnvelope",
+  "type": "object"
 }

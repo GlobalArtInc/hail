@@ -8,9 +8,13 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-schemars = { version = "1", features = ["chrono04"] }
-utoipa = { version = "6", features = ["chrono"] }
-chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+serde_urlencoded = "0.7"
+schemars = "1"
+utoipa = "6"
+time = { version = "0.3", features = ["std", "formatting", "parsing"] }
+base64 = "0.23"
+sfv = "0.16"
+url = "2"
 
 [[bin]]
 name = "export-schemas"

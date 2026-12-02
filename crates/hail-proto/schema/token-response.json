@@ -1,25 +1,35 @@
 {
+  "$defs": {
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    },
+    "TokenType": {
+      "examples": [
+        "Bearer",
+        "DPoP"
+      ],
+      "type": "string"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "TokenResponse",
-  "type": "object",
   "properties": {
     "access_token": {
       "$ref": "#/$defs/Secret"
     },
+    "device_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "expires_in": {
-      "type": "integer",
       "format": "uint64",
-      "minimum": 0
+      "minimum": 0,
+      "type": "integer"
     },
     "refresh_token": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Secret"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/Secret"
     },
     "scope": {
       "type": [
@@ -28,18 +38,15 @@
       ]
     },
     "token_type": {
-      "type": "string"
+      "$ref": "#/$defs/TokenType"
     }
   },
   "required": [
     "access_token",
     "token_type",
-    "expires_in"
+    "expires_in",
+    "refresh_token"
   ],
-  "$defs": {
-    "Secret": {
-      "type": "string",
-      "format": "password"
-    }
-  }
+  "title": "TokenResponse",
+  "type": "object"
 }

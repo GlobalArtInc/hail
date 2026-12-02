@@ -1,7 +1,22 @@
 {
+  "$defs": {
+    "OAuthErrorCode": {
+      "examples": [
+        "invalid_request",
+        "invalid_client",
+        "invalid_grant",
+        "invalid_session",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "invalid_scope",
+        "access_denied",
+        "temporarily_unavailable",
+        "server_error"
+      ],
+      "type": "string"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "OAuthError",
-  "type": "object",
   "properties": {
     "error": {
       "$ref": "#/$defs/OAuthErrorCode"
@@ -22,21 +37,6 @@
   "required": [
     "error"
   ],
-  "$defs": {
-    "OAuthErrorCode": {
-      "type": "string",
-      "examples": [
-        "invalid_request",
-        "invalid_client",
-        "invalid_grant",
-        "unauthorized_client",
-        "unsupported_grant_type",
-        "invalid_scope",
-        "access_denied",
-        "insufficient_authorization",
-        "temporarily_unavailable",
-        "server_error"
-      ]
-    }
-  }
+  "title": "OAuthError",
+  "type": "object"
 }

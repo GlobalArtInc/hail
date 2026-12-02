@@ -1,13 +1,6 @@
 {
   "schemas": {
     "Account": {
-      "type": "object",
-      "required": [
-        "id",
-        "aor",
-        "credential_mode",
-        "sip_server"
-      ],
       "properties": {
         "aor": {
           "type": "string"
@@ -34,16 +27,23 @@
           ]
         },
         "edge": {
-          "type": "boolean"
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "id": {
           "type": "string"
         },
         "requires": {
-          "type": "array",
           "items": {
             "$ref": "#/components/schemas/Capability"
-          }
+          },
+          "type": "array"
         },
         "sip_server": {
           "$ref": "#/components/schemas/SipServer"
@@ -51,16 +51,16 @@
         "unique_user_per_registration": {
           "type": "boolean"
         }
-      }
-    },
-    "AuthMethod": {
-      "type": "object",
+      },
       "required": [
         "id",
-        "type",
-        "label",
-        "flow"
+        "aor",
+        "credential_mode",
+        "sip_server"
       ],
+      "type": "object"
+    },
+    "AuthMethod": {
       "properties": {
         "flow": {
           "$ref": "#/components/schemas/Flow"
@@ -80,21 +80,68 @@
         "type": {
           "$ref": "#/components/schemas/MethodType"
         }
-      }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "flow"
+      ],
+      "type": "object"
     },
     "AuthorizationCode": {
-      "type": "object",
-      "required": [
-        "code"
-      ],
       "properties": {
-        "code": {
+        "authorization_code": {
           "$ref": "#/components/schemas/Secret"
         }
-      }
+      },
+      "required": [
+        "authorization_code"
+      ],
+      "type": "object"
+    },
+    "AuthorizeQuery": {
+      "properties": {
+        "client_id": {
+          "$ref": "#/components/schemas/ClientId"
+        },
+        "code_challenge": {
+          "type": "string"
+        },
+        "code_challenge_method": {
+          "$ref": "#/components/schemas/CodeChallengeMethod"
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": "string"
+        },
+        "redirect_uri": {
+          "type": "string"
+        },
+        "response_type": {
+          "$ref": "#/components/schemas/ResponseType"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "client_id",
+        "response_type",
+        "method",
+        "redirect_uri",
+        "state",
+        "code_challenge",
+        "code_challenge_method"
+      ],
+      "type": "object"
     },
     "Branding": {
-      "type": "object",
       "properties": {
         "accent": {
           "type": [
@@ -108,25 +155,24 @@
             "null"
           ]
         }
-      }
+      },
+      "type": "object"
+    },
+    "CaPin": {
+      "pattern": "^sha256:[A-Za-z0-9+/]{43}=$",
+      "type": "string"
     },
     "Capability": {
-      "type": "string",
       "examples": [
         "ice",
         "video",
         "dtls-srtp",
         "edge",
         "flow-negotiate"
-      ]
+      ],
+      "type": "string"
     },
     "ChallengeField": {
-      "type": "object",
-      "required": [
-        "name",
-        "kind",
-        "label"
-      ],
       "properties": {
         "kind": {
           "$ref": "#/components/schemas/FieldKind"
@@ -138,22 +184,26 @@
           "type": "string"
         },
         "options": {
-          "type": "array",
           "items": {
             "$ref": "#/components/schemas/ChallengeOption"
-          }
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "required": {
           "type": "boolean"
         }
-      }
-    },
-    "ChallengeOption": {
-      "type": "object",
+      },
       "required": [
-        "value",
+        "name",
+        "kind",
         "label"
       ],
+      "type": "object"
+    },
+    "ChallengeOption": {
       "properties": {
         "label": {
           "type": "string"
@@ -161,60 +211,147 @@
         "value": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
     },
     "ChallengeRequest": {
-      "type": "object",
-      "required": [
-        "method"
-      ],
+      "additionalProperties": {
+        "$ref": "#/components/schemas/Secret"
+      },
       "properties": {
         "auth_session": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client_id": {
+          "$ref": "#/components/schemas/ClientId"
+        },
+        "code_challenge": {
           "type": [
             "string",
             "null"
           ]
         },
-        "inputs": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/components/schemas/Secret"
-          },
-          "propertyNames": {
-            "type": "string"
-          }
+        "code_challenge_method": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/CodeChallengeMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "method": {
           "type": "string"
+        },
+        "response_type": {
+          "$ref": "#/components/schemas/ResponseType"
         }
-      }
+      },
+      "required": [
+        "client_id",
+        "response_type",
+        "method"
+      ],
+      "type": "object"
     },
     "ChallengeResponse": {
       "oneOf": [
         {
-          "$ref": "#/components/schemas/ChallengeStep"
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ChallengeStep"
+            },
+            {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "step"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "type": "object"
+            }
+          ]
         },
         {
-          "$ref": "#/components/schemas/AuthorizationCode"
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AuthorizationCode"
+            },
+            {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "code"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
         }
       ]
     },
     "ChallengeStep": {
-      "type": "object",
-      "required": [
-        "auth_session",
-        "step",
-        "fields"
-      ],
       "properties": {
         "auth_session": {
-          "type": "string"
+          "$ref": "#/components/schemas/Secret"
+        },
+        "error": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/StepError"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "fields": {
-          "type": "array",
           "items": {
             "$ref": "#/components/schemas/ChallengeField"
-          }
+          },
+          "type": "array"
         },
         "message": {
           "type": [
@@ -225,27 +362,59 @@
         "step": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "auth_session",
+        "step",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "ClientId": {
+      "examples": [
+        "hail-desktop",
+        "hail-ios",
+        "hail-android",
+        "hail-cli",
+        "hail-console"
+      ],
+      "type": "string"
+    },
+    "CodeChallengeMethod": {
+      "enum": [
+        "S256"
+      ],
+      "type": "string"
+    },
+    "Codec": {
+      "enum": [
+        "opus",
+        "pcmu",
+        "pcma",
+        "g722",
+        "vp8",
+        "h264"
+      ],
+      "type": "string"
     },
     "CodecList": {
-      "type": "object",
       "properties": {
         "audio": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/components/schemas/Codec"
+          },
+          "type": "array"
         },
         "video": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/components/schemas/Codec"
+          },
+          "type": "array"
         }
-      }
+      },
+      "type": "object"
     },
     "CodecPolicy": {
-      "type": "object",
       "properties": {
         "desktop": {
           "oneOf": [
@@ -277,77 +446,77 @@
             }
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "CredentialMode": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "static",
         "edge",
         "ephemeral"
-      ]
+      ],
+      "type": "string"
     },
     "CredentialsResponse": {
-      "type": "object",
-      "required": [
-        "account_id",
-        "mode",
-        "password"
-      ],
       "properties": {
         "account_id": {
           "type": "string"
         },
         "auth_user": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "expires_at": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "mode": {
           "$ref": "#/components/schemas/CredentialMode"
         },
         "password": {
           "$ref": "#/components/schemas/Secret"
+        },
+        "realm": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      }
+      },
+      "required": [
+        "account_id",
+        "mode",
+        "auth_user",
+        "password"
+      ],
+      "type": "object"
     },
     "Device": {
-      "type": "object",
-      "required": [
-        "id",
-        "platform",
-        "app_version",
-        "status"
-      ],
       "properties": {
         "app_version": {
           "type": "string"
         },
         "core_version": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "id": {
           "type": "string"
         },
         "last_seen": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "model": {
           "type": [
             "string",
             "null"
-          ],
-          "format": "date-time"
+          ]
         },
-        "model": {
+        "os_version": {
           "type": [
             "string",
             "null"
@@ -362,32 +531,37 @@
         "status": {
           "$ref": "#/components/schemas/DeviceStatus"
         }
-      }
-    },
-    "DeviceRegistration": {
-      "type": "object",
+      },
       "required": [
+        "id",
         "platform",
-        "app_version"
+        "app_version",
+        "core_version",
+        "status",
+        "last_seen"
       ],
+      "type": "object"
+    },
+    "DeviceStatus": {
+      "examples": [
+        "active",
+        "revoked"
+      ],
+      "type": "string"
+    },
+    "DeviceUpdate": {
       "properties": {
-        "app_version": {
-          "type": "string"
-        },
-        "core_version": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "model": {
           "type": [
             "string",
             "null"
           ]
         },
-        "platform": {
-          "$ref": "#/components/schemas/Platform"
+        "os_version": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "push": {
           "oneOf": [
@@ -399,21 +573,10 @@
             }
           ]
         }
-      }
-    },
-    "DeviceStatus": {
-      "type": "string",
-      "examples": [
-        "active",
-        "revoked"
-      ]
+      },
+      "type": "object"
     },
     "DialPlanRule": {
-      "type": "object",
-      "required": [
-        "pattern",
-        "action"
-      ],
       "properties": {
         "action": {
           "type": "string"
@@ -427,43 +590,39 @@
             "null"
           ]
         }
-      }
+      },
+      "required": [
+        "pattern",
+        "action"
+      ],
+      "type": "object"
     },
     "DirectorySettings": {
-      "type": "object",
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
         }
-      }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
     },
     "DiscoveryDocument": {
-      "type": "object",
-      "required": [
-        "issuer",
-        "name",
-        "api",
-        "min_client_version",
-        "auth_methods",
-        "endpoints"
-      ],
       "properties": {
         "api": {
-          "type": "array",
           "items": {
-            "type": "integer",
             "format": "int32",
-            "minimum": 0
-          }
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "auth_methods": {
-          "type": "array",
           "items": {
             "$ref": "#/components/schemas/AuthMethod"
-          }
+          },
+          "type": "array"
         },
         "branding": {
           "oneOf": [
@@ -478,6 +637,15 @@
         "dev_mode": {
           "type": "boolean"
         },
+        "dpop_signing_alg_values_supported": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "endpoints": {
           "$ref": "#/components/schemas/Endpoints"
         },
@@ -490,23 +658,37 @@
         "name": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "issuer",
+        "name",
+        "api",
+        "min_client_version",
+        "auth_methods",
+        "endpoints"
+      ],
+      "type": "object"
     },
     "Dtmf": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "rfc2833",
         "info",
         "inband"
-      ]
+      ],
+      "type": "string"
+    },
+    "Edge": {
+      "properties": {
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri"
+      ],
+      "type": "object"
     },
     "Endpoints": {
-      "type": "object",
-      "required": [
-        "authorize",
-        "token",
-        "challenge"
-      ],
       "properties": {
         "authorize": {
           "type": "string"
@@ -514,45 +696,54 @@
         "challenge": {
           "type": "string"
         },
+        "revoke": {
+          "type": "string"
+        },
         "token": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "authorize",
+        "token",
+        "challenge",
+        "revoke"
+      ],
+      "type": "object"
     },
     "EventEnvelope": {
-      "type": "object",
-      "required": [
-        "id",
-        "type",
-        "time"
-      ],
       "properties": {
         "data": {},
         "id": {
           "type": "string"
         },
         "time": {
-          "type": "string",
-          "format": "date-time"
+          "$ref": "#/components/schemas/Timestamp"
         },
         "type": {
           "$ref": "#/components/schemas/EventType"
         }
-      }
+      },
+      "required": [
+        "id",
+        "type",
+        "time"
+      ],
+      "type": "object"
     },
     "EventType": {
-      "type": "string",
       "examples": [
         "profile_changed",
         "session_revoked",
         "device_revoked",
         "directory_changed",
+        "resync",
         "push_test",
         "call_log_changed"
-      ]
+      ],
+      "type": "string"
     },
     "EventsQuery": {
-      "type": "object",
       "properties": {
         "last_event_id": {
           "type": [
@@ -560,82 +751,79 @@
             "null"
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "FieldKind": {
-      "type": "string",
       "examples": [
         "text",
         "secret",
         "otp",
         "choice"
-      ]
+      ],
+      "type": "string"
     },
     "Flow": {
-      "type": "string",
       "examples": [
         "challenge",
         "browser",
         "negotiate",
         "device"
-      ]
+      ],
+      "type": "string"
     },
-    "GrantType": {
-      "type": "string",
+    "HpkePublicKey": {
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "type": "string"
+    },
+    "HpkeSuite": {
       "examples": [
-        "authorization_code",
-        "refresh_token"
-      ]
+        "x25519-sha256-chacha20poly1305"
+      ],
+      "type": "string"
     },
     "ManualAccounts": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "allow",
         "deny",
         "allow_domains"
-      ]
+      ],
+      "type": "string"
     },
     "MethodType": {
-      "type": "string",
       "examples": [
         "password",
         "oidc",
         "saml",
         "kerberos",
         "ldap"
-      ]
+      ],
+      "type": "string"
     },
     "Nat": {
-      "type": "object",
-      "required": [
-        "mode"
-      ],
       "properties": {
         "mode": {
           "$ref": "#/components/schemas/NatMode"
         },
         "urls": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         }
-      }
+      },
+      "type": "object"
     },
     "NatMode": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "none",
         "stun",
         "ice",
         "turn"
-      ]
+      ],
+      "type": "string"
     },
     "OAuthError": {
-      "type": "object",
-      "required": [
-        "error"
-      ],
       "properties": {
         "error": {
           "$ref": "#/components/schemas/OAuthErrorCode"
@@ -652,28 +840,28 @@
             "null"
           ]
         }
-      }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
     },
     "OAuthErrorCode": {
-      "type": "string",
       "examples": [
         "invalid_request",
         "invalid_client",
         "invalid_grant",
+        "invalid_session",
         "unauthorized_client",
         "unsupported_grant_type",
         "invalid_scope",
         "access_denied",
-        "insufficient_authorization",
         "temporarily_unavailable",
         "server_error"
-      ]
+      ],
+      "type": "string"
     },
     "Organisation": {
-      "type": "object",
-      "required": [
-        "name"
-      ],
       "properties": {
         "branding": {
           "oneOf": [
@@ -688,26 +876,29 @@
         "name": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "Platform": {
-      "type": "string",
       "examples": [
         "macos",
         "ios",
         "android",
         "windows",
         "linux"
-      ]
+      ],
+      "type": "string"
     },
     "Policy": {
-      "type": "object",
       "properties": {
         "allowed_codecs": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/components/schemas/Codec"
+          },
+          "type": "array"
         },
         "auto_update": {
           "type": [
@@ -726,24 +917,24 @@
           ]
         },
         "device_unregister_cooldown_days": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "locked": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "manual_account_domains": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "manual_accounts": {
           "oneOf": [
@@ -756,28 +947,28 @@
           ]
         },
         "max_accounts": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "max_devices": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "offline_grace_days": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "recording": {
           "oneOf": [
@@ -801,29 +992,29 @@
             "null"
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "PortRange": {
-      "type": "object",
+      "properties": {
+        "max": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "required": [
         "min",
         "max"
       ],
-      "properties": {
-        "max": {
-          "type": "integer",
-          "format": "int32",
-          "minimum": 0
-        },
-        "min": {
-          "type": "integer",
-          "format": "int32",
-          "minimum": 0
-        }
-      }
+      "type": "object"
     },
     "PortRanges": {
-      "type": "object",
       "properties": {
         "rtp_audio": {
           "oneOf": [
@@ -855,22 +1046,46 @@
             }
           ]
         }
-      }
+      },
+      "type": "object"
+    },
+    "Problem": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "status",
+        "code"
+      ],
+      "type": "object"
     },
     "Profile": {
-      "type": "object",
-      "required": [
-        "schema_version",
-        "organisation",
-        "policy",
-        "accounts"
-      ],
       "properties": {
         "accounts": {
-          "type": "array",
           "items": {
             "$ref": "#/components/schemas/Account"
-          }
+          },
+          "type": "array"
         },
         "directory": {
           "oneOf": [
@@ -899,9 +1114,9 @@
           ]
         },
         "schema_version": {
-          "type": "integer",
           "format": "int32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "update": {
           "oneOf": [
@@ -923,28 +1138,35 @@
             }
           ]
         }
-      }
+      },
+      "required": [
+        "schema_version",
+        "organisation",
+        "policy",
+        "accounts"
+      ],
+      "type": "object"
     },
     "PushRegistration": {
-      "type": "object",
-      "required": [
-        "handle",
-        "hpke_public_key"
-      ],
       "properties": {
         "handle": {
           "type": "string"
         },
         "hpke_public_key": {
-          "type": "string"
+          "$ref": "#/components/schemas/HpkePublicKey"
+        },
+        "hpke_suite": {
+          "$ref": "#/components/schemas/HpkeSuite"
         }
-      }
+      },
+      "required": [
+        "handle",
+        "hpke_public_key",
+        "hpke_suite"
+      ],
+      "type": "object"
     },
     "PushSettings": {
-      "type": "object",
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -955,65 +1177,83 @@
             "null"
           ]
         }
-      }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
     },
     "Recording": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "off",
         "on_demand",
         "always"
-      ]
-    },
-    "Secret": {
-      "type": "string",
-      "format": "password"
-    },
-    "SipServer": {
-      "type": "object",
-      "required": [
-        "id",
-        "label",
-        "domain",
-        "register",
-        "transport",
-        "srtp",
-        "rport"
       ],
+      "type": "string"
+    },
+    "ResponseType": {
+      "enum": [
+        "code"
+      ],
+      "type": "string"
+    },
+    "RevokeRequest": {
       "properties": {
-        "allow_self_signed": {
-          "type": "boolean"
+        "client_id": {
+          "$ref": "#/components/schemas/ClientId"
         },
-        "ca_pin": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "token": {
+          "$ref": "#/components/schemas/Secret"
         },
-        "custom_dns": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "dial_plan": {
-          "type": "array",
-          "items": {
-            "$ref": "#/components/schemas/DialPlanRule"
-          }
-        },
-        "domain": {
-          "type": "string"
-        },
-        "dtmf": {
+        "token_type_hint": {
           "oneOf": [
             {
-              "$ref": "#/components/schemas/Dtmf"
+              "$ref": "#/components/schemas/TokenTypeHint"
             },
             {
               "type": "null"
             }
           ]
+        }
+      },
+      "required": [
+        "client_id",
+        "token"
+      ],
+      "type": "object"
+    },
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    },
+    "SipServer": {
+      "properties": {
+        "allow_self_signed": {
+          "type": "boolean"
+        },
+        "ca_pins": {
+          "items": {
+            "$ref": "#/components/schemas/CaPin"
+          },
+          "type": "array"
+        },
+        "custom_dns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dial_plan": {
+          "items": {
+            "$ref": "#/components/schemas/DialPlanRule"
+          },
+          "type": "array"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "dtmf": {
+          "$ref": "#/components/schemas/Dtmf"
         },
         "force_outbound_proxy": {
           "type": "boolean"
@@ -1022,25 +1262,21 @@
           "type": "string"
         },
         "keepalive": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "label": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "nat": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/Nat"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/components/schemas/Nat"
         },
         "outbound_proxy": {
           "type": [
@@ -1052,12 +1288,12 @@
           "type": "boolean"
         },
         "port": {
+          "format": "int32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "int32",
-          "minimum": 0
+          ]
         },
         "port_ranges": {
           "oneOf": [
@@ -1073,12 +1309,9 @@
           "type": "boolean"
         },
         "register_expires": {
-          "type": [
-            "integer",
-            "null"
-          ],
           "format": "int32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "registrar": {
           "type": [
@@ -1101,94 +1334,130 @@
             "null"
           ]
         }
-      }
+      },
+      "required": [
+        "id",
+        "domain"
+      ],
+      "type": "object"
     },
     "Srtp": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "off",
         "optional",
         "required"
-      ]
+      ],
+      "type": "string"
+    },
+    "StepError": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Timestamp": {
+      "format": "date-time",
+      "type": "string"
     },
     "TokenRequest": {
-      "type": "object",
-      "required": [
-        "grant_type"
-      ],
-      "properties": {
-        "client_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "code": {
-          "oneOf": [
-            {
+      "oneOf": [
+        {
+          "properties": {
+            "client_id": {
+              "$ref": "#/components/schemas/ClientId"
+            },
+            "code": {
               "$ref": "#/components/schemas/Secret"
             },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "code_verifier": {
-          "oneOf": [
-            {
+            "code_verifier": {
               "$ref": "#/components/schemas/Secret"
             },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "grant_type": {
-          "$ref": "#/components/schemas/GrantType"
-        },
-        "redirect_uri": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "refresh_token": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/Secret"
+            "grant_type": {
+              "enum": [
+                "authorization_code"
+              ],
+              "type": "string"
             },
-            {
-              "type": "null"
+            "redirect_uri": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
-          ]
+          },
+          "required": [
+            "client_id",
+            "code",
+            "code_verifier",
+            "grant_type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "client_id": {
+              "$ref": "#/components/schemas/ClientId"
+            },
+            "grant_type": {
+              "enum": [
+                "refresh_token"
+              ],
+              "type": "string"
+            },
+            "refresh_token": {
+              "$ref": "#/components/schemas/Secret"
+            }
+          },
+          "required": [
+            "client_id",
+            "refresh_token",
+            "grant_type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "grant_type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "grant_type"
+          ],
+          "type": "object"
         }
-      }
+      ]
     },
     "TokenResponse": {
-      "type": "object",
-      "required": [
-        "access_token",
-        "token_type",
-        "expires_in"
-      ],
       "properties": {
         "access_token": {
           "$ref": "#/components/schemas/Secret"
         },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "expires_in": {
-          "type": "integer",
           "format": "int64",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "refresh_token": {
-          "oneOf": [
-            {
-              "$ref": "#/components/schemas/Secret"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/components/schemas/Secret"
         },
         "scope": {
           "type": [
@@ -1197,24 +1466,41 @@
           ]
         },
         "token_type": {
-          "type": "string"
+          "$ref": "#/components/schemas/TokenType"
         }
-      }
+      },
+      "required": [
+        "access_token",
+        "token_type",
+        "expires_in",
+        "refresh_token"
+      ],
+      "type": "object"
+    },
+    "TokenType": {
+      "examples": [
+        "Bearer",
+        "DPoP"
+      ],
+      "type": "string"
+    },
+    "TokenTypeHint": {
+      "examples": [
+        "refresh_token",
+        "access_token"
+      ],
+      "type": "string"
     },
     "Transport": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "auto",
         "udp",
         "tcp",
         "tls"
-      ]
+      ],
+      "type": "string"
     },
     "UpdateSettings": {
-      "type": "object",
-      "required": [
-        "channel"
-      ],
       "properties": {
         "channel": {
           "type": "string"
@@ -1231,18 +1517,22 @@
             "null"
           ]
         }
-      }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
     },
     "VoicemailSettings": {
-      "type": "object",
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
         }
-      }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
     }
   }
 }

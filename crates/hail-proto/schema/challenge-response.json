@@ -1,28 +1,17 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ChallengeResponse",
-  "anyOf": [
-    {
-      "$ref": "#/$defs/ChallengeStep"
-    },
-    {
-      "$ref": "#/$defs/AuthorizationCode"
-    }
-  ],
   "$defs": {
     "AuthorizationCode": {
-      "type": "object",
       "properties": {
-        "code": {
+        "authorization_code": {
           "$ref": "#/$defs/Secret"
         }
       },
       "required": [
-        "code"
-      ]
+        "authorization_code"
+      ],
+      "type": "object"
     },
     "ChallengeField": {
-      "type": "object",
       "properties": {
         "kind": {
           "$ref": "#/$defs/FieldKind"
@@ -34,24 +23,27 @@
           "type": "string"
         },
         "options": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/ChallengeOption"
-          }
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "required": {
-          "type": "boolean",
-          "default": true
+          "default": true,
+          "type": "boolean"
         }
       },
       "required": [
         "name",
         "kind",
         "label"
-      ]
+      ],
+      "type": "object"
     },
     "ChallengeOption": {
-      "type": "object",
       "properties": {
         "label": {
           "type": "string"
@@ -63,19 +55,29 @@
       "required": [
         "value",
         "label"
-      ]
+      ],
+      "type": "object"
     },
     "ChallengeStep": {
-      "type": "object",
       "properties": {
         "auth_session": {
-          "type": "string"
+          "$ref": "#/$defs/Secret"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepError"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "fields": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/ChallengeField"
-          }
+          },
+          "type": "array"
         },
         "message": {
           "type": [
@@ -91,20 +93,78 @@
         "auth_session",
         "step",
         "fields"
-      ]
+      ],
+      "type": "object"
     },
     "FieldKind": {
-      "type": "string",
       "examples": [
         "text",
         "secret",
         "otp",
         "choice"
-      ]
+      ],
+      "type": "string"
     },
     "Secret": {
-      "type": "string",
-      "format": "password"
+      "format": "password",
+      "type": "string"
+    },
+    "StepError": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
     }
-  }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ChallengeStep",
+      "properties": {
+        "status": {
+          "const": "step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/AuthorizationCode",
+      "properties": {
+        "status": {
+          "const": "code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "status": {
+          "const": "unsupported",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ChallengeResponse"
 }

@@ -1,0 +1,50 @@
+{
+  "$defs": {
+    "ClientId": {
+      "examples": [
+        "hail-desktop",
+        "hail-ios",
+        "hail-android",
+        "hail-cli",
+        "hail-console"
+      ],
+      "type": "string"
+    },
+    "Secret": {
+      "format": "password",
+      "type": "string"
+    },
+    "TokenTypeHint": {
+      "examples": [
+        "refresh_token",
+        "access_token"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "client_id": {
+      "$ref": "#/$defs/ClientId"
+    },
+    "token": {
+      "$ref": "#/$defs/Secret"
+    },
+    "token_type_hint": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenTypeHint"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "client_id",
+    "token"
+  ],
+  "title": "RevokeRequest",
+  "type": "object"
+}

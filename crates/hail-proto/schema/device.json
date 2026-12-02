@@ -1,28 +1,48 @@
 {
+  "$defs": {
+    "DeviceStatus": {
+      "examples": [
+        "active",
+        "revoked"
+      ],
+      "type": "string"
+    },
+    "Platform": {
+      "examples": [
+        "macos",
+        "ios",
+        "android",
+        "windows",
+        "linux"
+      ],
+      "type": "string"
+    },
+    "Timestamp": {
+      "format": "date-time",
+      "type": "string"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Device",
-  "type": "object",
   "properties": {
     "app_version": {
       "type": "string"
     },
     "core_version": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "id": {
       "type": "string"
     },
     "last_seen": {
+      "$ref": "#/$defs/Timestamp"
+    },
+    "model": {
       "type": [
         "string",
         "null"
-      ],
-      "format": "date-time"
+      ]
     },
-    "model": {
+    "os_version": {
       "type": [
         "string",
         "null"
@@ -32,8 +52,8 @@
       "$ref": "#/$defs/Platform"
     },
     "push_registered": {
-      "type": "boolean",
-      "default": false
+      "default": false,
+      "type": "boolean"
     },
     "status": {
       "$ref": "#/$defs/DeviceStatus"
@@ -43,25 +63,10 @@
     "id",
     "platform",
     "app_version",
-    "status"
+    "core_version",
+    "status",
+    "last_seen"
   ],
-  "$defs": {
-    "DeviceStatus": {
-      "type": "string",
-      "examples": [
-        "active",
-        "revoked"
-      ]
-    },
-    "Platform": {
-      "type": "string",
-      "examples": [
-        "macos",
-        "ios",
-        "android",
-        "windows",
-        "linux"
-      ]
-    }
-  }
+  "title": "Device",
+  "type": "object"
 }

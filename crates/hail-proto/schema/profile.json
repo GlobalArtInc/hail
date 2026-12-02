@@ -1,75 +1,6 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Profile",
-  "type": "object",
-  "properties": {
-    "accounts": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Account"
-      }
-    },
-    "directory": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/DirectorySettings"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "organisation": {
-      "$ref": "#/$defs/Organisation"
-    },
-    "policy": {
-      "$ref": "#/$defs/Policy"
-    },
-    "push": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/PushSettings"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "schema_version": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0
-    },
-    "update": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/UpdateSettings"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "voicemail": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/VoicemailSettings"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    }
-  },
-  "required": [
-    "schema_version",
-    "organisation",
-    "policy",
-    "accounts"
-  ],
   "$defs": {
     "Account": {
-      "type": "object",
       "properties": {
         "aor": {
           "type": "string"
@@ -96,24 +27,30 @@
           ]
         },
         "edge": {
-          "type": "boolean",
-          "default": false
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "id": {
           "type": "string"
         },
         "requires": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/Capability"
-          }
+          },
+          "type": "array"
         },
         "sip_server": {
           "$ref": "#/$defs/SipServer"
         },
         "unique_user_per_registration": {
-          "type": "boolean",
-          "default": false
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -121,10 +58,10 @@
         "aor",
         "credential_mode",
         "sip_server"
-      ]
+      ],
+      "type": "object"
     },
     "Branding": {
-      "type": "object",
       "properties": {
         "accent": {
           "type": [
@@ -138,37 +75,52 @@
             "null"
           ]
         }
-      }
+      },
+      "type": "object"
+    },
+    "CaPin": {
+      "pattern": "^sha256:[A-Za-z0-9+/]{43}=$",
+      "type": "string"
     },
     "Capability": {
-      "type": "string",
       "examples": [
         "ice",
         "video",
         "dtls-srtp",
         "edge",
         "flow-negotiate"
-      ]
+      ],
+      "type": "string"
+    },
+    "Codec": {
+      "enum": [
+        "opus",
+        "pcmu",
+        "pcma",
+        "g722",
+        "vp8",
+        "h264"
+      ],
+      "type": "string"
     },
     "CodecList": {
-      "type": "object",
       "properties": {
         "audio": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
         },
         "video": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
         }
-      }
+      },
+      "type": "object"
     },
     "CodecPolicy": {
-      "type": "object",
       "properties": {
         "desktop": {
           "anyOf": [
@@ -200,18 +152,18 @@
             }
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "CredentialMode": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "static",
         "edge",
         "ephemeral"
-      ]
+      ],
+      "type": "string"
     },
     "DialPlanRule": {
-      "type": "object",
       "properties": {
         "action": {
           "type": "string"
@@ -229,10 +181,10 @@
       "required": [
         "pattern",
         "action"
-      ]
+      ],
+      "type": "object"
     },
     "DirectorySettings": {
-      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -240,52 +192,61 @@
       },
       "required": [
         "enabled"
-      ]
+      ],
+      "type": "object"
     },
     "Dtmf": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "rfc2833",
         "info",
         "inband"
-      ]
+      ],
+      "type": "string"
     },
-    "ManualAccounts": {
-      "type": "string",
-      "examples": [
-        "allow",
-        "deny",
-        "allow_domains"
-      ]
-    },
-    "Nat": {
-      "type": "object",
+    "Edge": {
       "properties": {
-        "mode": {
-          "$ref": "#/$defs/NatMode"
-        },
-        "urls": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "uri": {
+          "type": "string"
         }
       },
       "required": [
-        "mode"
-      ]
+        "uri"
+      ],
+      "type": "object"
+    },
+    "ManualAccounts": {
+      "enum": [
+        "allow",
+        "deny",
+        "allow_domains"
+      ],
+      "type": "string"
+    },
+    "Nat": {
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/NatMode",
+          "default": "none"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "NatMode": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "none",
         "stun",
         "ice",
         "turn"
-      ]
+      ],
+      "type": "string"
     },
     "Organisation": {
-      "type": "object",
       "properties": {
         "branding": {
           "anyOf": [
@@ -303,16 +264,16 @@
       },
       "required": [
         "name"
-      ]
+      ],
+      "type": "object"
     },
     "Policy": {
-      "type": "object",
       "properties": {
         "allowed_codecs": {
-          "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/$defs/Codec"
+          },
+          "type": "array"
         },
         "auto_update": {
           "type": [
@@ -331,24 +292,24 @@
           ]
         },
         "device_unregister_cooldown_days": {
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "locked": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "manual_account_domains": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "manual_accounts": {
           "anyOf": [
@@ -361,28 +322,28 @@
           ]
         },
         "max_accounts": {
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "max_devices": {
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "offline_grace_days": {
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "recording": {
           "anyOf": [
@@ -406,31 +367,31 @@
             "null"
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "PortRange": {
-      "type": "object",
       "properties": {
         "max": {
-          "type": "integer",
           "format": "uint16",
           "maximum": 65535,
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "min": {
-          "type": "integer",
           "format": "uint16",
           "maximum": 65535,
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "min",
         "max"
-      ]
+      ],
+      "type": "object"
     },
     "PortRanges": {
-      "type": "object",
       "properties": {
         "rtp_audio": {
           "anyOf": [
@@ -462,10 +423,10 @@
             }
           ]
         }
-      }
+      },
+      "type": "object"
     },
     "PushSettings": {
-      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -479,81 +440,74 @@
       },
       "required": [
         "enabled"
-      ]
+      ],
+      "type": "object"
     },
     "Recording": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "off",
         "on_demand",
         "always"
-      ]
+      ],
+      "type": "string"
     },
     "SipServer": {
-      "type": "object",
       "properties": {
         "allow_self_signed": {
-          "type": "boolean",
-          "default": false
+          "default": false,
+          "type": "boolean"
         },
-        "ca_pin": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "ca_pins": {
+          "items": {
+            "$ref": "#/$defs/CaPin"
+          },
+          "type": "array"
         },
         "custom_dns": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
         "dial_plan": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/DialPlanRule"
-          }
+          },
+          "type": "array"
         },
         "domain": {
           "type": "string"
         },
         "dtmf": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Dtmf"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Dtmf",
+          "default": "rfc2833"
         },
         "force_outbound_proxy": {
-          "type": "boolean",
-          "default": false
+          "default": false,
+          "type": "boolean"
         },
         "id": {
           "type": "string"
         },
         "keepalive": {
+          "format": "uint32",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
+          ]
         },
         "label": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "nat": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Nat"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Nat",
+          "default": {
+            "mode": "none"
+          }
         },
         "outbound_proxy": {
           "type": [
@@ -562,17 +516,17 @@
           ]
         },
         "pai": {
-          "type": "boolean",
-          "default": false
+          "default": false,
+          "type": "boolean"
         },
         "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ],
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
+          ]
         },
         "port_ranges": {
           "anyOf": [
@@ -585,15 +539,14 @@
           ]
         },
         "register": {
+          "default": true,
           "type": "boolean"
         },
         "register_expires": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "default": 3600,
           "format": "uint32",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "registrar": {
           "type": [
@@ -602,13 +555,16 @@
           ]
         },
         "rport": {
+          "default": true,
           "type": "boolean"
         },
         "srtp": {
-          "$ref": "#/$defs/Srtp"
+          "$ref": "#/$defs/Srtp",
+          "default": "optional"
         },
         "transport": {
-          "$ref": "#/$defs/Transport"
+          "$ref": "#/$defs/Transport",
+          "default": "auto"
         },
         "voicemail_number": {
           "type": [
@@ -619,33 +575,28 @@
       },
       "required": [
         "id",
-        "label",
-        "domain",
-        "register",
-        "transport",
-        "srtp",
-        "rport"
-      ]
+        "domain"
+      ],
+      "type": "object"
     },
     "Srtp": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "off",
         "optional",
         "required"
-      ]
+      ],
+      "type": "string"
     },
     "Transport": {
-      "type": "string",
-      "examples": [
+      "enum": [
         "auto",
         "udp",
         "tcp",
         "tls"
-      ]
+      ],
+      "type": "string"
     },
     "UpdateSettings": {
-      "type": "object",
       "properties": {
         "channel": {
           "type": "string"
@@ -665,10 +616,10 @@
       },
       "required": [
         "channel"
-      ]
+      ],
+      "type": "object"
     },
     "VoicemailSettings": {
-      "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -676,7 +627,76 @@
       },
       "required": [
         "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "accounts": {
+      "items": {
+        "$ref": "#/$defs/Account"
+      },
+      "type": "array"
+    },
+    "directory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DirectorySettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "organisation": {
+      "$ref": "#/$defs/Organisation"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "push": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PushSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "update": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UpdateSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "voicemail": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VoicemailSettings"
+        },
+        {
+          "type": "null"
+        }
       ]
     }
-  }
+  },
+  "required": [
+    "schema_version",
+    "organisation",
+    "policy",
+    "accounts"
+  ],
+  "title": "Profile",
+  "type": "object"
 }

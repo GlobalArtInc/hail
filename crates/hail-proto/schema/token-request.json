@@ -1,68 +1,84 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "TokenRequest",
-  "type": "object",
-  "properties": {
-    "client_id": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "code": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Secret"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "code_verifier": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Secret"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "grant_type": {
-      "$ref": "#/$defs/GrantType"
-    },
-    "redirect_uri": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "refresh_token": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Secret"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    }
-  },
-  "required": [
-    "grant_type"
-  ],
   "$defs": {
-    "GrantType": {
-      "type": "string",
+    "ClientId": {
       "examples": [
-        "authorization_code",
-        "refresh_token"
-      ]
+        "hail-desktop",
+        "hail-ios",
+        "hail-android",
+        "hail-cli",
+        "hail-console"
+      ],
+      "type": "string"
     },
     "Secret": {
-      "type": "string",
-      "format": "password"
+      "format": "password",
+      "type": "string"
     }
-  }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "code": {
+          "$ref": "#/$defs/Secret"
+        },
+        "code_verifier": {
+          "$ref": "#/$defs/Secret"
+        },
+        "grant_type": {
+          "const": "authorization_code",
+          "type": "string"
+        },
+        "redirect_uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "grant_type",
+        "client_id",
+        "code",
+        "code_verifier"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "grant_type": {
+          "const": "refresh_token",
+          "type": "string"
+        },
+        "refresh_token": {
+          "$ref": "#/$defs/Secret"
+        }
+      },
+      "required": [
+        "grant_type",
+        "client_id",
+        "refresh_token"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "grant_type": {
+          "const": "unsupported",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant_type"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "TokenRequest"
 }
