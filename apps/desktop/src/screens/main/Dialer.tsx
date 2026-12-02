@@ -3,12 +3,22 @@ import type { KeyboardEvent } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
 import { matchesQuery, partyFromContact, partyFromNumber } from '../../backend/party';
 import type { Contact, HistoryEntry, Party } from '../../backend/types';
-import { Highlight, Icon, IconButton, KeypadKey, ListRow, Select, StatusDot } from '../../design';
+import {
+  EmptyState,
+  Highlight,
+  Icon,
+  IconButton,
+  KeypadKey,
+  ListRow,
+  Select,
+  StatusDot,
+} from '../../design';
 import { formatClock } from '../../i18n';
 import { useLocale, useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
-import { canPlaceCall, dotFor } from '../../shell/status';
-import { directionKey } from './labels';
+import { hrefFor } from '../../router/route';
+import { callBlock, dotFor } from '../../shell/status';
+import { CALL_BLOCK_KEYS, directionKey } from './labels';
 
 interface KeypadSpec {
   readonly digit: string;
@@ -72,7 +82,8 @@ export function Dialer() {
     snapshot.accounts[0]?.id ??
     '';
   const account = snapshot.accounts.find((entry) => entry.id === accountId);
-  const callable = canPlaceCall(snapshot);
+  const block = callBlock(snapshot, account);
+  const callable = block === null;
 
   const suggestions = useMemo<readonly Suggestion[]>(() => {
     if (query === '') {
@@ -129,6 +140,25 @@ export function Dialer() {
     value: entry.id,
     label: entry.extension === null ? entry.label : `${entry.label} · ${entry.extension}`,
   }));
+
+  if (snapshot.accounts.length === 0) {
+    return (
+      <MainFrame route="keypad" title={t('app.nav.keypad')}>
+        <EmptyState
+          icon="contact"
+          title={t('app.noaccounts.title')}
+          body={t('app.noaccounts.body', {
+            org: snapshot.user?.organisation ?? t('app.noaccounts.org_fallback'),
+          })}
+          actions={
+            <a className="btn btn-primary" href={hrefFor('settings-accounts')}>
+              {t('app.noaccounts.add')}
+            </a>
+          }
+        />
+      </MainFrame>
+    );
+  }
 
   return (
     <MainFrame route="keypad" title={t('app.nav.keypad')}>
@@ -222,6 +252,7 @@ export function Dialer() {
               type="button"
               className="btn-call"
               aria-label={t('app.keypad.call')}
+              aria-describedby={block === null ? undefined : 'dial-reason'}
               disabled={!callable || (query === '' && activeIndex === -1)}
               onClick={callNumber}
             >
@@ -229,6 +260,11 @@ export function Dialer() {
             </button>
             <span />
           </div>
+          {block === null ? null : (
+            <p className="hint hint-center" id="dial-reason">
+              {t(CALL_BLOCK_KEYS[block])}
+            </p>
+          )}
         </div>
       </div>
     </MainFrame>

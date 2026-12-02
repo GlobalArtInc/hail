@@ -43,13 +43,22 @@ export function summarize(snapshot: AppSnapshot): RegistrationSummary {
   return 'registered';
 }
 
-export function canPlaceCall(snapshot: AppSnapshot): boolean {
-  return (
-    snapshot.network === 'online' &&
-    snapshot.accounts.some((account) => account.status === 'registered')
-  );
-}
+export type CallBlock = 'offline' | 'no-account' | 'account-unavailable';
 
 export function defaultAccount(snapshot: AppSnapshot): Account | undefined {
   return snapshot.accounts.find((account) => account.status === 'registered');
+}
+
+export function callBlock(snapshot: AppSnapshot, account: Account | undefined): CallBlock | null {
+  if (snapshot.network === 'offline') {
+    return 'offline';
+  }
+  if (account === undefined) {
+    return 'no-account';
+  }
+  return account.status === 'registered' ? null : 'account-unavailable';
+}
+
+export function canPlaceCall(snapshot: AppSnapshot): boolean {
+  return callBlock(snapshot, defaultAccount(snapshot)) === null;
 }

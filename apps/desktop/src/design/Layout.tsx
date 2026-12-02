@@ -45,6 +45,8 @@ interface ListRowProps {
 
 interface TooltipProps {
   readonly text: string;
+  readonly label?: string | undefined;
+  readonly disabled?: boolean | undefined;
   readonly children: (describedBy: string) => ReactNode;
 }
 
@@ -169,14 +171,32 @@ export function ListRow({
   );
 }
 
-export function Tooltip({ text, children }: TooltipProps) {
+export function Tooltip({ text, label, disabled = false, children }: TooltipProps) {
   const id = useId();
+  const bubble = (
+    <span role="tooltip" id={id} className="tooltip">
+      {text}
+    </span>
+  );
+  if (disabled) {
+    return (
+      <span
+        className="tooltip-host"
+        tabIndex={0}
+        role="button"
+        aria-disabled="true"
+        aria-label={label}
+        aria-describedby={id}
+      >
+        <span aria-hidden="true">{children(id)}</span>
+        {bubble}
+      </span>
+    );
+  }
   return (
     <span className="tooltip-host">
       {children(id)}
-      <span role="tooltip" id={id} className="tooltip">
-        {text}
-      </span>
+      {bubble}
     </span>
   );
 }

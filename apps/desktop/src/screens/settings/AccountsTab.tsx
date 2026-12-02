@@ -297,7 +297,11 @@ export function AccountsTab() {
             {removable ? (
               <IconButtonRemove accountId={selected.id} />
             ) : (
-              <Tooltip text={t('app.settings.accounts.remove_managed')}>
+              <Tooltip
+                text={t('app.settings.accounts.remove_managed')}
+                label={t('app.settings.accounts.remove')}
+                disabled
+              >
                 {(describedBy) => (
                   <IconButton
                     icon="minus"

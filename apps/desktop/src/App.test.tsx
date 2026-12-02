@@ -158,7 +158,10 @@ describe('secondary screens', () => {
     expect(screen.getByText('Managed by Example Corp')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Ring for this account' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'SIP address' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove account' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove account' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 
   it('validates the personal account address before adding', async () => {

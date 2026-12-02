@@ -11,6 +11,7 @@ import {
   SecretField,
   Sheet,
   Switch,
+  Tooltip,
 } from './index';
 
 interface HostProps {
@@ -124,5 +125,23 @@ describe('banner and sheet', () => {
     expect(onClose).toHaveBeenCalledOnce();
     rerender(<Host open={false} />);
     expect(screen.getByRole('button', { name: 'Trigger' })).toHaveFocus();
+  });
+});
+
+describe('tooltip', () => {
+  it('keeps the reason reachable from the keyboard when its button is disabled', async () => {
+    wrap(
+      <Tooltip text="Managed accounts can't be removed" label="Remove account" disabled>
+        {(describedBy) => (
+          <IconButton icon="minus" label="Remove account" disabled aria-describedby={describedBy} />
+        )}
+      </Tooltip>,
+    );
+    await userEvent.tab();
+    const host = screen.getByRole('button', { name: 'Remove account' });
+    expect(host).toHaveFocus();
+    expect(host).toHaveAttribute('aria-disabled', 'true');
+    const described = document.getElementById(host.getAttribute('aria-describedby') ?? '');
+    expect(described).toHaveTextContent("Managed accounts can't be removed");
   });
 });
