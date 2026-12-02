@@ -1,0 +1,208 @@
+use hail_proto::capabilities::Capability;
+use hail_proto::discovery::Branding;
+use hail_proto::profile::{CredentialMode, ManualAccounts, Profile};
+use hail_server::config::DiscoveryConfig;
+use hail_server::profile::{
+    GroupLayer, PolicyLayer, PolicyLayers, ProfileInputs, ProfileSettings, assemble,
+};
+use hail_server::store::assignments::{ProfileAccountRow, ProfileServerRow};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+fn settings() -> ProfileSettings {
+    let mut config = DiscoveryConfig::new("https://hail.example.com".parse().unwrap());
+    config.logo = Some("/branding/logo.svg".to_owned());
+    config.min_client_version = "1.2.0".to_owned();
+    ProfileSettings::from_discovery(&config)
+}
+
+fn row(id: u128, mode: CredentialMode, server_settings: Value) -> ProfileAccountRow {
+    ProfileAccountRow {
+        id: Uuid::from_u128(id),
+        aor: format!("sip:{id}@pbx.example"),
+        auth_user: None,
+        display_name: Some("Ada".to_owned()),
+        call_display: None,
+        credential_mode: mode,
+        unique_user_per_registration: false,
+        server: ProfileServerRow {
+            id: Uuid::from_u128(1000),
+            domain: "pbx.example".to_owned(),
+            label: Some("Main".to_owned()),
+            port: Some(5061),
+            settings: server_settings,
+        },
+    }
+}
+
+fn inputs(accounts: Vec<ProfileAccountRow>, layers: PolicyLayers) -> ProfileInputs {
+    ProfileInputs {
+        organisation_name: "Own".to_owned(),
+        layers,
+        accounts,
+    }
+}
+
+fn org_policy(settings: Value) -> PolicyLayers {
+    PolicyLayers {
+        org: Some(PolicyLayer {
+            settings,
+            locked_keys: vec![],
+        }),
+        ..PolicyLayers::default()
+    }
+}
+
+#[test]
+fn defaults_branding_and_discovery_settings() {
+    let built = assemble(&settings(), &inputs(vec![], PolicyLayers::default()));
+    let profile = &built.profile;
+    assert_eq!(profile.schema_version, 1);
+    assert_eq!(profile.organisation.name, "Own");
+    assert_eq!(
+        profile.organisation.branding,
+        Some(Branding {
+            logo: Some("/branding/logo.svg".to_owned()),
+            accent: None
+        })
+    );
+    assert_eq!(profile.policy.manual_accounts, Some(ManualAccounts::Allow));
+    assert!(profile.accounts.is_empty());
+    let update = profile.update.as_ref().unwrap();
+    assert_eq!(update.channel, "stable");
+    assert_eq!(update.min_version.as_deref(), Some("1.2.0"));
+    assert!(!profile.directory.as_ref().unwrap().enabled);
+    assert!(profile.voicemail.as_ref().unwrap().enabled);
+    assert!(profile.push.is_none());
+}
+
+#[test]
+fn manual_accounts_is_data_and_defaults_to_allow() {
+    for (value, expected) in [
+        (json!("deny"), ManualAccounts::Deny),
+        (json!("allow"), ManualAccounts::Allow),
+        (json!("allow_domains"), ManualAccounts::AllowDomains),
+        (json!("bogus"), ManualAccounts::Deny),
+    ] {
+        let built = assemble(
+            &settings(),
+            &inputs(vec![], org_policy(json!({"manual_accounts": value}))),
+        );
+        assert_eq!(built.profile.policy.manual_accounts, Some(expected));
+    }
+    let unset = assemble(&settings(), &inputs(vec![], org_policy(json!({}))));
+    assert_eq!(
+        unset.profile.policy.manual_accounts,
+        Some(ManualAccounts::Allow)
+    );
+}
+
+#[test]
+fn requires_follow_the_credential_mode_and_new_fields() {
+    let mut with_edge = settings();
+    with_edge.edge_uri = Some("sips:edge.example:5061".to_owned());
+    let accounts = vec![
+        row(1, CredentialMode::Static, json!({})),
+        row(2, CredentialMode::Edge, json!({})),
+        row(3, CredentialMode::Static, json!({"nat": {"mode": "ice"}})),
+        row(4, CredentialMode::Edge, json!({"nat": {"mode": "ice"}})),
+        row(
+            5,
+            CredentialMode::Static,
+            json!({"nat": {"mode": "stun", "urls": ["stun:s.example"]}}),
+        ),
+    ];
+    let built = assemble(&with_edge, &inputs(accounts, PolicyLayers::default()));
+    let parsed: Vec<_> = built
+        .profile
+        .accounts
+        .iter()
+        .map(|entry| entry.parsed().unwrap())
+        .collect();
+    assert!(parsed[0].requires.is_empty() && parsed[0].edge.is_none());
+    assert_eq!(parsed[1].requires, vec![Capability::Edge]);
+    assert_eq!(
+        parsed[1].edge.as_ref().unwrap().uri,
+        "sips:edge.example:5061"
+    );
+    assert_eq!(parsed[2].requires, vec![Capability::Ice]);
+    assert_eq!(parsed[3].requires, vec![Capability::Edge, Capability::Ice]);
+    assert!(parsed[4].requires.is_empty());
+    assert!(built.skipped_accounts.is_empty());
+
+    let body = serde_json::to_string(&built.profile).unwrap();
+    let again: Profile = serde_json::from_str(&body).unwrap();
+    assert_eq!(again, built.profile);
+}
+
+#[test]
+fn accounts_that_cannot_be_expressed_are_skipped_and_reported() {
+    let accounts = vec![
+        row(1, CredentialMode::Static, json!({})),
+        row(2, CredentialMode::Edge, json!({})),
+        row(3, CredentialMode::Static, json!({"transport": "quic"})),
+        row(4, CredentialMode::Static, json!([1])),
+        row(5, CredentialMode::Static, json!({"srtp": 3})),
+    ];
+    let built = assemble(&settings(), &inputs(accounts, PolicyLayers::default()));
+    assert_eq!(built.profile.accounts.len(), 1);
+    assert_eq!(
+        built.skipped_accounts,
+        (2..=5).map(Uuid::from_u128).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn server_columns_win_over_settings_and_ports_are_checked() {
+    let mut line = row(
+        1,
+        CredentialMode::Static,
+        json!({"domain": "evil.example", "port": 1, "label": "x"}),
+    );
+    line.server.port = None;
+    line.server.label = None;
+    let built = assemble(&settings(), &inputs(vec![line], PolicyLayers::default()));
+    let account = built.profile.accounts[0].parsed().unwrap();
+    assert_eq!(account.sip_server.domain, "pbx.example");
+    assert_eq!(account.sip_server.port, None);
+    assert_eq!(account.sip_server.label, None);
+
+    let mut huge = row(2, CredentialMode::Static, json!({}));
+    huge.server.port = Some(70_000);
+    let built = assemble(&settings(), &inputs(vec![huge], PolicyLayers::default()));
+    assert!(built.profile.accounts.is_empty());
+}
+
+#[test]
+fn attempts_to_override_locks_are_reported_for_the_console() {
+    let layers = PolicyLayers {
+        org: Some(PolicyLayer {
+            settings: json!({"srtp_required": true}),
+            locked_keys: vec!["srtp_required".to_owned()],
+        }),
+        groups: vec![GroupLayer {
+            id: Uuid::from_u128(7),
+            name: "team".to_owned(),
+            layer: PolicyLayer {
+                settings: json!({"srtp_required": false}),
+                locked_keys: vec![],
+            },
+        }],
+        user: None,
+    };
+    let built = assemble(&settings(), &inputs(vec![], layers));
+    assert_eq!(built.profile.policy.srtp_required, Some(true));
+    assert_eq!(built.overridden_attempts.len(), 1);
+    assert_eq!(built.overridden_attempts[0].key, "srtp_required");
+}
+
+#[test]
+fn the_body_is_deterministic() {
+    let accounts = || vec![row(1, CredentialMode::Static, json!({"transport": "tls"}))];
+    let one = assemble(&settings(), &inputs(accounts(), PolicyLayers::default()));
+    let two = assemble(&settings(), &inputs(accounts(), PolicyLayers::default()));
+    assert_eq!(
+        serde_json::to_vec(&one.profile).unwrap(),
+        serde_json::to_vec(&two.profile).unwrap()
+    );
+}

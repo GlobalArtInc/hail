@@ -23,7 +23,7 @@ fn mode_str(mode: CredentialMode) -> &'static str {
     }
 }
 
-fn parse_mode(text: &str) -> Option<CredentialMode> {
+pub(super) fn parse_mode(text: &str) -> Option<CredentialMode> {
     match text {
         "static" => Some(CredentialMode::Static),
         "edge" => Some(CredentialMode::Edge),

@@ -9,6 +9,7 @@ pub mod http;
 pub mod logging;
 pub mod metrics;
 pub mod oauth;
+pub mod profile;
 pub mod secrets;
 pub mod serve;
 pub mod store;
