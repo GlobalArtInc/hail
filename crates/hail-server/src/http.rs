@@ -14,7 +14,6 @@ use sqlx::PgPool;
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::api::{self, CredentialsApi, CredentialsMetrics};
-use crate::config::CredentialsConfig;
 use crate::discovery::{self, DiscoveryState};
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
@@ -124,11 +123,6 @@ fn base_routes(serve_metrics: bool) -> Router<AppState> {
 
 pub fn main_router(state: AppState, serve_metrics: bool) -> Router {
     with_instrumentation(base_routes(serve_metrics), state)
-}
-
-pub fn app_router(state: AppState, oauth: OAuthState, serve_metrics: bool) -> Router {
-    let credentials = CredentialsApi::new(&CredentialsConfig::default());
-    app_router_with(state, oauth, credentials, serve_metrics)
 }
 
 pub fn app_router_with(

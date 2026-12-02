@@ -63,7 +63,12 @@ pub fn limits(failed_attempts_per_minute: u32, requests_per_minute: u32) -> OAut
 }
 
 pub fn router(pool: PgPool, tokens: TokenService, limits: OAuthLimits) -> Router {
-    http::app_router(app_state(pool), OAuthState::new(tokens, limits), true)
+    http::app_router_with(
+        app_state(pool),
+        OAuthState::new(tokens, limits),
+        CredentialsApi::new(&CredentialsConfig::default()),
+        true,
+    )
 }
 
 pub fn secret_store(pool: &PgPool) -> Arc<dyn SecretStore> {

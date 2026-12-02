@@ -3,6 +3,7 @@ mod credentials_support;
 mod profile_support;
 mod tokens_support;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,10 +12,11 @@ use axum::http::{Request, StatusCode, header};
 use credentials_support::*;
 use hail_proto::profile::CredentialMode;
 use hail_server::api::{CredentialsApi, STORE_TIMEOUT};
-use hail_server::config::CredentialsConfig;
+use hail_server::config::{Config, CredentialsConfig};
 use hail_server::http;
 use hail_server::oauth::OAuthState;
 use hail_server::secrets::{PURPOSE_SIGNING_KEY, PURPOSE_SIP_ACCOUNT};
+use hail_server::serve;
 use hail_server::store::{devices, groups, sessions, users};
 use hail_server::tokens::ManualClock;
 use profile_support::{
@@ -356,6 +358,75 @@ async fn bodies_other_than_an_empty_object_are_refused_and_slow_bodies_get_408()
     servers.shut_down(Duration::from_secs(1)).await;
     assert!(audit_rows(&h, DELIVERED).await.is_empty());
     drop(api);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_served_routers_apply_the_credentials_section_and_export_its_metrics() {
+    let h = Harness::new(4).await;
+    let ada = h.user("ada@own.test").await;
+    let id = line(&h, "sip:2401@pbx.example", Some(PASSWORD)).await;
+    assign_user(&h, id, ada, 1).await;
+    let access = h.sign_in(ada, None).await.access;
+    let dir = tempfile::tempdir().unwrap();
+    let load = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let env = BTreeMap::from([("HAIL_DATABASE_URL".to_owned(), h.database.url.clone())]);
+        Config::load(Some(&path), &env).unwrap()
+    };
+    let separate = load(
+        "separate.toml",
+        "[server]\nmetrics_listen = \"127.0.0.1:0\"\n[credentials]\nper_minute = 2\n",
+    );
+    let routers = serve::routers(
+        &separate,
+        app_state(h.pool.clone()),
+        h.tokens.clone(),
+        h.secrets.clone(),
+    );
+    for _ in 0..2 {
+        delivered(&fetch(&routers.main, &access, id).await);
+    }
+    let limited = fetch(&routers.main, &access, id).await;
+    refused(&limited, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    let metrics_request = || Request::get("/metrics").body(Body::empty()).unwrap();
+    assert_eq!(
+        send(&routers.main, metrics_request()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let metrics = routers.metrics.expect("a metrics router");
+    let exported = send(&metrics, metrics_request()).await;
+    assert!(
+        exported
+            .raw()
+            .contains("hail_credentials_delivered_total 2\n")
+    );
+    assert!(
+        exported
+            .raw()
+            .contains("hail_credentials_refused_total{reason=\"rate_limited\"} 1\n")
+    );
+
+    let shared = load("shared.toml", "[credentials]\nper_minute = 1\n");
+    let routers = serve::routers(
+        &shared,
+        app_state(h.pool.clone()),
+        h.tokens.clone(),
+        h.secrets.clone(),
+    );
+    assert!(routers.metrics.is_none());
+    let fresh = h.sign_in(ada, None).await.access;
+    delivered(&fetch(&routers.main, &fresh, id).await);
+    let limited = fetch(&routers.main, &fresh, id).await;
+    refused(&limited, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    let exported = send(&routers.main, metrics_request()).await;
+    assert!(
+        exported
+            .raw()
+            .contains("hail_credentials_delivered_total 1\n")
+    );
     h.finish().await;
 }
 
