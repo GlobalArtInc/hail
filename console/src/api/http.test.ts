@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from 'vitest';
+import { isApiError } from './errors';
+import { HttpAdminApi } from './http/HttpAdminApi';
+import type { Session } from './contract';
+
+interface Recorded {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: string | null;
+}
+
+const SESSION: Session = {
+  admin: { id: 'u1', email: 'a@example.com', display_name: 'A', roles: ['admin'] },
+  csrf_token: 'csrf-1',
+  dev_mode: false,
+  organisation_name: 'Org',
+  server: { version: '1', address: 'h.example.com' },
+};
+
+function json(status: number, body: unknown, contentType = 'application/json'): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': contentType } });
+}
+
+function build(respond: (request: Recorded) => Response | Promise<Response>) {
+  const calls: Recorded[] = [];
+  const fetcher = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const recorded: Recorded = {
+      url: input instanceof Request ? input.url : input.toString(),
+      method: init?.method ?? 'GET',
+      headers: new Headers(init?.headers),
+      body: typeof init?.body === 'string' ? init.body : null,
+    };
+    calls.push(recorded);
+    return Promise.resolve(respond(recorded));
+  });
+  const navigate = vi.fn();
+  const api = new HttpAdminApi({ fetch: fetcher, newKey: () => 'key-1', navigate });
+  return { api, calls, navigate };
+}
+
+describe('HttpAdminApi requests', () => {
+  it('sends reads without a CSRF token and drops empty query values', async () => {
+    const { api, calls } = build(() => json(200, { items: [], next_cursor: null, total: 0 }));
+    await api.listUsers({ q: '', status: 'locked', limit: 10 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('/api/v1/admin/users?status=locked&limit=10');
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.headers.get('X-CSRF-Token')).toBeNull();
+    expect(calls[0]?.headers.get('Accept')).toContain('application/json');
+  });
+
+  it('reads the CSRF token once and sends it on every unsafe request', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : json(200, { id: 'g1' }),
+    );
+    await api.updateGroup('g1', { name: 'N' }, '"etag-1"');
+    await api.deleteGroup('g1', '"etag-1"');
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /api/v1/admin/session',
+      'PATCH /api/v1/admin/groups/g1',
+      'DELETE /api/v1/admin/groups/g1',
+    ]);
+    expect(calls[1]?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+    expect(calls[2]?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+  });
+
+  it('sends If-Match for edits and Idempotency-Key only for creations', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : json(200, {}),
+    );
+    await api.createGroup({ name: 'N' });
+    await api.updateSipServer('s1', {} as never, '"v3"');
+    await api.revokeDevice('d1');
+    const [, create, update, revoke] = calls;
+    expect(create?.headers.get('Idempotency-Key')).toBe('key-1');
+    expect(create?.headers.get('If-Match')).toBeNull();
+    expect(create?.headers.get('Content-Type')).toBe('application/json');
+    expect(update?.method).toBe('PUT');
+    expect(update?.headers.get('If-Match')).toBe('"v3"');
+    expect(update?.headers.get('Idempotency-Key')).toBeNull();
+    expect(revoke?.method).toBe('POST');
+    expect(revoke?.url).toBe('/api/v1/admin/devices/d1/revoke');
+    expect(revoke?.body).toBeNull();
+  });
+
+  it('encodes path segments and builds the policy routes', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : json(200, {}),
+    );
+    await api.getUser('a/b c');
+    await api.getPolicy({ type: 'org' });
+    await api.getPolicy({ type: 'group', id: 'g 1' });
+    await api.previewPolicy({ type: 'user', id: 'u1' }, { settings: {}, locked_keys: [] });
+    await api.putPolicy({ type: 'org' }, { settings: {}, locked_keys: [] }, '"p"');
+    await api.addGroupMember('g1', 'u1');
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /api/v1/admin/users/a%2Fb%20c',
+      'GET /api/v1/admin/policies/org',
+      'GET /api/v1/admin/policies/groups/g%201',
+      'GET /api/v1/admin/session',
+      'POST /api/v1/admin/policies/users/u1/preview',
+      'PUT /api/v1/admin/policies/org',
+      'PUT /api/v1/admin/groups/g1/members/u1',
+    ]);
+  });
+
+  it('returns nothing for 204 and signs out through the session route', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : new Response(null, { status: 204 }),
+    );
+    await expect(api.deleteSipAccount('a1', '"v1"')).resolves.toBeUndefined();
+    await api.signOut();
+    expect(calls.at(-1)?.url).toBe('/api/v1/admin/session/sign-out');
+  });
+});
+
+describe('HttpAdminApi errors', () => {
+  it('turns a problem response into a typed error with code, request id and field errors', async () => {
+    const { api } = build(() =>
+      json(
+        422,
+        {
+          type: 'about:blank',
+          title: 'Invalid',
+          status: 422,
+          code: 'validation_failed',
+          request_id: 'R9',
+          errors: [{ field: 'domain', code: 'invalid' }, { nonsense: true }],
+        },
+        'application/problem+json',
+      ),
+    );
+    const error = await api.getSipServer('s1').catch((caught: unknown) => caught);
+    expect(isApiError(error)).toBe(true);
+    if (!isApiError(error)) {
+      return;
+    }
+    expect(error.status).toBe(422);
+    expect(error.code).toBe('validation_failed');
+    expect(error.requestId).toBe('R9');
+    expect(error.fieldErrors).toEqual([{ field: 'domain', code: 'invalid' }]);
+  });
+
+  it('does not trust an error body that is not a problem', async () => {
+    const { api } = build(() => new Response('<html>bad gateway</html>', { status: 502 }));
+    const error = await api.getOverview().catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.problem).toMatchObject({
+      status: 502,
+      code: 'unparseable_error',
+    });
+  });
+
+  it('reports a network failure as status 0', async () => {
+    const offline: typeof fetch = () => Promise.reject(new TypeError('offline'));
+    const api = new HttpAdminApi({ fetch: offline });
+    const error = await api.getOverview().catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.problem).toMatchObject({ status: 0, code: 'network_error' });
+  });
+
+  it('refuses an unsafe request when no CSRF token can be read', async () => {
+    const { api, calls } = build(() =>
+      json(401, { type: 'about:blank', status: 401, code: 'unauthenticated' }),
+    );
+    const error = await api.createGroup({ name: 'x' }).catch((caught: unknown) => caught);
+    expect(isApiError(error) && error.code).toBe('unauthenticated');
+    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+});
+
+describe('HttpAdminApi sign-in', () => {
+  it('redirects to the server page instead of taking a password', async () => {
+    const { api, navigate } = build(() =>
+      json(401, {
+        type: 'about:blank',
+        status: 401,
+        code: 'unauthenticated',
+        sign_in_url: '/oauth/authorize?client_id=hail-console',
+      }),
+    );
+    expect(api.signInMode).toBe('redirect');
+    await api.redirectToSignIn();
+    expect(navigate).toHaveBeenCalledWith('/oauth/authorize?client_id=hail-console');
+    const absolute = build(() =>
+      json(401, {
+        type: 'about:blank',
+        status: 401,
+        code: 'unauthenticated',
+        sign_in_url: `${window.location.origin}/oauth/authorize?client_id=hail-console`,
+      }),
+    );
+    await absolute.api.redirectToSignIn();
+    expect(absolute.navigate).toHaveBeenCalledWith('/oauth/authorize?client_id=hail-console');
+    await expect(api.signIn()).rejects.toMatchObject({ code: 'sign_in_uses_redirect' });
+  });
+
+  it('refuses a sign-in address on another origin', async () => {
+    const { api, navigate } = build(() =>
+      json(401, {
+        type: 'about:blank',
+        status: 401,
+        code: 'unauthenticated',
+        sign_in_url: 'https://evil.example.net/oauth/authorize',
+      }),
+    );
+    await expect(api.redirectToSignIn()).rejects.toMatchObject({ code: 'unsafe_sign_in_url' });
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('reads the public facts of the sign-in page from discovery', async () => {
+    const { api, calls } = build(() =>
+      json(200, { issuer: 'https://hail.example.com', name: 'Example Corp', dev_mode: true }),
+    );
+    const info = await api.getSignInInfo();
+    expect(calls[0]?.url).toBe('/.well-known/hail');
+    expect(info).toEqual({
+      organisation_name: 'Example Corp',
+      dev_mode: true,
+      server_address: 'hail.example.com',
+      server_version: null,
+    });
+  });
+});

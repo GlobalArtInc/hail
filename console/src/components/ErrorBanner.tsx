@@ -1,0 +1,31 @@
+import { isApiError } from '../api/errors';
+import { t } from '../i18n';
+import { Banner } from './Display';
+import { errorSummary } from './Display';
+
+export interface ErrorBannerProps {
+  error: unknown;
+  title: string;
+  className?: string;
+}
+
+export function ErrorBanner({ error, title, className }: ErrorBannerProps) {
+  const summary = errorSummary(error);
+  const code = isApiError(error) ? error.code : '';
+  const conflict = code === 'precondition_failed' || code === 'conflict';
+  const forbidden = code === 'forbidden' || code === 'csrf_invalid';
+  return (
+    <Banner tone="danger" role="alert" title={title} className={className}>
+      <span>
+        {conflict
+          ? t('console.common.conflict')
+          : forbidden
+            ? t('console.common.forbidden')
+            : t('console.common.error.body')}
+      </span>
+      <span className="problem">
+        {t('console.common.error.code', { code: summary.code, request: summary.request })}
+      </span>
+    </Banner>
+  );
+}

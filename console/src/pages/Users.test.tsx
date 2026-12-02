@@ -1,0 +1,114 @@
+import { screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { expectNoViolations, renderRoute } from '../test/render';
+
+describe('users', () => {
+  it('lists the first page, pages on and searches', async () => {
+    const { user, container } = renderRoute('/users');
+    const table = await screen.findByRole('table', { name: 'Users' });
+    expect(within(table).getAllByRole('row')).toHaveLength(11);
+    expect(screen.getByText('1–10 of 12')).toBeInTheDocument();
+    expect(screen.getByText('12 users')).toBeInTheDocument();
+    await expectNoViolations(container);
+    await user.click(screen.getByRole('button', { name: /Next/ }));
+    expect(await screen.findByText('11–12 of 12')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Previous/ }));
+    expect(await screen.findByText('1–10 of 12')).toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox', { name: 'Search by name or e-mail' }), 'ribeiro');
+    expect(await screen.findByText('1 user')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ana Ribeiro' })).toBeInTheDocument();
+  });
+
+  it('shows no-results and clears the filters', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search by name or e-mail' }), 'zzzz');
+    expect(await screen.findByText('No users match these filters')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('12 users')).toBeInTheDocument();
+  });
+
+  it('filters by status', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'Locked out');
+    expect(await screen.findByText('1 user')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Lena Novak' })).toBeInTheDocument();
+  });
+
+  it('validates the add-user form and shows the one-time password once', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.click(screen.getAllByRole('button', { name: 'Add user' })[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog', { name: 'Add user' });
+    await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
+    expect(within(dialog).getByText('Enter a display name.')).toBeInTheDocument();
+    const email = within(dialog).getByLabelText('E-mail');
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    await user.type(within(dialog).getByLabelText('Display name'), 'Hana Test');
+    await user.type(email, 'hana.test@example');
+    await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
+    expect(
+      within(dialog).getByText('Enter a full e-mail address, for example name@example.com.'),
+    ).toBeInTheDocument();
+    await user.type(email, '.com');
+    await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
+    const reveal = await screen.findByRole('dialog', { name: 'New one-time password' });
+    const shown = within(reveal).getByLabelText('One-time password');
+    expect(shown).toHaveAttribute('readonly');
+    expect((shown as HTMLInputElement).value).toMatch(/^\S{4}(-\S{4}){3}$/);
+    await user.click(within(reveal).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByLabelText('One-time password')).not.toBeInTheDocument();
+    expect(await screen.findByText('13 users')).toBeInTheDocument();
+  });
+
+  it('reports a taken e-mail on the field', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.click(screen.getAllByRole('button', { name: 'Add user' })[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog', { name: 'Add user' });
+    await user.type(within(dialog).getByLabelText('Display name'), 'Another Ana');
+    await user.type(within(dialog).getByLabelText('E-mail'), 'ANA.RIBEIRO@example.com');
+    await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
+    expect(
+      await within(dialog).findByText('A user with this e-mail already exists.'),
+    ).toBeInTheDocument();
+  });
+
+  it('disables a user from the row menu after an honest confirmation', async () => {
+    const { user } = renderRoute('/users');
+    await screen.findByRole('table', { name: 'Users' });
+    await user.click(screen.getByRole('button', { name: 'Actions for Ana Ribeiro' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Disable user' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Disable Ana Ribeiro?' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(
+      within(dialog).getByText(
+        'A SIP password copied from a device keeps working on the PBX until you change it there.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Ana Ribeiro is signed out on 2 devices within seconds/),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Disable user' }));
+    expect(await screen.findByText('User disabled.')).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state with an add button', async () => {
+    renderRoute('/users', { scenario: 'empty' });
+    expect(await screen.findByText('No users yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Add user' }).length).toBeGreaterThan(1);
+  });
+
+  it('shows the error state and the loading status', async () => {
+    renderRoute('/users', { scenario: 'error' });
+    expect(await screen.findByText("Couldn't load users")).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('shows a loading status while the list is pending', async () => {
+    renderRoute('/users', { scenario: 'loading' });
+    expect(await screen.findByText('Loading users')).toBeInTheDocument();
+  });
+});
