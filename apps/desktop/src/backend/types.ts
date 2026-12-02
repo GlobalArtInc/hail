@@ -1,0 +1,331 @@
+import type { LocalePreference } from '../i18n';
+
+export type BackendKind = 'mock' | 'tauri';
+export type NetworkState = 'online' | 'offline';
+export type ServerReachability = 'reachable' | 'unreachable';
+export type SessionKind = 'needs-sign-in' | 'signed-in' | 'personal-only';
+export type CoreStatus = 'stopped' | 'starting' | 'running' | 'failed';
+export type AccountKind = 'provisioned' | 'personal';
+export type AccountStatus =
+  'registered' | 'failed' | 'waiting-network' | 'needs-update' | 'paused' | 'off-by-policy';
+export type TransportKind = 'tls';
+export type EncryptionMode = 'required';
+export type QualityLevel = 'good' | 'fair' | 'poor';
+export type CallDirection = 'incoming' | 'outgoing';
+export type CallOutcome = 'answered' | 'missed' | 'no-answer';
+export type CallPhase = 'ringing' | 'talking' | 'held' | 'consult-waiting';
+export type DirectoryStatus = 'ready' | 'loading' | 'error';
+export type AudioPermission = 'granted' | 'denied';
+export type AudioTest = 'idle' | 'tone' | 'ring';
+export type UpdateStatus = 'up-to-date' | 'checking' | 'available' | 'required';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type MediaPath = 'direct' | 'relay';
+export type SignInStep =
+  | 'address'
+  | 'resolving'
+  | 'notfound'
+  | 'tls'
+  | 'offline'
+  | 'update'
+  | 'methods'
+  | 'challenge'
+  | 'challenge-error'
+  | 'locked'
+  | 'change'
+  | 'otp'
+  | 'newer'
+  | 'browser'
+  | 'provisioning';
+export type SignInMethodKind = 'challenge' | 'browser' | 'unsupported';
+export type ChallengeFieldKind = 'text' | 'secret' | 'code';
+
+export interface UserProfile {
+  readonly name: string;
+  readonly email: string;
+  readonly server: string;
+  readonly organisation: string;
+}
+
+export interface Account {
+  readonly id: string;
+  readonly label: string;
+  readonly address: string;
+  readonly authUser: string | null;
+  readonly kind: AccountKind;
+  readonly status: AccountStatus;
+  readonly serverLabel: string;
+  readonly transport: TransportKind;
+  readonly encryption: EncryptionMode;
+  readonly registeredSinceMs: number | null;
+  readonly ringEnabled: boolean;
+  readonly extension: string | null;
+  readonly proxy: string | null;
+}
+
+export interface Party {
+  readonly name: string | null;
+  readonly number: string;
+  readonly extension: string | null;
+}
+
+export interface Contact {
+  readonly id: string;
+  readonly name: string;
+  readonly extension: string | null;
+  readonly mobile: string | null;
+  readonly email: string | null;
+  readonly department: string | null;
+  readonly title: string | null;
+  readonly shared: boolean;
+  readonly personal: boolean;
+  readonly favourite: boolean;
+}
+
+export interface HistoryEntry {
+  readonly id: string;
+  readonly direction: CallDirection;
+  readonly outcome: CallOutcome;
+  readonly party: Party;
+  readonly accountId: string;
+  readonly startedAtMs: number;
+  readonly durationSeconds: number;
+}
+
+export interface Call {
+  readonly id: string;
+  readonly party: Party;
+  readonly accountId: string;
+  readonly direction: CallDirection;
+  readonly phase: CallPhase;
+  readonly elapsedSeconds: number;
+  readonly heldSeconds: number;
+  readonly muted: boolean;
+  readonly encrypted: boolean;
+  readonly quality: QualityLevel;
+  readonly reconnecting: boolean;
+  readonly dtmfSent: string;
+}
+
+export interface IncomingCall {
+  readonly id: string;
+  readonly party: Party;
+  readonly accountId: string;
+}
+
+export interface TransferConsult {
+  readonly originalCallId: string;
+  readonly consultCallId: string;
+}
+
+export interface AudioDevice {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface AudioState {
+  readonly inputs: readonly AudioDevice[];
+  readonly outputs: readonly AudioDevice[];
+  readonly inputId: string;
+  readonly outputId: string;
+  readonly ringerId: string;
+  readonly noiseReduction: boolean;
+  readonly autoGain: boolean;
+  readonly permission: AudioPermission;
+  readonly levelPercent: number;
+  readonly test: AudioTest;
+}
+
+export interface UpdateState {
+  readonly status: UpdateStatus;
+  readonly currentVersion: string;
+  readonly coreVersion: string;
+  readonly availableVersion: string | null;
+  readonly requiredVersion: string | null;
+  readonly managedBy: string | null;
+}
+
+export interface CallStats {
+  readonly codec: string;
+  readonly rateKbps: number;
+  readonly lossPercent: number;
+  readonly jitterMs: number;
+  readonly rttMs: number;
+  readonly mos: number;
+  readonly quality: QualityLevel;
+  readonly path: MediaPath;
+  readonly signallingHost: string;
+  readonly localAddress: string;
+  readonly publicAddress: string;
+  readonly remoteAddress: string;
+  readonly partyName: string;
+  readonly accountLabel: string;
+  readonly elapsedSeconds: number;
+}
+
+export interface RegistrationInfo {
+  readonly accountId: string;
+  readonly label: string;
+  readonly renewsInMinutes: number;
+  readonly registered: boolean;
+}
+
+export interface DiagnosticsState {
+  readonly call: CallStats | null;
+  readonly registrations: readonly RegistrationInfo[];
+  readonly localAddress: string;
+  readonly publicAddress: string;
+  readonly lossSeries: readonly number[];
+  readonly jitterSeries: readonly number[];
+  readonly traceEnabled: boolean;
+  readonly lastExportFile: string | null;
+}
+
+export interface SignInMethod {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: SignInMethodKind;
+}
+
+export interface ChallengeField {
+  readonly name: string;
+  readonly label: string;
+  readonly kind: ChallengeFieldKind;
+}
+
+export interface ChallengeForm {
+  readonly intro: string | null;
+  readonly fields: readonly ChallengeField[];
+}
+
+export interface SignInState {
+  readonly step: SignInStep;
+  readonly address: string;
+  readonly domain: string | null;
+  readonly organisation: string | null;
+  readonly displayName: string | null;
+  readonly methods: readonly SignInMethod[];
+  readonly challenge: ChallengeForm | null;
+  readonly serverMessage: string | null;
+  readonly requiredVersion: string | null;
+  readonly provisioningDone: number;
+  readonly acceptedAccounts: number;
+}
+
+export interface SettingsState {
+  readonly personalAccountsAllowed: boolean;
+  readonly doNotDisturb: boolean;
+  readonly language: LocalePreference;
+}
+
+export interface CoreState {
+  readonly status: CoreStatus;
+  readonly dataDirReady: boolean;
+}
+
+export interface BackendError {
+  readonly code: string;
+  readonly detail: string | null;
+}
+
+export interface AppSnapshot {
+  readonly nowMs: number;
+  readonly core: CoreState;
+  readonly session: SessionKind;
+  readonly revoked: boolean;
+  readonly user: UserProfile | null;
+  readonly devMode: boolean;
+  readonly network: NetworkState;
+  readonly server: ServerReachability;
+  readonly accounts: readonly Account[];
+  readonly contacts: readonly Contact[];
+  readonly directoryStatus: DirectoryStatus;
+  readonly history: readonly HistoryEntry[];
+  readonly newMissedCount: number;
+  readonly voicemailCount: number;
+  readonly calls: readonly Call[];
+  readonly focusedCallId: string | null;
+  readonly incoming: readonly IncomingCall[];
+  readonly transfer: TransferConsult | null;
+  readonly audio: AudioState;
+  readonly update: UpdateState;
+  readonly diagnostics: DiagnosticsState;
+  readonly signIn: SignInState;
+  readonly settings: SettingsState;
+  readonly error: BackendError | null;
+}
+
+export interface PersonalAccountDraft {
+  readonly address: string;
+  readonly password: string;
+}
+
+export interface BackendActions {
+  submitAddress: (address: string) => void;
+  chooseSignInMethod: (methodId: string) => void;
+  submitChallenge: (values: Readonly<Record<string, string>>) => void;
+  signInBack: () => void;
+  signInRestart: () => void;
+  continueWithoutServer: () => void;
+  signOut: () => void;
+  dismissRevoked: () => void;
+  retryRegistration: () => void;
+  placeCall: (accountId: string, target: Party) => void;
+  answer: (callId: string) => void;
+  decline: (callId: string) => void;
+  hangUp: (callId: string) => void;
+  toggleHold: (callId: string) => void;
+  toggleMute: (callId: string) => void;
+  focusCall: (callId: string) => void;
+  sendDtmf: (callId: string, digit: string) => void;
+  transferNow: (callId: string, target: Party) => void;
+  transferTalkFirst: (callId: string, target: Party) => void;
+  completeTransfer: () => void;
+  cancelTransfer: () => void;
+  toggleFavourite: (contactId: string) => void;
+  clearHistory: () => void;
+  retryDirectory: () => void;
+  markHistorySeen: () => void;
+  setDoNotDisturb: (enabled: boolean) => void;
+  setAccountRing: (accountId: string, enabled: boolean) => void;
+  addPersonalAccount: (draft: PersonalAccountDraft) => void;
+  removeAccount: (accountId: string) => void;
+  setAudioInput: (deviceId: string) => void;
+  setAudioOutput: (deviceId: string) => void;
+  setAudioRinger: (deviceId: string) => void;
+  setNoiseReduction: (enabled: boolean) => void;
+  setAutoGain: (enabled: boolean) => void;
+  playTest: (kind: AudioTest) => void;
+  checkForUpdates: () => void;
+  installUpdate: () => void;
+  setTrace: (enabled: boolean) => void;
+  exportDiagnostics: () => void;
+  dismissError: () => void;
+}
+
+export interface DevScenario {
+  readonly id: string;
+  readonly group: DevScenarioGroup;
+}
+
+export type DevScenarioGroup = 'app' | 'call' | 'diag' | 'data' | 'about';
+
+export interface DevControls {
+  readonly scenarios: readonly DevScenario[];
+  readonly signInSteps: readonly SignInStep[];
+  applyScenario: (id: string) => void;
+  jumpToSignInStep: (step: SignInStep) => void;
+  setDevMode: (enabled: boolean) => void;
+}
+
+export type SnapshotListener = () => void;
+export type Unsubscribe = () => void;
+
+export interface HailBackend {
+  readonly kind: BackendKind;
+  readonly actions: BackendActions;
+  readonly dev: DevControls | null;
+  getSnapshot(): AppSnapshot;
+  subscribe(listener: SnapshotListener): Unsubscribe;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
