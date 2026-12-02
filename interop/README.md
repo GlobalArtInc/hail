@@ -87,7 +87,10 @@ clients do not present certificates. Outgoing TLS verification is on where it ex
   two baresip instances on the lab network).
 - In-dialog requests relayed by Kamailio must go to `*.lab`, `localhost` or an RFC 1918 address;
   anything else gets 403 (`relay-test`).
-- DTMF (RFC 4733) and codecs (PCMU, PCMA, G.722; Opus on FreeSWITCH) are configured, not verified.
+- DTMF is verified for the Hail SIP engine: RFC 4733 events and SIP INFO, in both directions, against
+  scripted peers in the `hail-sip` unit tests and against Asterisk (echo `9196`) and a SIPp far end in
+  `scripts/sip-lab-tests.sh`. In-band DTMF is not supported. Codecs (PCMU, PCMA, G.722; Opus on
+  FreeSWITCH) are configured, not verified.
 
 ## SIPp
 
@@ -127,6 +130,31 @@ interop/run.sh logs baresip
 
 One-off calls from another user: mount your own `config` and `accounts` over `/etc/baresip` and run
 `baresip -e "/dial sip:1003@asterisk.lab" -t 15` in the lab network (`hail-interop_lab`).
+
+## Known limitations of the Hail SIP engine
+
+Found with the lab and the scripted peers. The vendored baresip and libre are not patched, so the
+first, fourth and fifth items stay until upstream changes or the engine stops relying on that code.
+
+- A REFER inside the early dialog of an incoming call that is still ringing is answered 202 by
+  baresip, which moves the call to its transfer state before the engine sees the request. The engine
+  declines the transfer (NOTIFY 403), but the call can no longer be answered: `answer` fails at once
+  with EINVAL. `reject` and `hangup` still work. Only the caller's own call is affected.
+- An incoming REFER whose Refer-To carries `?Replaces` is declined with 400. Hail cannot yet be the
+  transferee of someone else's attended transfer. The app is not told about REFERs refused this way, or
+  for any other reason before a request is created; it sees `TransferRequested` for admitted requests
+  and `TransferRequestWithdrawn` when one is replaced, expires or loses its call.
+- `accept_transfer` does not restrict the target address. A REFER may name a loopback, RFC 1918 or
+  link-local (169.254.0.0/16) host, so an app that accepts transfers automatically lets the remote
+  party make Hail call such addresses.
+- For an attended transfer baresip copies the remote tag of the consultation call into the Refer-To
+  without escaping it, and the tag cannot be read through baresip's public API. The engine checks the
+  peer URI and the Call-ID of that call before sending (`InvalidTarget`), not the tag.
+- A hold or resume re-INVITE that gets only a provisional response never completes, because libre runs
+  no timer after a provisional response to a re-INVITE: further hold and resume calls return `Busy` and
+  queued DTMF waits. A re-INVITE without any response ends the call after 32 seconds. After a 491
+  libre retries a few seconds later; when the engine looks at the call before that retry, it treats
+  the 491 as a refusal, rolls the hold state back and the app may try again.
 
 ## Adding a PBX
 
