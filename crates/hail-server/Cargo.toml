@@ -8,16 +8,19 @@ publish = false
 [dependencies]
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["matched-path", "tracing"] }
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 hail-proto = { path = "../hail-proto" }
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 log = "0.4.35"
 prometheus = { version = "0.14.0", default-features = false }
+ring = "0.17.14"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "migrate", "macros", "uuid", "time", "json"] }
+subtle = "2.6.1"
 thiserror = "2.0.21"
 time = "0.3.55"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -27,6 +30,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json"] }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v7"] }
+zeroize = "1.9.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"

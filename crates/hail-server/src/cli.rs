@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::config::{self, Config};
-use crate::{healthcheck, logging, serve};
+use crate::{healthcheck, logging, serve, tokens};
 
 #[derive(Parser)]
 #[command(name = "hail-server", version, about = "Hail server")]
@@ -31,6 +31,17 @@ pub enum Command {
     Migrate,
     #[command(about = "Exit 0 if /healthz on the local listener answers 200, 1 otherwise")]
     Healthcheck,
+    #[command(about = "Manage the keys that sign access tokens")]
+    Tokens {
+        #[command(subcommand)]
+        command: TokensCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TokensCommand {
+    #[command(about = "Retire the active signing key; servers switch to a new key within a minute")]
+    RotateKey,
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
@@ -43,6 +54,9 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
         Command::Serve => serve::serve(&start(path, &env)?).await,
         Command::Migrate => serve::migrate(&start(path, &env)?).await,
+        Command::Tokens {
+            command: TokensCommand::RotateKey,
+        } => tokens::admin::rotate_key(&start(path, &env)?).await,
     }
 }
 

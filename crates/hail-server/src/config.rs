@@ -23,6 +23,15 @@ const DEFAULT_MIN_CLIENT_VERSION: &str = "1.0.0";
 const DEFAULT_SERVER_NAME: &str = "Hail";
 const MAX_NAME_CHARS: usize = 100;
 const MAX_LOGO_CHARS: usize = 2048;
+const DEFAULT_ACCESS_TTL_SECS: u64 = 600;
+const DEFAULT_REFRESH_TTL_SECS: u64 = 30 * 24 * 3600;
+const DEFAULT_SIGNING_KEY_ROTATION_DAYS: u64 = 30;
+const DEFAULT_RATE_LIMIT_PER_MINUTE: u32 = 60;
+const ACCESS_TTL_SECS: std::ops::RangeInclusive<u64> = 60..=3600;
+const REFRESH_TTL_SECS: std::ops::RangeInclusive<u64> = 3600..=180 * 24 * 3600;
+const SIGNING_KEY_ROTATION_DAYS: std::ops::RangeInclusive<u64> = 1..=365;
+const RATE_LIMIT_PER_MINUTE: std::ops::RangeInclusive<u32> = 1..=100_000;
+const SECONDS_PER_DAY: u64 = 24 * 3600;
 
 const KNOWN_ENV: &[&str] = &[
     "HAIL_CONFIG",
@@ -39,6 +48,10 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_DATABASE_MAX_CONNECTIONS",
     "HAIL_LOG_LEVEL",
     "HAIL_LOG_FORMAT",
+    "HAIL_TOKENS_ACCESS_TTL_SECS",
+    "HAIL_TOKENS_REFRESH_TTL_SECS",
+    "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
+    "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +97,28 @@ pub struct Config {
     pub discovery: DiscoverySettings,
     pub database: DatabaseConfig,
     pub log: LogConfig,
+    pub tokens: TokenConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenConfig {
+    pub access_ttl: Duration,
+    pub refresh_ttl: Duration,
+    pub signing_key_rotation: Duration,
+    pub rate_limit_per_minute: u32,
+}
+
+impl Default for TokenConfig {
+    fn default() -> TokenConfig {
+        TokenConfig {
+            access_ttl: Duration::from_secs(DEFAULT_ACCESS_TTL_SECS),
+            refresh_ttl: Duration::from_secs(DEFAULT_REFRESH_TTL_SECS),
+            signing_key_rotation: Duration::from_secs(
+                DEFAULT_SIGNING_KEY_ROTATION_DAYS * SECONDS_PER_DAY,
+            ),
+            rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +164,16 @@ struct RawConfig {
     discovery: RawDiscovery,
     database: RawDatabase,
     log: RawLog,
+    tokens: RawTokens,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawTokens {
+    access_ttl_secs: Option<u64>,
+    refresh_ttl_secs: Option<u64>,
+    signing_key_rotation_days: Option<u64>,
+    rate_limit_per_minute: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -229,6 +274,18 @@ impl RawConfig {
                 level: top.log.level.or(self.log.level),
                 format: top.log.format.or(self.log.format),
             },
+            tokens: RawTokens {
+                access_ttl_secs: top.tokens.access_ttl_secs.or(self.tokens.access_ttl_secs),
+                refresh_ttl_secs: top.tokens.refresh_ttl_secs.or(self.tokens.refresh_ttl_secs),
+                signing_key_rotation_days: top
+                    .tokens
+                    .signing_key_rotation_days
+                    .or(self.tokens.signing_key_rotation_days),
+                rate_limit_per_minute: top
+                    .tokens
+                    .rate_limit_per_minute
+                    .or(self.tokens.rate_limit_per_minute),
+            },
         }
     }
 
@@ -305,6 +362,12 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
         log: RawLog {
             level: text("HAIL_LOG_LEVEL"),
             format: text("HAIL_LOG_FORMAT"),
+        },
+        tokens: RawTokens {
+            access_ttl_secs: env_number(env, "HAIL_TOKENS_ACCESS_TTL_SECS")?,
+            refresh_ttl_secs: env_number(env, "HAIL_TOKENS_REFRESH_TTL_SECS")?,
+            signing_key_rotation_days: env_number(env, "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS")?,
+            rate_limit_per_minute: env_number(env, "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE")?,
         },
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
@@ -478,6 +541,65 @@ fn parse_logo(value: &str) -> Result<String, ConfigError> {
     }
 }
 
+fn within<T>(
+    key: &str,
+    value: Option<T>,
+    default: T,
+    range: &std::ops::RangeInclusive<T>,
+) -> Result<T, ConfigError>
+where
+    T: PartialOrd + fmt::Display + Copy,
+{
+    let value = value.unwrap_or(default);
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "{key} must be between {} and {}, got {value}",
+            range.start(),
+            range.end()
+        )))
+    }
+}
+
+fn parse_tokens(raw: &RawTokens) -> Result<TokenConfig, ConfigError> {
+    let access_ttl = within(
+        "tokens.access_ttl_secs",
+        raw.access_ttl_secs,
+        DEFAULT_ACCESS_TTL_SECS,
+        &ACCESS_TTL_SECS,
+    )?;
+    let refresh_ttl = within(
+        "tokens.refresh_ttl_secs",
+        raw.refresh_ttl_secs,
+        DEFAULT_REFRESH_TTL_SECS,
+        &REFRESH_TTL_SECS,
+    )?;
+    let rotation_days = within(
+        "tokens.signing_key_rotation_days",
+        raw.signing_key_rotation_days,
+        DEFAULT_SIGNING_KEY_ROTATION_DAYS,
+        &SIGNING_KEY_ROTATION_DAYS,
+    )?;
+    let rate_limit_per_minute = within(
+        "tokens.rate_limit_per_minute",
+        raw.rate_limit_per_minute,
+        DEFAULT_RATE_LIMIT_PER_MINUTE,
+        &RATE_LIMIT_PER_MINUTE,
+    )?;
+    if refresh_ttl <= access_ttl {
+        return Err(ConfigError::Invalid(
+            "tokens.refresh_ttl_secs must be longer than tokens.access_ttl_secs".to_owned(),
+        ));
+    }
+    Ok(TokenConfig {
+        access_ttl: Duration::from_secs(access_ttl),
+        refresh_ttl: Duration::from_secs(refresh_ttl),
+        signing_key_rotation: Duration::from_secs(rotation_days * SECONDS_PER_DAY),
+        rate_limit_per_minute,
+    })
+}
+
 fn parse_format(value: &str) -> Result<LogFormat, ConfigError> {
     match value.trim() {
         "json" => Ok(LogFormat::Json),
@@ -595,6 +717,7 @@ impl Config {
             None => LogFormat::Json,
             Some(value) => parse_format(value)?,
         };
+        let tokens = parse_tokens(&raw.tokens)?;
 
         Ok(Config {
             server: ServerConfig {
@@ -610,6 +733,7 @@ impl Config {
                 max_connections,
             },
             log: LogConfig { level, format },
+            tokens,
         })
     }
 }
@@ -890,6 +1014,91 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn token_settings_default_and_load_from_file_and_env() {
+        let defaults = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert_eq!(defaults.tokens, TokenConfig::default());
+        assert_eq!(defaults.tokens.access_ttl, Duration::from_secs(600));
+        assert_eq!(defaults.tokens.refresh_ttl, Duration::from_secs(2_592_000));
+        assert_eq!(defaults.tokens.rate_limit_per_minute, 60);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[tokens]\naccess_ttl_secs = 300\nsigning_key_rotation_days = 7\nrate_limit_per_minute = 10\n",
+        );
+        let config = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_TOKENS_RATE_LIMIT_PER_MINUTE", "20"),
+                ("HAIL_TOKENS_REFRESH_TTL_SECS", "7200"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.tokens.access_ttl, Duration::from_secs(300));
+        assert_eq!(config.tokens.refresh_ttl, Duration::from_secs(7200));
+        assert_eq!(
+            config.tokens.signing_key_rotation,
+            Duration::from_secs(7 * 86_400)
+        );
+        assert_eq!(config.tokens.rate_limit_per_minute, 20);
+    }
+
+    #[test]
+    fn token_settings_outside_their_bounds_are_rejected() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all)).map(|config| config.tokens)
+        };
+        assert!(load(&[("HAIL_TOKENS_ACCESS_TTL_SECS", "60")]).is_ok());
+        assert!(load(&[("HAIL_TOKENS_ACCESS_TTL_SECS", "3600")]).is_ok());
+        for (key, value, name) in [
+            (
+                "HAIL_TOKENS_ACCESS_TTL_SECS",
+                "59",
+                "tokens.access_ttl_secs",
+            ),
+            (
+                "HAIL_TOKENS_ACCESS_TTL_SECS",
+                "3601",
+                "tokens.access_ttl_secs",
+            ),
+            (
+                "HAIL_TOKENS_REFRESH_TTL_SECS",
+                "3599",
+                "tokens.refresh_ttl_secs",
+            ),
+            (
+                "HAIL_TOKENS_REFRESH_TTL_SECS",
+                "15552001",
+                "tokens.refresh_ttl_secs",
+            ),
+            (
+                "HAIL_TOKENS_SIGNING_KEY_ROTATION_DAYS",
+                "0",
+                "tokens.signing_key_rotation_days",
+            ),
+            (
+                "HAIL_TOKENS_RATE_LIMIT_PER_MINUTE",
+                "0",
+                "tokens.rate_limit_per_minute",
+            ),
+        ] {
+            let error = load(&[(key, value)]).unwrap_err().to_string();
+            assert!(error.contains(name), "{key}={value}: {error}");
+        }
+        let error = load(&[
+            ("HAIL_TOKENS_ACCESS_TTL_SECS", "3600"),
+            ("HAIL_TOKENS_REFRESH_TTL_SECS", "3600"),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("longer than"));
     }
 
     #[test]
