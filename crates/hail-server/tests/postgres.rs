@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use hail_server::db;
+use hail_server::http::{self, AppState, Readiness};
+use hail_server::metrics::Metrics;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
@@ -13,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const SLOW_MIGRATION: &str = "select pg_sleep(1);\ncreate table slow_probe (id int);\n";
+const HAIL_MIGRATION_0001: &str = include_str!("../migrations/0001_hail_meta.sql");
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -41,6 +44,10 @@ impl TestDb {
             name,
             url: url.to_string(),
         }
+    }
+
+    async fn connection(&self) -> PgConnection {
+        PgConnection::connect(&self.url).await.unwrap()
     }
 
     async fn pool(&self) -> PgPool {
@@ -72,6 +79,10 @@ struct Instance {
 
 impl Instance {
     fn spawn(database_url: &str) -> Instance {
+        Instance::spawn_with(database_url, &[("HAIL_SERVER_DRAIN_SECS", "0")])
+    }
+
+    fn spawn_with(database_url: &str, extra_env: &[(&str, &str)]) -> Instance {
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -85,6 +96,7 @@ impl Instance {
             .env("HAIL_DATABASE_URL", database_url)
             .env("HAIL_SERVER_LISTEN", format!("127.0.0.1:{port}"))
             .env("HAIL_LOG_LEVEL", "info")
+            .envs(extra_env.iter().copied())
             .stdout(File::create(&log).unwrap())
             .stderr(Stdio::inherit())
             .spawn()
@@ -127,6 +139,14 @@ impl Instance {
         }
     }
 
+    fn signal(&self, name: &str) {
+        let signalled = Command::new("kill")
+            .args([name, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
+    }
+
     fn wait_for_exit(&mut self) -> std::process::ExitStatus {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -154,21 +174,26 @@ async fn concurrent_migrations_run_once_under_the_advisory_lock() {
     std::fs::write(dir.path().join("0001_slow.sql"), SLOW_MIGRATION).unwrap();
     let migrator = std::sync::Arc::new(Migrator::new(dir.path()).await.unwrap());
 
+    let local = tokio::task::LocalSet::new();
     let mut runs = Vec::new();
     for _ in 0..6 {
         let migrator = migrator.clone();
-        let pool = database.pool().await;
-        runs.push(tokio::spawn(async move {
-            db::migrate(&pool, &migrator)
+        let mut connection = database.connection().await;
+        runs.push(local.spawn_local(async move {
+            db::migrate(&mut connection, &migrator)
                 .await
                 .map_err(|e| format!("{e:#}"))
         }));
     }
-    for run in runs {
-        run.await
-            .unwrap()
-            .expect("a concurrent migration run failed");
-    }
+    local
+        .run_until(async {
+            for run in runs {
+                run.await
+                    .unwrap()
+                    .expect("a concurrent migration run failed");
+            }
+        })
+        .await;
 
     let pool = database.pool().await;
     let applied: i64 =
@@ -227,15 +252,215 @@ async fn sigterm_stops_the_server_cleanly() {
     let mut server = Instance::spawn(&database.url);
     server.wait_for_status("/readyz", 200).await;
 
-    let signalled = Command::new("kill")
-        .args(["-TERM", &server.child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(signalled.success());
+    server.signal("-TERM");
     let exit = server.wait_for_exit();
     assert!(exit.success(), "exit status {exit}:\n{}", server.log_text());
     assert!(server.log_text().contains("stopped"));
     assert!(!server.log_text().contains("\"ERROR\""));
     drop(server);
+    database.drop_database().await;
+}
+
+async fn migrator_with(dir: &tempfile::TempDir, files: &[(&str, &str)]) -> Migrator {
+    for (name, sql) in files {
+        std::fs::write(dir.path().join(name), sql).unwrap();
+    }
+    let mut migrator = Migrator::new(dir.path()).await.unwrap();
+    migrator.set_ignore_missing(true);
+    migrator
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn binary_starts_on_a_schema_with_newer_migrations() {
+    let database = TestDb::create().await;
+    let dir = tempfile::tempdir().unwrap();
+    let newer = migrator_with(
+        &dir,
+        &[
+            ("0001_hail_meta.sql", HAIL_MIGRATION_0001),
+            ("0002_newer.sql", "create table newer_probe (id int);"),
+        ],
+    )
+    .await;
+    newer.run(&mut database.connection().await).await.unwrap();
+
+    let mut server = Instance::spawn(&database.url);
+    server.wait_for_status("/readyz", 200).await;
+    let log = server.log_text();
+    assert!(log.contains("WARN") && log.contains("[2]"), "{log}");
+    drop(server);
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn unknown_migration_below_the_newest_known_one_fails() {
+    let database = TestDb::create().await;
+    let full_dir = tempfile::tempdir().unwrap();
+    let full = migrator_with(
+        &full_dir,
+        &[
+            ("0001_a.sql", "create table a (id int);"),
+            ("0002_b.sql", "create table b (id int);"),
+            ("0003_c.sql", "create table c (id int);"),
+        ],
+    )
+    .await;
+    full.run(&mut database.connection().await).await.unwrap();
+
+    let holed_dir = tempfile::tempdir().unwrap();
+    let holed = migrator_with(
+        &holed_dir,
+        &[
+            ("0001_a.sql", "create table a (id int);"),
+            ("0003_c.sql", "create table c (id int);"),
+        ],
+    )
+    .await;
+    let error = db::migrate(&mut database.connection().await, &holed)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("[2]"), "{error:#}");
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sigterm_while_waiting_for_the_migration_lock_exits_quickly() {
+    let database = TestDb::create().await;
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = migrator_with(&dir, &[("0001_block.sql", "select pg_sleep(60);")]).await;
+    let mut holder = database.connection().await;
+    let local = tokio::task::LocalSet::new();
+    let holding = local.spawn_local(async move { db::migrate(&mut holder, &blocker).await });
+    let pool = database.pool().await;
+    local
+        .run_until(async {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let granted: i64 = sqlx::query_scalar(
+                    "select count(*) from pg_locks where locktype = 'advisory' and granted",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if granted > 0 {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "blocker never took the lock");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+
+            let mut server = Instance::spawn(&database.url);
+            server.wait_for_status("/healthz", 200).await;
+            assert_eq!(server.status("/readyz").await, Some(503));
+            let signalled = Instant::now();
+            server.signal("-TERM");
+            let exit = server.wait_for_exit();
+            assert!(signalled.elapsed() < Duration::from_secs(2));
+            assert!(exit.success(), "exit status {exit}:\n{}", server.log_text());
+        })
+        .await;
+
+    holding.abort();
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sigterm_reports_not_ready_while_draining_then_stops() {
+    let database = TestDb::create().await;
+    let mut server = Instance::spawn_with(&database.url, &[("HAIL_SERVER_DRAIN_SECS", "3")]);
+    server.wait_for_status("/readyz", 200).await;
+
+    server.signal("-TERM");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.status("/readyz").await, Some(503));
+    assert_eq!(server.status("/healthz").await, Some(200));
+    let exit = server.wait_for_exit();
+    assert!(exit.success(), "exit status {exit}:\n{}", server.log_text());
+    drop(server);
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn second_signal_exits_immediately() {
+    let database = TestDb::create().await;
+    let mut server = Instance::spawn_with(&database.url, &[("HAIL_SERVER_DRAIN_SECS", "30")]);
+    server.wait_for_status("/readyz", 200).await;
+
+    server.signal("-TERM");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let signalled = Instant::now();
+    server.signal("-INT");
+    let exit = server.wait_for_exit();
+    assert!(signalled.elapsed() < Duration::from_secs(1));
+    assert_eq!(exit.code(), Some(1));
+    drop(server);
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn half_open_connection_does_not_hold_shutdown() {
+    let database = TestDb::create().await;
+    let mut server = Instance::spawn(&database.url);
+    server.wait_for_status("/readyz", 200).await;
+    let mut half_open = TcpStream::connect(("127.0.0.1", server.port))
+        .await
+        .unwrap();
+    half_open
+        .write_all(b"GET /healthz HTTP/1.1\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let signalled = Instant::now();
+    server.signal("-TERM");
+    let exit = server.wait_for_exit();
+    assert!(signalled.elapsed() < Duration::from_secs(3));
+    assert!(exit.success(), "exit status {exit}:\n{}", server.log_text());
+    drop(half_open);
+    drop(server);
+    database.drop_database().await;
+}
+
+async fn readyz_status(router: &axum::Router) -> u16 {
+    use tower::ServiceExt;
+    let request = axum::http::Request::get("/readyz")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    router
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn readyz_caches_the_database_check_and_draining_wins() {
+    let database = TestDb::create().await;
+    let state = AppState {
+        pool: database.pool().await,
+        metrics: std::sync::Arc::new(Metrics::new().unwrap()),
+        readiness: std::sync::Arc::new(Readiness::new()),
+    };
+    let router = http::main_router(state.clone(), true);
+    state.readiness.set_serving();
+    assert_eq!(readyz_status(&router).await, 200);
+    state.readiness.set_draining();
+    assert_eq!(readyz_status(&router).await, 503);
+
+    state.readiness.set_serving();
+    state.pool.close().await;
+    assert_eq!(readyz_status(&router).await, 200);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(readyz_status(&router).await, 503);
     database.drop_database().await;
 }

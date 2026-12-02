@@ -1,10 +1,11 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::config::{self, Config};
-use crate::{logging, serve};
+use crate::{healthcheck, logging, serve};
 
 #[derive(Parser)]
 #[command(name = "hail-server", version, about = "Hail server")]
@@ -27,14 +28,63 @@ pub enum Command {
     Serve,
     #[command(about = "Apply pending migrations and exit")]
     Migrate,
+    #[command(about = "Exit 0 if /healthz on the local listener answers 200, 1 otherwise")]
+    Healthcheck,
 }
 
 pub async fn run(cli: Cli) -> Result<()> {
     let env = config::process_env()?;
     let config = Config::load(cli.config.as_deref(), &env).context("invalid configuration")?;
-    logging::init(&config.log);
     match cli.command {
-        Command::Serve => serve::serve(&config).await,
-        Command::Migrate => serve::migrate(&config).await,
+        Command::Healthcheck => healthcheck::check(config.server.listen).await,
+        Command::Serve => {
+            start_logging(&config, &env);
+            serve::serve(&config).await
+        }
+        Command::Migrate => {
+            start_logging(&config, &env);
+            serve::migrate(&config).await
+        }
+    }
+}
+
+fn start_logging(config: &Config, env: &BTreeMap<String, String>) {
+    logging::init(&config.log);
+    let unknown = config::unknown_env_keys(env);
+    if !unknown.is_empty() {
+        tracing::warn!(
+            variables = ?unknown,
+            "ignoring unknown HAIL_* environment variables"
+        );
+    }
+}
+
+pub fn render_error(error: &anyhow::Error) -> String {
+    let mut rendered = String::new();
+    for cause in error.chain() {
+        let text = cause.to_string();
+        if rendered.contains(&text) {
+            continue;
+        }
+        if !rendered.is_empty() {
+            rendered.push_str(": ");
+        }
+        rendered.push_str(&text);
+    }
+    rendered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendered_errors_skip_causes_already_in_the_message() {
+        let io = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused");
+        let error = anyhow::Error::from(sqlx::Error::Io(io)).context("cannot connect");
+        assert_eq!(
+            render_error(&error),
+            "cannot connect: error communicating with database: connection refused"
+        );
     }
 }

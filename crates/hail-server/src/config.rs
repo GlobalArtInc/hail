@@ -15,18 +15,31 @@ pub const ENV_PREFIX: &str = "HAIL_";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_DRAIN_SECS: u64 = 5;
+
+const KNOWN_ENV: &[&str] = &[
+    "HAIL_SERVER_LISTEN",
+    "HAIL_SERVER_METRICS_LISTEN",
+    "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS",
+    "HAIL_SERVER_DRAIN_SECS",
+    "HAIL_DATABASE_URL",
+    "HAIL_DATABASE_URL_FILE",
+    "HAIL_DATABASE_MAX_CONNECTIONS",
+    "HAIL_LOG_LEVEL",
+    "HAIL_LOG_FORMAT",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("cannot read config file {path}: {source}")]
-    ReadFile { path: PathBuf, source: io::Error },
+    #[error("cannot read config file {path}: {reason}")]
+    ReadFile { path: PathBuf, reason: io::Error },
     #[error("invalid config file {path}: {message}")]
     Parse { path: PathBuf, message: String },
-    #[error("cannot read {key} from {path}: {source}")]
+    #[error("cannot read {key} from {path}: {reason}")]
     ReadSecretFile {
         key: &'static str,
         path: PathBuf,
-        source: io::Error,
+        reason: io::Error,
     },
     #[error("{0}")]
     Invalid(String),
@@ -65,6 +78,7 @@ pub struct ServerConfig {
     pub listen: SocketAddr,
     pub metrics_listen: Option<SocketAddr>,
     pub shutdown_timeout: Duration,
+    pub drain: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +107,7 @@ struct RawServer {
     listen: Option<String>,
     metrics_listen: Option<String>,
     shutdown_timeout_secs: Option<u64>,
+    drain_secs: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -151,6 +166,7 @@ impl RawConfig {
                     .server
                     .shutdown_timeout_secs
                     .or(self.server.shutdown_timeout_secs),
+                drain_secs: top.server.drain_secs.or(self.server.drain_secs),
             },
             database,
             log: RawLog {
@@ -187,6 +203,13 @@ pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
     Ok(env)
 }
 
+pub fn unknown_env_keys(env: &BTreeMap<String, String>) -> Vec<&str> {
+    env.keys()
+        .map(String::as_str)
+        .filter(|key| !KNOWN_ENV.contains(key))
+        .collect()
+}
+
 fn env_number<T: FromStr>(
     env: &BTreeMap<String, String>,
     name: &str,
@@ -208,6 +231,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             listen: text("HAIL_SERVER_LISTEN"),
             metrics_listen: text("HAIL_SERVER_METRICS_LISTEN"),
             shutdown_timeout_secs: env_number(env, "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS")?,
+            drain_secs: env_number(env, "HAIL_SERVER_DRAIN_SECS")?,
         },
         database: RawDatabase {
             url: text("HAIL_DATABASE_URL"),
@@ -224,9 +248,9 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
 }
 
 fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|source| ConfigError::ReadFile {
+    let text = std::fs::read_to_string(path).map_err(|reason| ConfigError::ReadFile {
         path: path.to_owned(),
-        source,
+        reason,
     })?;
     let layer: RawConfig = toml::from_str(&text).map_err(|error| {
         let location = error
@@ -248,10 +272,10 @@ fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
 }
 
 fn read_secret_file(key: &'static str, path: &Path) -> Result<String, ConfigError> {
-    let content = std::fs::read_to_string(path).map_err(|source| ConfigError::ReadSecretFile {
+    let content = std::fs::read_to_string(path).map_err(|reason| ConfigError::ReadSecretFile {
         key,
         path: path.to_owned(),
-        source,
+        reason,
     })?;
     Ok(content.trim().to_owned())
 }
@@ -333,6 +357,7 @@ impl Config {
                 .shutdown_timeout_secs
                 .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_SECS),
         );
+        let drain = Duration::from_secs(raw.server.drain_secs.unwrap_or(DEFAULT_DRAIN_SECS));
 
         let max_connections = raw
             .database
@@ -363,6 +388,7 @@ impl Config {
                 listen,
                 metrics_listen,
                 shutdown_timeout,
+                drain,
             },
             database: DatabaseConfig {
                 url,
@@ -417,6 +443,7 @@ mod tests {
         assert_eq!(config.log.level, LevelFilter::DEBUG);
         assert_eq!(config.log.format, LogFormat::Json);
         assert_eq!(config.server.metrics_listen, None);
+        assert_eq!(config.server.drain, Duration::from_secs(5));
     }
 
     #[test]
@@ -476,6 +503,36 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("both set"));
+    }
+
+    #[test]
+    fn file_with_url_and_url_file_is_rejected_even_when_env_sets_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = write(&dir, "db_url", FILE_URL);
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[database]\nurl = \"{FILE_URL}\"\nurl_file = \"{}\"\n",
+                secret.display()
+            ),
+        );
+        let error = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("both set in the config file"));
+    }
+
+    #[test]
+    fn unknown_env_keys_are_listed_by_name() {
+        let env = env(&[
+            ("HAIL_DATABASE_URL", ENV_URL),
+            ("HAIL_SERVER_LISTN", "127.0.0.1:1"),
+            ("HAIL_SERVER_DRAIN_SECS", "0"),
+        ]);
+        assert_eq!(unknown_env_keys(&env), vec!["HAIL_SERVER_LISTN"]);
+        let config = Config::load(None, &env).unwrap();
+        assert_eq!(config.server.drain, Duration::ZERO);
     }
 
     #[test]

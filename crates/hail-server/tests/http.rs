@@ -1,12 +1,15 @@
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use hail_server::http::{self, AppState};
+use hail_server::http::{self, AppState, Readiness};
 use hail_server::metrics::Metrics;
 use sqlx::postgres::PgPoolOptions;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 
 fn state_without_database() -> AppState {
@@ -17,6 +20,7 @@ fn state_without_database() -> AppState {
     AppState {
         pool,
         metrics: Arc::new(Metrics::new().unwrap()),
+        readiness: Arc::new(Readiness::new()),
     }
 }
 
@@ -33,11 +37,20 @@ async fn get(router: &Router, path: &str) -> (StatusCode, String) {
 
 #[tokio::test]
 async fn healthz_does_not_need_the_database_but_readyz_does() {
-    let router = http::main_router(state_without_database(), true);
+    let state = state_without_database();
+    let router = http::main_router(state.clone(), true);
     assert_eq!(get(&router, "/healthz").await.0, StatusCode::OK);
     assert_eq!(
-        get(&router, "/readyz").await.0,
-        StatusCode::SERVICE_UNAVAILABLE
+        get(&router, "/readyz").await,
+        (StatusCode::SERVICE_UNAVAILABLE, "starting".to_owned())
+    );
+    state.readiness.set_serving();
+    assert_eq!(
+        get(&router, "/readyz").await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database unavailable".to_owned()
+        )
     );
 }
 
@@ -64,4 +77,55 @@ async fn metrics_move_to_their_own_router_when_configured() {
     assert_eq!(get(&main, "/metrics").await.0, StatusCode::NOT_FOUND);
     assert_eq!(get(&separate, "/metrics").await.0, StatusCode::OK);
     assert_eq!(get(&separate, "/healthz").await.0, StatusCode::NOT_FOUND);
+}
+
+async fn answer_once(listener: TcpListener, response: &'static str) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut request = [0_u8; 1024];
+    let _read = stream.read(&mut request).await.unwrap();
+    stream.write_all(response.as_bytes()).await.unwrap();
+}
+
+fn healthcheck(port: u16) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hail-server"))
+        .arg("healthcheck")
+        .env_clear()
+        .env(
+            "HAIL_DATABASE_URL",
+            "postgres://hail:secret_7d2@127.0.0.1:1/hail",
+        )
+        .env("HAIL_SERVER_LISTEN", format!("0.0.0.0:{port}"))
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn healthcheck_exits_0_on_200_and_1_otherwise() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(answer_once(
+        listener,
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+    ));
+    let healthy = tokio::task::spawn_blocking(move || healthcheck(port))
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(healthy.status.code(), Some(0));
+    assert!(healthy.stdout.is_empty() && healthy.stderr.is_empty());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(answer_once(
+        listener,
+        "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    ));
+    let unhealthy = tokio::task::spawn_blocking(move || healthcheck(port))
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(unhealthy.status.code(), Some(1));
+    let stderr = String::from_utf8(unhealthy.stderr).unwrap();
+    assert!(stderr.contains("503"));
+    assert!(!stderr.contains("secret_7d2"));
 }
