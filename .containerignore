@@ -1,0 +1,6 @@
+.git
+.claude
+**/target
+**/node_modules
+docs
+interop

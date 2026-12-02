@@ -1,0 +1,631 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de};
+use sqlx::postgres::PgConnectOptions;
+use tracing::level_filters::LevelFilter;
+
+pub const ENV_PREFIX: &str = "HAIL_";
+
+const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
+const DEFAULT_MAX_CONNECTIONS: u32 = 10;
+const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_DRAIN_SECS: u64 = 5;
+
+const KNOWN_ENV: &[&str] = &[
+    "HAIL_CONFIG",
+    "HAIL_SERVER_LISTEN",
+    "HAIL_SERVER_METRICS_LISTEN",
+    "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS",
+    "HAIL_SERVER_DRAIN_SECS",
+    "HAIL_DATABASE_URL",
+    "HAIL_DATABASE_URL_FILE",
+    "HAIL_DATABASE_MAX_CONNECTIONS",
+    "HAIL_LOG_LEVEL",
+    "HAIL_LOG_FORMAT",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read config file {path}: {reason}")]
+    ReadFile { path: PathBuf, reason: io::Error },
+    #[error("invalid config file {path}: {message}")]
+    Parse { path: PathBuf, message: String },
+    #[error("cannot read {key} from {path}: {reason}")]
+    ReadSecretFile {
+        key: &'static str,
+        path: PathBuf,
+        reason: io::Error,
+    },
+    #[error("{0}")]
+    Invalid(String),
+}
+
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Json,
+    Text,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub database: DatabaseConfig,
+    pub log: LogConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub listen: SocketAddr,
+    pub metrics_listen: Option<SocketAddr>,
+    pub shutdown_timeout: Duration,
+    pub drain: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    pub url: Secret,
+    pub max_connections: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogConfig {
+    pub level: LevelFilter,
+    pub format: LogFormat,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawConfig {
+    server: RawServer,
+    database: RawDatabase,
+    log: RawLog,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawServer {
+    listen: Option<String>,
+    metrics_listen: Option<String>,
+    shutdown_timeout_secs: Option<u64>,
+    drain_secs: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawDatabase {
+    #[serde(deserialize_with = "secret_string")]
+    url: Option<String>,
+    url_file: Option<PathBuf>,
+    max_connections: Option<u32>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct RawLog {
+    level: Option<String>,
+    format: Option<String>,
+}
+
+fn secret_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Option::<toml::Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(toml::Value::String(value)) => Ok(Some(value)),
+        Some(_) => Err(de::Error::custom("must be a string")),
+    }
+}
+
+impl RawConfig {
+    fn overlay(self, top: RawConfig) -> RawConfig {
+        let database = if top.database.url.is_some() || top.database.url_file.is_some() {
+            RawDatabase {
+                url: top.database.url,
+                url_file: top.database.url_file,
+                max_connections: top
+                    .database
+                    .max_connections
+                    .or(self.database.max_connections),
+            }
+        } else {
+            RawDatabase {
+                url: self.database.url,
+                url_file: self.database.url_file,
+                max_connections: top
+                    .database
+                    .max_connections
+                    .or(self.database.max_connections),
+            }
+        };
+        RawConfig {
+            server: RawServer {
+                listen: top.server.listen.or(self.server.listen),
+                metrics_listen: top.server.metrics_listen.or(self.server.metrics_listen),
+                shutdown_timeout_secs: top
+                    .server
+                    .shutdown_timeout_secs
+                    .or(self.server.shutdown_timeout_secs),
+                drain_secs: top.server.drain_secs.or(self.server.drain_secs),
+            },
+            database,
+            log: RawLog {
+                level: top.log.level.or(self.log.level),
+                format: top.log.format.or(self.log.format),
+            },
+        }
+    }
+
+    fn check_secret_exclusive(&self, source: &str) -> Result<(), ConfigError> {
+        if self.database.url.is_some() && self.database.url_file.is_some() {
+            return Err(ConfigError::Invalid(format!(
+                "database url and url_file are both set in {source}; set only one"
+            )));
+        }
+        Ok(())
+    }
+}
+
+pub fn process_env() -> Result<BTreeMap<String, String>, ConfigError> {
+    let mut env = BTreeMap::new();
+    for (key, value) in std::env::vars_os() {
+        let Some(key) = key.to_str() else {
+            continue;
+        };
+        if !key.starts_with(ENV_PREFIX) {
+            continue;
+        }
+        let value = value.into_string().map_err(|_| {
+            ConfigError::Invalid(format!("environment variable {key} is not valid UTF-8"))
+        })?;
+        env.insert(key.to_owned(), value);
+    }
+    Ok(env)
+}
+
+pub fn unknown_env_keys(env: &BTreeMap<String, String>) -> Vec<&str> {
+    env.keys()
+        .map(String::as_str)
+        .filter(|key| !KNOWN_ENV.contains(key))
+        .collect()
+}
+
+fn env_number<T: FromStr>(
+    env: &BTreeMap<String, String>,
+    name: &str,
+) -> Result<Option<T>, ConfigError> {
+    env.get(name)
+        .map(|value| {
+            value
+                .trim()
+                .parse::<T>()
+                .map_err(|_| ConfigError::Invalid(format!("{name} must be a non-negative integer")))
+        })
+        .transpose()
+}
+
+fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
+    let text = |name: &str| env.get(name).cloned();
+    let layer = RawConfig {
+        server: RawServer {
+            listen: text("HAIL_SERVER_LISTEN"),
+            metrics_listen: text("HAIL_SERVER_METRICS_LISTEN"),
+            shutdown_timeout_secs: env_number(env, "HAIL_SERVER_SHUTDOWN_TIMEOUT_SECS")?,
+            drain_secs: env_number(env, "HAIL_SERVER_DRAIN_SECS")?,
+        },
+        database: RawDatabase {
+            url: text("HAIL_DATABASE_URL"),
+            url_file: text("HAIL_DATABASE_URL_FILE").map(PathBuf::from),
+            max_connections: env_number(env, "HAIL_DATABASE_MAX_CONNECTIONS")?,
+        },
+        log: RawLog {
+            level: text("HAIL_LOG_LEVEL"),
+            format: text("HAIL_LOG_FORMAT"),
+        },
+    };
+    layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
+    Ok(layer)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListenOnly {
+    server: ListenOnlyServer,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListenOnlyServer {
+    listen: Option<String>,
+}
+
+pub fn load_listen(
+    path: Option<&Path>,
+    env: &BTreeMap<String, String>,
+) -> Result<SocketAddr, ConfigError> {
+    let from_file = match path {
+        Some(path) => read_toml::<ListenOnly>(path)?.server.listen,
+        None => None,
+    };
+    let value = env.get("HAIL_SERVER_LISTEN").cloned().or(from_file);
+    parse_addr("server.listen", value.as_deref().unwrap_or(DEFAULT_LISTEN))
+}
+
+fn file_layer(path: &Path) -> Result<RawConfig, ConfigError> {
+    let layer: RawConfig = read_toml(path)?;
+    layer.check_secret_exclusive("the config file")?;
+    Ok(layer)
+}
+
+fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|reason| ConfigError::ReadFile {
+        path: path.to_owned(),
+        reason,
+    })?;
+    toml::from_str(&text).map_err(|error| {
+        let location = error
+            .span()
+            .map(|span| {
+                let before = &text[..span.start.min(text.len())];
+                let line = before.matches('\n').count() + 1;
+                let column = before.rsplit('\n').next().map_or(0, str::len) + 1;
+                format!(" at line {line}, column {column}")
+            })
+            .unwrap_or_default();
+        ConfigError::Parse {
+            path: path.to_owned(),
+            message: format!("{}{location}", error.message()),
+        }
+    })
+}
+
+fn read_secret_file(key: &'static str, path: &Path) -> Result<String, ConfigError> {
+    let content = std::fs::read_to_string(path).map_err(|reason| ConfigError::ReadSecretFile {
+        key,
+        path: path.to_owned(),
+        reason,
+    })?;
+    Ok(content.trim().to_owned())
+}
+
+fn parse_addr(key: &str, value: &str) -> Result<SocketAddr, ConfigError> {
+    value.trim().parse().map_err(|_| {
+        ConfigError::Invalid(format!(
+            "{key} must be a socket address like 127.0.0.1:8080, got `{value}`"
+        ))
+    })
+}
+
+fn resolve_database_url(database: &RawDatabase) -> Result<Secret, ConfigError> {
+    let value = match (&database.url, &database.url_file) {
+        (Some(url), None) => url.trim().to_owned(),
+        (None, Some(path)) => read_secret_file("database.url_file", path)?,
+        (None, None) => {
+            return Err(ConfigError::Invalid(
+                "database.url or database.url_file is required".to_owned(),
+            ));
+        }
+        (Some(_), Some(_)) => {
+            return Err(ConfigError::Invalid(
+                "database url and url_file are both set; set only one".to_owned(),
+            ));
+        }
+    };
+    if value.is_empty() {
+        return Err(ConfigError::Invalid("database url is empty".to_owned()));
+    }
+    let postgres_scheme = value.starts_with("postgres://") || value.starts_with("postgresql://");
+    if !postgres_scheme || PgConnectOptions::from_str(&value).is_err() {
+        return Err(ConfigError::Invalid(
+            "database url is not a valid PostgreSQL connection URL".to_owned(),
+        ));
+    }
+    Ok(Secret(value))
+}
+
+fn parse_format(value: &str) -> Result<LogFormat, ConfigError> {
+    match value.trim() {
+        "json" => Ok(LogFormat::Json),
+        "text" => Ok(LogFormat::Text),
+        other => Err(ConfigError::Invalid(format!(
+            "log.format must be `json` or `text`, got `{other}`"
+        ))),
+    }
+}
+
+impl Config {
+    pub fn load(
+        path: Option<&Path>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Config, ConfigError> {
+        let base = match path {
+            Some(path) => file_layer(path)?,
+            None => RawConfig::default(),
+        };
+        let raw = base.overlay(env_layer(env)?);
+
+        let listen = parse_addr(
+            "server.listen",
+            raw.server.listen.as_deref().unwrap_or(DEFAULT_LISTEN),
+        )?;
+        let metrics_listen = raw
+            .server
+            .metrics_listen
+            .as_deref()
+            .map(|value| parse_addr("server.metrics_listen", value))
+            .transpose()?;
+        if metrics_listen == Some(listen) {
+            return Err(ConfigError::Invalid(
+                "server.metrics_listen must differ from server.listen; omit it to serve metrics on the main listener"
+                    .to_owned(),
+            ));
+        }
+        let shutdown_timeout = Duration::from_secs(
+            raw.server
+                .shutdown_timeout_secs
+                .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_SECS),
+        );
+        let drain = Duration::from_secs(raw.server.drain_secs.unwrap_or(DEFAULT_DRAIN_SECS));
+
+        let max_connections = raw
+            .database
+            .max_connections
+            .unwrap_or(DEFAULT_MAX_CONNECTIONS);
+        if max_connections == 0 {
+            return Err(ConfigError::Invalid(
+                "database.max_connections must be at least 1".to_owned(),
+            ));
+        }
+        let url = resolve_database_url(&raw.database)?;
+
+        let level = match raw.log.level.as_deref() {
+            None => LevelFilter::INFO,
+            Some(value) => LevelFilter::from_str(value.trim()).map_err(|_| {
+                ConfigError::Invalid(format!(
+                    "log.level must be one of error, warn, info, debug, trace, got `{value}`"
+                ))
+            })?,
+        };
+        let format = match raw.log.format.as_deref() {
+            None => LogFormat::Json,
+            Some(value) => parse_format(value)?,
+        };
+
+        Ok(Config {
+            server: ServerConfig {
+                listen,
+                metrics_listen,
+                shutdown_timeout,
+                drain,
+            },
+            database: DatabaseConfig {
+                url,
+                max_connections,
+            },
+            log: LogConfig { level, format },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE_URL: &str = "postgres://file_user:file_pass_9f3@db-file:5432/hail";
+    const ENV_URL: &str = "postgres://env_user:env_pass_4c1@db-env:5432/hail";
+
+    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    fn write(dir: &tempfile::TempDir, name: &str, content: &str) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[test]
+    fn env_overrides_file_and_defaults_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[server]\nlisten = \"127.0.0.1:9000\"\n[database]\nurl = \"{FILE_URL}\"\nmax_connections = 3\n[log]\nlevel = \"debug\"\n"
+            ),
+        );
+        let config = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_SERVER_LISTEN", "127.0.0.1:9100"),
+                ("HAIL_DATABASE_URL", ENV_URL),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.server.listen.port(), 9100);
+        assert_eq!(config.database.url.expose(), ENV_URL);
+        assert_eq!(config.database.max_connections, 3);
+        assert_eq!(config.log.level, LevelFilter::DEBUG);
+        assert_eq!(config.log.format, LogFormat::Json);
+        assert_eq!(config.server.metrics_listen, None);
+        assert_eq!(config.server.drain, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn url_file_is_read_and_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = write(&dir, "db_url", &format!("  {ENV_URL}\n"));
+        let config = Config::load(
+            None,
+            &env(&[("HAIL_DATABASE_URL_FILE", secret.to_str().unwrap())]),
+        )
+        .unwrap();
+        assert_eq!(config.database.url.expose(), ENV_URL);
+    }
+
+    #[test]
+    fn env_url_file_replaces_file_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!("[database]\nurl = \"{FILE_URL}\"\n"),
+        );
+        let secret = write(&dir, "db_url", ENV_URL);
+        let config = Config::load(
+            Some(&path),
+            &env(&[("HAIL_DATABASE_URL_FILE", secret.to_str().unwrap())]),
+        )
+        .unwrap();
+        assert_eq!(config.database.url.expose(), ENV_URL);
+    }
+
+    #[test]
+    fn value_and_file_together_is_an_error_without_leaking() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = write(&dir, "db_url", ENV_URL);
+        let error = Config::load(
+            None,
+            &env(&[
+                ("HAIL_DATABASE_URL", FILE_URL),
+                ("HAIL_DATABASE_URL_FILE", secret.to_str().unwrap()),
+            ]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("both set"));
+        assert!(!error.contains("file_pass_9f3") && !error.contains("env_pass_4c1"));
+
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[database]\nurl = \"{FILE_URL}\"\nurl_file = \"{}\"\n",
+                secret.display()
+            ),
+        );
+        let error = Config::load(Some(&path), &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("both set"));
+    }
+
+    #[test]
+    fn file_with_url_and_url_file_is_rejected_even_when_env_sets_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = write(&dir, "db_url", FILE_URL);
+        let path = write(
+            &dir,
+            "hail.toml",
+            &format!(
+                "[database]\nurl = \"{FILE_URL}\"\nurl_file = \"{}\"\n",
+                secret.display()
+            ),
+        );
+        let error = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("both set in the config file"));
+    }
+
+    #[test]
+    fn listen_alone_loads_without_the_rest_of_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[server]\nlisten = \"0.0.0.0:9300\"\n[database]\nurl = 42\n",
+        );
+        let from_file = load_listen(Some(&path), &BTreeMap::new()).unwrap();
+        assert_eq!(from_file.port(), 9300);
+        let from_env = load_listen(
+            Some(&path),
+            &env(&[("HAIL_SERVER_LISTEN", "127.0.0.1:9400")]),
+        )
+        .unwrap();
+        assert_eq!(from_env.port(), 9400);
+        assert_eq!(load_listen(None, &BTreeMap::new()).unwrap().port(), 8080);
+    }
+
+    #[test]
+    fn unknown_env_keys_are_listed_by_name() {
+        let env = env(&[
+            ("HAIL_DATABASE_URL", ENV_URL),
+            ("HAIL_SERVER_LISTN", "127.0.0.1:1"),
+            ("HAIL_SERVER_DRAIN_SECS", "0"),
+        ]);
+        assert_eq!(unknown_env_keys(&env), vec!["HAIL_SERVER_LISTN"]);
+        let config = Config::load(None, &env).unwrap();
+        assert_eq!(config.server.drain, Duration::ZERO);
+    }
+
+    #[test]
+    fn invalid_values_are_reported_without_secrets() {
+        let missing = Config::load(None, &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("database.url"));
+
+        let bad_url = Config::load(
+            None,
+            &env(&[("HAIL_DATABASE_URL", "mysql://u:hunter2@h/db")]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(!bad_url.contains("hunter2"));
+
+        let bad_format = Config::load(
+            None,
+            &env(&[("HAIL_DATABASE_URL", ENV_URL), ("HAIL_LOG_FORMAT", "xml")]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(bad_format.contains("log.format"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "hail.toml", "[database]\nurl = 42\n");
+        let wrong_type = Config::load(Some(&path), &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(wrong_type.contains("must be a string"));
+        assert!(wrong_type.contains("line 2"));
+
+        let path = write(&dir, "unknown.toml", "[server]\nlistn = \"x\"\n");
+        let unknown = Config::load(Some(&path), &env(&[("HAIL_DATABASE_URL", ENV_URL)]))
+            .unwrap_err()
+            .to_string();
+        assert!(unknown.contains("unknown field"));
+    }
+
+    #[test]
+    fn debug_output_redacts_the_database_url() {
+        let config = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        let printed = format!("{config:?}");
+        assert!(!printed.contains("env_pass_4c1"));
+    }
+}
