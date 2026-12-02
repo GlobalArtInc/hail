@@ -346,8 +346,13 @@ fn no_dangerous_plugins_or_features_are_linked() {
         .lines()
         .find(|line| line.trim_start().starts_with("tauri = "))
         .expect("tauri dependency");
+    assert!(
+        tauri.contains("default-features = false"),
+        "tauri default features are enabled"
+    );
     for feature in [
         "devtools",
+        "dynamic-acl",
         "macos-private-api",
         "protocol-asset",
         "unstable",
