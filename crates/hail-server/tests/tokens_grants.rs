@@ -24,7 +24,7 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
     let reply = harness
         .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
         .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
     assert_not_cached(&reply);
     assert_eq!(reply.body["token_type"], "Bearer");
     assert_eq!(reply.body["expires_in"], 600);
@@ -33,7 +33,7 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
     let device_id = first.device_id.clone().unwrap();
 
     let shown = harness.device(&first.access).await;
-    assert_eq!(shown.status, StatusCode::OK, "{}", shown.text);
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.summary());
     assert_eq!(shown.headers[axum::http::header::CACHE_CONTROL], "no-store");
     assert_eq!(shown.body["id"], device_id.as_str());
     assert_eq!(shown.body["platform"], "macos");
@@ -54,7 +54,7 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
         api_request("PUT", &first.access, Some(DESKTOP_CLIENT), Some(update)),
     )
     .await;
-    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    assert_eq!(put.status, StatusCode::OK, "{}", put.summary());
     assert_eq!(put.body["model"], "MacBookPro18,3");
     assert_eq!(put.body["push_registered"], true);
     let cleared = send(
@@ -66,10 +66,13 @@ async fn code_tokens_device_refresh_and_revoke_form_one_cycle() {
     assert_eq!(cleared.body["push_registered"], false);
 
     let refreshed = harness.refresh(&first.refresh).await;
-    assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.text);
+    assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.summary());
     assert_not_cached(&refreshed);
     let second = issued(&refreshed);
-    assert_ne!(second.refresh, first.refresh);
+    assert!(
+        second.refresh != first.refresh,
+        "the refresh token was not rotated"
+    );
     assert_eq!(second.device_id.as_deref(), Some(device_id.as_str()));
     assert_eq!(harness.device(&second.access).await.status, StatusCode::OK);
 
@@ -168,7 +171,7 @@ async fn pkce_client_and_redirect_must_match_and_mismatches_do_not_burn_the_code
     .unwrap();
     assert_eq!(attempts, 4);
     let matching = exchange_as(&harness, "hail-desktop", &code, &verifier, Some(LOOPBACK)).await;
-    assert_eq!(matching.status, StatusCode::OK, "{}", matching.text);
+    assert_eq!(matching.status, StatusCode::OK, "{}", matching.summary());
 
     let unknown = Secret::new("A".repeat(43));
     assert_invalid_grant(
@@ -220,7 +223,7 @@ async fn codes_expire_sixty_seconds_after_issue() {
     let reply = harness
         .exchange(&code, &verifier, Some(DESKTOP_CLIENT))
         .await;
-    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
 
     let (code, verifier) = harness.code(user, "hail-desktop", None, None).await;
     harness.clock.advance(Duration::seconds(60));
@@ -390,6 +393,6 @@ async fn a_refresh_token_works_only_for_the_client_it_was_issued_to() {
         .await;
     assert_invalid_grant(&foreign);
     let own = harness.refresh(&signed_in.refresh).await;
-    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(own.status, StatusCode::OK, "{}", own.summary());
     harness.finish().await;
 }

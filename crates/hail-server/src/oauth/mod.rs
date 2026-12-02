@@ -1,9 +1,8 @@
 mod challenge;
+mod guard;
 pub mod rate_limit;
 
-use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Instant;
 
 use axum::Router;
 use axum::body::Body;
@@ -14,16 +13,18 @@ use axum::routing::post;
 use hail_proto::auth::{
     ClientId, FormBody, OAuthError, OAuthErrorCode, RevokeRequest, TokenRequest,
 };
+use hail_proto::client::ClientInfo;
+use tokio::sync::Semaphore;
 
 use crate::config::{TokenConfig, TrustedProxies};
 use crate::discovery::{CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH};
-use crate::http::{self, BodyError, PeerAddr};
+use crate::http::{self, BodyError};
 use crate::signin::SigninService;
 use crate::tokens::client::{self, ClientHeaderError};
 use crate::tokens::metrics::{ENDPOINT_REVOKE, ENDPOINT_TOKEN};
 use crate::tokens::{GrantError, TokenError, TokenService};
 
-use rate_limit::{ANY_CLIENT, Decision, LimitKey, RateLimiter};
+use rate_limit::RateLimiter;
 
 pub const MAX_FORM_BYTES: usize = 16 * 1024;
 pub const DEFAULT_CHALLENGE_FAILURES_PER_MINUTE: u32 = 20;
@@ -38,6 +39,7 @@ pub struct OAuthLimits {
     pub failed_attempts_per_minute: u32,
     pub requests_per_minute: u32,
     pub trusted_proxies: TrustedProxies,
+    pub concurrent_bodies: usize,
 }
 
 impl OAuthLimits {
@@ -46,6 +48,7 @@ impl OAuthLimits {
             failed_attempts_per_minute: config.failed_attempts_per_minute,
             requests_per_minute: config.requests_per_minute,
             trusted_proxies,
+            concurrent_bodies: http::MAX_CONCURRENT_BODIES,
         }
     }
 }
@@ -56,6 +59,7 @@ pub struct OAuthState {
     failures: Arc<RateLimiter>,
     requests: Arc<RateLimiter>,
     trusted_proxies: Arc<TrustedProxies>,
+    body_readers: Arc<Semaphore>,
     signin: Option<SigninService>,
     challenge_failures: Arc<RateLimiter>,
 }
@@ -67,6 +71,7 @@ impl OAuthState {
             failures: Arc::new(RateLimiter::per_minute(limits.failed_attempts_per_minute)),
             requests: Arc::new(RateLimiter::per_minute(limits.requests_per_minute)),
             trusted_proxies: Arc::new(limits.trusted_proxies),
+            body_readers: Arc::new(Semaphore::new(limits.concurrent_bodies.max(1))),
             signin: None,
             challenge_failures: Arc::new(RateLimiter::per_minute(
                 DEFAULT_CHALLENGE_FAILURES_PER_MINUTE,
@@ -88,37 +93,8 @@ impl OAuthState {
         &self.tokens
     }
 
-    fn client_ip(&self, request: &Request) -> Option<IpAddr> {
-        let peer = request
-            .extensions()
-            .get::<PeerAddr>()
-            .map(|peer| peer.0.ip());
-        rate_limit::client_ip(peer, request.headers(), &self.trusted_proxies)
-    }
-
-    fn limited(&self, decision: Decision) -> Option<Response> {
-        let Decision::Limit { retry_after_secs } = decision else {
-            return None;
-        };
-        self.tokens.metrics().rate_limited();
-        Some(
-            Failure {
-                retry_after: Some(retry_after_secs),
-                ..Failure::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    OAuthErrorCode::TemporarilyUnavailable,
-                    "too many requests, retry later",
-                )
-            }
-            .into_response(),
-        )
-    }
-
-    fn count_failure(&self, key: LimitKey, response: &Response) {
-        let status = response.status();
-        if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
-            self.failures.record(key, Instant::now());
-        }
+    pub fn body_readers(&self) -> Arc<Semaphore> {
+        self.body_readers.clone()
     }
 }
 
@@ -173,6 +149,14 @@ impl Failure {
 
     fn body(error: BodyError) -> Failure {
         match error {
+            BodyError::Busy => Failure {
+                retry_after: Some(1),
+                ..Failure::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    OAuthErrorCode::TemporarilyUnavailable,
+                    "the server is busy, retry later",
+                )
+            },
             BodyError::Timeout => Failure::new(
                 StatusCode::REQUEST_TIMEOUT,
                 OAuthErrorCode::InvalidRequest,
@@ -244,13 +228,17 @@ fn is_form(headers: &HeaderMap) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case(FORM_TYPE))
 }
 
-async fn read_form(headers: &HeaderMap, body: Body) -> Result<String, Failure> {
+async fn read_form(
+    readers: &Semaphore,
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<String, Failure> {
     if !is_form(headers) {
         return Err(Failure::invalid_request(
             "the request body must be application/x-www-form-urlencoded",
         ));
     }
-    let bytes = http::read_body(body, MAX_FORM_BYTES)
+    let bytes = http::read_body(readers, body, MAX_FORM_BYTES)
         .await
         .map_err(Failure::body)?;
     String::from_utf8(bytes.to_vec())
@@ -291,65 +279,65 @@ fn grant_client(request: &TokenRequest) -> Option<&ClientId> {
 }
 
 async fn token(State(state): State<OAuthState>, request: Request) -> Response {
-    let address = state.client_ip(&request);
-    if let Some(limited) = state.limited(
-        state
-            .requests
-            .admit(LimitKey::new(address, ANY_CLIENT), Instant::now()),
-    ) {
-        return limited;
-    }
-    let (parts, body) = request.into_parts();
-    let form = read_form(&parts.headers, body).await;
-    let parsed = form
+    let admitted = match state.admit(request).await {
+        Ok(admitted) => admitted,
+        Err(limited) => return limited,
+    };
+    let parsed = admitted
+        .form
         .as_deref()
         .ok()
         .map(TokenRequest::from_form)
         .and_then(Result::ok);
-    let client_label = parsed
-        .as_ref()
-        .and_then(grant_client)
-        .map_or(UNKNOWN_CLIENT, client::label);
-    let failure_key = LimitKey::new(address, client_label);
-    if let Some(limited) = state.limited(state.failures.check(failure_key, Instant::now())) {
-        return limited;
+    let key = admitted.key(
+        parsed
+            .as_ref()
+            .and_then(grant_client)
+            .map_or(UNKNOWN_CLIENT, client::label),
+    );
+    match validate_token(&state, admitted.form, parsed, &admitted.parts.headers) {
+        Ok((request, info)) => state.guarded(key, issue(&state, request, info)).await,
+        Err(failure) => state.reject_early(key, failure),
     }
-    let response = issue(&state, form, parsed, &parts.headers).await;
-    state.count_failure(failure_key, &response);
-    response
 }
 
-async fn issue(
+fn validate_token(
     state: &OAuthState,
     form: Result<String, Failure>,
     parsed: Option<TokenRequest>,
     headers: &HeaderMap,
-) -> Response {
+) -> Result<(TokenRequest, Option<ClientInfo>), Response> {
     let metrics = state.tokens.metrics();
     if let Err(failure) = form {
         metrics.rejected(ENDPOINT_TOKEN, "request");
-        return failure.into_response();
+        return Err(failure.into_response());
     }
     let Some(request) = parsed else {
         metrics.rejected(ENDPOINT_TOKEN, "request");
-        return Failure::invalid_request("the request body is not a valid token request")
-            .into_response();
+        return Err(
+            Failure::invalid_request("the request body is not a valid token request")
+                .into_response(),
+        );
     };
     let Some(client_id) = grant_client(&request) else {
         metrics.rejected(ENDPOINT_TOKEN, "grant_type");
-        return unsupported_grant().into_response();
+        return Err(unsupported_grant().into_response());
     };
     if !client_id.is_known() {
         metrics.rejected(ENDPOINT_TOKEN, "client");
-        return unknown_client().into_response();
+        return Err(unknown_client().into_response());
     }
-    let info = match client::for_client(client_id, headers) {
-        Ok(info) => info,
+    match client::for_client(client_id, headers) {
+        Ok(info) => Ok((request, info)),
         Err(error) => {
             metrics.rejected(ENDPOINT_TOKEN, "client_header");
-            return client_failure(error).into_response();
+            Err(client_failure(error).into_response())
         }
-    };
+    }
+}
+
+async fn issue(state: &OAuthState, request: TokenRequest, info: Option<ClientInfo>) -> Response {
+    let metrics = state.tokens.metrics();
     let issued = match &request {
         TokenRequest::AuthorizationCode(grant) => {
             state.tokens.exchange_code(grant, info.as_ref()).await
@@ -392,57 +380,58 @@ async fn issue(
 }
 
 async fn revoke(State(state): State<OAuthState>, request: Request) -> Response {
-    let address = state.client_ip(&request);
-    if let Some(limited) = state.limited(
-        state
-            .requests
-            .admit(LimitKey::new(address, ANY_CLIENT), Instant::now()),
-    ) {
-        return limited;
-    }
-    let (parts, body) = request.into_parts();
-    let form = read_form(&parts.headers, body).await;
-    let parsed = form
+    let admitted = match state.admit(request).await {
+        Ok(admitted) => admitted,
+        Err(limited) => return limited,
+    };
+    let parsed = admitted
+        .form
         .as_deref()
         .ok()
         .map(RevokeRequest::from_form)
         .and_then(Result::ok);
-    let client_label = parsed
-        .as_ref()
-        .map_or(UNKNOWN_CLIENT, |request| client::label(&request.client_id));
-    let failure_key = LimitKey::new(address, client_label);
-    if let Some(limited) = state.limited(state.failures.check(failure_key, Instant::now())) {
-        return limited;
+    let key = admitted.key(
+        parsed
+            .as_ref()
+            .map_or(UNKNOWN_CLIENT, |request| client::label(&request.client_id)),
+    );
+    match validate_revoke(&state, admitted.form, parsed, &admitted.parts.headers) {
+        Ok(request) => state.guarded(key, revoke_token(&state, request)).await,
+        Err(failure) => state.reject_early(key, failure),
     }
-    let response = revoke_token(&state, form, parsed, &parts.headers).await;
-    state.count_failure(failure_key, &response);
-    response
 }
 
-async fn revoke_token(
+fn validate_revoke(
     state: &OAuthState,
     form: Result<String, Failure>,
     parsed: Option<RevokeRequest>,
     headers: &HeaderMap,
-) -> Response {
+) -> Result<RevokeRequest, Response> {
     let metrics = state.tokens.metrics();
     if let Err(failure) = form {
         metrics.rejected(ENDPOINT_REVOKE, "request");
-        return failure.into_response();
+        return Err(failure.into_response());
     }
     let Some(request) = parsed else {
         metrics.rejected(ENDPOINT_REVOKE, "request");
-        return Failure::invalid_request("the request body is not a valid revocation request")
-            .into_response();
+        return Err(
+            Failure::invalid_request("the request body is not a valid revocation request")
+                .into_response(),
+        );
     };
     if !request.client_id.is_known() {
         metrics.rejected(ENDPOINT_REVOKE, "client");
-        return unknown_client().into_response();
+        return Err(unknown_client().into_response());
     }
     if let Err(error) = client::for_client(&request.client_id, headers) {
         metrics.rejected(ENDPOINT_REVOKE, "client_header");
-        return client_failure(error).into_response();
+        return Err(client_failure(error).into_response());
     }
+    Ok(request)
+}
+
+async fn revoke_token(state: &OAuthState, request: RevokeRequest) -> Response {
+    let metrics = state.tokens.metrics();
     match state
         .tokens
         .revoke(&request.client_id, &request.token)

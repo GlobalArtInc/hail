@@ -20,7 +20,7 @@ pub use metrics::TokenMetrics;
 pub use opaque::RandomError;
 pub use service::{
     AccessError, AccessRejection, AuthorizedSession, CLEANUP_INTERVAL, Cleanup, GrantError,
-    IssuedTokens, RevokeOutcome, TokenError, TokenService,
+    IssuedTokens, ROTATED_TOKEN_MARGIN, RevokeOutcome, TokenError, TokenService,
 };
 
 pub const SESSION_LIFETIME: Duration = Duration::days(180);

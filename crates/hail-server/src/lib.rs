@@ -10,6 +10,7 @@ pub mod logging;
 pub mod metrics;
 pub mod oauth;
 pub mod passwords;
+pub mod profile;
 pub mod secrets;
 pub mod serve;
 pub mod signin;

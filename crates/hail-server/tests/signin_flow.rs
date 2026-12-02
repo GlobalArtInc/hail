@@ -32,7 +32,7 @@ async fn a_password_sign_in_ends_in_a_code_that_buys_tokens() {
     let code = code_of(&reply);
     tokens_support::assert_not_cached(&reply);
     let exchanged = harness.exchange(&code, &started.verifier).await;
-    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text);
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.summary());
     let issued = tokens_support::issued(&exchanged);
     assert_eq!(harness.device(&issued.access).await.status, StatusCode::OK);
 
@@ -61,10 +61,10 @@ async fn unknown_users_and_wrong_passwords_get_byte_identical_answers() {
     );
     assert_eq!(
         wrong
-            .text
+            .raw()
             .replace(wrong.body["auth_session"].as_str().unwrap(), ""),
         unknown
-            .text
+            .raw()
             .replace(unknown.body["auth_session"].as_str().unwrap(), "")
     );
     let reasons: BTreeSet<String> = harness
@@ -157,7 +157,7 @@ async fn a_session_is_bound_to_its_client_pkce_method_and_device() {
     );
     let reply = harness.post(&same, Some(DESKTOP_CLIENT)).await;
     let exchanged = harness.exchange(&code_of(&reply), &started.verifier).await;
-    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text);
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.summary());
     let wrong_verifier = {
         let started = harness.start().await;
         let reply = harness
@@ -296,7 +296,7 @@ async fn a_forced_change_comes_before_any_code_and_signs_out_everywhere() {
             .unwrap()
             .contains("12")
     );
-    assert!(!short.text.contains("too short"));
+    assert!(!short.raw().contains("too short"));
     let mismatch = change(
         &harness,
         session,
@@ -318,7 +318,7 @@ async fn a_forced_change_comes_before_any_code_and_signs_out_everywhere() {
     let exchanged = harness
         .exchange(&code_of(&changed), &started.verifier)
         .await;
-    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.text);
+    assert_eq!(exchanged.status, StatusCode::OK, "{}", exchanged.summary());
     let after = tokens_support::issued(&exchanged);
     assert_eq!(harness.device(&after.access).await.status, StatusCode::OK);
     assert_invalid_token(&harness.device(&before.access).await);

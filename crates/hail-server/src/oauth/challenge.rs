@@ -10,7 +10,7 @@ use hail_proto::auth::{
 use zeroize::Zeroizing;
 
 use super::rate_limit::{ANY_CLIENT, LimitKey};
-use super::{Failure, OAuthState, UNKNOWN_CLIENT, client_failure, json_response, read_form};
+use super::{Failure, OAuthState, UNKNOWN_CLIENT, client_failure, json_response};
 use crate::signin::{ChallengeOutcome, SigninError, SigninService};
 use crate::tokens::client;
 
@@ -87,32 +87,43 @@ fn encoded(response: &ChallengeResponse) -> Response {
 }
 
 pub(super) async fn challenge(State(state): State<OAuthState>, request: Request) -> Response {
-    let address = state.client_ip(&request);
+    let admitted = match state.admit(request).await {
+        Ok(admitted) => admitted,
+        Err(limited) => return limited,
+    };
+    let address = admitted.address();
     let network = LimitKey::new(address, ANY_CLIENT);
-    if let Some(limited) = state.limited(state.requests.admit(network, Instant::now())) {
+    if let Some(limited) = state.limited(state.challenge_failures.admit(network, Instant::now())) {
         return limited;
     }
-    if let Some(limited) = state.limited(state.challenge_failures.check(network, Instant::now())) {
-        return limited;
-    }
-    let (parts, body) = request.into_parts();
-    let form = read_form(&parts.headers, body).await.map(Zeroizing::new);
+    let form = admitted.form.map(Zeroizing::new);
     let parsed = form
         .as_ref()
         .ok()
         .map(|form| ChallengeRequest::from_form(form))
         .and_then(Result::ok);
-    let client_label = parsed
-        .as_ref()
-        .map_or(UNKNOWN_CLIENT, |request| client::label(&request.client_id));
-    let per_client = LimitKey::new(address, client_label);
+    let per_client = LimitKey::new(
+        address,
+        parsed
+            .as_ref()
+            .map_or(UNKNOWN_CLIENT, |request| client::label(&request.client_id)),
+    );
     if let Some(limited) = state.limited(state.failures.check(per_client, Instant::now())) {
+        state.challenge_failures.release(network, Instant::now());
         return limited;
     }
-    let (response, failure) = answer(&state, form.map(drop), parsed, &parts.headers, address).await;
+    let (response, failure) = answer(
+        &state,
+        form.map(drop),
+        parsed,
+        &admitted.parts.headers,
+        address,
+    )
+    .await;
     if failure {
         state.failures.record(per_client, Instant::now());
-        state.challenge_failures.record(network, Instant::now());
+    } else {
+        state.challenge_failures.release(network, Instant::now());
     }
     response
 }
@@ -138,7 +149,8 @@ async fn answer(
     };
     if let Err(failure) = form {
         metrics.rejected(ENDPOINT_CHALLENGE, "request");
-        return (failure.into_response(), true);
+        let counted = failure.status != StatusCode::SERVICE_UNAVAILABLE;
+        return (failure.into_response(), counted);
     }
     let Some(request) = parsed else {
         metrics.rejected(ENDPOINT_CHALLENGE, "request");

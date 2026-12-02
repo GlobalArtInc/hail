@@ -55,6 +55,24 @@ pub async fn create<'c>(
     scope: &OrgScope,
     session: &NewSession,
 ) -> Result<Session, StoreError> {
+    insert(db, scope, session, None).await
+}
+
+pub async fn create_at<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    session: &NewSession,
+    created_at: OffsetDateTime,
+) -> Result<Session, StoreError> {
+    insert(db, scope, session, Some(created_at)).await
+}
+
+async fn insert<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    session: &NewSession,
+    created_at: Option<OffsetDateTime>,
+) -> Result<Session, StoreError> {
     let mut tx = db.begin().await?;
     let user_status: Option<String> =
         sqlx::query_scalar("select status from app_user where org_id = $1 and id = $2 for share")
@@ -82,8 +100,8 @@ pub async fn create<'c>(
         }
     }
     let row = sqlx::query(concat!(
-        "insert into session (id, org_id, user_id, device_id, client_id, expires_at) ",
-        "values ($1, $2, $3, $4, $5, $6) returning ",
+        "insert into session (id, org_id, user_id, device_id, client_id, expires_at, created_at) ",
+        "values ($1, $2, $3, $4, $5, $6, coalesce($7, now())) returning ",
         columns!()
     ))
     .bind(Uuid::now_v7())
@@ -92,6 +110,7 @@ pub async fn create<'c>(
     .bind(session.device_id)
     .bind(&session.client_id)
     .bind(session.expires_at)
+    .bind(created_at)
     .fetch_one(&mut *tx)
     .await?;
     let session = Session::from_row(&row)?;
@@ -168,6 +187,22 @@ pub async fn extend<'c>(
     .execute(db)
     .await?;
     one_affected(result)
+}
+
+pub async fn live_for_device<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    device_id: Uuid,
+) -> Result<Vec<Uuid>, StoreError> {
+    let ids = sqlx::query_scalar(
+        "select id from session where org_id = $1 and device_id = $2 and revoked_at is null \
+         order by created_at, id",
+    )
+    .bind(scope.org_id())
+    .bind(device_id)
+    .fetch_all(db)
+    .await?;
+    Ok(ids)
 }
 
 pub async fn list_for_user<'c>(

@@ -106,25 +106,35 @@ pub fn without_session(body: &Value) -> Value {
 }
 
 pub fn assert_step(reply: &Reply, step: &str, error: Option<&str>) {
-    assert_eq!(reply.status, axum::http::StatusCode::OK, "{}", reply.text);
-    assert_eq!(reply.body["status"], "step", "{}", reply.text);
-    assert_eq!(reply.body["step"], step, "{}", reply.text);
+    assert_eq!(
+        reply.status,
+        axum::http::StatusCode::OK,
+        "{}",
+        reply.summary()
+    );
+    assert_eq!(reply.body["status"], "step", "{}", reply.summary());
+    assert_eq!(reply.body["step"], step, "{}", reply.summary());
     match error {
-        Some(code) => assert_eq!(reply.body["error"]["code"], code, "{}", reply.text),
-        None => assert!(reply.body.get("error").is_none(), "{}", reply.text),
+        Some(code) => assert_eq!(reply.body["error"]["code"], code, "{}", reply.summary()),
+        None => assert!(reply.body.get("error").is_none(), "{}", reply.summary()),
     }
     tokens_support::assert_not_cached(reply);
 }
 
 pub fn assert_oauth_error(reply: &Reply, status: u16, error: &str) {
-    assert_eq!(reply.status.as_u16(), status, "{}", reply.text);
-    assert_eq!(reply.body["error"], error, "{}", reply.text);
+    assert_eq!(reply.status.as_u16(), status, "{}", reply.summary());
+    assert_eq!(reply.body["error"], error, "{}", reply.summary());
     tokens_support::assert_not_cached(reply);
 }
 
 pub fn code_of(reply: &Reply) -> Secret {
-    assert_eq!(reply.status, axum::http::StatusCode::OK, "{}", reply.text);
-    assert_eq!(reply.body["status"], "code", "{}", reply.text);
+    assert_eq!(
+        reply.status,
+        axum::http::StatusCode::OK,
+        "{}",
+        reply.summary()
+    );
+    assert_eq!(reply.body["status"], "code", "{}", reply.summary());
     Secret::new(reply.body["authorization_code"].as_str().unwrap())
 }
 
@@ -269,7 +279,7 @@ impl SigninHarness {
             exchanged.status,
             axum::http::StatusCode::OK,
             "{}",
-            exchanged.text
+            exchanged.summary()
         );
         tokens_support::issued(&exchanged)
     }

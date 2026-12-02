@@ -166,15 +166,16 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   (purpose `signing_key`). The server rotates it every `tokens.signing_key_rotation_days` (default 30);
   a retired key verifies tokens only until the last token it signed expires, then it is deleted.
   `hail-server tokens rotate-key` rotates by hand; with `--purge-old --yes` it also drops the retired keys
-  at once (other replicas notice within a minute), which invalidates every token they signed.
+  at once, which invalidates every token they signed. Other replicas notice within a minute and may sign
+  with the dropped key until then; tokens issued in that window stop working and clients refresh again.
 - Limits: the token endpoints count failed attempts (`tokens.failed_attempts_per_minute`, default 30
   per client address and client ID) and all requests (`tokens.requests_per_minute`, default 600 per
   address) in memory per replica. The client address is the connection address unless the connection comes
   from a proxy listed in `server.trusted_proxies` (CIDR list, default empty); then the rightmost untrusted
-  `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds.
+  `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds. Behind a reverse proxy, set `server.trusted_proxies`; without it every client shares the proxy's address and one failure bucket.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
-  (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute lifetime
-  from policy (default 180 days). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+  (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
+  180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
 - Device: created or reused when tokens are issued for an app client; `device_id` returned in the token
   response; mutable data through `PUT /api/v1/me/device` (§12 C-5). Stage 2 adds the device's HPKE key
   and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
@@ -283,6 +284,19 @@ unscoped query compiles) until stage 4 adds real tenants.
   audited event.
 - Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
   always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group
+  name and then id (compared byte by byte, so `Zulu` comes before `alpha`, and renaming a group can
+  change the result), then the user. A lower layer replaces a key set above it. `null` at a lower layer
+  means "inherit". A layer may lock keys (`locked_keys`); a locked key cannot be changed by any layer
+  below it, an attempt to do so is ignored and reported to the console, and a lock set by an earlier
+  group also binds later groups. A layer may set a key and lock it in the same step. `locked` is a
+  reserved key in settings. `codecs` is merged one level deep by context (`desktop`, `mobile_cellular`,
+  `mobile_wifi`): a lower layer replaces only the contexts it sets, and each list is replaced as a whole;
+  an empty list means "client defaults". Locking `codecs` locks every context, `codecs.<context>` locks
+  one. All other keys are merged flat. Values of the wrong shape fall back as described in §12 C-10.
+- An account the client cannot apply (server settings that fail validation, an edge account while the
+  server has no edge address) stays in the profile as a "needs update" element with only its `id` and
+  `label`; raw server settings are never copied into it.
 - WebSocket events: `profile_changed`, `session_revoked`, `device_revoked`, `directory_changed`,
   `resync`, `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id (§12 C-9).
 
@@ -629,7 +643,7 @@ Errors:
   same answer for an unknown user and a wrong password; `auth_session` stays valid.
 - Terminal: OAuth error object. `invalid_request` 400; `invalid_client` 401; `invalid_session` 400
   (unknown, expired or finished session: start again without `auth_session`); `access_denied` 403
-  (account disabled or locked, `error_description` shown to the user); `temporarily_unavailable` 429 or
+  (account disabled, answered only after the correct password so that it does not reveal which names exist; a locked account or name looks like any wrong password, `invalid_credentials`); `temporarily_unavailable` 429 or
   503 with `Retry-After` (rate limit, maintenance). Unknown error codes: generic failure showing
   `error_description`.
 - `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last
