@@ -25,14 +25,22 @@ fn sorted(mut modules: Vec<String>) -> Vec<String> {
     modules
 }
 
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[test]
 fn probe_loads_exactly_the_stage_one_module_set() {
+    let _serial = serial();
     let modules = engine_probe().expect("engine probe failed");
     assert_eq!(sorted(modules), expected_modules());
 }
 
 #[test]
 fn repeated_probes_in_one_process_succeed() {
+    let _serial = serial();
     for _ in 0..25 {
         let modules = engine_probe().expect("engine probe failed");
         assert_eq!(sorted(modules), expected_modules());
@@ -41,6 +49,7 @@ fn repeated_probes_in_one_process_succeed() {
 
 #[test]
 fn concurrent_probes_are_serialised() {
+    let _serial = serial();
     let handles: Vec<_> = (0..4)
         .map(|_| std::thread::spawn(|| engine_probe().map(sorted)))
         .collect();
@@ -59,6 +68,7 @@ fn probe_slot() -> Slot {
 
 #[test]
 fn probe_recovers_after_a_holder_panicked() {
+    let _serial = serial();
     let poisoner = std::thread::spawn(|| {
         let _slot = probe_slot();
         panic!("panic while holding the engine slot");
@@ -70,6 +80,7 @@ fn probe_recovers_after_a_holder_panicked() {
 
 #[test]
 fn probe_restores_the_sigpipe_disposition() {
+    let _serial = serial();
     fn disposition() -> Option<libc::sighandler_t> {
         sigpipe_disposition().ok().map(|action| action.sa_sigaction)
     }
@@ -94,6 +105,7 @@ fn probe_restores_the_sigpipe_disposition() {
 #[cfg(debug_assertions)]
 #[test]
 fn probe_releases_every_libre_allocation() {
+    let _serial = serial();
     fn blocks() -> Option<usize> {
         let mut stat = ffi::MemStat::default();
         let code = unsafe { ffi::mem_get_stat(&mut stat) };
@@ -114,6 +126,7 @@ fn probe_releases_every_libre_allocation() {
 
 #[test]
 fn a_running_engine_refuses_a_second_lease_and_times_out_the_probe() {
+    let _serial = serial();
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
@@ -146,6 +159,7 @@ fn a_running_engine_refuses_a_second_lease_and_times_out_the_probe() {
 
 #[test]
 fn an_engine_lease_waits_for_a_running_probe() {
+    let _serial = serial();
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let prober = std::thread::spawn(move || {
         let slot = probe_slot();

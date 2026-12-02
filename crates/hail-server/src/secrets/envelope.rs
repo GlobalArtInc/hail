@@ -1,7 +1,7 @@
 use aes_gcm::aead::Nonce;
 use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::SecretError;
 use super::key::{KEY_LEN, Kek, KekId, Keyring};
@@ -10,6 +10,7 @@ const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const DATA_LABEL: &[u8] = b"hail-secret-v1/data";
 const DEK_LABEL: &[u8] = b"hail-secret-v1/dek";
+const WIPED_STACK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding<'a> {
@@ -132,17 +133,36 @@ fn unwrap(
     Ok(Dek(bytes))
 }
 
+#[inline(never)]
+fn wipe_stack() {
+    let mut area = [0_u64; WIPED_STACK_BYTES / 8];
+    area.zeroize();
+}
+
+#[inline(never)]
+fn below_this_frame<T>(operation: impl FnOnce() -> T) -> T {
+    operation()
+}
+
+fn wiping_stack<T>(operation: impl FnOnce() -> T) -> T {
+    let result = below_this_frame(operation);
+    wipe_stack();
+    result
+}
+
 pub(super) fn seal(
     kek: &Kek,
     binding: &Binding<'_>,
     plaintext: &[u8],
 ) -> Result<Envelope, SecretError> {
-    let dek = Dek::generate()?;
-    let (ciphertext, nonce) = seal_bytes(&dek.cipher()?, &data_aad(binding), plaintext)?;
-    Ok(Envelope {
-        dek: wrap(kek, binding.org_id, binding.secret_id, &dek)?,
-        ciphertext,
-        nonce,
+    wiping_stack(|| {
+        let dek = Dek::generate()?;
+        let (ciphertext, nonce) = seal_bytes(&dek.cipher()?, &data_aad(binding), plaintext)?;
+        Ok(Envelope {
+            dek: wrap(kek, binding.org_id, binding.secret_id, &dek)?,
+            ciphertext,
+            nonce,
+        })
     })
 }
 
@@ -151,14 +171,16 @@ pub(super) fn open(
     binding: &Binding<'_>,
     envelope: &Envelope,
 ) -> Result<Zeroizing<Vec<u8>>, SecretError> {
-    let dek = unwrap(keyring, binding.org_id, binding.secret_id, &envelope.dek)?;
-    open_bytes(
-        &dek.cipher()?,
-        &data_aad(binding),
-        &envelope.nonce,
-        &envelope.ciphertext,
-        "nonce",
-    )
+    wiping_stack(|| {
+        let dek = unwrap(keyring, binding.org_id, binding.secret_id, &envelope.dek)?;
+        open_bytes(
+            &dek.cipher()?,
+            &data_aad(binding),
+            &envelope.nonce,
+            &envelope.ciphertext,
+            "nonce",
+        )
+    })
 }
 
 pub(super) fn rewrap(
@@ -167,8 +189,10 @@ pub(super) fn rewrap(
     secret_id: Uuid,
     dek: &WrappedDek,
 ) -> Result<WrappedDek, SecretError> {
-    let opened = unwrap(keyring, org_id, secret_id, dek)?;
-    wrap(keyring.current(), org_id, secret_id, &opened)
+    wiping_stack(|| {
+        let opened = unwrap(keyring, org_id, secret_id, dek)?;
+        wrap(keyring.current(), org_id, secret_id, &opened)
+    })
 }
 
 #[cfg(test)]
