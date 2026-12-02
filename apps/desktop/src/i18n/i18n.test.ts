@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import en from './en.json';
+import { createTranslate, formatDuration, formatMessage, resolveLocale } from './index';
+
+describe('formatMessage', () => {
+  it('substitutes named parameters', () => {
+    expect(formatMessage('Call {name} on {line}', { name: 'Ana', line: 7 }, 'en')).toBe(
+      'Call Ana on 7',
+    );
+  });
+
+  it('keeps the placeholder visible when a parameter is missing', () => {
+    expect(formatMessage('Hello {name}', {}, 'en')).toBe('Hello {name}');
+  });
+
+  it('selects plural branches', () => {
+    const template = '{count, plural, one {# account} other {# accounts}}';
+    expect(formatMessage(template, { count: 1 }, 'en')).toBe('1 account');
+    expect(formatMessage(template, { count: 3 }, 'en')).toBe('3 accounts');
+    expect(formatMessage(template, { count: 0 }, 'en')).toBe('0 accounts');
+  });
+
+  it('supports exact plural matches and nested placeholders', () => {
+    const template = '{count, plural, =0 {None for {who}} other {# for {who}}}';
+    expect(formatMessage(template, { count: 0, who: 'Ana' }, 'en')).toBe('None for Ana');
+    expect(formatMessage(template, { count: 12, who: 'Ana' }, 'en')).toBe('12 for Ana');
+  });
+
+  it('translates catalog keys with parameters', () => {
+    const t = createTranslate('en');
+    expect(t('app.compact.status', { count: 3 })).toBe('3 accounts registered');
+    expect(t('app.call.on_hold', { time: '01:03' })).toBe('On hold · 01:03');
+  });
+});
+
+describe('locale resolution', () => {
+  it('falls back to English for unsupported system languages', () => {
+    expect(resolveLocale('system', ['de-DE', 'fr'])).toBe('en');
+  });
+
+  it('honours an explicit preference over the system language', () => {
+    expect(resolveLocale('en', ['de'])).toBe('en');
+  });
+
+  it('matches by language prefix', () => {
+    expect(resolveLocale('system', ['en-GB'])).toBe('en');
+  });
+});
+
+describe('catalog', () => {
+  it('only carries the namespaces the desktop app uses', () => {
+    const prefixes = new Set(Object.keys(en).map((key) => key.split('.')[0]));
+    expect([...prefixes].sort()).toEqual(['app', 'common', 'devtools', 'error']);
+  });
+
+  it('formats durations', () => {
+    expect(formatDuration(252)).toBe('04:12');
+    expect(formatDuration(-3)).toBe('00:00');
+  });
+});
