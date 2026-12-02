@@ -53,6 +53,7 @@
   "console.accounts.password.write_only": "Passwords are write-only: nobody can read them back here. Devices fetch the new one within seconds.",
   "console.accounts.position": "Position",
   "console.accounts.position.hint": "Position sets where this line appears in each person's account list. Lower comes first.",
+  "console.accounts.position.invalid": "Enter a whole number from 1 for each position.",
   "console.accounts.position_for": "Position in the app for {name}",
   "console.accounts.search": "Search by name, address or user",
   "console.accounts.title": "SIP accounts",

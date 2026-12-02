@@ -6,6 +6,7 @@ import type {
   FieldError,
   GroupSummary,
   SipAccount,
+  SipAccountFields,
   SipServerSummary,
   User,
 } from '../api/contract';
@@ -163,69 +164,146 @@ interface AccountPanelProps {
 
 type PanelDialog = 'assign' | 'delete' | null;
 
+interface AccountDraft {
+  serverId: string;
+  user: string;
+  authUser: string;
+  authEdited: boolean;
+  displayName: string;
+  callDisplay: string;
+  positions: Readonly<Record<string, string>>;
+}
+
+function draftOf(account: SipAccount | null, servers: readonly SipServerSummary[]): AccountDraft {
+  return {
+    serverId: account?.sip_server.id ?? servers[0]?.id ?? '',
+    user: account?.user ?? '',
+    authUser: account?.auth_user ?? '',
+    authEdited: account !== null,
+    displayName: account?.display_name ?? '',
+    callDisplay: account?.call_display ?? '',
+    positions: Object.fromEntries(
+      (account?.assignments ?? []).map((item) => [item.id, String(item.position)]),
+    ),
+  };
+}
+
+function draftFields(draft: AccountDraft): SipAccountFields {
+  const callDisplay = draft.callDisplay.trim();
+  return {
+    sip_server_id: draft.serverId,
+    user: draft.user.trim(),
+    auth_user: draft.authUser.trim(),
+    display_name: draft.displayName.trim(),
+    call_display: callDisplay === '' ? null : callDisplay,
+  };
+}
+
+function storedFields(account: SipAccount): SipAccountFields {
+  return {
+    sip_server_id: account.sip_server.id,
+    user: account.user,
+    auth_user: account.auth_user,
+    display_name: account.display_name,
+    call_display: account.call_display,
+  };
+}
+
+function sameFields(left: SipAccountFields, right: SipAccountFields): boolean {
+  return (
+    left.sip_server_id === right.sip_server_id &&
+    left.user === right.user &&
+    left.auth_user === right.auth_user &&
+    left.display_name === right.display_name &&
+    left.call_display === right.call_display
+  );
+}
+
+function positionOf(draft: AccountDraft, item: Assignment): number {
+  return Number(draft.positions[item.id] ?? String(item.position));
+}
+
+function positionsChanged(draft: AccountDraft, account: SipAccount): boolean {
+  return account.assignments.some((item) => positionOf(draft, item) !== item.position);
+}
+
 function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
   const api = useApi();
   const toast = useToast();
   const navigate = useNavigate();
-  const creating = account === null;
-  const [serverId, setServerId] = useState(account?.sip_server.id ?? servers[0]?.id ?? '');
-  const [user, setUser] = useState(account?.user ?? '');
-  const [authUser, setAuthUser] = useState(account?.auth_user ?? '');
-  const [authEdited, setAuthEdited] = useState(!creating);
-  const [displayName, setDisplayName] = useState(account?.display_name ?? '');
-  const [callDisplay, setCallDisplay] = useState(account?.call_display ?? '');
+  const [base, setBase] = useState<SipAccount | null>(account);
+  const [seen, setSeen] = useState<SipAccount | null>(account);
+  const [draft, setDraft] = useState<AccountDraft>(() => draftOf(account, servers));
   const [password, setPassword] = useState('');
   const [replacing, setReplacing] = useState(false);
-  const [positions, setPositions] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      (account?.assignments ?? []).map((item) => [item.id, String(item.position)]),
-    ),
-  );
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [dialog, setDialog] = useState<PanelDialog>(null);
+  const creating = base === null;
+
+  const dirty =
+    base === null
+      ? draft.user !== '' || draft.displayName !== '' || draft.callDisplay !== '' || password !== ''
+      : replacing ||
+        !sameFields(draftFields(draft), storedFields(base)) ||
+        positionsChanged(draft, base);
+
+  if (seen !== account) {
+    setSeen(account);
+    if (!dirty) {
+      setBase(account);
+      setDraft(draftOf(account, servers));
+    }
+  }
+
+  const patch = (changes: Partial<AccountDraft>): void => {
+    setDraft((current) => ({ ...current, ...changes }));
+  };
 
   const save = useIdempotentAction(async (key) => {
-    const fields = {
-      sip_server_id: serverId,
-      user: user.trim(),
-      auth_user: authUser.trim(),
-      display_name: displayName.trim(),
-      call_display: callDisplay.trim() === '' ? null : callDisplay.trim(),
-    };
-    if (account === null) {
+    const fields = draftFields(draft);
+    if (base === null) {
       return api.createSipAccount({ ...fields, password }, key);
     }
-    const updated = await api.updateSipAccount(
-      account.id,
-      replacing ? { ...fields, password } : fields,
-      account.etag,
-    );
-    for (const item of account.assignments) {
-      const next = Number(positions[item.id]);
-      if (Number.isInteger(next) && next >= 1 && next !== item.position) {
-        await api.updateAssignment(item.id, { position: next }, item.etag);
+    let current = base;
+    if (replacing || !sameFields(fields, storedFields(current))) {
+      current = await api.updateSipAccount(
+        current.id,
+        replacing ? { ...fields, password } : fields,
+        current.etag,
+      );
+      setBase(current);
+      setReplacing(false);
+      setPassword('');
+      onChanged();
+    }
+    for (const item of current.assignments) {
+      const next = positionOf(draft, item);
+      if (next !== item.position) {
+        const updated = await api.updateAssignment(item.id, { position: next }, item.etag);
+        const assignments = current.assignments.map((entry) =>
+          entry.id === updated.id
+            ? { ...entry, position: updated.position, etag: updated.etag }
+            : entry,
+        );
+        current = { ...current, assignments };
+        setBase(current);
       }
     }
-    return updated;
+    return current;
   });
   const unassign = useAction(done(api.deleteAssignment.bind(api)));
   const remove = useAction(done(api.deleteSipAccount.bind(api)));
 
-  const server = servers.find((item) => item.id === serverId);
+  const server = servers.find((item) => item.id === draft.serverId);
+  const assignments = base?.assignments ?? [];
 
   const submit = (): void => {
-    const local = validateAccountFields({
-      sip_server_id: serverId,
-      user: user.trim(),
-      auth_user: authUser.trim(),
-      display_name: displayName.trim(),
-      call_display: null,
-    });
+    const local = validateAccountFields(draftFields(draft));
     if ((creating || replacing) && password === '') {
       local.push({ field: 'password', code: 'required' });
     }
-    const positionsInvalid = (account?.assignments ?? []).some((item) => {
-      const value = Number(positions[item.id]);
+    const positionsInvalid = assignments.some((item) => {
+      const value = positionOf(draft, item);
       return !Number.isInteger(value) || value < 1;
     });
     if (positionsInvalid) {
@@ -249,14 +327,14 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
 
   const messages = messagesFor([...errors, ...(save.error?.fieldErrors ?? [])], MESSAGES);
   const saveFailed = save.error !== null && save.error.fieldErrors.length === 0;
-  const title = account === null ? t('console.accounts.new.title') : account.display_name;
+  const title = base === null ? t('console.accounts.new.title') : base.display_name;
 
   return (
     <>
       <SidePanel
         title={title}
         actions={
-          account === null ? undefined : (
+          base === null ? undefined : (
             <Button
               size="sm"
               variant="danger-ghost"
@@ -286,10 +364,10 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
         {servers.length === 0 ? <p className="hint">{t('console.accounts.no_servers')}</p> : null}
         <Select
           label={t('console.accounts.col.server')}
-          value={serverId}
+          value={draft.serverId}
           error={messages.sip_server_id}
           onChange={(event) => {
-            setServerId(event.target.value);
+            patch({ serverId: event.target.value });
           }}
           options={servers.map((item) => ({
             value: item.id,
@@ -304,16 +382,14 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
             <input
               id="ac-aor"
               className="input input-mono"
-              value={user}
+              value={draft.user}
               aria-describedby="ac-aor-hint ac-aor-error"
               aria-invalid={messages.user === undefined ? undefined : 'true'}
               autoCapitalize="off"
               spellCheck={false}
               onChange={(event) => {
-                setUser(event.target.value);
-                if (!authEdited) {
-                  setAuthUser(event.target.value);
-                }
+                const value = event.target.value;
+                patch(draft.authEdited ? { user: value } : { user: value, authUser: value });
               }}
             />
             <span className="btn">@{server?.domain ?? ''}</span>
@@ -334,34 +410,33 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           mono
           label={t('console.accounts.col.auth_user')}
           hint={t('console.accounts.field.auth.hint')}
-          value={authUser}
+          value={draft.authUser}
           error={messages.auth_user}
           autoCapitalize="off"
           spellCheck={false}
           onChange={(event) => {
-            setAuthUser(event.target.value);
-            setAuthEdited(true);
+            patch({ authUser: event.target.value, authEdited: true });
           }}
         />
         <TextField
           label={t('console.accounts.field.display_name')}
-          value={displayName}
+          value={draft.displayName}
           error={messages.display_name}
           onChange={(event) => {
-            setDisplayName(event.target.value);
+            patch({ displayName: event.target.value });
           }}
         />
         <TextField
           label={t('console.accounts.field.call_display')}
           optional
-          value={callDisplay}
+          value={draft.callDisplay}
           onChange={(event) => {
-            setCallDisplay(event.target.value);
+            patch({ callDisplay: event.target.value });
           }}
         />
         <div className="field">
           <span className="label">{t('console.accounts.col.password')}</span>
-          {creating || replacing ? (
+          {base === null || replacing ? (
             <div className="grid-gap-2">
               <SecretField
                 label={t('console.accounts.password.new')}
@@ -386,12 +461,12 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
             </div>
           ) : (
             <div className="row row-wrap">
-              {account.password.set ? (
+              {base.password.set ? (
                 <Badge tone="success" icon="lock">
-                  {account.password.changed_at === null
+                  {base.password.changed_at === null
                     ? t('console.accounts.password.stored')
                     : t('console.accounts.password.stored_on', {
-                        when: formatDateTime(account.password.changed_at),
+                        when: formatDateTime(base.password.changed_at),
                       })}
                 </Badge>
               ) : (
@@ -405,14 +480,14 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                   setReplacing(true);
                 }}
               >
-                {account.password.set
+                {base.password.set
                   ? t('console.accounts.password.replace')
                   : t('console.accounts.password.set')}
               </Button>
             </div>
           )}
         </div>
-        {account === null ? null : (
+        {base === null ? null : (
           <>
             <div className="row">
               <h3 className="section-title flex-1">{t('console.accounts.assignments')}</h3>
@@ -426,9 +501,9 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                 {t('console.accounts.assign')}
               </Button>
             </div>
-            {account.assignments.length > 0 ? (
+            {assignments.length > 0 ? (
               <ul className="order-list">
-                {account.assignments.map((item: Assignment) => (
+                {assignments.map((item: Assignment) => (
                   <li key={item.id}>
                     <span className="avatar avatar-sm">
                       <Icon name={item.assignee.type === 'group' ? 'users' : 'user'} size="sm" />
@@ -451,11 +526,12 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                         aria-label={t('console.accounts.position_for', {
                           name: item.assignee.name,
                         })}
-                        value={positions[item.id] ?? ''}
+                        value={draft.positions[item.id] ?? String(item.position)}
                         onChange={(event) => {
-                          setPositions((current) => ({
+                          const value = event.target.value;
+                          setDraft((current) => ({
                             ...current,
-                            [item.id]: event.target.value,
+                            positions: { ...current.positions, [item.id]: value },
                           }));
                         }}
                       />
@@ -479,14 +555,20 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
               <p className="muted">{t('console.accounts.unassigned')}</p>
             )}
             <p className="hint">{t('console.accounts.position.hint')}</p>
+            {errors.some((error) => error.field === 'position') ? (
+              <p className="error-text" role="alert">
+                <Icon name="circle-alert" size="sm" />
+                <span>{t('console.accounts.position.invalid')}</span>
+              </p>
+            ) : null}
           </>
         )}
         {saveFailed ? <ErrorBanner error={save.error} title={title} /> : null}
         {unassign.error === null ? null : <ErrorBanner error={unassign.error} title={title} />}
       </SidePanel>
-      {dialog === 'assign' && account !== null ? (
+      {dialog === 'assign' && base !== null ? (
         <AssignDialog
-          account={account}
+          account={base}
           onClose={() => {
             setDialog(null);
           }}
@@ -496,11 +578,11 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
           }}
         />
       ) : null}
-      {dialog === 'delete' && account !== null ? (
+      {dialog === 'delete' && base !== null ? (
         <Dialog
           role="alertdialog"
           danger
-          title={t('console.accounts.delete.title', { name: account.display_name })}
+          title={t('console.accounts.delete.title', { name: base.display_name })}
           onClose={() => {
             setDialog(null);
           }}
@@ -518,7 +600,7 @@ function AccountPanel({ account, servers, onChanged }: AccountPanelProps) {
                 variant="danger"
                 busy={remove.busy}
                 onClick={() => {
-                  void remove.run(account.id, account.etag).then((result) => {
+                  void remove.run(base.id, base.etag).then((result) => {
                     if (result !== undefined) {
                       toast.show(t('console.accounts.deleted'));
                       setDialog(null);
@@ -723,11 +805,7 @@ export function AccountsPage() {
               )}
               {creating || selected !== null ? (
                 <AccountPanel
-                  key={
-                    selected === null
-                      ? 'new'
-                      : `${selected.etag}|${selected.assignments.map((item) => item.id + item.etag).join(',')}`
-                  }
+                  key={selected === null ? 'new' : selected.id}
                   account={selected}
                   servers={serverItems}
                   onChanged={accounts.reload}

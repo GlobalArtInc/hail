@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { expectNoViolations, renderRoute } from '../test/render';
+import { describe, expect, it, vi } from 'vitest';
+import { problem } from '../api/errors';
+import { createApi, expectNoViolations, renderRoute } from '../test/render';
 
 describe('SIP accounts', () => {
   it('lists accounts and filters the unassigned ones', async () => {
@@ -91,6 +92,32 @@ describe('SIP accounts', () => {
         'Position in the app for Sales',
       ),
     ).toHaveValue('5');
+  });
+
+  it('keeps the saved account when the position step fails and retries only that step', async () => {
+    const prepared = createApi();
+    const update = vi.spyOn(prepared.api, 'updateSipAccount');
+    const reorder = vi
+      .spyOn(prepared.api, 'updateAssignment')
+      .mockRejectedValueOnce(problem(503, 'service_unavailable'));
+    const { user } = renderRoute('/accounts/acc_queue', { prepared });
+    const panel = await screen.findByRole('region', { name: 'Sales queue' });
+    const name = within(panel).getByLabelText('Name in the app');
+    await user.clear(name);
+    await user.type(name, 'Sales desk');
+    const position = within(panel).getByLabelText('Position in the app for Sales');
+    await user.clear(position);
+    await user.type(position, '5');
+    await user.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(await within(panel).findByText(/service_unavailable/)).toBeInTheDocument();
+    expect(within(panel).getByLabelText('Position in the app for Sales')).toHaveValue('5');
+    await user.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Changes saved')).toBeInTheDocument();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(reorder).toHaveBeenCalledTimes(2);
+    const saved = await prepared.api.getSipAccount('acc_queue');
+    expect(saved.display_name).toBe('Sales desk');
+    expect(saved.assignments.find((item) => item.assignee.name === 'Sales')?.position).toBe(5);
   });
 
   it('deletes an account after confirmation', async () => {
