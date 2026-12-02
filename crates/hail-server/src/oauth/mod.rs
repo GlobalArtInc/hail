@@ -191,6 +191,14 @@ fn unknown_client() -> Failure {
     )
 }
 
+fn unsupported_grant() -> Failure {
+    Failure::new(
+        StatusCode::BAD_REQUEST,
+        OAuthErrorCode::UnsupportedGrantType,
+        "the grant type is not supported",
+    )
+}
+
 fn grant_client(request: &TokenRequest) -> Option<&ClientId> {
     match request {
         TokenRequest::AuthorizationCode(grant) => Some(&grant.client_id),
@@ -238,12 +246,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
     };
     let Some(client_id) = grant_client(&request) else {
         metrics.rejected(ENDPOINT_TOKEN, "grant_type");
-        return Failure::new(
-            StatusCode::BAD_REQUEST,
-            OAuthErrorCode::UnsupportedGrantType,
-            "the grant type is not supported",
-        )
-        .into_response();
+        return unsupported_grant().into_response();
     };
     if !client_id.is_known() {
         metrics.rejected(ENDPOINT_TOKEN, "client");
@@ -261,7 +264,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
             state.tokens.exchange_code(grant, info.as_ref()).await
         }
         TokenRequest::RefreshToken(grant) => state.tokens.refresh(grant, info.as_ref()).await,
-        TokenRequest::Unsupported => return unknown_client().into_response(),
+        TokenRequest::Unsupported => return unsupported_grant().into_response(),
     };
     match issued {
         Ok(issued) => match serde_json::to_vec(&issued.into_response()) {
