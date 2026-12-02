@@ -273,6 +273,7 @@ async fn record_rejection(
         .triggered
         .iter()
         .max_by_key(|trigger| trigger.locked_until)
+        && attempt.lock_audit_allowed(user_id)
     {
         let until = longest
             .locked_until
@@ -447,7 +448,6 @@ async fn accept(
     else {
         let changed = Rejection {
             reason: Reason::ChangedDuringCheck,
-            triggered: Vec::new(),
             ..rejection
         };
         record_rejection(attempt, &mut session, &changed).await?;

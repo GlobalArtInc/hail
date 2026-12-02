@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use hail_proto::auth::OAuthErrorCode;
+use zeroize::Zeroizing;
 
 use super::rate_limit::{self, ANY_CLIENT, Decision, LimitKey};
 use super::{Failure, OAuthState, UNKNOWN_CLIENT, read_form};
@@ -15,7 +16,7 @@ use crate::http::PeerAddr;
 pub(super) struct Admitted {
     address: Option<IpAddr>,
     pub(super) parts: Parts,
-    pub(super) form: Result<String, Failure>,
+    pub(super) form: Result<Zeroizing<String>, Failure>,
 }
 
 impl Admitted {

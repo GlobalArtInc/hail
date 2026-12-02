@@ -222,6 +222,36 @@ async fn failure_audit_is_capped_per_user_while_the_metric_counts_all() {
     harness.finish().await;
 }
 
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn lock_audit_has_its_own_cap_per_user() {
+    let harness = SigninHarness::with(Options {
+        settings: SigninSettings {
+            policy: Default::default(),
+            lockout: LockoutPolicy {
+                threshold: 1,
+                name_threshold: 1000,
+                ..LockoutPolicy::default()
+            },
+        },
+        ..Options::default()
+    })
+    .await;
+    harness.user("ada@example.com", Some(PASSWORD), false).await;
+    for network in 1..=21 {
+        fail(
+            &harness,
+            "ada@example.com",
+            1,
+            &format!("192.0.{network}.1:4000"),
+        )
+        .await;
+    }
+    assert_eq!(harness.audit("sign_in_locked").await.len(), 20);
+    assert_eq!(harness.audit("sign_in_failed").await.len(), 20);
+    harness.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn an_address_gets_twenty_failures_a_minute_even_in_parallel() {
@@ -454,5 +484,30 @@ async fn cleanup_removes_finished_and_expired_sessions_and_stale_failures() {
     harness.clock.advance(Duration::minutes(15));
     let cleanup = harness.signin.clean_up().await.unwrap();
     assert_eq!(cleanup.failures, 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn cleanup_skips_failure_rows_another_transaction_holds() {
+    let harness = SigninHarness::new().await;
+    fail(&harness, "ghost@example.com", 1, HOME).await;
+    fail(&harness, "other@example.com", 1, HOME).await;
+    harness.clock.advance(Duration::minutes(16));
+    let held = harness.network_key("ghost@example.com", Some(HOME)).await;
+    let mut holder = harness.pool.begin().await.unwrap();
+    sqlx::query("select 1 from signin_failure where username_hash = $1 for update")
+        .bind(held.as_slice())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let cleanup =
+        tokio::time::timeout(std::time::Duration::from_secs(5), harness.signin.clean_up())
+            .await
+            .expect("the cleanup waited for a row another transaction holds")
+            .unwrap();
+    assert_eq!(cleanup.failures, 3);
+    holder.rollback().await.unwrap();
+    assert_eq!(harness.signin.clean_up().await.unwrap().failures, 1);
     harness.finish().await;
 }

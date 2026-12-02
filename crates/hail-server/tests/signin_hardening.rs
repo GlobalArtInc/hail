@@ -17,7 +17,7 @@ use tokens_support::{DESKTOP_CLIENT, assert_invalid_grant, verifier};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn a_password_reset_during_the_hash_check_issues_no_code() {
+async fn a_password_reset_during_the_hash_check_issues_no_code_and_keeps_the_lock_it_set() {
     let (gate, hook) = gate();
     let harness = SigninHarness::with(Options {
         hook: Some(hook),
@@ -25,6 +25,10 @@ async fn a_password_reset_during_the_hash_check_issues_no_code() {
     })
     .await;
     let ada = harness.user("ada@example.com", Some(PASSWORD), false).await;
+    for _ in 0..9 {
+        let reply = harness.attempt("ada@example.com", "wrong guess").await;
+        assert_step(&reply, "credentials", Some("invalid_credentials"));
+    }
     let started = harness.start().await;
     let form = next_form(
         "hail-desktop",
@@ -66,7 +70,15 @@ async fn a_password_reset_during_the_hash_check_issues_no_code() {
         .iter()
         .map(|details| details["reason"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(reasons, vec!["changed_during_check"]);
+    assert_eq!(reasons.last().unwrap(), "changed_during_check");
+    let locks = harness.audit("sign_in_locked").await;
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0]["failures"], 10);
+    let refused = harness
+        .attempt("ada@example.com", "a brand new secret")
+        .await;
+    assert_step(&refused, "credentials", Some("invalid_credentials"));
+    harness.clock.advance(time::Duration::seconds(61));
     harness
         .sign_in("ada@example.com", "a brand new secret")
         .await;

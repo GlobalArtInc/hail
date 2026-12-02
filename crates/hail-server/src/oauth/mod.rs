@@ -5,7 +5,7 @@ pub mod rate_limit;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -15,6 +15,7 @@ use hail_proto::auth::{
 };
 use hail_proto::client::ClientInfo;
 use tokio::sync::Semaphore;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::config::{TokenConfig, TrustedProxies};
 use crate::discovery::{CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH};
@@ -228,11 +229,17 @@ fn is_form(headers: &HeaderMap) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case(FORM_TYPE))
 }
 
+fn wipe(bytes: Bytes) {
+    if let Ok(mut owned) = bytes.try_into_mut() {
+        owned.as_mut().zeroize();
+    }
+}
+
 async fn read_form(
     readers: &Semaphore,
     headers: &HeaderMap,
     body: Body,
-) -> Result<String, Failure> {
+) -> Result<Zeroizing<String>, Failure> {
     if !is_form(headers) {
         return Err(Failure::invalid_request(
             "the request body must be application/x-www-form-urlencoded",
@@ -241,8 +248,17 @@ async fn read_form(
     let bytes = http::read_body(readers, body, MAX_FORM_BYTES)
         .await
         .map_err(Failure::body)?;
-    String::from_utf8(bytes.to_vec())
-        .map_err(|_| Failure::invalid_request("the request body is not valid UTF-8"))
+    let raw = bytes.to_vec();
+    wipe(bytes);
+    match String::from_utf8(raw) {
+        Ok(text) => Ok(Zeroizing::new(text)),
+        Err(error) => {
+            error.into_bytes().zeroize();
+            Err(Failure::invalid_request(
+                "the request body is not valid UTF-8",
+            ))
+        }
+    }
 }
 
 fn client_failure(error: ClientHeaderError) -> Failure {
@@ -287,7 +303,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
         .form
         .as_deref()
         .ok()
-        .map(TokenRequest::from_form)
+        .map(|form| TokenRequest::from_form(form))
         .and_then(Result::ok);
     let key = admitted.key(
         parsed
@@ -303,7 +319,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
 
 fn validate_token(
     state: &OAuthState,
-    form: Result<String, Failure>,
+    form: Result<Zeroizing<String>, Failure>,
     parsed: Option<TokenRequest>,
     headers: &HeaderMap,
 ) -> Result<(TokenRequest, Option<ClientInfo>), Response> {
@@ -388,7 +404,7 @@ async fn revoke(State(state): State<OAuthState>, request: Request) -> Response {
         .form
         .as_deref()
         .ok()
-        .map(RevokeRequest::from_form)
+        .map(|form| RevokeRequest::from_form(form))
         .and_then(Result::ok);
     let key = admitted.key(
         parsed
@@ -403,7 +419,7 @@ async fn revoke(State(state): State<OAuthState>, request: Request) -> Response {
 
 fn validate_revoke(
     state: &OAuthState,
-    form: Result<String, Failure>,
+    form: Result<Zeroizing<String>, Failure>,
     parsed: Option<RevokeRequest>,
     headers: &HeaderMap,
 ) -> Result<RevokeRequest, Response> {

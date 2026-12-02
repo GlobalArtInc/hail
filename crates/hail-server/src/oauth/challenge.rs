@@ -7,7 +7,6 @@ use axum::response::{IntoResponse, Response};
 use hail_proto::auth::{
     AuthorizationCode, ChallengeRequest, ChallengeResponse, FormBody, OAuthErrorCode,
 };
-use zeroize::Zeroizing;
 
 use super::rate_limit::{ANY_CLIENT, LimitKey};
 use super::{Failure, OAuthState, UNKNOWN_CLIENT, client_failure, json_response};
@@ -96,7 +95,7 @@ pub(super) async fn challenge(State(state): State<OAuthState>, request: Request)
     if let Some(limited) = state.limited(state.challenge_failures.admit(network, Instant::now())) {
         return limited;
     }
-    let form = admitted.form.map(Zeroizing::new);
+    let form = admitted.form;
     let parsed = form
         .as_ref()
         .ok()

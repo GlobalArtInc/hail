@@ -151,8 +151,10 @@ pub async fn delete_stale<'c>(
     stale_before: OffsetDateTime,
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
-        "delete from signin_failure where org_id = $1 and last_failure_at <= $2 \
-         and (locked_until is null or locked_until <= $2)",
+        "delete from signin_failure where org_id = $1 and username_hash in \
+         (select username_hash from signin_failure where org_id = $1 \
+         and last_failure_at <= $2 and (locked_until is null or locked_until <= $2) \
+         for update skip locked)",
     )
     .bind(scope.org_id())
     .bind(stale_before)

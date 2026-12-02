@@ -348,6 +348,7 @@ struct Inner {
     key: OnceCell<Arc<FailureKey>>,
     in_flight: Mutex<HashSet<Uuid>>,
     audit_budget: AuditBudget,
+    lock_budget: AuditBudget,
 }
 
 #[derive(Clone)]
@@ -394,6 +395,7 @@ impl SigninService {
                 key: OnceCell::new(),
                 in_flight: Mutex::new(HashSet::new()),
                 audit_budget: AuditBudget::default(),
+                lock_budget: AuditBudget::default(),
             }),
         })
     }
@@ -421,6 +423,10 @@ impl SigninService {
 
     fn audit_allowed(&self, user_id: Uuid) -> bool {
         self.inner.audit_budget.allow(user_id, Instant::now())
+    }
+
+    fn lock_audit_allowed(&self, user_id: Uuid) -> bool {
+        self.inner.lock_budget.allow(user_id, Instant::now())
     }
 
     fn claim(&self, id: Uuid) -> Option<Flight<'_>> {
@@ -731,6 +737,10 @@ impl<'a> StepAttempt<'a> {
 
     pub fn audit_allowed(&self, user_id: Uuid) -> bool {
         self.service.audit_allowed(user_id)
+    }
+
+    pub fn lock_audit_allowed(&self, user_id: Uuid) -> bool {
+        self.service.lock_audit_allowed(user_id)
     }
 
     pub async fn lock(&self) -> Result<Result<LockedSession, StepResult>, SigninError> {
