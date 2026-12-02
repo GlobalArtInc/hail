@@ -1,0 +1,40 @@
+poll_method             epoll
+
+sip_listen              0.0.0.0:5070
+sip_cafile              /certs/ca.pem
+sip_verify_server       yes
+
+call_local_timeout      120
+call_max_calls          4
+call_hold_other_calls   no
+
+audio_player            aufile,/tmp/baresip-rx.wav
+audio_source            ausine,440
+audio_alert             aufile,/tmp/baresip-alert.wav
+ausrc_srate             48000
+auplay_srate            48000
+ausrc_channels          1
+auplay_channels         1
+audio_buffer            20-160
+audio_level             no
+
+rtp_tos                 184
+rtp_ports               30000-30099
+rtp_stats               no
+rtcp_mux                no
+
+
+module_path             /usr/local/lib/baresip/modules
+
+module                  menu.so
+module                  debug_cmd.so
+module                  aufile.so
+module                  ausine.so
+module                  auresamp.so
+module                  g711.so
+module                  opus.so
+module                  srtp.so
+module                  ctrl_tcp.so
+module                  account.so
+
+ctrl_tcp_listen         0.0.0.0:4444
