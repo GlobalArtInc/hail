@@ -110,6 +110,43 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().error).toBeNull();
   });
 
+  it('ignores a core start that settles after stop', async () => {
+    let settle: (value: unknown) => void = () => undefined;
+    bridge.invoke.mockReturnValue(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const backend = new TauriBackend('main');
+    const starting = backend.start();
+    await vi.waitFor(() => {
+      expect(bridge.invoke).toHaveBeenCalledWith('core_start');
+    });
+    await backend.stop();
+    settle({ status: 'running', dataDirReady: true });
+    await starting;
+    expect(backend.getSnapshot().core.status).toBe('starting');
+  });
+
+  it('ignores a core start failure that arrives after stop', async () => {
+    let fail: (reason: unknown) => void = () => undefined;
+    bridge.invoke.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    const backend = new TauriBackend('main');
+    const starting = backend.start();
+    await vi.waitFor(() => {
+      expect(bridge.invoke).toHaveBeenCalledWith('core_start');
+    });
+    await backend.stop();
+    fail('failed');
+    await starting;
+    expect(backend.getSnapshot().core.status).toBe('starting');
+    expect(backend.getSnapshot().error).toBeNull();
+  });
+
   it('drops a listener that arrives after stop', async () => {
     bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
     const backend = new TauriBackend('main');

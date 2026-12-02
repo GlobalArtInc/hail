@@ -138,12 +138,19 @@ export class TauriBackend implements HailBackend {
         return;
       }
       this.unlisten = unlisten;
-      const status = parseCoreStatus(await invoke<unknown>(CORE_START_COMMAND));
+      const started = await invoke<unknown>(CORE_START_COMMAND);
+      if (generation !== this.generation) {
+        return;
+      }
+      const status = parseCoreStatus(started);
       if (status === null) {
         throw new Error('core_start returned an unexpected payload');
       }
       this.setCore(status);
     } catch (error) {
+      if (generation !== this.generation) {
+        return;
+      }
       this.setCore({ status: 'failed', dataDirReady: false });
       this.commit({ error: { code: 'core-failed', detail: describe(error) } });
     }
