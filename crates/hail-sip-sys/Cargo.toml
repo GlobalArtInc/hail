@@ -1,0 +1,17 @@
+[package]
+name = "hail-sip-sys"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+links = "baresip"
+build = "build.rs"
+
+[dependencies]
+libc = "0.2"
+openssl-sys = { version = "0.9.118", features = ["vendored"] }
+
+[build-dependencies]
+cc = "1.2"
+cmake = "0.1.58"
+openssl-src = "=300.5.5"

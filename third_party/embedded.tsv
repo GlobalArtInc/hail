@@ -1,0 +1,5 @@
+path	linked	spdx	first_line	last_line
+re/src/crc32/crc32.c	yes	LicenseRef-Gary-S-Brown-CRC32	4	5
+baresip/modules/ctrl_tcp/netstring/netstring.c	no	LicenseRef-Public-Domain	4	5
+baresip/modules/ctrl_tcp/netstring/netstring.h	no	LicenseRef-Public-Domain	4	5
+baresip/tools/fritzbox2baresip	no	BSD-3-Clause	3	30
