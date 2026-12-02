@@ -1,6 +1,7 @@
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 
 ARG SIPP_VERSION=3.8.0
+ARG SIPP_SHA256=a3e3993bf9369caaae1f5366507d429acb9669dcf678cfacfd01c907102f74c3
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential cmake pkg-config ca-certificates curl \
@@ -10,7 +11,10 @@ RUN apt-get update \
 WORKDIR /src
 
 RUN mkdir sipp \
-    && curl -fsSL "https://github.com/SIPp/sipp/releases/download/v${SIPP_VERSION}/sipp-${SIPP_VERSION}.tar.gz" | tar xz --strip-components=1 -C sipp \
+    && curl -fsSL -o sipp.tar.gz "https://github.com/SIPp/sipp/releases/download/v${SIPP_VERSION}/sipp-${SIPP_VERSION}.tar.gz" \
+    && echo "${SIPP_SHA256}  sipp.tar.gz" | sha256sum -c - \
+    && tar xzf sipp.tar.gz --strip-components=1 -C sipp \
+    && rm sipp.tar.gz \
     && cmake -S sipp -B sipp/build -DUSE_SSL=1 -DUSE_PCAP=1 -DUSE_SCTP=0 -DBUILD_STATIC=0 -DCMAKE_BUILD_TYPE=Release \
     && cmake --build sipp/build -j"$(nproc)" \
     && install -m 0755 sipp/build/sipp /usr/local/bin/sipp
