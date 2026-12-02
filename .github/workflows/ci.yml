@@ -189,6 +189,9 @@ jobs:
       - name: bundle (debug)
         working-directory: apps/desktop
         run: pnpm tauri build --debug --bundles app
+      - name: single instance
+        timeout-minutes: 3
+        run: bash scripts/single-instance.sh target/debug/bundle/macos/Hail.app/Contents/MacOS/hail-desktop
 
   dco:
     runs-on: ubuntu-latest
