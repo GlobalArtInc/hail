@@ -37,3 +37,33 @@ void hail_sip_uuid_clear(void)
 {
 	conf_config()->sip.uuid[0] = '\0';
 }
+
+static bool hail_sip_unhandled(const struct sip_msg *msg, void *arg)
+{
+	struct sip *sip = arg;
+
+	if (!msg->req)
+		return true;
+
+	if (!pl_strcmp(&msg->met, "CANCEL"))
+		(void)sip_reply(sip, msg, 481, "Transaction Does Not Exist");
+	else
+		(void)sip_reply(sip, msg, 501, "Not Implemented");
+
+	return true;
+}
+
+int hail_sip_listen_unhandled(void)
+{
+	struct sip *sip = uag_sip();
+	int err;
+
+	if (!sip)
+		return EINVAL;
+
+	err = sip_listen(NULL, sip, true, hail_sip_unhandled, sip);
+	if (err)
+		return err;
+
+	return sip_listen(NULL, sip, false, hail_sip_unhandled, sip);
+}

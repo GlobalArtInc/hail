@@ -286,6 +286,7 @@ unsafe extern "C" {
 
     pub fn hail_sip_tmr_layout(field: usize) -> usize;
     pub fn hail_sip_uuid_clear();
+    pub fn hail_sip_listen_unhandled() -> c_int;
 
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;

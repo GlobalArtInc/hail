@@ -55,7 +55,11 @@ impl Peer {
     }
 
     fn send(&self, text: &str, to: SocketAddr) {
-        self.socket.send_to(text.as_bytes(), to).expect("peer send");
+        self.send_raw(text.as_bytes(), to);
+    }
+
+    pub(crate) fn send_raw(&self, bytes: &[u8], to: SocketAddr) {
+        self.socket.send_to(bytes, to).expect("peer send");
     }
 
     fn receive(&self) -> Option<Message> {

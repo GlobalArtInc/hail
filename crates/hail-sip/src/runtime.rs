@@ -2089,6 +2089,11 @@ impl<'a> Runtime<'a> {
             install_trust(trust)?;
         }
 
+        check_start(
+            unsafe { ffi::hail_sip_listen_unhandled() },
+            Stage::UserAgents,
+        )?;
+
         self.events = true;
         check_start(
             unsafe { ffi::bevent_register(Some(on_event), self.ctx.as_arg()) },
