@@ -8,8 +8,11 @@ use std::time::Duration as StdDuration;
 use axum::http::StatusCode;
 use hail_proto::Secret;
 use hail_server::discovery::PluginRegistry;
-use hail_server::passwords::{self, PasswordError, PasswordPolicy, PolicyCheck, PolicyViolation};
+use hail_server::passwords::{
+    self, PasswordError, PasswordPolicy, PolicyCheck, PolicyViolation, Reset,
+};
 use hail_server::signin::SigninService;
+use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, signin_keys};
 use signin_support::{
     FAST_HASH, Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of,
@@ -47,6 +50,7 @@ async fn forget_key(harness: &SigninHarness) {
 async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
     let harness = SigninHarness::new().await;
     let ada = harness.user("ada@example.com", Some(PASSWORD), false).await;
+    let admin = harness.user("admin@example.com", None, false).await;
     let first = harness.sign_in("ada@example.com", PASSWORD).await;
     let second = harness.sign_in("ada@example.com", PASSWORD).await;
     let (pending, verifier) = {
@@ -61,10 +65,13 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
         &harness.pool,
         &harness.scope,
         harness.signin.hasher(),
-        ada,
-        &Secret::new("short"),
-        true,
-        PolicyCheck::Enforce(&policy),
+        Reset {
+            user_id: ada,
+            password: &Secret::new("short"),
+            must_change: true,
+            policy: PolicyCheck::Enforce(&policy),
+            actor: AuditActor::System,
+        },
     )
     .await;
     assert!(matches!(
@@ -77,10 +84,13 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
         &harness.pool,
         &harness.scope,
         harness.signin.hasher(),
-        ada,
-        &Secret::new("a temporary secret"),
-        true,
-        PolicyCheck::Enforce(&policy),
+        Reset {
+            user_id: ada,
+            password: &Secret::new("a temporary secret"),
+            must_change: true,
+            policy: PolicyCheck::Enforce(&policy),
+            actor: AuditActor::User(admin),
+        },
     )
     .await
     .unwrap();
@@ -101,21 +111,34 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
         &harness.pool,
         &harness.scope,
         harness.signin.hasher(),
-        ada,
-        &Secret::new("admin"),
-        false,
-        PolicyCheck::Skip,
+        Reset {
+            user_id: ada,
+            password: &Secret::new("admin"),
+            must_change: false,
+            policy: PolicyCheck::Skip,
+            actor: AuditActor::System,
+        },
     )
     .await;
     assert!(skipped.is_ok());
+    let actors: Vec<String> = sqlx::query_scalar(
+        "select actor from audit_event where action = 'password_reset' order by at, id",
+    )
+    .fetch_all(&harness.pool)
+    .await
+    .unwrap();
+    assert_eq!(actors, vec![format!("user:{admin}"), "system".to_owned()]);
     let missing = passwords::reset_password(
         &harness.pool,
         &harness.scope,
         harness.signin.hasher(),
-        Uuid::now_v7(),
-        &Secret::new(PASSWORD),
-        false,
-        PolicyCheck::Skip,
+        Reset {
+            user_id: Uuid::now_v7(),
+            password: &Secret::new(PASSWORD),
+            must_change: false,
+            policy: PolicyCheck::Skip,
+            actor: AuditActor::System,
+        },
     )
     .await;
     assert!(matches!(missing, Err(PasswordError::UnknownUser)));
@@ -164,10 +187,13 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
             &harness.pool,
             &harness.scope,
             harness.signin.hasher(),
-            bob,
-            &Secret::new(PASSWORD),
-            true,
-            PolicyCheck::Skip,
+            Reset {
+                user_id: bob,
+                password: &Secret::new(PASSWORD),
+                must_change: true,
+                policy: PolicyCheck::Skip,
+                actor: AuditActor::System,
+            },
         )
         .await
         .unwrap();
@@ -198,10 +224,13 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
                 &harness.pool,
                 &harness.scope,
                 harness.signin.hasher(),
-                bob,
-                &Secret::new(PASSWORD),
-                true,
-                PolicyCheck::Skip,
+                Reset {
+                    user_id: bob,
+                    password: &Secret::new(PASSWORD),
+                    must_change: true,
+                    policy: PolicyCheck::Skip,
+                    actor: AuditActor::System,
+                },
             ),
         )
         .await

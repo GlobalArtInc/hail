@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 
 use hail_proto::Secret;
-use hail_server::passwords::{self, HashHook, PolicyCheck};
+use hail_server::passwords::{self, HashHook, PolicyCheck, Reset};
+use hail_server::store::audit::AuditActor;
 use hail_server::store::{StoreError, user_passwords, users};
 use serde_json::json;
 use signin_support::{
@@ -76,10 +77,13 @@ async fn a_password_reset_during_the_hash_check_issues_no_code() {
         &harness.pool,
         &harness.scope,
         harness.signin.hasher(),
-        ada,
-        &Secret::new("a brand new secret"),
-        false,
-        PolicyCheck::Skip,
+        Reset {
+            user_id: ada,
+            password: &Secret::new("a brand new secret"),
+            must_change: false,
+            policy: PolicyCheck::Skip,
+            actor: AuditActor::System,
+        },
     )
     .await
     .unwrap();

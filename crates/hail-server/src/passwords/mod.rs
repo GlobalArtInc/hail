@@ -7,7 +7,7 @@ use sqlx::{Acquire, PgExecutor, PgPool, Postgres};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::store::audit::{self, NewAuditEvent};
+use crate::store::audit::{self, AuditActor, NewAuditEvent};
 use crate::store::user_passwords::{self, PasswordRecord};
 use crate::store::{OrgScope, StoreError, authorization_codes, sessions, users};
 
@@ -22,12 +22,20 @@ pub use policy::{
 };
 
 pub const PASSWORD_RESET: &str = "password_reset";
-const SYSTEM_ACTOR: &str = "system";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyCheck<'a> {
     Enforce(&'a PasswordPolicy),
     Skip,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Reset<'a> {
+    pub user_id: Uuid,
+    pub password: &'a Secret,
+    pub must_change: bool,
+    pub policy: PolicyCheck<'a>,
+    pub actor: AuditActor,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,11 +99,15 @@ pub async fn reset_password(
     db: &PgPool,
     scope: &OrgScope,
     hasher: &PasswordHasher,
-    user_id: Uuid,
-    password: &Secret,
-    must_change: bool,
-    policy: PolicyCheck<'_>,
+    reset: Reset<'_>,
 ) -> Result<PasswordReset, PasswordError> {
+    let Reset {
+        user_id,
+        password,
+        must_change,
+        policy,
+        actor,
+    } = reset;
     let user = users::find_by_id(db, scope, user_id)
         .await?
         .ok_or(PasswordError::UnknownUser)?;
@@ -116,7 +128,7 @@ pub async fn reset_password(
         &mut *tx,
         scope,
         &NewAuditEvent {
-            actor: SYSTEM_ACTOR.to_owned(),
+            actor: actor.to_string(),
             action: PASSWORD_RESET.to_owned(),
             target: Some(format!("user:{user_id}")),
             details: json!({

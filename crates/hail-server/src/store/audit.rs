@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde_json::Value;
 use sqlx::PgExecutor;
 use sqlx::postgres::PgRow;
@@ -7,6 +9,21 @@ use uuid::Uuid;
 use super::{OrgScope, StoreError, column};
 
 pub const MAX_PAGE: u32 = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditActor {
+    System,
+    User(Uuid),
+}
+
+impl fmt::Display for AuditActor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AuditActor::System => formatter.write_str("system"),
+            AuditActor::User(id) => write!(formatter, "user:{id}"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEvent {

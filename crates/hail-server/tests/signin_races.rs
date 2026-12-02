@@ -5,7 +5,8 @@ mod tokens_support;
 use std::time::Duration as StdDuration;
 
 use hail_proto::Secret;
-use hail_server::passwords::{self, PolicyCheck};
+use hail_server::passwords::{self, PolicyCheck, Reset};
+use hail_server::store::audit::AuditActor;
 use hail_server::store::users;
 use signin_support::{PASSWORD, SigninHarness, Started, code_of, next_form};
 use sqlx::PgConnection;
@@ -97,10 +98,13 @@ async fn a_reset_revokes_a_code_issued_while_it_waited_for_the_password_row() {
             &harness.pool,
             &harness.scope,
             harness.signin.hasher(),
-            ada,
-            &fresh,
-            false,
-            PolicyCheck::Skip,
+            Reset {
+                user_id: ada,
+                password: &fresh,
+                must_change: false,
+                policy: PolicyCheck::Skip,
+                actor: AuditActor::System,
+            },
         ),
         async {
             wait_for(&harness, RESET_WAITING).await;
