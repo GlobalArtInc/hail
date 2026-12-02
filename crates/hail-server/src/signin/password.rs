@@ -464,8 +464,6 @@ async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, Signin
         Ok(session) => session,
         Err(settled) => return Ok(settled),
     };
-    authorization_codes::delete_unused_for_user(locked_session.connection(), scope, user.id)
-        .await?;
     let changed = user_passwords::change(
         locked_session.connection(),
         scope,
@@ -477,6 +475,8 @@ async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, Signin
     if changed.is_none() {
         return locked_session.discard().await;
     }
+    authorization_codes::delete_unused_for_user(locked_session.connection(), scope, user.id)
+        .await?;
     users::set_must_change_password(locked_session.connection(), scope, user.id, false).await?;
     let revoked = sessions::revoke_for_user(locked_session.connection(), scope, user.id).await?;
     locked_session

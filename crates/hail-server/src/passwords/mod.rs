@@ -107,9 +107,9 @@ pub async fn reset_password(
     let normalized = non_blank(password)?;
     let hash = hasher.ticket()?.hash(normalized).await?;
     let mut tx = db.begin().await?;
+    let record = user_passwords::upsert(&mut *tx, scope, user_id, &hash, must_change).await?;
     let deleted_codes =
         authorization_codes::delete_unused_for_user(&mut *tx, scope, user_id).await?;
-    let record = user_passwords::upsert(&mut *tx, scope, user_id, &hash, must_change).await?;
     users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
     let revoked_sessions = sessions::revoke_for_user(&mut *tx, scope, user_id).await?;
     audit::append(
