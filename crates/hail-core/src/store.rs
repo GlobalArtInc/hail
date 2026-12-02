@@ -122,13 +122,25 @@ fn run_worker(mut conn: Connection, receiver: mpsc::Receiver<Message>) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+
+    struct ScratchDir(PathBuf);
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[tokio::test]
     async fn connection_runs_in_wal_mode_with_foreign_keys_enabled() {
-        let dir = std::env::temp_dir().join(format!("hail-store-unit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("unit.db")).unwrap();
+        let dir = ScratchDir(
+            std::env::temp_dir().join(format!("hail-store-unit-{}", std::process::id())),
+        );
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = Store::open(&dir.0.join("unit.db")).unwrap();
 
         let foreign_keys: i64 = store
             .call(|conn| Ok(conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?))
@@ -139,7 +151,6 @@ mod tests {
             .await
             .unwrap();
         store.close().await.unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(foreign_keys, 1);
         assert_eq!(journal, "wal");

@@ -121,6 +121,7 @@ impl PlainSettings {
             return Err(CoreError::NonFiniteSetting);
         }
         let owned_key = key.to_owned();
+        let bus = self.bus.clone();
         self.store
             .call(move |conn| {
                 conn.execute(
@@ -128,12 +129,10 @@ impl PlainSettings {
                      ON CONFLICT (key) DO UPDATE SET kind = excluded.kind, value = excluded.value",
                     (&owned_key, value.kind(), value.encode()),
                 )?;
+                bus.publish(CoreEvent::SettingsChanged { key: owned_key });
                 Ok(())
             })
             .await?;
-        self.bus.publish(CoreEvent::SettingsChanged {
-            key: key.to_owned(),
-        });
         Ok(())
     }
 

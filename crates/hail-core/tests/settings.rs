@@ -1,6 +1,6 @@
 mod common;
 
-use common::TempDir;
+use common::{TempDir, next};
 use hail_core::{Core, CoreConfig, CoreError, CoreEvent, SettingValue};
 
 #[tokio::test]
@@ -8,12 +8,12 @@ async fn write_emits_an_event_and_value_survives_a_restart() {
     let dir = TempDir::new();
     let core = Core::start(CoreConfig::new(dir.path())).unwrap();
     let mut events = core.subscribe().unwrap();
-    assert_eq!(events.recv().await, Some(CoreEvent::Started));
+    assert_eq!(next(&mut events).await, Some(CoreEvent::Started));
     let settings = core.settings();
 
     settings.set("ui.theme", "dark").await.unwrap();
     assert_eq!(
-        events.recv().await,
+        next(&mut events).await,
         Some(CoreEvent::SettingsChanged {
             key: "ui.theme".to_owned()
         })
@@ -88,4 +88,33 @@ async fn settings_handle_fails_cleanly_after_shutdown() {
     let settings = core.settings();
     core.shutdown().await.unwrap();
     assert!(settings.set("late", 1i64).await.is_err());
+}
+
+#[tokio::test]
+async fn write_and_event_survive_a_cancelled_set_future() {
+    let dir = TempDir::new();
+    let core = Core::start(CoreConfig::new(dir.path())).unwrap();
+    let mut events = core.subscribe().unwrap();
+    assert_eq!(next(&mut events).await, Some(CoreEvent::Started));
+    let settings = core.settings();
+
+    let mut write = Box::pin(settings.set("cancelled.write", true));
+    std::future::poll_fn(|cx| {
+        let _ = write.as_mut().poll(cx);
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(write);
+
+    assert_eq!(
+        next(&mut events).await,
+        Some(CoreEvent::SettingsChanged {
+            key: "cancelled.write".to_owned()
+        })
+    );
+    assert_eq!(
+        settings.get_bool("cancelled.write").await.unwrap(),
+        Some(true)
+    );
+    core.shutdown().await.unwrap();
 }

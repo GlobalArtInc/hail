@@ -26,3 +26,10 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }
+
+#[allow(dead_code)]
+pub async fn next(subscription: &mut hail_core::EventSubscription) -> Option<hail_core::CoreEvent> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), subscription.recv())
+        .await
+        .expect("timed out waiting for a core event")
+}

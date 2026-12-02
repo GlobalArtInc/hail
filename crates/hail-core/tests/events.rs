@@ -1,6 +1,6 @@
 mod common;
 
-use common::TempDir;
+use common::{TempDir, next};
 use hail_core::{Core, CoreConfig, CoreEvent};
 
 fn changed(key: &str) -> CoreEvent {
@@ -25,10 +25,10 @@ async fn subscribers_receive_events_in_send_order() {
     }
 
     for subscription in [&mut first, &mut second] {
-        assert_eq!(subscription.recv().await, Some(CoreEvent::Started));
+        assert_eq!(next(subscription).await, Some(CoreEvent::Started));
         for index in 0..5 {
             assert_eq!(
-                subscription.recv().await,
+                next(subscription).await,
                 Some(changed(&format!("key.{index}")))
             );
         }
@@ -45,21 +45,24 @@ async fn slow_subscriber_is_told_about_skipped_events_and_does_not_block_others(
     let settings = core.settings();
     let mut fast = core.subscribe().unwrap();
     let mut slow = core.subscribe().unwrap();
-    assert_eq!(fast.recv().await, Some(CoreEvent::Started));
+    assert_eq!(next(&mut fast).await, Some(CoreEvent::Started));
 
     for index in 0..10 {
         let key = format!("key.{index}");
         settings.set(&key, true).await.unwrap();
-        assert_eq!(fast.recv().await, Some(changed(&key)));
+        assert_eq!(next(&mut fast).await, Some(changed(&key)));
     }
 
-    assert_eq!(slow.recv().await, Some(CoreEvent::Started));
+    assert_eq!(next(&mut slow).await, Some(CoreEvent::Started));
     assert_eq!(
-        slow.recv().await,
+        next(&mut slow).await,
         Some(CoreEvent::EventsSkipped { count: 6 })
     );
     for index in 6..10 {
-        assert_eq!(slow.recv().await, Some(changed(&format!("key.{index}"))));
+        assert_eq!(
+            next(&mut slow).await,
+            Some(changed(&format!("key.{index}")))
+        );
     }
     core.shutdown().await.unwrap();
 }
@@ -69,7 +72,7 @@ async fn subscription_ends_after_shutdown() {
     let dir = TempDir::new();
     let core = Core::start(CoreConfig::new(dir.path())).unwrap();
     let mut subscription = core.subscribe().unwrap();
-    assert_eq!(subscription.recv().await, Some(CoreEvent::Started));
+    assert_eq!(next(&mut subscription).await, Some(CoreEvent::Started));
     core.shutdown().await.unwrap();
-    assert_eq!(subscription.recv().await, None);
+    assert_eq!(next(&mut subscription).await, None);
 }
