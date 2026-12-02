@@ -1,11 +1,15 @@
 #![allow(dead_code)]
 
+pub mod secrets;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+pub const TEST_KEK: &str = "3SU/yjSTHuyZxnKYIE6OhX7kdk9MpJJzFaUF7/QFN88=";
 
 pub fn admin_url() -> String {
     std::env::var("HAIL_TEST_DATABASE_URL")
