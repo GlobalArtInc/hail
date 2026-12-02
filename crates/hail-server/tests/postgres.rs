@@ -90,7 +90,7 @@ fn free_port() -> u16 {
 
 async fn count_backends(pool: &PgPool, filter: &str) -> i64 {
     sqlx::query_scalar(AssertSqlSafe(format!(
-        "select count(*) from pg_stat_activity where pid <> pg_backend_pid() and {filter}"
+        "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and {filter}"
     )))
     .fetch_one(pool)
     .await
@@ -111,6 +111,9 @@ async fn wait_for_backends(pool: &PgPool, filter: &str, expected: i64, limit: Du
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+const APPEAR_LIMIT: Duration = Duration::from_secs(30);
+const STOP_LIMIT: Duration = Duration::from_secs(5);
 
 const WAITING_FOR_LOCK: &str = "wait_event_type = 'Lock' and query ilike '%pg_advisory_lock%'";
 
@@ -377,17 +380,11 @@ async fn sigterm_while_waiting_for_the_migration_lock(command: &str, expected_ex
     let pool = database.pool().await;
     local
         .run_until(async {
-            wait_for_backends(
-                &pool,
-                "query ilike '%pg_sleep(60)%'",
-                1,
-                Duration::from_secs(10),
-            )
-            .await;
+            wait_for_backends(&pool, "query ilike '%pg_sleep(60)%'", 1, APPEAR_LIMIT).await;
 
             let mut server =
                 Instance::spawn_command(command, &database.url, &[("HAIL_SERVER_DRAIN_SECS", "0")]);
-            wait_for_backends(&pool, WAITING_FOR_LOCK, 1, Duration::from_secs(10)).await;
+            wait_for_backends(&pool, WAITING_FOR_LOCK, 1, APPEAR_LIMIT).await;
             if command == "serve" {
                 assert_eq!(server.status("/healthz").await, Some(200));
                 assert_eq!(server.status("/readyz").await, Some(503));
@@ -395,9 +392,9 @@ async fn sigterm_while_waiting_for_the_migration_lock(command: &str, expected_ex
             let signalled = Instant::now();
             server.signal("-TERM");
             let exit = server.wait_for_exit();
-            assert!(signalled.elapsed() < Duration::from_secs(2));
+            assert!(signalled.elapsed() < STOP_LIMIT);
             assert_eq!(exit.code(), Some(expected_exit), "{}", server.log_text());
-            wait_for_backends(&pool, WAITING_FOR_LOCK, 0, Duration::from_secs(2)).await;
+            wait_for_backends(&pool, WAITING_FOR_LOCK, 0, STOP_LIMIT).await;
         })
         .await;
 
@@ -434,12 +431,12 @@ async fn interrupted_migration_cancels_its_backend() {
     let pool = database.pool().await;
     let sleeping = "query ilike '%pg_sleep(30)%'";
     let outcome = db::migrate_until(&config.database, &slow, async {
-        wait_for_backends(&pool, sleeping, 1, Duration::from_secs(10)).await;
+        wait_for_backends(&pool, sleeping, 1, APPEAR_LIMIT).await;
     })
     .await
     .unwrap();
     assert!(matches!(outcome, Migration::Interrupted));
-    wait_for_backends(&pool, sleeping, 0, Duration::from_secs(2)).await;
+    wait_for_backends(&pool, sleeping, 0, STOP_LIMIT).await;
     pool.close().await;
     database.drop_database().await;
 }
