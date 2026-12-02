@@ -744,20 +744,34 @@ Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
   `credential_mode_unsupported`, `no_credentials` or `account_unusable`.
 - 429 `rate_limited` carries `Retry-After` (§10, credential delivery limits). 503 `unavailable` with
   `Retry-After: 5` means the database, the secret store or the audit log did not answer within 5 s, or
-  the server was already reading too many request bodies. 500
+  the server was already reading too many request bodies (64 per replica, shared with the OAuth forms
+  and the device endpoint; a request without a body never needs one). 500
   is `internal`, as on the other `/api/v1/me` endpoints.
+- A request counts against the session and user limits as soon as it is authenticated, before its body
+  is read. A request refused because no body reader was free, because of its body (400, 413, 415, 408)
+  or because the database did not answer still uses up that quota. This is deliberate: retries cannot
+  probe for free. Each replica tracks at most 10 000 sessions and 10 000 users at a time; while the
+  table is full, a session or user it does not track yet gets 429 with `Retry-After` until the oldest
+  window ends. More than 10 000 users fetching credentials in the same minute on one replica, for
+  example when every client reconnects after a PBX outage, therefore sees some 429s until windows end.
 - Every delivery is written to the audit log as `credentials_delivered` before the response is sent;
   if that row cannot be written, the password is withheld with 503. The event means the server released
-  the password, not that the client received it: the connection can still fail afterwards. Refusals
-  with a known account or a console session are audited as `credentials_denied` with an internal
-  `reason` in the details (`console_session`, `invalid_account_id`, `account_not_found`, `not_assigned`,
-  `credential_mode_unsupported`, `no_credentials`, `account_unusable`); the client sees only the public
-  code, so `not_assigned` and `account_not_found` look the same to it.
+  the password, not that the client received it: the connection can still fail afterwards. A console
+  session, an account id that is not a hyphenated UUID, and the 404 and 409 refusals are audited as
+  `credentials_denied` with an internal `reason` in the details (`console_session`,
+  `invalid_account_id`, `account_not_found`, `not_assigned`, `credential_mode_unsupported`,
+  `no_credentials`, `account_unusable`), up to the audited denials limit (§10). The target is the
+  account for the account refusals and empty (`null`) for `console_session` and `invalid_account_id`.
+  Rate limits, body errors, 503 and 500 are not audited. The client sees only the public code, so
+  `not_assigned` and `account_not_found` look the same to it.
 - The token, session, device and user are checked when the request arrives; the lookup, the secret read
   and the audit row follow without checking the session again, normally within milliseconds and at most
   within the 5 s store timeouts. A session revoked
   inside that window can still receive the password once. This is accepted: a static password the device
   has already copied stays valid until it is changed at the PBX anyway (S-ADR-4).
+- Known limitation: the server sets no `statement_timeout` or `lock_timeout`. When a lookup or an audit
+  row gives up after 5 s, only the server stops waiting; the statement keeps running in Postgres until
+  it finishes, for example until the lock it waits for is released.
 
 ### C-9. Events
 
