@@ -143,3 +143,7 @@ Conference (stage 3) is not drawn.
 - No external URLs: the only `https://` strings are the invalid input example and its error message on
   the SIP server form.
 - Keyboard: skip link, visible focus ring, tab order checked on the console and the app keypad.
+
+## Screenshots
+
+`screenshots/` holds PNG captures of the key screens in both themes (console at 1440 and 390 px, macOS windows at their real size), the empty, loading and error states, and three overview sheets (`sheet1.png` to `sheet3.png`).
