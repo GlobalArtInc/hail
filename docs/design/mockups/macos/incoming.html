@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incoming call · Hail for macOS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="macos.css">
+<link rel="stylesheet" href="../mock.css">
+<script src="../mock.js" defer></script>
+</head>
+<body class="desk">
+<main class="stage">
+<figure class="shot" data-state="default"><figcaption class="shot-caption">Incoming call window, always on top <span>400 × 152, top-right of the active screen</span></figcaption><div class="screen"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span><span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span class="num">Wed 2 Dec 10:14</span></span></div><div class="incoming-stack" style="position:absolute;top:44px;right:16px"><section class="incoming" role="alertdialog" aria-labelledby="in-PN" aria-describedby="in-PN-d">
+<div class="incoming-top"><span class="avatar avatar-lg">PN</span><div><span class="incoming-label"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.to">Incoming call to Sales line</span><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span>
+<h2 class="incoming-name" id="in-PN">Priya Nair</h2><span class="incoming-num" id="in-PN-d">Ext. 2002</span></div></div>
+<div class="incoming-actions"><button type="button" class="btn btn-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g transform="rotate(135 12 12)"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></g></svg><span data-i18n="app.incoming.decline">Decline</span></button><button type="button" class="btn btn-success" autofocus><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.answer">Answer</span></button></div>
+</section></div></div></figure><figure class="shot" data-state="waiting" hidden><figcaption class="shot-caption">Incoming call during a call <span>400 × 152</span></figcaption><div class="screen"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span><span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span class="num">Wed 2 Dec 10:14</span></span></div><div style="position:absolute;left:40px;top:80px" class="card card-pad"><p class="section-title"><span data-i18n="app.sidebar.on_call">On call</span>: Marcus Chen · 04:12</p></div><div class="incoming-stack" style="position:absolute;top:44px;right:16px"><section class="incoming" role="alertdialog" aria-labelledby="in-HW" aria-describedby="in-HW-d">
+<div class="incoming-top"><span class="avatar avatar-lg">HW</span><div><span class="incoming-label"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.to">Incoming call to Sales queue</span><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span>
+<h2 class="incoming-name" id="in-HW">Helena Weiss</h2><span class="incoming-num" id="in-HW-d">Ext. 4410</span></div></div>
+<div class="incoming-actions"><button type="button" class="btn btn-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g transform="rotate(135 12 12)"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></g></svg><span data-i18n="app.incoming.decline">Decline</span></button><button type="button" class="btn btn-success"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg><span data-i18n="app.incoming.hold_answer">Hold and answer</span></button></div>
+</section></div></div></figure><figure class="shot" data-state="stacked" hidden><figcaption class="shot-caption">Two calls arrive at once: windows stack <span>400 × 152 each</span></figcaption><div class="screen"><div class="menubar"><b>Hail</b><span><span data-i18n="app.menu.edit">Edit</span></span><span><span data-i18n="app.menu.call">Call</span></span><span><span data-i18n="app.menu.window">Window</span></span><span><span data-i18n="app.menu.help">Help</span></span><span class="status"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span class="num">Wed 2 Dec 10:14</span></span></div><div class="incoming-stack" style="position:absolute;top:44px;right:16px"><section class="incoming" role="alertdialog" aria-labelledby="in-HW" aria-describedby="in-HW-d">
+<div class="incoming-top"><span class="avatar avatar-lg">HW</span><div><span class="incoming-label"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.to">Incoming call to Sales queue</span><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span>
+<h2 class="incoming-name" id="in-HW">Helena Weiss</h2><span class="incoming-num" id="in-HW-d">Ext. 4410</span></div></div>
+<div class="incoming-actions"><button type="button" class="btn btn-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g transform="rotate(135 12 12)"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></g></svg><span data-i18n="app.incoming.decline">Decline</span></button><button type="button" class="btn btn-success" autofocus><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.answer">Answer</span></button></div>
+</section><section class="incoming" role="alertdialog" aria-labelledby="in-num" aria-describedby="in-num-d">
+<div class="incoming-top"><span class="avatar avatar-lg">#</span><div><span class="incoming-label"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.to">Incoming call to Sales line</span><span class="badge badge-dev dev-only"><span data-i18n="common.dev.badge">DEV</span></span></span>
+<h2 class="incoming-name" id="in-num">+1 555 0142</h2><span class="incoming-num" id="in-num-d">Not in your directory</span></div></div>
+<div class="incoming-actions"><button type="button" class="btn btn-danger"><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g transform="rotate(135 12 12)"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></g></svg><span data-i18n="app.incoming.decline">Decline</span></button><button type="button" class="btn btn-success" autofocus><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h3l1.6 4.4-2.1 1.4a11 11 0 0 0 6.2 6.2l1.4-2.1 4.4 1.6v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.7a2 2 0 0 1 2-2.2z"/></svg><span data-i18n="app.incoming.answer">Answer</span></button></div>
+</section></div></div></figure>
+</main>
+
+<details class="mock-panel">
+<summary>Mockup controls</summary>
+<div class="mock-body">
+<fieldset><legend>Theme</legend>
+<label><input type="radio" name="mock-theme" id="mock-theme-auto" value="auto" checked> System</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-light" value="light"> Light</label>
+<label><input type="radio" name="mock-theme" id="mock-theme-dark" value="dark"> Dark</label>
+</fieldset>
+<label><input type="checkbox" id="mock-dev"> Server reports <code>dev_mode: true</code></label>
+<div><p class="mock-note">State</p><div class="mock-states"><a href="?state=default">Idle</a><a href="?state=waiting">During a call</a><a href="?state=stacked">Stacked</a></div></div>
+<p class="mock-note">A separate floating panel per call. It takes keyboard focus only when clicked, so typing elsewhere never answers a call.</p>
+<a href="../index.html">All mockups</a>
+</div>
+</details>
+</body>
+</html>
