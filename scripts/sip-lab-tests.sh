@@ -9,7 +9,12 @@ runner_image="localhost/hail-interop-sipp:local"
 target_volume="hail-sip-lab-target"
 registry_volume="hail-sip-lab-registry"
 network="hail-interop_lab"
+asterisk="hail-interop-asterisk"
+toolchain="1.99.1"
 wait_seconds="${SIP_LAB_WAIT_SECONDS:-180}"
+state_dir="${TMPDIR:-/tmp}/hail-sip-lab-$(id -u)"
+lock_dir="$state_dir/lock"
+owned_file="$state_dir/owned"
 export PODMAN_COMPOSE_WARNING_LOGS=false
 
 compose() {
@@ -22,14 +27,39 @@ usage: sip-lab-tests.sh [up|run|down|clean]
 
   (none)  bring the lab up, run the hail-sip lab tests, always bring the lab down
   up      generate certificates, start Asterisk, build the SIPp and builder images
-  run     build the lab tests for Linux and run them inside the lab network
-  down    stop the lab and remove its volumes (interop/run.sh down)
+  run     build the lab tests for Linux and run them inside the lab network;
+          extra arguments go to the test binary (for example a test name filter)
+  down    remove the container and network that 'up' created, nothing else
   clean   remove the build cache volumes and the builder image
 USAGE
 }
 
+take_lock() {
+    local holder
+    mkdir -p "$state_dir"
+    if ! mkdir "$lock_dir" 2>/dev/null; then
+        holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+            echo "lab is busy: sip-lab-tests.sh is already running as pid $holder (lock $lock_dir)" >&2
+            exit 3
+        fi
+        rm -rf "$lock_dir"
+        if ! mkdir "$lock_dir" 2>/dev/null; then
+            echo "lab is busy: another sip-lab-tests.sh took the lock $lock_dir" >&2
+            exit 3
+        fi
+    fi
+    echo "$$" >"$lock_dir/pid"
+}
+
+release_lock() {
+    if [ "$(cat "$lock_dir/pid" 2>/dev/null || true)" = "$$" ]; then
+        rm -rf "$lock_dir"
+    fi
+}
+
 asterisk_state() {
-    podman inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' hail-interop-asterisk 2>/dev/null || echo "missing -"
+    podman inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' "$asterisk" 2>/dev/null || echo "missing -"
 }
 
 wait_asterisk() {
@@ -53,7 +83,20 @@ wait_asterisk() {
     done
 }
 
+remember() {
+    if ! grep -qx "$1" "$owned_file" 2>/dev/null; then
+        echo "$1" >>"$owned_file"
+    fi
+}
+
 cmd_up() {
+    mkdir -p "$state_dir"
+    if ! podman network exists "$network"; then
+        remember network
+    fi
+    if ! podman container exists "$asterisk"; then
+        remember asterisk
+    fi
     "$interop/certs/gen.sh"
     compose up -d asterisk
     wait_asterisk
@@ -75,6 +118,7 @@ cmd_run() {
         -v "$repo:/src:ro" \
         -v "$target_volume:/target" \
         -v "$registry_volume:/usr/local/cargo/registry" \
+        -e RUSTUP_TOOLCHAIN="$toolchain" \
         -e CARGO_TARGET_DIR=/target \
         -e CARGO_INCREMENTAL=0 \
         -e CARGO_PROFILE_DEV_DEBUG=0 \
@@ -95,11 +139,23 @@ cmd_run() {
         -v "$fixtures:/fixtures:ro" \
         --entrypoint "$executable" \
         "$runner_image" \
-        --ignored --test-threads=1
+        --ignored --test-threads=1 "$@"
 }
 
 cmd_down() {
-    "$interop/run.sh" down
+    local attached
+    if grep -qx asterisk "$owned_file" 2>/dev/null; then
+        compose rm -s -f asterisk
+    fi
+    if grep -qx network "$owned_file" 2>/dev/null && podman network exists "$network"; then
+        attached="$(podman ps -a --filter "network=$network" --format '{{.Names}}')"
+        if [ -n "$attached" ]; then
+            echo "leaving $network in place; still used by: $attached" >&2
+        else
+            podman network rm "$network" >/dev/null
+        fi
+    fi
+    rm -f "$owned_file"
 }
 
 cmd_clean() {
@@ -116,15 +172,21 @@ finish() {
             status=1
         fi
     fi
+    release_lock
     exit "$status"
 }
 
 case "${1:-}" in
-    up) cmd_up ;;
-    run) cmd_run ;;
-    down) cmd_down ;;
-    clean) cmd_clean ;;
+    up | run | down | clean)
+        take_lock
+        trap release_lock EXIT
+        trap 'exit 130' INT TERM
+        command="$1"
+        shift
+        "cmd_$command" "$@"
+        ;;
     "")
+        take_lock
         trap finish EXIT
         trap 'exit 130' INT TERM
         cmd_up
