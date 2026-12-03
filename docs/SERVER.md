@@ -200,10 +200,10 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   At `signin.lockout_threshold` failures (default 10) the name is paused on that network for
   `lockout_base_secs` (60 s), doubling with every further failure up to `lockout_max_secs` (15 min).
   A successful sign-in from the network clears its counter.
-- **Per name.** After 100 consecutive failures for a name, sign-in by that name is blocked for networks
-  (/24, /64) with no successful sign-in to the account in the last 90 days. The block lifts after 15
-  minutes without failures, by a password reset by an admin, or by the admin unlock command. While it
-  holds, the response is `invalid_credentials`. The numbers are `name_lockout_threshold`,
+- **Per name.** After 100 failures for a name within the window, sign-in by that name is blocked for
+  networks (/24, /64) with no successful sign-in to the account in the last 90 days. The block lifts
+  after 15 minutes without failures, by a password reset by an admin, or by the admin unlock command.
+  While it holds, the response is `invalid_credentials`. The numbers are `name_lockout_threshold`,
   `known_network_ttl_days` and `lockout_max_secs`. A network becomes known to a name with a successful
   sign-in from it; each account keeps its `known_networks_per_user` (20) most recent known networks,
   and a request without a client address never comes from a known one. Attempts from a known network
@@ -213,8 +213,10 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   account's known networks; a password change by the user does neither.
 - **Quiet window.** A counter starts again from zero once `failure_window_secs` (15 min) have passed
   since both its last failure and the end of its pause. A paused or blocked attempt runs no Argon2,
-  changes no counter and answers exactly like a wrong password; the answer never depends on whether a
-  network is known.
+  changes no counter and answers exactly like a wrong password. Body, status, headers and metrics never
+  depend on whether a network is known. The response time does while a name block holds: from an
+  unknown network the answer comes at once, without Argon2, from a known one after the full check. Only
+  someone sending from that same network sees the difference.
 - **Per address.** Each replica answers at most `failed_attempts_per_minute` (20) failed
   `/oauth/challenge` requests per client address and minute, then 429 with `Retry-After`.
 - **Hashing.** Argon2id with the configured cost; at most `hash_concurrency` hashes run at once and
@@ -225,6 +227,11 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `signin_failure_key`), created once at the first start by whichever replica gets there first. A new
   key (after the old one was deleted) starts every counter and known network afresh. A key reference
   whose secret is missing stops the start.
+- **Lock order.** Every sign-in path takes row locks in this order: `signin_session`, `user_password`,
+  sign-in codes, `app_user`, `device`, `session`, `refresh_family`, `signin_failure` (network counter
+  before name counter), `known_network`. A password reset or change takes `user_password` first; a code
+  exchange does not touch `user_password`. Every new path, such as admin disable and unlock (ROADMAP
+  S11b), must follow this order.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -254,7 +261,7 @@ account leave no event.
 | Event | Actor | When | Details |
 |---|---|---|---|
 | `sign_in_succeeded` | `user:<id>` | A code is issued | `device_id` |
-| `sign_in_failed` | `user:<id>` | A failed answer for an existing account, at most 20 a minute per user | `reason`: `wrong_password`, `no_password`, `disabled`, `changed_during_check`; `username_key` |
+| `sign_in_failed` | `user:<id>` | A failed answer for an existing account, at most 20 a minute per user | `reason`: `wrong_password`, `no_password`, `disabled`, `changed_during_check`; `username_key`, except for `disabled` |
 | `sign_in_locked` | `user:<id>` | A counter of an existing account reaches its threshold, at most 20 a minute per user | `locked_until`, `failures`, `scopes` (`network`, `name`), `username_key` |
 | `password_changed` | `user:<id>` | The forced change step succeeds | `revoked_sessions`, `forced` |
 | `password_reset` | `system` or `user:<id>` | An administrator resets a password | `must_change`, `policy_checked`, `revoked_sessions`, `deleted_codes`, `forgotten_networks` |
@@ -727,10 +734,10 @@ Errors:
 - Control characters in `method` or `device_id` are `invalid_request`; in a `secret` field they are
   `invalid_request` and end the session; in a `text` field such as the user name they are an ordinary
   wrong answer.
-- After 100 consecutive failures for a name, sign-in by that name is blocked for networks (/24, /64)
-  with no successful sign-in to the account in the last 90 days. The block lifts after 15 minutes
-  without failures, by a password reset by an admin, or by the admin unlock command. While it holds,
-  the response is `invalid_credentials`. Limits and settings: §4 "Password sign-in".
+- After 100 failures for a name within the window, sign-in by that name is blocked for networks
+  (/24, /64) with no successful sign-in to the account in the last 90 days. The block lifts after 15
+  minutes without failures, by a password reset by an admin, or by the admin unlock command. While it
+  holds, the response is `invalid_credentials`. Limits and settings: §4 "Password sign-in".
 - `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last
   request and at the latest 30 minutes after the first; ends when a code is issued, on a terminal
   error, and after 5 failed inputs; bound to client ID, PKCE challenge and, from stage 3, the DPoP key.
