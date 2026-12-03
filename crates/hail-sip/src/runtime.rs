@@ -1143,13 +1143,13 @@ impl EngineCtx {
     }
 
     fn ensure_no_referral(&self, call: CallId) -> Result<(), EngineError> {
-        let pending = self
+        let referring = self
             .state
             .borrow()
             .calls
             .get(&call)
-            .is_some_and(|entry| matches!(entry.referral, Referral::Pending(_)));
-        if pending {
+            .is_some_and(|entry| entry.referral != Referral::None);
+        if referring {
             return Err(EngineError::Busy);
         }
         Ok(())
@@ -1474,10 +1474,10 @@ impl EngineCtx {
             let Some(entry) = state.calls.get_mut(&call) else {
                 return;
             };
-            if !matches!(entry.referral, Referral::Pending(_)) {
+            let referral = std::mem::replace(&mut entry.referral, Referral::None);
+            if !matches!(referral, Referral::Pending(_)) {
                 return;
             }
-            entry.referral = Referral::None;
             call
         };
         let status = reason::status_code(&text).filter(|status| *status >= 300);
@@ -1765,7 +1765,7 @@ impl EngineCtx {
                 sip_status,
             },
         };
-        if transferred && matches!(entry.referral, Referral::Pending(_)) {
+        if transferred {
             self.emit(EngineEvent::TransferProgress {
                 call,
                 state: TransferState::Succeeded,

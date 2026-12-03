@@ -149,6 +149,16 @@ fn an_attended_transfer_refers_with_replaces_for_the_consultation_call() {
     });
 }
 
+fn failed(event: &EngineEvent) -> bool {
+    matches!(
+        event,
+        EngineEvent::TransferProgress {
+            state: TransferState::Failed { .. },
+            ..
+        }
+    )
+}
+
 #[test]
 fn a_transfer_without_an_outcome_fails_at_the_deadline_and_keeps_the_call() {
     let _guard = exclusive();
@@ -156,49 +166,35 @@ fn a_transfer_without_an_outcome_fails_at_the_deadline_and_keeps_the_call() {
     let mut peer = Peer::new("2002");
     block_on(async {
         let (call, _) = connect(&mut bench, &mut peer, true).await;
-        for accepted in [false, true] {
+        bench
+            .engine
+            .transfer_blind(call, TARGET)
+            .expect("queued")
+            .await
+            .expect("referred");
+        let sent = Instant::now();
+        assert_eq!(
             bench
                 .engine
                 .transfer_blind(call, TARGET)
                 .expect("queued")
-                .await
-                .expect("referred");
-            let sent = Instant::now();
-            assert_eq!(
-                bench
-                    .engine
-                    .transfer_blind(call, TARGET)
-                    .expect("queued")
-                    .await,
-                Err(EngineError::Busy)
-            );
-            let refer = peer.next(|message| message.is("REFER"));
-            if accepted {
-                peer.reply(&refer, 202, "Accepted", "", None);
-            }
-            let events = until(&mut bench.events, |event| {
-                matches!(
-                    event,
-                    EngineEvent::TransferProgress {
-                        state: TransferState::Failed { .. },
-                        ..
-                    }
-                )
-            })
-            .await;
-            let waited = sent.elapsed();
-            assert_eq!(
-                progress(&events, call),
-                [
-                    TransferState::Trying,
-                    TransferState::Failed { status: None }
-                ]
-            );
-            assert!(
-                (Duration::from_millis(900)..Duration::from_millis(2_600)).contains(&waited),
-                "{waited:?}"
-            );
-        }
+                .await,
+            Err(EngineError::Busy)
+        );
+        peer.next(|message| message.is("REFER"));
+        let events = until(&mut bench.events, failed).await;
+        let waited = sent.elapsed();
+        assert_eq!(
+            progress(&events, call),
+            [
+                TransferState::Trying,
+                TransferState::Failed { status: None }
+            ]
+        );
+        assert!(
+            (Duration::from_millis(900)..Duration::from_millis(2_600)).contains(&waited),
+            "{waited:?}"
+        );
         let snapshot = bench
             .engine
             .snapshot()
@@ -213,6 +209,55 @@ fn a_transfer_without_an_outcome_fails_at_the_deadline_and_keeps_the_call() {
             .expect("queued")
             .await
             .expect("hung up");
+        bench.engine.shutdown().await;
+    });
+}
+
+#[test]
+fn an_outcome_after_the_deadline_is_reported_once_and_frees_the_call_for_a_new_transfer() {
+    let _guard = exclusive();
+    let mut bench = bench(|engine, _| engine.transfer_outcome_timeout = Duration::from_secs(1));
+    let mut peer = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut peer, true).await;
+        let mut events = Vec::new();
+        for late in ["486 Busy Here", "200 OK"] {
+            bench
+                .engine
+                .transfer_blind(call, TARGET)
+                .expect("queued")
+                .await
+                .expect("referred");
+            let refer = peer.next(|message| message.is("REFER"));
+            peer.reply(&refer, 202, "Accepted", "", None);
+            peer.notify("180 Ringing", false);
+            events.extend(until(&mut bench.events, failed).await);
+            assert_eq!(
+                bench
+                    .engine
+                    .transfer_blind(call, TARGET)
+                    .expect("queued")
+                    .await,
+                Err(EngineError::Busy)
+            );
+            peer.notify(late, true);
+        }
+        peer.until_seen(|message| message.is("BYE"));
+        events.extend(until(&mut bench.events, ended(call)).await);
+        assert_eq!(
+            progress(&events, call),
+            [
+                TransferState::Trying,
+                TransferState::Failed { status: None },
+                TransferState::Trying,
+                TransferState::Failed { status: None },
+                TransferState::Succeeded
+            ]
+        );
+        assert_eq!(
+            events.last().map(seen),
+            Some(Seen::Ended(call, TerminationReason::Transferred, None))
+        );
         bench.engine.shutdown().await;
     });
 }

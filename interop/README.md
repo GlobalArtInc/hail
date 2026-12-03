@@ -134,7 +134,8 @@ One-off calls from another user: mount your own `config` and `accounts` over `/e
 ## Known limitations of the Hail SIP engine
 
 Found with the lab and the scripted peers. The vendored baresip and libre are not patched, so the
-first, fourth and fifth items stay until upstream changes or the engine stops relying on that code.
+first, fourth, fifth and sixth items stay until upstream changes or the engine stops relying on that
+code.
 
 - A REFER inside the early dialog of an incoming call that is still ringing is answered 202 by
   baresip, which moves the call to its transfer state before the engine sees the request. The engine
@@ -156,6 +157,15 @@ first, fourth and fifth items stay until upstream changes or the engine stops re
   queued DTMF waits. A re-INVITE without any response ends the call after 32 seconds. After a 491
   libre retries a few seconds later; when the engine looks at the call before that retry, it treats
   the 491 as a refusal, rolls the hold state back and the app may try again.
+- An outgoing transfer whose result does not arrive within `transfer_outcome_timeout` (90 seconds by
+  default, 1 to 300) is reported as `Failed` without a status. baresip does not pass on the
+  provisional NOTIFYs, so a target that keeps ringing looks the same as a party that never reports. A
+  result that comes after the deadline is still used: a success is reported as `Succeeded` and the call
+  ends as `Transferred`; a failure is not reported a second time. Until such a result comes or the call
+  ends, a new transfer of the same call returns `Busy`, because the first one may still complete. When
+  the transferred party never answers the REFER, or its subscription ends with an error, baresip does
+  not tell the engine, so that call cannot be transferred again; it can still be held, resumed or hung
+  up.
 
 ## Adding a PBX
 

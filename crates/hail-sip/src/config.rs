@@ -48,7 +48,7 @@ impl EngineConfig {
     pub const DEFAULT_EVENT_BUFFER: usize = 256;
     pub const DEFAULT_COMMAND_QUEUE: usize = 64;
     pub const DEFAULT_TRANSFER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-    pub const DEFAULT_TRANSFER_OUTCOME_TIMEOUT: Duration = Duration::from_secs(32);
+    pub const DEFAULT_TRANSFER_OUTCOME_TIMEOUT: Duration = Duration::from_secs(90);
 }
 
 impl Default for EngineConfig {
