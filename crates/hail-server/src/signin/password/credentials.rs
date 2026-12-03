@@ -277,16 +277,6 @@ async fn accept(
             .await;
     };
     forget(session.connection(), scope, &keys, &lockout).await?;
-    if let Some(known) = &keys.known {
-        known_networks::record(session.connection(), scope, known, user.id, attempt.now()).await?;
-        known_networks::keep_latest(
-            session.connection(),
-            scope,
-            user.id,
-            lockout.kept_networks(),
-        )
-        .await?;
-    }
     if let Some(hash) = rehash {
         user_passwords::rehash(session.connection(), scope, user.id, &current.hash, &hash).await?;
     }
@@ -301,6 +291,16 @@ async fn accept(
                 .await?;
         }
         return session.deny().await;
+    }
+    if let Some(known) = &keys.known {
+        known_networks::record(session.connection(), scope, known, user.id, attempt.now()).await?;
+        known_networks::keep_latest(
+            session.connection(),
+            scope,
+            user.id,
+            lockout.kept_networks(),
+        )
+        .await?;
     }
     if current.must_change || user_must_change {
         return session

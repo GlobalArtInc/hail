@@ -6,8 +6,10 @@ use hail_proto::Secret;
 use hail_server::passwords::{self, PolicyCheck, Reset};
 use hail_server::signin::{LockoutPolicy, NetworkGroup, SigninSettings};
 use hail_server::store::audit::AuditActor;
+use hail_server::store::users;
 use signin_support::{
-    Options, PASSWORD, SigninHarness, assert_step, code_of, fail, without_session,
+    Options, PASSWORD, SigninHarness, assert_oauth_error, assert_step, code_of, fail,
+    without_session,
 };
 use time::Duration;
 
@@ -261,6 +263,77 @@ async fn sign_ins_without_a_client_address_record_no_network() {
     assert!(
         key.known_network(scope, "ada@example.com", &NetworkGroup::Unknown)
             .is_none()
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_right_password_of_a_disabled_account_records_no_network() {
+    let harness = SigninHarness::new().await;
+    let ada = harness.user("ada@example.com", Some(PASSWORD), false).await;
+    users::disable(&harness.pool, &harness.scope, ada)
+        .await
+        .unwrap();
+    let reply = harness
+        .attempt_from("ada@example.com", PASSWORD, HOME)
+        .await;
+    assert_oauth_error(&reply, 403, "access_denied");
+    assert!(harness.known_since("ada@example.com", HOME).await.is_none());
+    assert_eq!(harness.count("select count(*) from known_network").await, 0);
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn trimming_skips_a_network_another_transaction_holds_until_the_next_sign_in() {
+    let harness = SigninHarness::with(Options {
+        settings: SigninSettings {
+            policy: Default::default(),
+            lockout: LockoutPolicy {
+                known_networks_per_user: 1,
+                ..LockoutPolicy::default()
+            },
+        },
+        ..Options::default()
+    })
+    .await;
+    harness.user("ada@example.com", Some(PASSWORD), false).await;
+    code_of(
+        &harness
+            .attempt_from("ada@example.com", PASSWORD, HOME)
+            .await,
+    );
+    harness.clock.advance(Duration::seconds(1));
+    let held = harness.known_key("ada@example.com", HOME).await;
+    let mut holder = harness.pool.begin().await.unwrap();
+    sqlx::query("select 1 from known_network where org_id = $1 and network_key = $2 for update")
+        .bind(harness.scope.org_id())
+        .bind(held.as_slice())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        harness.attempt_from("ada@example.com", PASSWORD, ELSEWHERE),
+    )
+    .await
+    .expect("the sign-in waited for a known network another transaction holds");
+    code_of(&reply);
+    holder.rollback().await.unwrap();
+    assert!(harness.known_since("ada@example.com", HOME).await.is_some());
+    harness.clock.advance(Duration::seconds(1));
+    code_of(
+        &harness
+            .attempt_from("ada@example.com", PASSWORD, ELSEWHERE)
+            .await,
+    );
+    assert!(harness.known_since("ada@example.com", HOME).await.is_none());
+    assert!(
+        harness
+            .known_since("ada@example.com", ELSEWHERE)
+            .await
+            .is_some()
     );
     harness.finish().await;
 }

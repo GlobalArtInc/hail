@@ -51,9 +51,9 @@ pub async fn keep_latest<'c>(
     limit: i64,
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
-        "delete from known_network where org_id = $1 and user_id = $2 and network_key not in \
+        "delete from known_network where org_id = $1 and user_id = $2 and network_key in \
          (select network_key from known_network where org_id = $1 and user_id = $2 \
-         order by last_success_at desc, network_key limit $3)",
+         order by last_success_at desc, network_key offset $3 for update skip locked)",
     )
     .bind(scope.org_id())
     .bind(user_id)

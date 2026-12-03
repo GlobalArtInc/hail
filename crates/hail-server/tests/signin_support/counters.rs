@@ -25,17 +25,23 @@ impl SigninHarness {
         passwords::reset_password(&self.pool, &self.scope, self.signin.hasher(), &key, reset).await
     }
 
-    pub async fn known_since(&self, username: &str, peer: &str) -> Option<OffsetDateTime> {
+    pub async fn known_key(&self, username: &str, peer: &str) -> TokenHash {
         let key = self.signin.failure_key(&self.scope).await.unwrap();
         let address = peer.parse::<SocketAddr>().unwrap().ip();
-        let known = key
-            .known_network(&self.scope, username, &NetworkGroup::of(Some(address)))
-            .unwrap();
-        sqlx::query_scalar("select last_success_at from known_network where network_key = $1")
-            .bind(known.as_slice())
-            .fetch_optional(&self.pool)
-            .await
+        key.known_network(&self.scope, username, &NetworkGroup::of(Some(address)))
             .unwrap()
+    }
+
+    pub async fn known_since(&self, username: &str, peer: &str) -> Option<OffsetDateTime> {
+        let known = self.known_key(username, peer).await;
+        sqlx::query_scalar(
+            "select last_success_at from known_network where org_id = $1 and network_key = $2",
+        )
+        .bind(self.scope.org_id())
+        .bind(known.as_slice())
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap()
     }
 
     pub async fn failures(&self, key: &TokenHash) -> Option<FailureState> {
