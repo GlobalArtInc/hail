@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use hail_proto::auth::OAuthErrorCode;
+use zeroize::Zeroizing;
 
 use super::rate_limit::{self, ANY_CLIENT, Decision, LimitKey};
 use super::{Failure, OAuthState, UNKNOWN_CLIENT, read_form};
@@ -15,12 +16,16 @@ use crate::http::PeerAddr;
 pub(super) struct Admitted {
     address: Option<IpAddr>,
     pub(super) parts: Parts,
-    pub(super) form: Result<String, Failure>,
+    pub(super) form: Result<Zeroizing<String>, Failure>,
 }
 
 impl Admitted {
     pub(super) fn key(&self, client: &'static str) -> LimitKey {
         LimitKey::new(self.address, client)
+    }
+
+    pub(super) fn address(&self) -> Option<IpAddr> {
+        self.address
     }
 }
 
@@ -33,7 +38,7 @@ impl OAuthState {
         rate_limit::client_ip(peer, request.headers(), &self.trusted_proxies)
     }
 
-    fn limited(&self, decision: Decision) -> Option<Response> {
+    pub(super) fn limited(&self, decision: Decision) -> Option<Response> {
         let Decision::Limit { retry_after_secs } = decision else {
             return None;
         };

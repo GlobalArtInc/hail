@@ -1,3 +1,5 @@
+mod signin;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -14,6 +16,8 @@ use sqlx::postgres::PgConnectOptions;
 use tracing::level_filters::LevelFilter;
 use url::Url;
 use zeroize::Zeroizing;
+
+pub use signin::SigninConfig;
 
 pub const ENV_PREFIX: &str = "HAIL_";
 
@@ -75,6 +79,21 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_CREDENTIALS_PER_MINUTE",
     "HAIL_CREDENTIALS_PER_USER_PER_MINUTE",
     "HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE",
+    "HAIL_SIGNIN_ARGON2_MEMORY_KIB",
+    "HAIL_SIGNIN_ARGON2_ITERATIONS",
+    "HAIL_SIGNIN_ARGON2_PARALLELISM",
+    "HAIL_SIGNIN_HASH_CONCURRENCY",
+    "HAIL_SIGNIN_HASH_QUEUE",
+    "HAIL_SIGNIN_MAX_PASSWORD_BYTES",
+    "HAIL_SIGNIN_MIN_PASSWORD_CHARS",
+    "HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE",
+    "HAIL_SIGNIN_LOCKOUT_THRESHOLD",
+    "HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD",
+    "HAIL_SIGNIN_LOCKOUT_BASE_SECS",
+    "HAIL_SIGNIN_LOCKOUT_MAX_SECS",
+    "HAIL_SIGNIN_FAILURE_WINDOW_SECS",
+    "HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS",
+    "HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -145,6 +164,7 @@ pub struct Config {
     pub secrets: SecretsConfig,
     pub tokens: TokenConfig,
     pub credentials: CredentialsConfig,
+    pub signin: SigninConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +338,7 @@ struct RawConfig {
     secrets: RawSecrets,
     tokens: RawTokens,
     credentials: RawCredentials,
+    signin: signin::RawSignin,
 }
 
 #[derive(Deserialize, Default)]
@@ -505,6 +526,7 @@ impl RawConfig {
                     .audited_denials_per_minute
                     .or(self.credentials.audited_denials_per_minute),
             },
+            signin: self.signin.overlay(top.signin),
         }
     }
 
@@ -648,6 +670,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
                 "HAIL_CREDENTIALS_AUDITED_DENIALS_PER_MINUTE",
             )?,
         },
+        signin: signin::from_env(env)?,
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
     layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
@@ -1115,6 +1138,7 @@ impl Config {
         let secrets = resolve_secrets(raw.secrets)?;
         let tokens = parse_tokens(&raw.tokens)?;
         let credentials = parse_credentials(&raw.credentials)?;
+        let signin = signin::parse(&raw.signin)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1136,6 +1160,7 @@ impl Config {
             secrets,
             tokens,
             credentials,
+            signin,
         })
     }
 }
@@ -1681,6 +1706,200 @@ mod tests {
             .to_string();
         assert!(error.contains("per_hour"), "{error}");
         assert!(unknown_env_keys(&env(&[("HAIL_CREDENTIALS_PER_MINUTE", "1")])).is_empty());
+    }
+
+    #[test]
+    fn signin_settings_default_to_owasp_argon2_and_load_from_file_and_env() {
+        let defaults = Config::load(None, &env(&[("HAIL_DATABASE_URL", ENV_URL)])).unwrap();
+        assert_eq!(defaults.signin, SigninConfig::default());
+        assert_eq!(
+            (
+                defaults.signin.argon2_memory_kib,
+                defaults.signin.argon2_iterations,
+                defaults.signin.argon2_parallelism
+            ),
+            (19_456, 2, 1)
+        );
+        assert_eq!(defaults.signin.max_password_bytes, 1024);
+        assert_eq!(defaults.signin.min_password_chars, 12);
+        assert_eq!(defaults.signin.failed_attempts_per_minute, 20);
+        assert_eq!(defaults.signin.lockout_threshold, 10);
+        assert_eq!(defaults.signin.name_lockout_threshold, 100);
+        assert_eq!(
+            defaults.signin.known_network_ttl,
+            Duration::from_secs(90 * 24 * 3600)
+        );
+        assert_eq!(defaults.signin.known_networks_per_user, 20);
+        assert!(defaults.signin.hash_concurrency >= 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "hail.toml",
+            "[signin]\nargon2_memory_kib = 47104\nargon2_iterations = 1\nlockout_threshold = 5\nhash_queue = 8\nknown_network_ttl_days = 30\n",
+        );
+        let config = Config::load(
+            Some(&path),
+            &env(&[
+                ("HAIL_DATABASE_URL", ENV_URL),
+                ("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "7"),
+                ("HAIL_SIGNIN_HASH_CONCURRENCY", "3"),
+                ("HAIL_SIGNIN_LOCKOUT_MAX_SECS", "600"),
+                ("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "5"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.signin.argon2_memory_kib, 47_104);
+        assert_eq!(config.signin.argon2_iterations, 1);
+        assert_eq!(config.signin.lockout_threshold, 7);
+        assert_eq!(config.signin.hash_concurrency, 3);
+        assert_eq!(config.signin.hash_queue, 8);
+        assert_eq!(config.signin.lockout_max, Duration::from_secs(600));
+        let hash = config.signin.hash_settings();
+        assert_eq!((hash.memory_kib, hash.concurrency), (47_104, 3));
+        assert_eq!(config.signin.settings().lockout.threshold, 7);
+        let lockout = config.signin.settings().lockout;
+        assert_eq!(lockout.known_network_ttl, time::Duration::days(30));
+        assert_eq!(lockout.known_networks_per_user, 5);
+    }
+
+    #[test]
+    fn signin_settings_outside_their_bounds_are_rejected() {
+        let load = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("HAIL_DATABASE_URL", ENV_URL)];
+            all.extend_from_slice(pairs);
+            Config::load(None, &env(&all)).map(|config| config.signin)
+        };
+        assert!(
+            load(&[
+                ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7168"),
+                ("HAIL_SIGNIN_ARGON2_ITERATIONS", "5")
+            ])
+            .is_ok()
+        );
+        for (days, kept) in [("1", "1"), ("365", "1000")] {
+            let edge = load(&[
+                ("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", days),
+                ("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", kept),
+            ]);
+            assert!(edge.is_ok(), "{days} {kept}");
+        }
+        for (pairs, name) in [
+            (
+                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7167")],
+                "signin.argon2_memory_kib",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "262145")],
+                "signin.argon2_memory_kib",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_ITERATIONS", "11")],
+                "signin.argon2_iterations",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "262144"),
+                    ("HAIL_SIGNIN_ARGON2_ITERATIONS", "5"),
+                ],
+                "at most",
+            ),
+            (
+                vec![("HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD", "100001")],
+                "signin.name_lockout_threshold",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "50"),
+                    ("HAIL_SIGNIN_NAME_LOCKOUT_THRESHOLD", "20"),
+                ],
+                "signin.name_lockout_threshold",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_ITERATIONS", "0")],
+                "signin.argon2_iterations",
+            ),
+            (
+                vec![("HAIL_SIGNIN_ARGON2_PARALLELISM", "17")],
+                "signin.argon2_parallelism",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_ARGON2_MEMORY_KIB", "7168"),
+                    ("HAIL_SIGNIN_ARGON2_ITERATIONS", "4"),
+                ],
+                "OWASP",
+            ),
+            (
+                vec![("HAIL_SIGNIN_HASH_CONCURRENCY", "0")],
+                "signin.hash_concurrency",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", "0")],
+                "signin.known_network_ttl_days",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS", "366")],
+                "signin.known_network_ttl_days",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "0")],
+                "signin.known_networks_per_user",
+            ),
+            (
+                vec![("HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER", "1001")],
+                "signin.known_networks_per_user",
+            ),
+            (
+                vec![("HAIL_SIGNIN_HASH_QUEUE", "10001")],
+                "signin.hash_queue",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "63")],
+                "signin.max_password_bytes",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "4097")],
+                "signin.max_password_bytes",
+            ),
+            (
+                vec![("HAIL_SIGNIN_MIN_PASSWORD_CHARS", "7")],
+                "signin.min_password_chars",
+            ),
+            (
+                vec![("HAIL_SIGNIN_FAILED_ATTEMPTS_PER_MINUTE", "0")],
+                "signin.failed_attempts_per_minute",
+            ),
+            (
+                vec![("HAIL_SIGNIN_LOCKOUT_THRESHOLD", "2")],
+                "signin.lockout_threshold",
+            ),
+            (
+                vec![("HAIL_SIGNIN_LOCKOUT_BASE_SECS", "0")],
+                "signin.lockout_base_secs",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_LOCKOUT_BASE_SECS", "120"),
+                    ("HAIL_SIGNIN_LOCKOUT_MAX_SECS", "60"),
+                ],
+                "signin.lockout_max_secs",
+            ),
+            (
+                vec![("HAIL_SIGNIN_FAILURE_WINDOW_SECS", "59")],
+                "signin.failure_window_secs",
+            ),
+            (
+                vec![
+                    ("HAIL_SIGNIN_MIN_PASSWORD_CHARS", "100"),
+                    ("HAIL_SIGNIN_MAX_PASSWORD_BYTES", "64"),
+                ],
+                "signin.min_password_chars",
+            ),
+        ] {
+            let error = load(&pairs).unwrap_err().to_string();
+            assert!(error.contains(name), "{pairs:?}: {error}");
+        }
     }
 
     #[test]

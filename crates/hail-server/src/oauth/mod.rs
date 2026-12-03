@@ -1,10 +1,11 @@
+mod challenge;
 mod guard;
 pub mod rate_limit;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -14,10 +15,12 @@ use hail_proto::auth::{
 };
 use hail_proto::client::ClientInfo;
 use tokio::sync::Semaphore;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::config::{TokenConfig, TrustedProxies};
-use crate::discovery::{REVOKE_PATH, TOKEN_PATH};
+use crate::discovery::{CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH};
 use crate::http::{self, BodyError};
+use crate::signin::SigninService;
 use crate::tokens::client::{self, ClientHeaderError};
 use crate::tokens::metrics::{ENDPOINT_REVOKE, ENDPOINT_TOKEN};
 use crate::tokens::{GrantError, TokenError, TokenService};
@@ -25,6 +28,7 @@ use crate::tokens::{GrantError, TokenError, TokenService};
 use rate_limit::RateLimiter;
 
 pub const MAX_FORM_BYTES: usize = 16 * 1024;
+pub const DEFAULT_CHALLENGE_FAILURES_PER_MINUTE: u32 = 20;
 const FORM_TYPE: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 const NO_STORE: &str = "no-store";
@@ -57,6 +61,8 @@ pub struct OAuthState {
     requests: Arc<RateLimiter>,
     trusted_proxies: Arc<TrustedProxies>,
     body_readers: Arc<Semaphore>,
+    signin: Option<SigninService>,
+    challenge_failures: Arc<RateLimiter>,
 }
 
 impl OAuthState {
@@ -67,7 +73,21 @@ impl OAuthState {
             requests: Arc::new(RateLimiter::per_minute(limits.requests_per_minute)),
             trusted_proxies: Arc::new(limits.trusted_proxies),
             body_readers: Arc::new(Semaphore::new(limits.concurrent_bodies.max(1))),
+            signin: None,
+            challenge_failures: Arc::new(RateLimiter::per_minute(
+                DEFAULT_CHALLENGE_FAILURES_PER_MINUTE,
+            )),
         }
+    }
+
+    pub fn with_signin(
+        mut self,
+        signin: SigninService,
+        challenge_failures_per_minute: u32,
+    ) -> OAuthState {
+        self.signin = Some(signin);
+        self.challenge_failures = Arc::new(RateLimiter::per_minute(challenge_failures_per_minute));
+        self
     }
 
     pub fn tokens(&self) -> &TokenService {
@@ -83,10 +103,15 @@ pub fn router<S>(state: OAuthState) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    Router::new()
+    let router = Router::new()
         .route(TOKEN_PATH, post(token))
-        .route(REVOKE_PATH, post(revoke))
-        .with_state(state)
+        .route(REVOKE_PATH, post(revoke));
+    let router = if state.signin.is_some() {
+        router.route(CHALLENGE_PATH, post(challenge::challenge))
+    } else {
+        router
+    };
+    router.with_state(state)
 }
 
 fn no_store_headers() -> [(header::HeaderName, HeaderValue); 2] {
@@ -204,11 +229,17 @@ fn is_form(headers: &HeaderMap) -> bool {
         .is_some_and(|media| media.trim().eq_ignore_ascii_case(FORM_TYPE))
 }
 
+fn wipe(bytes: Bytes) {
+    if let Ok(mut owned) = bytes.try_into_mut() {
+        owned.as_mut().zeroize();
+    }
+}
+
 async fn read_form(
     readers: &Semaphore,
     headers: &HeaderMap,
     body: Body,
-) -> Result<String, Failure> {
+) -> Result<Zeroizing<String>, Failure> {
     if !is_form(headers) {
         return Err(Failure::invalid_request(
             "the request body must be application/x-www-form-urlencoded",
@@ -217,8 +248,17 @@ async fn read_form(
     let bytes = http::read_body(readers, body, MAX_FORM_BYTES)
         .await
         .map_err(Failure::body)?;
-    String::from_utf8(bytes.to_vec())
-        .map_err(|_| Failure::invalid_request("the request body is not valid UTF-8"))
+    let raw = bytes.to_vec();
+    wipe(bytes);
+    match String::from_utf8(raw) {
+        Ok(text) => Ok(Zeroizing::new(text)),
+        Err(error) => {
+            error.into_bytes().zeroize();
+            Err(Failure::invalid_request(
+                "the request body is not valid UTF-8",
+            ))
+        }
+    }
 }
 
 fn client_failure(error: ClientHeaderError) -> Failure {
@@ -263,7 +303,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
         .form
         .as_deref()
         .ok()
-        .map(TokenRequest::from_form)
+        .map(|form| TokenRequest::from_form(form))
         .and_then(Result::ok);
     let key = admitted.key(
         parsed
@@ -279,7 +319,7 @@ async fn token(State(state): State<OAuthState>, request: Request) -> Response {
 
 fn validate_token(
     state: &OAuthState,
-    form: Result<String, Failure>,
+    form: Result<Zeroizing<String>, Failure>,
     parsed: Option<TokenRequest>,
     headers: &HeaderMap,
 ) -> Result<(TokenRequest, Option<ClientInfo>), Response> {
@@ -364,7 +404,7 @@ async fn revoke(State(state): State<OAuthState>, request: Request) -> Response {
         .form
         .as_deref()
         .ok()
-        .map(RevokeRequest::from_form)
+        .map(|form| RevokeRequest::from_form(form))
         .and_then(Result::ok);
     let key = admitted.key(
         parsed
@@ -379,7 +419,7 @@ async fn revoke(State(state): State<OAuthState>, request: Request) -> Response {
 
 fn validate_revoke(
     state: &OAuthState,
-    form: Result<String, Failure>,
+    form: Result<Zeroizing<String>, Failure>,
     parsed: Option<RevokeRequest>,
     headers: &HeaderMap,
 ) -> Result<RevokeRequest, Response> {

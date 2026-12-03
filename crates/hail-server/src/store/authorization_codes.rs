@@ -195,6 +195,21 @@ pub async fn bind_session<'c>(
     one_affected(result)
 }
 
+pub async fn delete_unused_for_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<u64, StoreError> {
+    let result = sqlx::query(
+        "delete from authorization_code where org_id = $1 and user_id = $2 and consumed_at is null",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn delete_expired<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,

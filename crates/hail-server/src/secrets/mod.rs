@@ -21,6 +21,7 @@ pub const MAX_PLAINTEXT_BYTES: usize = 64 * 1024;
 pub const MAX_PURPOSE_CHARS: usize = 64;
 pub const PURPOSE_SIP_ACCOUNT: &str = "sip_account";
 pub const PURPOSE_SIGNING_KEY: &str = "signing_key";
+pub const PURPOSE_SIGNIN_FAILURE_KEY: &str = "signin_failure_key";
 
 pub type SecretFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SecretError>> + Send + 'a>>;
 

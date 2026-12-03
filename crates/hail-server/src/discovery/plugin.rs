@@ -1,9 +1,15 @@
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use hail_proto::discovery::{AuthMethod, Flow, MethodType};
 
 use super::source::MethodRow;
+use crate::signin::{self, PASSWORD_STEPS, SigninError, StepAttempt, StepResult, StepSpec};
+
+pub type ChallengeFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<StepResult, SigninError>> + Send + 'a>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
@@ -17,6 +23,14 @@ pub trait AuthMethodPlugin: Send + Sync {
     fn flow(&self) -> Flow;
 
     fn describe(&self, row: &MethodRow) -> Result<AuthMethod, PluginError>;
+
+    fn steps(&self) -> &'static [StepSpec] {
+        &[]
+    }
+
+    fn challenge<'a>(&'a self, _attempt: StepAttempt<'a>) -> ChallengeFuture<'a> {
+        Box::pin(std::future::ready(Err(SigninError::Unsupported)))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,6 +59,14 @@ impl AuthMethodPlugin for PasswordPlugin {
             flow: self.flow(),
             spn: None,
         })
+    }
+
+    fn steps(&self) -> &'static [StepSpec] {
+        &PASSWORD_STEPS
+    }
+
+    fn challenge<'a>(&'a self, attempt: StepAttempt<'a>) -> ChallengeFuture<'a> {
+        Box::pin(signin::password_challenge(attempt))
     }
 }
 
@@ -80,5 +102,9 @@ impl PluginRegistry {
 
     pub fn get(&self, kind: &str) -> Option<&Arc<dyn AuthMethodPlugin>> {
         self.plugins.get(kind)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn AuthMethodPlugin>> {
+        self.plugins.values()
     }
 }

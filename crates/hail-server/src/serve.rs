@@ -23,7 +23,9 @@ use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
 use crate::http::{self, AppState, PeerAddr, Readiness};
 use crate::metrics::Metrics;
 use crate::oauth::{OAuthLimits, OAuthState};
+use crate::passwords::PasswordHasher;
 use crate::secrets::{KekUsage, Keyring, PgSecretStore, SecretStore};
+use crate::signin::{self, SigninService};
 use crate::store::{self, auth_methods, organisations};
 use crate::tokens::keys::KEY_SET_MAX_AGE;
 use crate::tokens::{CLEANUP_INTERVAL, SystemClock, TokenService, TokenSettings};
@@ -91,11 +93,15 @@ pub fn routers(
     state: AppState,
     tokens: TokenService,
     secrets: Arc<dyn SecretStore>,
+    signin: Option<SigninService>,
 ) -> Routers {
-    let oauth = OAuthState::new(
+    let mut oauth = OAuthState::new(
         tokens.clone(),
         OAuthLimits::new(&config.tokens, config.server.trusted_proxies.clone()),
     );
+    if let Some(signin) = signin {
+        oauth = oauth.with_signin(signin, config.signin.failed_attempts_per_minute);
+    }
     let credentials = CredentialsApi::new(&config.credentials);
     let separate = config.server.metrics_listen.is_some();
     let main = http::app_router_with(state.clone(), oauth, credentials.clone(), !separate)
@@ -121,6 +127,20 @@ pub async fn serve(mut config: Config) -> Result<()> {
         shared_secrets.clone(),
     )
     .context("cannot create the token metrics")?;
+    let plugins = PluginRegistry::stage_one();
+    let hash_settings = config.signin.hash_settings();
+    let hasher = tokio::task::spawn_blocking(move || PasswordHasher::new(&hash_settings))
+        .await
+        .context("cannot set up password hashing")?
+        .context("cannot set up password hashing")?;
+    let signin = SigninService::new(
+        tokens.clone(),
+        Arc::new(plugins.clone()),
+        hasher,
+        shared_secrets.clone(),
+        config.signin.settings(),
+    )
+    .context("a sign-in method describes invalid challenge steps")?;
     let state = AppState {
         pool: pool.clone(),
         metrics: Arc::new(Metrics::new().context("cannot create metrics registry")?),
@@ -128,14 +148,20 @@ pub async fn serve(mut config: Config) -> Result<()> {
         discovery: DiscoveryState::new(
             discovery_config,
             Arc::new(PgMethodSource::new(pool.clone())),
-            PluginRegistry::stage_one(),
+            plugins,
             DevMode::default(),
         ),
     };
 
     let mut servers = Servers::new(ConnectionLimits::default());
     let main_listener = bind("server.listen", config.server.listen).await?;
-    let routers = routers(config, state, tokens.clone(), shared_secrets);
+    let routers = routers(
+        config,
+        state,
+        tokens.clone(),
+        shared_secrets,
+        Some(signin.clone()),
+    );
     servers.spawn(main_listener, routers.main);
     if let (Some(addr), Some(router)) = (config.server.metrics_listen, routers.metrics) {
         let listener = bind("server.metrics_listen", addr).await?;
@@ -175,14 +201,17 @@ pub async fn serve(mut config: Config) -> Result<()> {
         Ok(Migration::Done) => {
             let checked = match check_secrets(&secrets, &mut signals, &mut servers).await {
                 Some(stop) => Some(stop),
-                None => prepare_tokens(&tokens, &mut signals, &mut servers).await,
+                None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                    Some(stop) => Some(stop),
+                    None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                },
             };
             match checked {
                 Some(stop) => (stop, Duration::ZERO),
                 None => {
                     readiness.set_serving();
                     tracing::info!("migrations are up to date, serving");
-                    let background = Background::start(&tokens);
+                    let background = Background::start(&tokens, &signin);
                     let stop = tokio::select! {
                         () = signals.recv() => Stop::Signal,
                         error = servers.stopped_unexpectedly() => Stop::Failed(error),
@@ -350,14 +379,33 @@ async fn prepare_tokens(
     })
 }
 
+async fn prepare_signin(
+    signin: &SigninService,
+    signals: &mut Signals,
+    servers: &mut Servers,
+) -> Option<Stop> {
+    let prepared = tokio::select! {
+        prepared = signin.prepare() => prepared,
+        () = signals.recv() => {
+            tracing::info!("shutdown requested during startup");
+            return Some(Stop::Signal);
+        }
+        error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+    };
+    prepared.err().map(|error| {
+        Stop::Failed(anyhow::Error::from(error).context("cannot open the sign-in failure key"))
+    })
+}
+
 struct Background {
     tasks: Vec<JoinHandle<()>>,
 }
 
 impl Background {
-    fn start(tokens: &TokenService) -> Background {
+    fn start(tokens: &TokenService, signin: &SigninService) -> Background {
         let maintained = tokens.clone();
         let cleaned = tokens.clone();
+        let signin = signin.clone();
         Background {
             tasks: vec![
                 tokio::spawn(every(KEY_MAINTENANCE_INTERVAL, move || {
@@ -373,6 +421,14 @@ impl Background {
                     async move {
                         if let Err(error) = tokens.clean_up().await {
                             tracing::warn!(%error, "token cleanup failed");
+                        }
+                    }
+                })),
+                tokio::spawn(every(signin::CLEANUP_INTERVAL, move || {
+                    let signin = signin.clone();
+                    async move {
+                        if let Err(error) = signin.clean_up().await {
+                            tracing::warn!(%error, "sign-in session cleanup failed");
                         }
                     }
                 })),

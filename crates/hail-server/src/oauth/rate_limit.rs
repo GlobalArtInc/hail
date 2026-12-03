@@ -185,6 +185,15 @@ impl RateLimiter {
         }
     }
 
+    pub fn release(&self, key: LimitKey, now: Instant) {
+        let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = windows.get_mut(&key)
+            && now.duration_since(entry.started) < self.window
+        {
+            entry.count = entry.count.saturating_sub(1);
+        }
+    }
+
     pub fn record(&self, key: LimitKey, now: Instant) {
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = self.slot(&mut windows, key, now);
@@ -251,6 +260,22 @@ mod tests {
             limiter.check(failing, now),
             Decision::Limit { .. }
         ));
+    }
+
+    #[test]
+    fn released_slots_are_given_back_within_the_window() {
+        let limiter = RateLimiter::new(1, Duration::from_secs(60), 100);
+        let now = Instant::now();
+        let address = key("192.0.2.4", ANY_CLIENT);
+        assert_eq!(limiter.admit(address, now), Decision::Allow);
+        assert!(matches!(
+            limiter.admit(address, now),
+            Decision::Limit { .. }
+        ));
+        limiter.release(address, now);
+        assert_eq!(limiter.admit(address, now), Decision::Allow);
+        limiter.release(key("192.0.2.5", ANY_CLIENT), now);
+        assert_eq!(limiter.tracked(), 1);
     }
 
     #[test]

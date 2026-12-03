@@ -1,212 +1,20 @@
 mod common;
+mod isolation_support;
 
 use common::TestDb;
-use hail_proto::profile::{CredentialMode, SipServer};
+use hail_proto::profile::CredentialMode;
 use hail_server::store::{
-    self, OrgScope, StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes,
-    devices, groups, identity_links, organisations, policies, refresh_families, sessions,
-    signing_keys, sip_accounts, sip_servers, users,
+    StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes, devices,
+    groups, identity_links, known_networks, organisations, policies, refresh_families, sessions,
+    signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts, sip_servers,
+    user_passwords, users,
+};
+use isolation_support::{
+    FOREIGN_CODE_HASH, FOREIGN_FAILURE_KEY, FOREIGN_HASH, FOREIGN_NETWORK_KEY, FOREIGN_SIGNIN_HASH,
+    fingerprint, foreign_organisation, own_organisation, sip_server,
 };
 use serde_json::json;
-use sqlx::{AssertSqlSafe, PgPool};
 use time::{Duration, OffsetDateTime};
-use uuid::Uuid;
-
-const FOREIGN_HASH: [u8; 32] = [9; 32];
-const FOREIGN_CODE_HASH: [u8; 32] = [10; 32];
-
-const OWNED_TABLES: [&str; 18] = [
-    "app_user",
-    "app_group",
-    "group_member",
-    "auth_method",
-    "identity_link",
-    "admin_role",
-    "sip_server",
-    "sip_account",
-    "assignment",
-    "policy",
-    "device",
-    "session",
-    "refresh_family",
-    "refresh_token",
-    "audit_event",
-    "secret",
-    "signing_key",
-    "authorization_code",
-];
-
-struct Foreign {
-    org: Uuid,
-    user: Uuid,
-    group: Uuid,
-    link: Uuid,
-    server: Uuid,
-    account: Uuid,
-    assignment: Uuid,
-    device: Uuid,
-    session: Uuid,
-    family: Uuid,
-    code: Uuid,
-}
-
-async fn foreign_organisation(pool: &PgPool) -> Foreign {
-    let f = Foreign {
-        org: Uuid::now_v7(),
-        user: Uuid::now_v7(),
-        group: Uuid::now_v7(),
-        link: Uuid::now_v7(),
-        server: Uuid::now_v7(),
-        account: Uuid::now_v7(),
-        assignment: Uuid::now_v7(),
-        device: Uuid::now_v7(),
-        session: Uuid::now_v7(),
-        family: Uuid::now_v7(),
-        code: Uuid::now_v7(),
-    };
-    let fresh = Uuid::now_v7;
-    let statements: Vec<(&str, Vec<Uuid>)> = vec![
-        (
-            "insert into organisation (id, name, slug) values ($1, 'Other', 'other')",
-            vec![f.org],
-        ),
-        (
-            "insert into app_user (id, org_id, email) values ($2, $1, 'bob@other.test')",
-            vec![f.org, f.user],
-        ),
-        (
-            "insert into app_group (id, org_id, name) values ($2, $1, 'other staff')",
-            vec![f.org, f.group],
-        ),
-        (
-            "insert into group_member (org_id, group_id, user_id) values ($1, $2, $3)",
-            vec![f.org, f.group, f.user],
-        ),
-        (
-            "insert into auth_method (org_id, id, kind, label) values ($1, 'other-sso', 'oidc', 'SSO')",
-            vec![f.org],
-        ),
-        (
-            "insert into identity_link (id, org_id, user_id, method_id, subject) \
-             values ($2, $1, $3, 'other-sso', 'bob')",
-            vec![f.org, f.link, f.user],
-        ),
-        (
-            "insert into admin_role (org_id, user_id, role) values ($1, $2, 'admin')",
-            vec![f.org, f.user],
-        ),
-        (
-            "insert into sip_server (id, org_id, domain) values ($2, $1, 'pbx.other.test')",
-            vec![f.org, f.server],
-        ),
-        (
-            "insert into sip_account (id, org_id, sip_server_id, aor) values ($2, $1, $3, 'sip:9@other')",
-            vec![f.org, f.account, f.server],
-        ),
-        (
-            "insert into assignment (id, org_id, account_id, user_id) values ($2, $1, $3, $4)",
-            vec![f.org, f.assignment, f.account, f.user],
-        ),
-        (
-            "insert into policy (id, org_id, scope) values ($2, $1, 'org')",
-            vec![f.org, fresh()],
-        ),
-        (
-            "insert into policy (id, org_id, scope, scope_id) values ($2, $1, 'user', $3)",
-            vec![f.org, fresh(), f.user],
-        ),
-        (
-            "insert into device (id, org_id, user_id, client_id, platform, app_version, core_version) \
-             values ($2, $1, $3, 'hail-desktop', 'macos', '1.0.0', '1.0.0')",
-            vec![f.org, f.device, f.user],
-        ),
-        (
-            "insert into session (id, org_id, user_id, device_id, client_id, expires_at) \
-             values ($2, $1, $3, $4, 'hail-desktop', now() + interval '1 day')",
-            vec![f.org, f.session, f.user, f.device],
-        ),
-        (
-            "insert into refresh_family (id, org_id, session_id) values ($2, $1, $3)",
-            vec![f.org, f.family, f.session],
-        ),
-        (
-            "insert into refresh_token (id, org_id, family_id, hash, generation, status) \
-             values ($2, $1, $3, decode(repeat('09', 32), 'hex'), 0, 'current')",
-            vec![f.org, fresh(), f.family],
-        ),
-        (
-            "insert into audit_event (id, org_id, actor, action) values ($2, $1, 'system', 'other.event')",
-            vec![f.org, fresh()],
-        ),
-        (
-            "insert into signing_key (org_id, kid, public_key, secret_ref, retire_after) \
-             values ($1, repeat('K', 43), decode(repeat('0b', 32), 'hex'), 'other-active', now())",
-            vec![f.org],
-        ),
-        (
-            "insert into signing_key (org_id, kid, public_key, secret_ref, status, retire_after, \
-             retired_at, delete_after) values ($1, repeat('R', 43), decode(repeat('0c', 32), 'hex'), \
-             'other-retired', 'retired', now(), now(), now() - interval '1 hour')",
-            vec![f.org],
-        ),
-        (
-            "insert into authorization_code (id, org_id, hash, client_id, user_id, code_challenge, \
-             created_at, expires_at) values ($2, $1, decode(repeat('0a', 32), 'hex'), 'hail-desktop', \
-             $3, repeat('C', 43), now(), now() + interval '1 hour')",
-            vec![f.org, f.code, f.user],
-        ),
-    ];
-    for (sql, ids) in statements {
-        let mut query = sqlx::query(sql);
-        for id in ids {
-            query = query.bind(id);
-        }
-        query.execute(pool).await.unwrap();
-    }
-    f
-}
-
-async fn fingerprint(pool: &PgPool, org: Uuid) -> Vec<String> {
-    let mut prints = Vec::new();
-    for table in std::iter::once("organisation").chain(OWNED_TABLES) {
-        let key = if table == "organisation" {
-            "id"
-        } else {
-            "org_id"
-        };
-        let sql = format!(
-            "select coalesce(md5(string_agg(to_jsonb(t)::text, ',' order by to_jsonb(t)::text)), '') \
-             from {table} t where {key} = $1"
-        );
-        let print: String = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(org)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        prints.push(format!("{table}:{print}"));
-    }
-    prints
-}
-
-async fn own_organisation(pool: &PgPool) -> (OrgScope, users::User) {
-    let scope = store::ensure_single_organisation(pool, "Own", "own")
-        .await
-        .unwrap();
-    let user = users::create(
-        pool,
-        &scope,
-        &users::NewUser {
-            email: "alice@own.test".to_owned(),
-            display_name: None,
-            attributes: json!({}),
-            must_change_password: false,
-            dev_seeded: false,
-        },
-    )
-    .await
-    .unwrap();
-    (scope, user)
-}
 
 macro_rules! not_found {
     ($call:expr) => {
@@ -245,64 +53,6 @@ macro_rules! empty {
         let result = $call.unwrap();
         assert!(result.is_empty(), "{}: {result:?}", stringify!($call));
     };
-}
-
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn scope_requires_exactly_one_organisation() {
-    let (database, pool) = TestDb::migrated().await;
-    assert!(matches!(
-        OrgScope::single(&pool).await,
-        Err(StoreError::NoOrganisation)
-    ));
-    let created = store::ensure_single_organisation(&pool, "Own", "own")
-        .await
-        .unwrap();
-    assert_eq!(OrgScope::single(&pool).await.unwrap(), created);
-    foreign_organisation(&pool).await;
-    assert!(matches!(
-        OrgScope::single(&pool).await,
-        Err(StoreError::SeveralOrganisations)
-    ));
-    assert!(matches!(
-        store::ensure_single_organisation(&pool, "Own", "own").await,
-        Err(StoreError::SeveralOrganisations)
-    ));
-    pool.close().await;
-    database.drop_database().await;
-}
-
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn concurrent_ensure_creates_one_organisation() {
-    let (database, pool) = TestDb::migrated().await;
-    let wide = database.wide_pool(8).await;
-    let mut tasks = Vec::new();
-    for index in 0..8 {
-        let wide = wide.clone();
-        tasks.push(tokio::spawn(async move {
-            store::ensure_single_organisation(
-                &wide,
-                &format!("Org {index}"),
-                &format!("org-{index}"),
-            )
-            .await
-            .unwrap()
-        }));
-    }
-    let mut scopes = Vec::new();
-    for task in tasks {
-        scopes.push(task.await.unwrap());
-    }
-    assert!(scopes.iter().all(|scope| *scope == scopes[0]));
-    let count: i64 = sqlx::query_scalar("select count(*) from organisation")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
-    wide.close().await;
-    pool.close().await;
-    database.drop_database().await;
 }
 
 #[tokio::test]
@@ -528,104 +278,98 @@ async fn every_store_function_ignores_another_organisation() {
 
     empty!(audit::page(p, s, None, 100).await);
 
-    assert_eq!(fingerprint(&pool, f.org).await, before);
-    pool.close().await;
-    database.drop_database().await;
-}
-
-fn sip_server(domain: &str) -> SipServer {
-    serde_json::from_value(json!({"id": "", "domain": domain})).unwrap()
-}
-
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn foreign_keys_reject_links_across_organisations() {
-    let (database, pool) = TestDb::migrated().await;
-    let (scope, own_user) = own_organisation(&pool).await;
-    let f = foreign_organisation(&pool).await;
-    let cross_links: [(&str, Vec<Uuid>); 3] = [
-        (
-            "insert into policy (id, org_id, scope, scope_id) values ($1, $2, 'user', $3)",
-            vec![Uuid::now_v7(), scope.org_id(), f.user],
-        ),
-        (
-            "insert into group_member (org_id, group_id, user_id) values ($1, $2, $3)",
-            vec![scope.org_id(), f.group, own_user.id],
-        ),
-        (
-            "insert into session (id, org_id, user_id, device_id, client_id, expires_at) \
-             values ($1, $2, $3, $4, 'hail-desktop', now() + interval '1 day')",
-            vec![Uuid::now_v7(), scope.org_id(), own_user.id, f.device],
-        ),
-    ];
-    for (sql, ids) in cross_links {
-        let mut query = sqlx::query(sql);
-        for id in ids {
-            query = query.bind(id);
-        }
-        let error = query.execute(&pool).await.unwrap_err();
-        assert_eq!(
-            error.as_database_error().and_then(|e| e.code()).as_deref(),
-            Some("23503"),
-            "{sql}"
-        );
-    }
-    pool.close().await;
-    database.drop_database().await;
-}
-
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn every_organisation_owned_table_is_bound_to_its_organisation() {
-    let (database, pool) = TestDb::migrated().await;
-    let unbound: Vec<String> = sqlx::query_scalar(
-        "select c.relname::text from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-         where n.nspname = 'public' and c.relkind = 'r' \
-         and c.relname not in ('organisation', 'hail_meta', '_sqlx_migrations') \
-         and not exists (select 1 from pg_constraint k join pg_attribute a \
-           on a.attrelid = k.conrelid and a.attnum = k.conkey[1] \
-           where k.conrelid = c.oid and k.contype = 'f' and k.confrelid = 'organisation'::regclass \
-           and array_length(k.conkey, 1) = 1 and a.attname = 'org_id' and a.attnotnull) \
-         order by 1",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert!(unbound.is_empty(), "tables without org_id: {unbound:?}");
-
-    let unscoped: Vec<String> = sqlx::query_scalar(
-        "select k.conname::text from pg_constraint k \
-         where k.contype = 'f' and k.connamespace = 'public'::regnamespace \
-         and k.confrelid <> 'organisation'::regclass \
-         and not exists (select 1 from unnest(k.conkey) with ordinality as l(attnum, pos) \
-           join unnest(k.confkey) with ordinality as r(attnum, pos) using (pos) \
-           join pg_attribute la on la.attrelid = k.conrelid and la.attnum = l.attnum \
-           join pg_attribute ra on ra.attrelid = k.confrelid and ra.attnum = r.attnum \
-           where la.attname = 'org_id' and ra.attname = 'org_id') \
-         order by 1",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert!(
-        unscoped.is_empty(),
-        "foreign keys without org_id: {unscoped:?}"
-    );
-
-    let tables: Vec<String> = sqlx::query_scalar(
-        "select relname::text from pg_class where relnamespace = 'public'::regnamespace \
-         and relkind = 'r' and relname not in ('organisation', 'hail_meta', '_sqlx_migrations') \
-         order by 1",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    let mut owned: Vec<&str> = OWNED_TABLES.to_vec();
-    owned.sort();
+    nothing!(users::find_for_sign_in(p, s, "bob@other.test").await);
+    not_found!(users::set_must_change_password(p, s, f.user, true).await);
+    assert_eq!(sessions::revoke_for_user(p, s, f.user).await.unwrap(), 0);
     assert_eq!(
-        tables, owned,
-        "the isolation fingerprint must cover every table"
+        authorization_codes::delete_unused_for_user(p, s, f.user)
+            .await
+            .unwrap(),
+        0
     );
+
+    nothing!(user_passwords::find(p, s, f.user).await);
+    nothing!(user_passwords::find_for_share(p, s, f.user).await);
+    nothing!(user_passwords::find_for_update(p, s, f.user).await);
+    nothing!(users::status_for_share(p, s, f.user).await);
+    nothing!(signin_keys::find(p, s).await);
+    assert!(!signin_keys::delete(p, s).await.unwrap());
+    refused!(user_passwords::upsert(p, s, f.user, "$argon2id$evil", false).await);
+    nothing!(user_passwords::change(p, s, f.user, now, "$argon2id$evil").await);
+    assert!(
+        !user_passwords::rehash(
+            p,
+            s,
+            f.user,
+            "$argon2id$v=19$m=64,t=1,p=1$foreign",
+            "$argon2id$evil"
+        )
+        .await
+        .unwrap()
+    );
+
+    nothing!(signin_sessions::find_by_hash(p, s, &FOREIGN_SIGNIN_HASH).await);
+    nothing!(signin_sessions::lock_active(p, s, f.signin, now).await);
+    not_found!(signin_sessions::record_failure(p, s, f.signin, now, later, 5).await);
+    let step = signin_sessions::StepChange {
+        step: "change_password",
+        user_id: f.user,
+        credential_changed_at: Some(now),
+    };
+    not_found!(signin_sessions::advance(p, s, f.signin, &step, now, later).await);
+    assert!(!signin_sessions::finish(p, s, f.signin, now).await.unwrap());
+    assert_eq!(
+        signin_sessions::delete_inactive(p, s, later).await.unwrap(),
+        0
+    );
+
+    nothing!(signin_failures::state(p, s, &FOREIGN_FAILURE_KEY).await);
+    signin_failures::release(p, s, &FOREIGN_FAILURE_KEY, 1)
+        .await
+        .unwrap();
+    assert!(
+        !signin_failures::clear(p, s, &FOREIGN_FAILURE_KEY)
+            .await
+            .unwrap()
+    );
+    assert_eq!(signin_failures::delete_stale(p, s, later).await.unwrap(), 0);
+    let lock_later = move |_: i32| later;
+    let counters = [signin_failures::Counter {
+        key: &FOREIGN_FAILURE_KEY,
+        threshold: 1,
+        lock_until: &lock_later,
+    }];
+    let reserved = signin_failures::reserve(p, s, now, now - Duration::minutes(15), &counters)
+        .await
+        .unwrap();
+    assert!(matches!(
+        reserved,
+        signin_failures::Reservation::Admitted { triggered } if triggered.len() == 1
+            && triggered[0].failures == 1
+    ));
+    assert!(
+        signin_keys::insert(p, s, "00000000-0000-7000-8000-000000000002")
+            .await
+            .unwrap()
+    );
+    let long_ago = now - Duration::days(1000);
+    assert!(
+        !known_networks::is_known(p, s, &FOREIGN_NETWORK_KEY, long_ago)
+            .await
+            .unwrap()
+    );
+    refused!(known_networks::record(p, s, &FOREIGN_NETWORK_KEY, f.user, now).await);
+    assert_eq!(
+        known_networks::keep_latest(p, s, f.user, 0).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        known_networks::delete_for_user(p, s, f.user).await.unwrap(),
+        0
+    );
+    assert_eq!(known_networks::delete_stale(p, s, now).await.unwrap(), 0);
+
+    assert_eq!(fingerprint(&pool, f.org).await, before);
     pool.close().await;
     database.drop_database().await;
 }

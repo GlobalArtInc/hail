@@ -173,6 +173,9 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   address) in memory per replica. The client address is the connection address unless the connection comes
   from a proxy listed in `server.trusted_proxies` (CIDR list, default empty); then the rightmost untrusted
   `X-Forwarded-For` address is used. Request bodies are read for at most 10 seconds. Behind a reverse proxy, set `server.trusted_proxies`; without it every client shares the proxy's address and one failure bucket.
+  Without `server.trusted_proxies` every user is also seen from the proxy's address: that network
+  becomes known for every account that signs in through it, and the shared name lock of password
+  sign-in (below) is in effect switched off.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
   180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
@@ -180,6 +183,88 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   response; mutable data through `PUT /api/v1/me/device` (§12 C-5). Stage 2 adds the device's HPKE key
   and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
   available) and DPoP (RFC 9449), so a copied refresh token is useless elsewhere (§12 C-2).
+
+### Password sign-in
+
+The stage 1 `local` method runs on `/oauth/challenge` (§12 C-3) in two steps: `credentials`
+(`username`, `password`) and, while the account must change its password, `change_password`
+(`new_password`, `confirm_password`); no code is issued before the change. Names are compared after
+NFKC, trimming and lower-casing; passwords after NFKC.
+
+- **Counters.** Failures are counted in the database, so every replica sees the same numbers. Each
+  attempt is counted before its password is checked; the count is taken back when the answer turns out
+  right or the attempt ends without an answer, so parallel guesses never pass a threshold. A counter
+  holds only an HMAC-SHA-256 of the normalised name (and network) under the `signin_failure_key`
+  secret, never the name or the address.
+- **Per network.** Failures for a name from one network (IPv4 /24, IPv6 /64) have their own counter.
+  At `signin.lockout_threshold` failures (default 10) the name is paused on that network for
+  `lockout_base_secs` (60 s), doubling with every further failure up to `lockout_max_secs` (15 min).
+  A successful sign-in from the network clears its counter.
+- **Per name.** After 100 failures for a name within the window, sign-in by that name is blocked for
+  networks (/24, /64) with no successful sign-in to the account in the last 90 days. The block lifts
+  after 15 minutes without failures, by a password reset by an admin, or by the admin unlock command.
+  While it holds, the response is `invalid_credentials`. The numbers are `name_lockout_threshold`,
+  `known_network_ttl_days` and `lockout_max_secs`. A network becomes known to a name with a successful
+  sign-in from it; each account keeps its `known_networks_per_user` (20) most recent known networks,
+  and a request without a client address never comes from a known one. Attempts from a known network
+  count only on their network counter, and their success leaves the name counter as it is. The admin
+  unlock command comes with the admin API (ROADMAP S11b); it will clear the counters of a name and
+  leave its known networks alone. A password reset by an admin clears the name counter and forgets the
+  account's known networks; a password change by the user does neither.
+- **Quiet window.** A counter starts again from zero once `failure_window_secs` (15 min) have passed
+  since both its last failure and the end of its pause. A paused or blocked attempt runs no Argon2,
+  changes no counter and answers exactly like a wrong password. Body, status, headers and metrics never
+  depend on whether a network is known. The response time does while a name block holds: from an
+  unknown network the answer comes at once, without Argon2, from a known one after the full check. Only
+  someone sending from that same network sees the difference.
+- **Per address.** Each replica answers at most `failed_attempts_per_minute` (20) failed
+  `/oauth/challenge` requests per client address and minute, then 429 with `Retry-After`.
+- **Hashing.** Argon2id with the configured cost; at most `hash_concurrency` hashes run at once and
+  `hash_queue` wait. Beyond that the answer is 503 with `Retry-After: 1` and nothing is counted. A
+  stored hash with older parameters is replaced at the next successful sign-in. Unknown names and
+  accounts without a password run one Argon2 with the current parameters.
+- **Failure key.** `signin_failure_key` is a 32-byte HMAC key in the secret store (purpose
+  `signin_failure_key`), created once at the first start by whichever replica gets there first. A new
+  key (after the old one was deleted) starts every counter and known network afresh. A key reference
+  whose secret is missing stops the start.
+- **Lock order.** Every sign-in path takes row locks in this order: `signin_session`, `user_password`,
+  sign-in codes, `app_user`, `device`, `session`, `refresh_family`, `signin_failure` (network counter
+  before name counter), `known_network`. A password reset or change takes `user_password` first; a code
+  exchange does not touch `user_password`. Every new path, such as admin disable and unlock (ROADMAP
+  S11b), must follow this order.
+
+Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
+`HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
+
+| Key | Default | Allowed | Meaning |
+|---|---|---|---|
+| `argon2_memory_kib` | 19456 | 7168 to 262144 | Argon2id memory per hash |
+| `argon2_iterations` | 2 | 1 to 10 | Argon2id passes; memory times passes must be 35840 to 1048576 |
+| `argon2_parallelism` | 1 | 1 to 16 | Argon2id lanes |
+| `hash_concurrency` | number of CPUs | 1 to 256 | Hashes running at once |
+| `hash_queue` | 64 | 0 to 10000 | Hashes waiting; beyond it 503 |
+| `max_password_bytes` | 1024 | 64 to 4096 | Longest password, in bytes after NFKC; a longer one is refused without hashing |
+| `min_password_chars` | 12 | 8 to 128, at most `max_password_bytes` | Shortest new password, in characters after NFKC |
+| `failed_attempts_per_minute` | 20 | 1 to 10000 | Failed challenge requests per client address and minute, per replica |
+| `lockout_threshold` | 10 | 3 to 1000 | Failures for a name from one network before it pauses |
+| `name_lockout_threshold` | 100 | 3 to 100000, at least `lockout_threshold` | Failures for a name before unknown networks are blocked |
+| `lockout_base_secs` | 60 | 1 to 3600 | First pause on a network |
+| `lockout_max_secs` | 900 | 1 to 86400, at least `lockout_base_secs` | Longest pause on a network and length of a name block |
+| `failure_window_secs` | 900 | 60 to 86400 | Quiet time after which a counter starts again |
+| `known_network_ttl_days` | 90 | 1 to 365 | How long a network stays known after a successful sign-in |
+| `known_networks_per_user` | 20 | 1 to 1000 | Known networks kept per account |
+
+Audit events. All sign-in events carry `method_id`, `client_id`, `signin_session` and, when known,
+`client_address`; `username_key` is the base64url HMAC of the name, never the name. Names without an
+account leave no event.
+
+| Event | Actor | When | Details |
+|---|---|---|---|
+| `sign_in_succeeded` | `user:<id>` | A code is issued | `device_id` |
+| `sign_in_failed` | `user:<id>` | A failed answer for an existing account, at most 20 a minute per user | `reason`: `wrong_password`, `no_password`, `disabled`, `changed_during_check`; `username_key`, except for `disabled` |
+| `sign_in_locked` | `user:<id>` | A counter of an existing account reaches its threshold, at most 20 a minute per user | `locked_until`, `failures`, `scopes` (`network`, `name`), `username_key` |
+| `password_changed` | `user:<id>` | The forced change step succeeds | `revoked_sessions`, `forced` |
+| `password_reset` | `system` or `user:<id>` | An administrator resets a password | `must_change`, `policy_checked`, `revoked_sessions`, `deleted_codes`, `forgotten_networks` |
 
 ### Flow: browser sign-in (stage 1 hosted page, stage 3 OIDC)
 
@@ -660,11 +745,19 @@ Errors:
   (account disabled, answered only after the correct password so that it does not reveal which names exist; a locked account or name looks like any wrong password, `invalid_credentials`); `temporarily_unavailable` 429 or
   503 with `Retry-After` (rate limit, maintenance). Unknown error codes: generic failure showing
   `error_description`.
+- Control characters in `method` or `device_id` are `invalid_request`; in a `secret` field they are
+  `invalid_request` and end the session; in a `text` field such as the user name they are an ordinary
+  wrong answer.
+- After 100 failures for a name within the window, sign-in by that name is blocked for networks
+  (/24, /64) with no successful sign-in to the account in the last 90 days. The block lifts after 15
+  minutes without failures, by a password reset by an admin, or by the admin unlock command. While it
+  holds, the response is `invalid_credentials`. Limits and settings: §4 "Password sign-in".
 - `auth_session`: opaque, server-generated, at least 256 random bits; expires 10 minutes after the last
-  request; ends when a code is issued, on a terminal error, and after 5 failed inputs; bound to client
-  ID, PKCE challenge and, from stage 3, the DPoP key. Handled as a secret (`Secret` type, redacted in
-  logs); the client discards it on cancel.
-- Labels and messages are localised by the server from `Accept-Language`.
+  request and at the latest 30 minutes after the first; ends when a code is issued, on a terminal
+  error, and after 5 failed inputs; bound to client ID, PKCE challenge and, from stage 3, the DPoP key.
+  Handled as a secret (`Secret` type, redacted in logs); the client discards it on cancel.
+- Labels and messages are localised by the server from `Accept-Language`. Known limitation: sign-in
+  prompts are English only in stage 1 (ROADMAP S6-i18n).
 
 ### C-4. Challenge fields
 

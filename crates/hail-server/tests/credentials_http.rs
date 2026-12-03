@@ -385,6 +385,7 @@ async fn the_served_routers_apply_the_credentials_section_and_export_its_metrics
         app_state(h.pool.clone()),
         h.tokens.clone(),
         h.secrets.clone(),
+        None,
     );
     for _ in 0..2 {
         delivered(&fetch(&routers.main, &access, id).await);
@@ -415,6 +416,7 @@ async fn the_served_routers_apply_the_credentials_section_and_export_its_metrics
         app_state(h.pool.clone()),
         h.tokens.clone(),
         h.secrets.clone(),
+        None,
     );
     assert!(routers.metrics.is_none());
     let fresh = h.sign_in(ada, None).await.access;
