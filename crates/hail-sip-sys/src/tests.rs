@@ -248,6 +248,7 @@ fn mirrored_event_values_match_the_library_names() {
         (ffi::BEVENT_CALL_TRANSFER_FAILED, "TRANSFER_FAILED"),
         (ffi::BEVENT_CALL_DTMF_START, "CALL_DTMF_START"),
         (ffi::BEVENT_CALL_DTMF_END, "CALL_DTMF_END"),
+        (ffi::BEVENT_CALL_REMOTE_SDP, "CALL_REMOTE_SDP"),
         (ffi::BEVENT_CALL_HOLD, "CALL_HOLD"),
         (ffi::BEVENT_CALL_RESUME, "CALL_RESUME"),
         (ffi::BEVENT_SIPSESS_FAILED, "SIPSESS_FAILED"),

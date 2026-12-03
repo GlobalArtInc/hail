@@ -1,16 +1,22 @@
 use std::ffi::CString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{EngineError, Limit};
 use crate::secret::Secret;
-use crate::uri::{Endpoint, MAX_USER_LEN, Scheme, SipUri, parse_auth_user};
+use crate::uri::{Endpoint, MAX_URI_LEN, MAX_USER_LEN, Scheme, SipUri, parse_auth_user};
 
 pub const MAX_ACCOUNTS: usize = 16;
 pub const MAX_CALLS: usize = 8;
+pub const MAX_DTMF_DIGITS: usize = 32;
+pub const MAX_PENDING_TRANSFERS: usize = 4;
+
+const MIN_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_TIMEOUT: Duration = Duration::from_secs(300);
 
 const MAX_USER_AGENT_LEN: usize = 128;
 const MAX_AUDIO_PATH_LEN: usize = 120;
@@ -33,12 +39,18 @@ pub struct EngineConfig {
     pub audio: AudioConfig,
     pub data_dir: PathBuf,
     pub instance_uuid: Option<Uuid>,
+    pub transfer_request_timeout: Duration,
+    pub transfer_outcome_timeout: Duration,
+    pub hold_outcome_timeout: Duration,
 }
 
 impl EngineConfig {
     pub const DEFAULT_USER_AGENT: &'static str = "Hail";
     pub const DEFAULT_EVENT_BUFFER: usize = 256;
     pub const DEFAULT_COMMAND_QUEUE: usize = 64;
+    pub const DEFAULT_TRANSFER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+    pub const DEFAULT_TRANSFER_OUTCOME_TIMEOUT: Duration = Duration::from_secs(90);
+    pub const DEFAULT_HOLD_OUTCOME_TIMEOUT: Duration = Duration::from_secs(32);
 }
 
 impl Default for EngineConfig {
@@ -52,6 +64,9 @@ impl Default for EngineConfig {
             audio: AudioConfig::Platform,
             data_dir: PathBuf::new(),
             instance_uuid: None,
+            transfer_request_timeout: EngineConfig::DEFAULT_TRANSFER_REQUEST_TIMEOUT,
+            transfer_outcome_timeout: EngineConfig::DEFAULT_TRANSFER_OUTCOME_TIMEOUT,
+            hold_outcome_timeout: EngineConfig::DEFAULT_HOLD_OUTCOME_TIMEOUT,
         }
     }
 }
@@ -110,6 +125,25 @@ pub enum SrtpMode {
     Required,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum DtmfMode {
+    Rfc4733,
+    SipInfo,
+    #[default]
+    Auto,
+}
+
+impl DtmfMode {
+    fn param(self) -> &'static str {
+        match self {
+            DtmfMode::Rfc4733 => "rtpevent",
+            DtmfMode::SipInfo => "info",
+            DtmfMode::Auto => "auto",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Codec {
@@ -146,6 +180,7 @@ pub struct AccountConfig {
     pub stun_server: Option<String>,
     pub codecs: Vec<Codec>,
     pub outbound: bool,
+    pub dtmf_mode: DtmfMode,
 }
 
 impl AccountConfig {
@@ -164,6 +199,7 @@ impl AccountConfig {
             stun_server: None,
             codecs: Codec::DEFAULT_ORDER.to_vec(),
             outbound: false,
+            dtmf_mode: DtmfMode::Auto,
         }
     }
 }
@@ -176,6 +212,9 @@ pub(crate) struct PreparedEngine {
     pub(crate) command_queue: usize,
     pub(crate) instance: Option<Instance>,
     pub(crate) policy: AccountPolicy,
+    pub(crate) transfer_request_timeout: Duration,
+    pub(crate) transfer_outcome_timeout: Duration,
+    pub(crate) hold_outcome_timeout: Duration,
 }
 
 pub(crate) struct Instance {
@@ -198,6 +237,7 @@ pub(crate) struct PreparedAccount {
     pub(crate) tls: bool,
     pub(crate) srtp: bool,
     pub(crate) outbound: bool,
+    pub(crate) dtmf_mode: DtmfMode,
 }
 
 impl std::fmt::Debug for PreparedAccount {
@@ -250,6 +290,21 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
             "command_queue must be between 1 and 1024",
         ));
     }
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.transfer_request_timeout) {
+        return Err(EngineError::InvalidConfig(
+            "transfer_request_timeout must be between 1 and 300 seconds",
+        ));
+    }
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.transfer_outcome_timeout) {
+        return Err(EngineError::InvalidConfig(
+            "transfer_outcome_timeout must be between 1 and 300 seconds",
+        ));
+    }
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.hold_outcome_timeout) {
+        return Err(EngineError::InvalidConfig(
+            "hold_outcome_timeout must be between 1 and 300 seconds",
+        ));
+    }
     let trust = match config.tls_policy {
         TlsPolicy::VerifyServer => Some(check_trust(&config.tls_trust)?),
         TlsPolicy::AllowInsecureTls => None,
@@ -272,6 +327,9 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
             has_instance: instance.is_some(),
         },
         instance,
+        transfer_request_timeout: config.transfer_request_timeout,
+        transfer_outcome_timeout: config.transfer_outcome_timeout,
+        hold_outcome_timeout: config.hold_outcome_timeout,
     })
 }
 
@@ -444,8 +502,9 @@ pub(crate) fn prepare_account(config: &AccountConfig) -> Result<PreparedAccount,
     };
 
     let mut line = format!(
-        "<{scheme}:{user}@{registrar};transport={transport}>;regint={};answermode=manual;mwi=no;call_transfer=no;audio_codecs={codecs}",
-        config.register_expires
+        "<{scheme}:{user}@{registrar};transport={transport}>;regint={};answermode=manual;mwi=no;call_transfer=yes;dtmfmode={};audio_codecs={codecs}",
+        config.register_expires,
+        config.dtmf_mode.param()
     );
     let proxy = match &config.outbound_proxy {
         Some(proxy) => Some(Endpoint::parse(
@@ -484,6 +543,7 @@ pub(crate) fn prepare_account(config: &AccountConfig) -> Result<PreparedAccount,
         tls: config.transport == Transport::Tls,
         srtp: config.srtp != SrtpMode::Off,
         outbound: config.outbound,
+        dtmf_mode: config.dtmf_mode,
     })
 }
 
@@ -532,20 +592,63 @@ pub(crate) fn prepare_target(target: &str) -> Result<CString, EngineError> {
     CString::new(uri.to_string()).map_err(|_| EngineError::InvalidArgument("target contains NUL"))
 }
 
+pub(crate) fn prepare_refer_target(text: &str) -> Result<CString, EngineError> {
+    if text.len() >= MAX_URI_LEN - 1 {
+        return Err(EngineError::LimitExceeded(Limit::UriLength));
+    }
+    let trimmed = text.trim_matches(|c| c == ' ' || c == '\t');
+    let inner = match trimmed.strip_prefix('<') {
+        Some(rest) => rest
+            .strip_suffix('>')
+            .ok_or(EngineError::InvalidArgument("target must be sip:user@host"))?,
+        None => trimmed,
+    };
+    prepare_target(inner)
+}
+
+pub(crate) fn prepare_digits(digits: &str) -> Result<Vec<u8>, EngineError> {
+    if digits.is_empty() {
+        return Err(EngineError::InvalidArgument("digits must not be empty"));
+    }
+    if digits.len() > MAX_DTMF_DIGITS {
+        return Err(EngineError::LimitExceeded(Limit::DtmfDigits));
+    }
+    if !digits.bytes().all(dtmf_digit) {
+        return Err(EngineError::InvalidArgument(
+            "digits may only contain 0-9, *, # and A-D",
+        ));
+    }
+    Ok(digits.as_bytes().to_vec())
+}
+
+pub(crate) fn dtmf_digit(digit: u8) -> bool {
+    matches!(digit, b'0'..=b'9' | b'*' | b'#' | b'A'..=b'D')
+}
+
 pub(crate) fn reject_status(status: u16) -> Result<&'static core::ffi::CStr, EngineError> {
     if !(400..=699).contains(&status) {
         return Err(EngineError::InvalidArgument(
             "reject status must be between 400 and 699",
         ));
     }
-    Ok(match status {
+    Ok(status_phrase(status))
+}
+
+pub(crate) fn status_phrase(status: u16) -> &'static core::ffi::CStr {
+    match status {
+        100 => c"Trying",
+        180 => c"Ringing",
+        200 => c"OK",
+        400 => c"Bad Request",
         403 => c"Forbidden",
         404 => c"Not Found",
         480 => c"Temporarily Unavailable",
+        481 => c"Call/Transaction Does Not Exist",
         486 => c"Busy Here",
         488 => c"Not Acceptable Here",
+        503 => c"Service Unavailable",
         600 => c"Busy Everywhere",
         603 => c"Decline",
         _ => c"Rejected",
-    })
+    }
 }

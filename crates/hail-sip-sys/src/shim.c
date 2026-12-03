@@ -12,6 +12,10 @@ _Static_assert(offsetof(struct tmr, arg) == HAIL_TMR_ARG, "struct tmr arg offset
 _Static_assert(offsetof(struct tmr, jfs) == HAIL_TMR_JFS, "struct tmr jfs offset differs from ffi.rs");
 _Static_assert(offsetof(struct tmr, file) == HAIL_TMR_FILE, "struct tmr file offset differs from ffi.rs");
 _Static_assert(offsetof(struct tmr, line) == HAIL_TMR_LINE, "struct tmr line offset differs from ffi.rs");
+_Static_assert(KEYCODE_REL == 0x04, "KEYCODE_REL differs from ffi.rs");
+_Static_assert(DTMFMODE_RTP_EVENT == 0 && DTMFMODE_SIP_INFO == 1 && DTMFMODE_AUTO == 2, "enum dtmfmode differs from ffi.rs");
+_Static_assert(SDP_INACTIVE == 0 && SDP_RECVONLY == 1 && SDP_SENDONLY == 2 && SDP_SENDRECV == 3, "enum sdp_dir differs from ffi.rs");
+_Static_assert(sizeof(enum dtmfmode) == sizeof(int) && sizeof(enum sdp_dir) == sizeof(int), "enum size differs from c_int");
 
 size_t hail_sip_tmr_layout(size_t field)
 {
@@ -32,4 +36,34 @@ size_t hail_sip_tmr_layout(size_t field)
 void hail_sip_uuid_clear(void)
 {
 	conf_config()->sip.uuid[0] = '\0';
+}
+
+static bool hail_sip_unhandled(const struct sip_msg *msg, void *arg)
+{
+	struct sip *sip = arg;
+
+	if (!msg->req)
+		return true;
+
+	if (!pl_strcmp(&msg->met, "CANCEL"))
+		(void)sip_reply(sip, msg, 481, "Transaction Does Not Exist");
+	else
+		(void)sip_reply(sip, msg, 501, "Not Implemented");
+
+	return true;
+}
+
+int hail_sip_listen_unhandled(void)
+{
+	struct sip *sip = uag_sip();
+	int err;
+
+	if (!sip)
+		return EINVAL;
+
+	err = sip_listen(NULL, sip, true, hail_sip_unhandled, sip);
+	if (err)
+		return err;
+
+	return sip_listen(NULL, sip, false, hail_sip_unhandled, sip);
 }

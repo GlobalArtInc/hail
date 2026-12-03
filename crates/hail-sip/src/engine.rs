@@ -14,8 +14,8 @@ use hail_sip_sys::ffi;
 use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::config::{
-    AccountConfig, AccountPolicy, EngineConfig, PreparedAccount, check_policy, prepare_account,
-    prepare_engine, prepare_target, reject_status,
+    AccountConfig, AccountPolicy, DtmfMode, EngineConfig, PreparedAccount, check_policy,
+    prepare_account, prepare_digits, prepare_engine, prepare_target, reject_status,
 };
 use crate::error::{EngineError, Stage};
 use crate::event::{EventStream, Snapshot};
@@ -23,6 +23,8 @@ use crate::runtime;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DROP_WAIT: Duration = Duration::from_millis(2_500);
+#[cfg(test)]
+const THREAD_EXIT_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const WAKE_ID: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -30,6 +32,9 @@ pub struct AccountId(pub(crate) u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CallId(pub(crate) u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TransferId(pub(crate) u64);
 
 impl fmt::Display for AccountId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,6 +45,12 @@ impl fmt::Display for AccountId {
 impl fmt::Display for CallId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "call-{}", self.0)
+    }
+}
+
+impl fmt::Display for TransferId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "transfer-{}", self.0)
     }
 }
 
@@ -77,6 +88,36 @@ pub(crate) enum Command {
         call: CallId,
         reply: Responder<()>,
     },
+    Hold {
+        call: CallId,
+        hold: bool,
+        reply: Responder<()>,
+    },
+    SendDtmf {
+        call: CallId,
+        digits: Vec<u8>,
+        mode: Option<DtmfMode>,
+        reply: Responder<()>,
+    },
+    TransferBlind {
+        call: CallId,
+        target: CString,
+        reply: Responder<()>,
+    },
+    TransferAttended {
+        call: CallId,
+        other: CallId,
+        reply: Responder<()>,
+    },
+    AcceptTransfer {
+        id: TransferId,
+        reply: Responder<CallId>,
+    },
+    RejectTransfer {
+        id: TransferId,
+        status: u16,
+        reply: Responder<()>,
+    },
     Snapshot {
         reply: Responder<Snapshot>,
     },
@@ -90,7 +131,7 @@ impl Command {
             Command::RegisterAccount { reply, .. } => {
                 answer(reply, Err(error));
             }
-            Command::Call { reply, .. } => {
+            Command::Call { reply, .. } | Command::AcceptTransfer { reply, .. } => {
                 answer(reply, Err(error));
             }
             Command::Snapshot { reply } => {
@@ -100,7 +141,12 @@ impl Command {
             | Command::UpdateAccount { reply, .. }
             | Command::Answer { reply, .. }
             | Command::Reject { reply, .. }
-            | Command::Hangup { reply, .. } => {
+            | Command::Hangup { reply, .. }
+            | Command::Hold { reply, .. }
+            | Command::SendDtmf { reply, .. }
+            | Command::TransferBlind { reply, .. }
+            | Command::TransferAttended { reply, .. }
+            | Command::RejectTransfer { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -389,6 +435,65 @@ impl SipEngine {
         self.submit(|reply| Command::Hangup { call, reply })
     }
 
+    pub fn hold(&self, call: CallId) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::Hold {
+            call,
+            hold: true,
+            reply,
+        })
+    }
+
+    pub fn resume(&self, call: CallId) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::Hold {
+            call,
+            hold: false,
+            reply,
+        })
+    }
+
+    pub fn send_dtmf(
+        &self,
+        call: CallId,
+        digits: &str,
+        mode: impl Into<Option<DtmfMode>>,
+    ) -> Result<Reply<()>, EngineError> {
+        let digits = prepare_digits(digits)?;
+        let mode = mode.into();
+        self.submit(|reply| Command::SendDtmf {
+            call,
+            digits,
+            mode,
+            reply,
+        })
+    }
+
+    pub fn transfer_blind(&self, call: CallId, target_uri: &str) -> Result<Reply<()>, EngineError> {
+        let target = prepare_target(target_uri)?;
+        self.submit(|reply| Command::TransferBlind {
+            call,
+            target,
+            reply,
+        })
+    }
+
+    pub fn transfer_attended(&self, call: CallId, other: CallId) -> Result<Reply<()>, EngineError> {
+        if call == other {
+            return Err(EngineError::InvalidArgument(
+                "a call cannot be transferred to itself",
+            ));
+        }
+        self.submit(|reply| Command::TransferAttended { call, other, reply })
+    }
+
+    pub fn accept_transfer(&self, id: TransferId) -> Result<Reply<CallId>, EngineError> {
+        self.submit(|reply| Command::AcceptTransfer { id, reply })
+    }
+
+    pub fn reject_transfer(&self, id: TransferId, status: u16) -> Result<Reply<()>, EngineError> {
+        reject_status(status)?;
+        self.submit(|reply| Command::RejectTransfer { id, status, reply })
+    }
+
     pub fn snapshot(&self) -> Result<Reply<Snapshot>, EngineError> {
         self.submit(|reply| Command::Snapshot { reply })
     }
@@ -440,11 +545,19 @@ impl SipEngine {
 
     #[cfg(test)]
     pub(crate) fn thread_finished(&self) -> bool {
-        self.thread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_none_or(JoinHandle::is_finished)
+        let deadline = Instant::now() + THREAD_EXIT_WAIT;
+        loop {
+            let finished = self
+                .thread
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_none_or(JoinHandle::is_finished);
+            if finished || Instant::now() >= deadline {
+                return finished;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[cfg(test)]

@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::engine::{AccountId, CallId};
+use crate::engine::{AccountId, CallId, TransferId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -22,6 +22,27 @@ pub enum EngineEvent {
     CallState {
         call: CallId,
         state: CallState,
+    },
+    #[non_exhaustive]
+    DtmfReceived {
+        call: CallId,
+        digit: char,
+    },
+    #[non_exhaustive]
+    TransferProgress {
+        call: CallId,
+        state: TransferState,
+    },
+    #[non_exhaustive]
+    TransferRequested {
+        call: CallId,
+        target: String,
+        id: TransferId,
+    },
+    #[non_exhaustive]
+    TransferRequestWithdrawn {
+        call: CallId,
+        id: TransferId,
     },
     EventsSkipped {
         count: u64,
@@ -62,6 +83,11 @@ pub enum CallState {
     EarlyMedia,
     Established,
     #[non_exhaustive]
+    Held {
+        local: bool,
+        remote: bool,
+    },
+    #[non_exhaustive]
     Terminated {
         reason: TerminationReason,
         sip_status: Option<u16>,
@@ -82,7 +108,20 @@ pub enum TerminationReason {
     Network,
     AccountRemoved,
     EngineShutdown,
+    Transferred,
     Other(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TransferState {
+    Trying,
+    Ringing,
+    Succeeded,
+    #[non_exhaustive]
+    Failed {
+        status: Option<u16>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +137,7 @@ pub enum StopReason {
 pub struct Snapshot {
     pub accounts: Vec<AccountSummary>,
     pub calls: Vec<CallSummary>,
+    pub transfer_requests: Vec<TransferRequestSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +157,16 @@ pub struct CallSummary {
     pub phase: CallPhase,
     pub peer: String,
     pub started: SystemTime,
+    pub local_hold: bool,
+    pub remote_hold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TransferRequestSummary {
+    pub id: TransferId,
+    pub call: CallId,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

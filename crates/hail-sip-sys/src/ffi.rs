@@ -22,10 +22,22 @@ pub const BEVENT_CALL_TRANSFER: c_int = 17;
 pub const BEVENT_CALL_TRANSFER_FAILED: c_int = 19;
 pub const BEVENT_CALL_DTMF_START: c_int = 20;
 pub const BEVENT_CALL_DTMF_END: c_int = 21;
+pub const BEVENT_CALL_REMOTE_SDP: c_int = 29;
 pub const BEVENT_CALL_HOLD: c_int = 30;
 pub const BEVENT_CALL_RESUME: c_int = 31;
 pub const BEVENT_SIPSESS_FAILED: c_int = 37;
 pub const BEVENT_MAX: c_int = 38;
+
+pub const KEYCODE_REL: c_char = 0x04;
+
+pub const DTMFMODE_RTP_EVENT: c_int = 0;
+pub const DTMFMODE_SIP_INFO: c_int = 1;
+pub const DTMFMODE_AUTO: c_int = 2;
+
+pub const SDP_INACTIVE: c_int = 0;
+pub const SDP_RECVONLY: c_int = 1;
+pub const SDP_SENDONLY: c_int = 2;
+pub const SDP_SENDRECV: c_int = 3;
 
 #[repr(C)]
 pub struct ModExport {
@@ -75,6 +87,21 @@ pub struct Account {
 
 #[repr(C)]
 pub struct Bevent {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Audio {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct Stream {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct SdpMedia {
     _opaque: [u8; 0],
 }
 
@@ -231,10 +258,25 @@ unsafe extern "C" {
 
     pub fn account_set_auth_user(acc: *mut Account, user: *const c_char) -> c_int;
     pub fn account_set_auth_pass(acc: *mut Account, pass: *const c_char) -> c_int;
+    pub fn account_set_dtmfmode(acc: *mut Account, mode: c_int) -> c_int;
+    pub fn account_dtmfmode(acc: *const Account) -> c_int;
 
     pub fn call_peeruri(call: *const Call) -> *const c_char;
     pub fn call_peername(call: *const Call) -> *const c_char;
+    pub fn call_id(call: *const Call) -> *const c_char;
     pub fn call_scode(call: *const Call) -> u16;
+    pub fn call_hold(call: *mut Call, hold: bool) -> c_int;
+    pub fn call_is_onhold(call: *const Call) -> bool;
+    pub fn call_refresh_allowed(call: *const Call) -> bool;
+    pub fn call_send_digit(call: *mut Call, key: c_char) -> c_int;
+    pub fn call_transfer(call: *mut Call, uri: *const c_char) -> c_int;
+    pub fn call_replace_transfer(call: *mut Call, source_call: *mut Call) -> c_int;
+    pub fn call_notify_sipfrag(call: *mut Call, scode: u16, reason: *const c_char, ...) -> c_int;
+    pub fn call_audio(call: *const Call) -> *mut Audio;
+
+    pub fn audio_strm(au: *const Audio) -> *mut Stream;
+    pub fn stream_sdpmedia(strm: *const Stream) -> *mut SdpMedia;
+    pub fn sdp_media_rdir(m: *const SdpMedia) -> c_int;
 
     pub fn bevent_register(eh: Option<BeventH>, arg: *mut c_void) -> c_int;
     pub fn bevent_unregister(eh: Option<BeventH>);
@@ -245,6 +287,7 @@ unsafe extern "C" {
 
     pub fn hail_sip_tmr_layout(field: usize) -> usize;
     pub fn hail_sip_uuid_clear();
+    pub fn hail_sip_listen_unhandled() -> c_int;
 
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;
