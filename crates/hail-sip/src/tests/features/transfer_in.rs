@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::support::{TARGET, bench, connect, ended, progress, refer, requested, sipfrag};
 use crate::tests::peer::Peer;
-use crate::tests::{Seen, block_on, exclusive, seen, until};
+use crate::tests::{Seen, block_on, exclusive, seen, stopped, until};
 use crate::*;
 
 #[test]
@@ -157,12 +157,8 @@ fn a_pending_request_is_withdrawn_when_a_newer_refer_replaces_it_or_its_call_end
 
         transferor.request("BYE", None, "", None);
         transferor.next(|message| message.answers("BYE"));
-        let events = until(&mut bench.events, withdrawn(second)).await;
-        assert!(events.iter().any(ended(call)), "{events:?}");
-        assert_eq!(
-            events.last(),
-            Some(&EngineEvent::TransferRequestWithdrawn { call, id: second })
-        );
+        let events = until(&mut bench.events, ended(call)).await;
+        assert!(events.iter().any(withdrawn(second)), "{events:?}");
         let snapshot = bench
             .engine
             .snapshot()
@@ -175,5 +171,15 @@ fn a_pending_request_is_withdrawn_when_a_newer_refer_replaces_it_or_its_call_end
             Err(EngineError::UnknownTransfer)
         );
         bench.engine.shutdown().await;
+        let rest = until(&mut bench.events, stopped).await;
+        assert!(
+            !rest.iter().any(|event| match event {
+                EngineEvent::TransferRequestWithdrawn { call: id, .. }
+                | EngineEvent::TransferProgress { call: id, .. }
+                | EngineEvent::CallState { call: id, .. } => *id == call,
+                _ => false,
+            }),
+            "{rest:?}"
+        );
     });
 }

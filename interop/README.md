@@ -143,7 +143,8 @@ first, fourth and fifth items stay until upstream changes or the engine stops re
 - An incoming REFER whose Refer-To carries `?Replaces` is declined with 400. Hail cannot yet be the
   transferee of someone else's attended transfer. The app is not told about REFERs refused this way, or
   for any other reason before a request is created; it sees `TransferRequested` for admitted requests
-  and `TransferRequestWithdrawn` when one is replaced, expires or loses its call.
+  and `TransferRequestWithdrawn` when one is replaced, expires or loses its call. When the call ends,
+  its requests are withdrawn before its `Terminated`, so `Terminated` stays the last event of a call.
 - `accept_transfer` does not restrict the target address. A REFER may name a loopback, RFC 1918 or
   link-local (169.254.0.0/16) host, so an app that accepts transfers automatically lets the remote
   party make Hail call such addresses.

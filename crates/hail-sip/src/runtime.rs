@@ -880,18 +880,18 @@ impl EngineCtx {
                 reason: TerminationReason::Failed,
                 sip_status: None,
             });
+            self.withdraw_transfer_request(call);
             self.emit_terminated(
                 call,
                 ending.reason,
                 ending.sip_status,
                 "the call no longer exists".to_owned(),
             );
-            self.call_removed(call, &entry, ending.sip_status);
+            self.replacement_removed(&entry, ending.sip_status);
         }
     }
 
-    fn call_removed(&self, call: CallId, entry: &CallEntry, status: Option<u16>) {
-        self.withdraw_transfer_request(call);
+    fn replacement_removed(&self, entry: &CallEntry, status: Option<u16>) {
         if let Some(link) = entry.transfer_of {
             let status = status.filter(|status| *status >= 300).unwrap_or(503);
             self.transfer_failed(link.original, status);
@@ -1771,8 +1771,9 @@ impl EngineCtx {
                 state: TransferState::Succeeded,
             });
         }
+        self.withdraw_transfer_request(call);
         self.emit_terminated(call, ending.reason, ending.sip_status, text);
-        self.call_removed(call, &entry, sip_status);
+        self.replacement_removed(&entry, sip_status);
     }
 
     fn prepare_teardown(&self) {
