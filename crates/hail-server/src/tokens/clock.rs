@@ -28,7 +28,9 @@ impl ManualClock {
     }
 
     pub fn starting_now() -> ManualClock {
-        ManualClock::new(OffsetDateTime::now_utc())
+        let now = OffsetDateTime::now_utc();
+        let whole_microseconds = now.nanosecond() / 1000 * 1000;
+        ManualClock::new(now.replace_nanosecond(whole_microseconds).unwrap_or(now))
     }
 
     pub fn advance(&self, by: Duration) {
@@ -40,5 +42,17 @@ impl ManualClock {
 impl Clock for ManualClock {
     fn now(&self) -> OffsetDateTime {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manual_clock_starts_on_a_whole_microsecond() {
+        for _ in 0..1000 {
+            assert_eq!(ManualClock::starting_now().now().nanosecond() % 1000, 0);
+        }
     }
 }
