@@ -241,7 +241,8 @@ case "${1:-}" in
     up | run | down | clean)
         take_lock
         trap leave EXIT
-        trap 'exit 130' INT TERM
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
         command="$1"
         shift
         "cmd_$command" "$@"
@@ -249,7 +250,8 @@ case "${1:-}" in
     "")
         take_lock
         trap finish EXIT
-        trap 'exit 130' INT TERM
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
         cmd_up
         cmd_run
         ;;
