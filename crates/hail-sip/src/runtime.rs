@@ -2189,7 +2189,7 @@ impl<'a> Runtime<'a> {
 
         check_start(
             unsafe { ffi::hail_sip_listen_unhandled() },
-            Stage::UserAgents,
+            Stage::RequestListener,
         )?;
 
         self.events = true;

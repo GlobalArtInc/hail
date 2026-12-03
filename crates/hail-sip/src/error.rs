@@ -79,6 +79,7 @@ pub enum Stage {
     EventHandler,
     MessageQueue,
     InstanceId,
+    RequestListener,
 }
 
 impl fmt::Display for Stage {
@@ -93,6 +94,7 @@ impl fmt::Display for Stage {
             Stage::EventHandler => "event handler registration",
             Stage::MessageQueue => "command queue",
             Stage::InstanceId => "instance identifier",
+            Stage::RequestListener => "listener for unhandled requests",
         })
     }
 }
