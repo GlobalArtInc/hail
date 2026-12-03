@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::support::{QUIET, bench, connect, ended};
 use crate::tests::peer::{Message, Peer};
@@ -262,6 +262,143 @@ fn an_unanswered_hold_ends_the_call_when_the_transaction_times_out() {
             seen(states[1]),
             Seen::Ended(call, TerminationReason::Network, None)
         );
+        bench.engine.shutdown().await;
+    });
+}
+
+async fn given_up(engine: &SipEngine, call: CallId, hold: bool, sent: Instant) -> EngineError {
+    loop {
+        let reply = if hold {
+            engine.hold(call)
+        } else {
+            engine.resume(call)
+        };
+        match reply.expect("queued").await {
+            Err(EngineError::Busy) if sent.elapsed() < Duration::from_secs(5) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            other => {
+                let waited = sent.elapsed();
+                assert!(
+                    (Duration::from_millis(900)..Duration::from_millis(2_600)).contains(&waited),
+                    "{waited:?}"
+                );
+                return other.expect_err("the offer is still outstanding");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_resume_answered_without_sdp_stops_being_busy_at_the_deadline_and_lets_digits_flow() {
+    let _guard = exclusive();
+    let mut bench = bench(|engine, account| {
+        engine.hold_outcome_timeout = Duration::from_secs(1);
+        account.dtmf_mode = DtmfMode::SipInfo;
+    });
+    let mut peer = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut peer, true).await;
+        bench
+            .engine
+            .hold(call)
+            .expect("queued")
+            .await
+            .expect("held");
+        let offer = peer.next(|message| message.is("INVITE"));
+        accept(&mut peer, &offer, "recvonly");
+        until(&mut bench.events, hold_state(call)).await;
+
+        bench
+            .engine
+            .resume(call)
+            .expect("queued")
+            .await
+            .expect("offer sent");
+        let sent = Instant::now();
+        let offer = peer.next(|message| message.is("INVITE"));
+        peer.reply(&offer, 200, "OK", "", None);
+        peer.next(|message| message.is("ACK"));
+        bench
+            .engine
+            .send_dtmf(call, "5", None)
+            .expect("queued")
+            .await
+            .expect("digit queued");
+        assert_eq!(
+            bench.engine.hold(call).expect("queued").await,
+            Err(EngineError::Busy)
+        );
+        peer.quiet(Duration::from_millis(400), |message| message.is("INFO"));
+        assert_eq!(
+            given_up(&bench.engine, call, true, sent).await,
+            EngineError::InvalidState
+        );
+        let info = peer.next(|message| message.is("INFO"));
+        peer.reply(&info, 200, "OK", "", None);
+        assert_eq!(info.body().lines().next(), Some("Signal=5"));
+        let snapshot = bench
+            .engine
+            .snapshot()
+            .expect("queued")
+            .await
+            .expect("snapshot");
+        assert!(!snapshot.calls[0].local_hold);
+        bench.engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_hold_left_at_a_provisional_answer_is_given_up_then_rolled_back_by_a_late_refusal() {
+    let _guard = exclusive();
+    let mut bench = bench(|engine, _| engine.hold_outcome_timeout = Duration::from_secs(1));
+    let mut peer = Peer::new("2002");
+    block_on(async {
+        let (call, _) = connect(&mut bench, &mut peer, true).await;
+        bench
+            .engine
+            .hold(call)
+            .expect("queued")
+            .await
+            .expect("offer sent");
+        let sent = Instant::now();
+        let offer = peer.next(|message| message.is("INVITE"));
+        peer.reply(&offer, 100, "Trying", "", None);
+        let seen = until(&mut bench.events, hold_state(call)).await;
+        assert_eq!(
+            seen.last(),
+            Some(&EngineEvent::CallState {
+                call,
+                state: CallState::Held {
+                    local: true,
+                    remote: false
+                }
+            })
+        );
+        assert_eq!(
+            given_up(&bench.engine, call, false, sent).await,
+            EngineError::InvalidState
+        );
+        peer.reply(&offer, 488, "Not Acceptable Here", "", None);
+        let seen = until(&mut bench.events, hold_state(call)).await;
+        assert_eq!(
+            seen.last(),
+            Some(&EngineEvent::CallState {
+                call,
+                state: CallState::Established
+            })
+        );
+        let restore = peer.next(|message| message.is("INVITE"));
+        assert!(restore.body().contains("a=sendrecv"), "{}", restore.text);
+        accept(&mut peer, &restore, "sendrecv");
+        bench
+            .engine
+            .hold(call)
+            .expect("queued")
+            .await
+            .expect("held again");
+        let offer = peer.next(|message| message.is("INVITE"));
+        assert!(offer.body().contains("a=sendonly"), "{}", offer.text);
         bench.engine.shutdown().await;
     });
 }

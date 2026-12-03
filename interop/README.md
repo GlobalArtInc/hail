@@ -152,11 +152,18 @@ code.
 - For an attended transfer baresip copies the remote tag of the consultation call into the Refer-To
   without escaping it, and the tag cannot be read through baresip's public API. The engine checks the
   peer URI and the Call-ID of that call before sending (`InvalidTarget`), not the tag.
-- A hold or resume re-INVITE that gets only a provisional response never completes, because libre runs
-  no timer after a provisional response to a re-INVITE: further hold and resume calls return `Busy` and
-  queued DTMF waits. A re-INVITE without any response ends the call after 32 seconds. After a 491
-  libre retries a few seconds later; when the engine looks at the call before that retry, it treats
-  the 491 as a refusal, rolls the hold state back and the app may try again.
+- A hold or resume re-INVITE that does not get an SDP answer is given up after
+  `hold_outcome_timeout` (32 seconds by default, 1 to 300). This covers a peer that sends only a
+  provisional response (libre runs no timer after one), a 2xx without SDP, and a transport error other
+  than a timeout; in all three libre keeps the offer open and will not send another one on that call.
+  Until the deadline, hold and resume return `Busy` and queued DTMF waits. At the deadline the engine
+  reports the hold state the call really has, hold and resume return `InvalidState` instead of `Busy`,
+  and queued DTMF is sent unless the call is held. If a final refusal comes later, the engine rolls the
+  hold state back as it does for a 488, and hold and resume work again. A re-INVITE without any
+  response ends the call after 32 seconds. A 491 is in practice always treated as a refusal: the engine
+  checks the call at least once a second, which is before libre's own retry (1 second on the side that
+  received the call, 3 seconds on the side that placed it), so it rolls the hold state back and the app
+  may try again.
 - An outgoing transfer whose result does not arrive within `transfer_outcome_timeout` (90 seconds by
   default, 1 to 300) is reported as `Failed` without a status. baresip does not pass on the
   provisional NOTIFYs, so a target that keeps ringing looks the same as a party that never reports. A

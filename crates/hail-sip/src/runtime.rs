@@ -120,9 +120,10 @@ fn run_engine(
         shared,
         commands,
         events,
-        TransferTimeouts {
-            request: prepared.transfer_request_timeout,
-            outcome: prepared.transfer_outcome_timeout,
+        Timeouts {
+            transfer_request: prepared.transfer_request_timeout,
+            transfer_outcome: prepared.transfer_outcome_timeout,
+            hold_outcome: prepared.hold_outcome_timeout,
         },
     ));
     let reason = {
@@ -271,12 +272,19 @@ struct CallEntry {
     started: SystemTime,
     local_hold: bool,
     remote_hold: bool,
-    hold_offer: Option<bool>,
+    hold_offer: Option<HoldOffer>,
+    stalled_offer: Option<bool>,
     dtmf: DtmfQueue,
     referral: Referral,
     replacement: Option<CallId>,
     transfer_of: Option<TransferLink>,
     hangup_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HoldOffer {
+    hold: bool,
+    deadline: Instant,
 }
 
 struct PendingTransfer {
@@ -304,6 +312,7 @@ impl CallEntry {
             local_hold: false,
             remote_hold: false,
             hold_offer: None,
+            stalled_offer: None,
             dtmf: DtmfQueue {
                 pending: VecDeque::new(),
                 step: DtmfStep::Idle,
@@ -365,13 +374,14 @@ pub(crate) struct EngineCtx {
     deadline: UnsafeCell<ffi::Tmr>,
     dtmf: UnsafeCell<ffi::Tmr>,
     dtmf_armed: Cell<bool>,
-    transfer_timeouts: TransferTimeouts,
+    timeouts: Timeouts,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TransferTimeouts {
-    request: Duration,
-    outcome: Duration,
+struct Timeouts {
+    transfer_request: Duration,
+    transfer_outcome: Duration,
+    hold_outcome: Duration,
 }
 
 impl EngineCtx {
@@ -379,7 +389,7 @@ impl EngineCtx {
         shared: Arc<Shared>,
         commands: Receiver<Command>,
         events: broadcast::Sender<EngineEvent>,
-        transfer_timeouts: TransferTimeouts,
+        timeouts: Timeouts,
     ) -> EngineCtx {
         EngineCtx {
             shared,
@@ -392,7 +402,7 @@ impl EngineCtx {
             deadline: UnsafeCell::new(ffi::Tmr::zeroed()),
             dtmf: UnsafeCell::new(ffi::Tmr::zeroed()),
             dtmf_armed: Cell::new(false),
-            transfer_timeouts,
+            timeouts,
         }
     }
 
@@ -921,7 +931,11 @@ impl EngineCtx {
             return Ok(());
         }
         if !unsafe { ffi::call_refresh_allowed(handle.as_ptr()) } {
-            return Err(EngineError::Busy);
+            return Err(if self.offer_stalled(call) {
+                EngineError::InvalidState
+            } else {
+                EngineError::Busy
+            });
         }
         let operation = if hold {
             Operation::Hold
@@ -934,12 +948,21 @@ impl EngineCtx {
             self.revert_hold(call, handle, hold);
             return check(code, operation);
         }
+        let deadline = Instant::now() + self.timeouts.hold_outcome;
         if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
-            entry.hold_offer = offered.then_some(hold);
+            entry.hold_offer = offered.then_some(HoldOffer { hold, deadline });
         }
         let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
         self.update_hold(call, Some(held), None);
         check(code, operation)
+    }
+
+    fn offer_stalled(&self, call: CallId) -> bool {
+        self.state
+            .borrow()
+            .calls
+            .get(&call)
+            .is_some_and(|entry| entry.stalled_offer.is_some())
     }
 
     fn settle_holds(&self) {
@@ -948,7 +971,7 @@ impl EngineCtx {
             .borrow()
             .calls
             .iter()
-            .filter(|(_, entry)| entry.hold_offer.is_some())
+            .filter(|(_, entry)| entry.hold_offer.is_some() || entry.stalled_offer.is_some())
             .map(|(call, _)| *call)
             .collect();
         for call in offered {
@@ -961,22 +984,42 @@ impl EngineCtx {
     }
 
     fn settle_hold(&self, call: CallId, handle: NonNull<ffi::Call>) {
-        let offered = self
-            .state
-            .borrow()
-            .calls
-            .get(&call)
-            .and_then(|entry| entry.hold_offer);
-        if let Some(hold) = offered
-            && unsafe { ffi::call_refresh_allowed(handle.as_ptr()) }
-        {
-            self.revert_hold(call, handle, hold);
+        let allowed = unsafe { ffi::call_refresh_allowed(handle.as_ptr()) };
+        let now = Instant::now();
+        let (refused, given_up) = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state.calls.get_mut(&call) else {
+                return;
+            };
+            if allowed {
+                let attempted = entry
+                    .hold_offer
+                    .take()
+                    .map(|offer| offer.hold)
+                    .or(entry.stalled_offer.take());
+                (attempted, false)
+            } else if let Some(offer) = entry.hold_offer
+                && offer.deadline <= now
+            {
+                entry.hold_offer = None;
+                entry.stalled_offer = Some(offer.hold);
+                (None, true)
+            } else {
+                (None, false)
+            }
+        };
+        if let Some(attempted) = refused {
+            self.revert_hold(call, handle, attempted);
+        } else if given_up {
+            let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
+            self.update_hold(call, Some(held), None);
         }
     }
 
     fn revert_hold(&self, call: CallId, handle: NonNull<ffi::Call>, attempted: bool) {
         if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
             entry.hold_offer = None;
+            entry.stalled_offer = None;
         }
         unsafe { ffi::call_hold(handle.as_ptr(), !attempted) };
         let held = unsafe { ffi::call_is_onhold(handle.as_ptr()) };
@@ -1063,19 +1106,23 @@ impl EngineCtx {
         let target = {
             let state = self.state.borrow();
             state.calls.get(&call).and_then(|entry| {
-                state
-                    .accounts
-                    .get(&entry.account)
-                    .map(|account| (entry.call, account.ua, account.dtmf_mode))
+                state.accounts.get(&entry.account).map(|account| {
+                    (
+                        entry.call,
+                        account.ua,
+                        account.dtmf_mode,
+                        entry.stalled_offer.is_some(),
+                    )
+                })
             })
         };
-        let Some((handle, ua, default)) =
-            target.filter(|(handle, ua, _)| call_is_live(*ua, *handle))
+        let Some((handle, ua, default, stalled)) =
+            target.filter(|(handle, ua, _, _)| call_is_live(*ua, *handle))
         else {
             self.drop_digits(call);
             return false;
         };
-        let ready = digits_may_flow(handle);
+        let ready = digits_may_flow(handle, stalled);
         let action = {
             let mut state = self.state.borrow_mut();
             let Some(entry) = state.calls.get_mut(&call) else {
@@ -1180,7 +1227,7 @@ impl EngineCtx {
     }
 
     fn transfer_started(&self, call: CallId) {
-        let deadline = Instant::now() + self.transfer_timeouts.outcome;
+        let deadline = Instant::now() + self.timeouts.transfer_outcome;
         if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
             entry.referral = Referral::Pending(deadline);
         }
@@ -1413,6 +1460,7 @@ impl EngineCtx {
                 && let Some(entry) = state.calls.get_mut(&call)
             {
                 entry.hold_offer = None;
+                entry.stalled_offer = None;
             }
         }
         let Some(direction) = remote_direction(handle) else {
@@ -1556,7 +1604,7 @@ impl EngineCtx {
             PendingTransfer {
                 call,
                 target,
-                deadline: Instant::now() + self.transfer_timeouts.request,
+                deadline: Instant::now() + self.timeouts.transfer_request,
             },
         );
         Ok((call, id, shown))
@@ -1956,8 +2004,10 @@ fn hold_state(local: bool, remote: bool) -> CallState {
     }
 }
 
-fn digits_may_flow(call: NonNull<ffi::Call>) -> bool {
-    unsafe { ffi::call_refresh_allowed(call.as_ptr()) && !ffi::call_is_onhold(call.as_ptr()) }
+fn digits_may_flow(call: NonNull<ffi::Call>, stalled: bool) -> bool {
+    unsafe {
+        (stalled || ffi::call_refresh_allowed(call.as_ptr())) && !ffi::call_is_onhold(call.as_ptr())
+    }
 }
 
 fn dtmf_mode_value(mode: DtmfMode) -> c_int {

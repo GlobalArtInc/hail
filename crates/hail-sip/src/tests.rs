@@ -511,6 +511,16 @@ fn engine_configuration_is_validated() {
                 "transfer_outcome_timeout must be between 1 and 300 seconds",
             ),
         ),
+        (
+            "hold outcome timeout zero",
+            Box::new(|c| c.hold_outcome_timeout = Duration::ZERO),
+            EngineError::InvalidConfig("hold_outcome_timeout must be between 1 and 300 seconds"),
+        ),
+        (
+            "hold outcome timeout long",
+            Box::new(|c| c.hold_outcome_timeout = Duration::from_secs(301)),
+            EngineError::InvalidConfig("hold_outcome_timeout must be between 1 and 300 seconds"),
+        ),
     ];
     for (name, change, expected) in cases {
         let mut config = config(&scratch);

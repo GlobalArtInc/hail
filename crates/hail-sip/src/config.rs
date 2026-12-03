@@ -15,8 +15,8 @@ pub const MAX_CALLS: usize = 8;
 pub const MAX_DTMF_DIGITS: usize = 32;
 pub const MAX_PENDING_TRANSFERS: usize = 4;
 
-const MIN_TRANSFER_TIMEOUT: Duration = Duration::from_secs(1);
-const MAX_TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
+const MIN_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_TIMEOUT: Duration = Duration::from_secs(300);
 
 const MAX_USER_AGENT_LEN: usize = 128;
 const MAX_AUDIO_PATH_LEN: usize = 120;
@@ -41,6 +41,7 @@ pub struct EngineConfig {
     pub instance_uuid: Option<Uuid>,
     pub transfer_request_timeout: Duration,
     pub transfer_outcome_timeout: Duration,
+    pub hold_outcome_timeout: Duration,
 }
 
 impl EngineConfig {
@@ -49,6 +50,7 @@ impl EngineConfig {
     pub const DEFAULT_COMMAND_QUEUE: usize = 64;
     pub const DEFAULT_TRANSFER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
     pub const DEFAULT_TRANSFER_OUTCOME_TIMEOUT: Duration = Duration::from_secs(90);
+    pub const DEFAULT_HOLD_OUTCOME_TIMEOUT: Duration = Duration::from_secs(32);
 }
 
 impl Default for EngineConfig {
@@ -64,6 +66,7 @@ impl Default for EngineConfig {
             instance_uuid: None,
             transfer_request_timeout: EngineConfig::DEFAULT_TRANSFER_REQUEST_TIMEOUT,
             transfer_outcome_timeout: EngineConfig::DEFAULT_TRANSFER_OUTCOME_TIMEOUT,
+            hold_outcome_timeout: EngineConfig::DEFAULT_HOLD_OUTCOME_TIMEOUT,
         }
     }
 }
@@ -211,6 +214,7 @@ pub(crate) struct PreparedEngine {
     pub(crate) policy: AccountPolicy,
     pub(crate) transfer_request_timeout: Duration,
     pub(crate) transfer_outcome_timeout: Duration,
+    pub(crate) hold_outcome_timeout: Duration,
 }
 
 pub(crate) struct Instance {
@@ -286,14 +290,19 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
             "command_queue must be between 1 and 1024",
         ));
     }
-    if !(MIN_TRANSFER_TIMEOUT..=MAX_TRANSFER_TIMEOUT).contains(&config.transfer_request_timeout) {
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.transfer_request_timeout) {
         return Err(EngineError::InvalidConfig(
             "transfer_request_timeout must be between 1 and 300 seconds",
         ));
     }
-    if !(MIN_TRANSFER_TIMEOUT..=MAX_TRANSFER_TIMEOUT).contains(&config.transfer_outcome_timeout) {
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.transfer_outcome_timeout) {
         return Err(EngineError::InvalidConfig(
             "transfer_outcome_timeout must be between 1 and 300 seconds",
+        ));
+    }
+    if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&config.hold_outcome_timeout) {
+        return Err(EngineError::InvalidConfig(
+            "hold_outcome_timeout must be between 1 and 300 seconds",
         ));
     }
     let trust = match config.tls_policy {
@@ -320,6 +329,7 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
         instance,
         transfer_request_timeout: config.transfer_request_timeout,
         transfer_outcome_timeout: config.transfer_outcome_timeout,
+        hold_outcome_timeout: config.hold_outcome_timeout,
     })
 }
 
