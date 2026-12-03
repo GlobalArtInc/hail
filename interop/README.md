@@ -151,7 +151,13 @@ code.
   party make Hail call such addresses.
 - For an attended transfer baresip copies the remote tag of the consultation call into the Refer-To
   without escaping it, and the tag cannot be read through baresip's public API. The engine checks the
-  peer URI and the Call-ID of that call before sending (`InvalidTarget`), not the tag.
+  peer URI and the Call-ID of that call before sending (`InvalidTarget`), not the tag. The tag is
+  chosen by the consultation party: the To tag of its answer when Hail placed the consultation call,
+  the From tag when Hail received it. The Refer-To goes to the party being transferred, so a crafted
+  tag can add URI headers (`Route`, `Call-Info`, a second `Replaces`) to the INVITE that this party's
+  user agent then sends to the consultation party itself, or end the URI early with `>`. It cannot add
+  CR or LF, because libre ends the tag at whitespace. Hail itself is not affected. This is accepted as a
+  known limitation; attended transfer stays available.
 - A hold or resume re-INVITE that does not get an SDP answer is given up after
   `hold_outcome_timeout` (32 seconds by default, 1 to 300). This covers a peer that sends only a
   provisional response (libre runs no timer after one), a 2xx without SDP, and a transport error other
