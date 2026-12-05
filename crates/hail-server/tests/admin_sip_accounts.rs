@@ -71,7 +71,7 @@ async fn the_password_is_written_but_never_returned_logged_or_audited() {
 
     let url = path(ACCOUNTS, &account);
     let read = a.get(&url).await;
-    let listed = a.get(&format!("{ACCOUNTS}?q=line")).await;
+    let listed = a.get(&format!("{ACCOUNTS}?q=1001")).await;
     assert_eq!(listed.body["total"], 1);
     let mut change = account_body(&server, "1001", SECOND);
     change["display_name"] = json!("Front desk");

@@ -10,6 +10,7 @@ use axum::{Extension, Router};
 use hail_server::secrets::{PgSecretStore, SecretError, SecretFuture, SecretRef, SecretStore};
 use hail_server::store::OrgScope;
 use serde_json::{Value, json};
+use tokio::sync::Barrier;
 use zeroize::Zeroizing;
 
 use crate::admin_support::{Console, ORIGIN, admin, assert_no_store, sign_in};
@@ -24,6 +25,7 @@ pub struct Faulty {
     inner: PgSecretStore,
     pub fail_put: AtomicBool,
     pub fail_delete: AtomicBool,
+    gate: Mutex<Option<Arc<Barrier>>>,
 }
 
 impl Faulty {
@@ -32,7 +34,16 @@ impl Faulty {
             inner,
             fail_put: AtomicBool::new(false),
             fail_delete: AtomicBool::new(false),
+            gate: Mutex::new(None),
         }
+    }
+
+    pub fn hold_puts(&self, together: usize) {
+        *self.gate.lock().unwrap() = Some(Arc::new(Barrier::new(together)));
+    }
+
+    pub fn release_puts(&self) {
+        *self.gate.lock().unwrap() = None;
     }
 }
 
@@ -50,7 +61,13 @@ impl SecretStore for Faulty {
         if self.fail_put.load(Ordering::SeqCst) {
             return refused();
         }
-        self.inner.put(scope, purpose, plaintext)
+        let gate = self.gate.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.wait().await;
+            }
+            self.inner.put(scope, purpose, plaintext).await
+        })
     }
 
     fn get<'a>(

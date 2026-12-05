@@ -261,10 +261,12 @@ async fn an_idempotency_key_replays_the_first_answer_and_refuses_another_body() 
     let server = first.body;
     let account = account_body(&server, "1001", "secret-1");
     let key = Uuid::now_v7().to_string();
+    a.faulty.hold_puts(2);
     let (left, right) = tokio::join!(
         a.call(Method::POST, ACCOUNTS, Some(&account), None, Some(&key)),
         a.call(Method::POST, ACCOUNTS, Some(&account), None, Some(&key)),
     );
+    a.faulty.release_puts();
     assert_eq!(left.status, StatusCode::CREATED, "{}", left.summary());
     assert_eq!(right.status, StatusCode::CREATED, "{}", right.summary());
     assert_eq!(left.body["id"], right.body["id"]);
