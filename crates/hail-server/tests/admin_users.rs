@@ -117,10 +117,26 @@ async fn a_generated_password_is_shown_once_and_never_stored_logged_or_replayed(
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn parallel_retries_with_one_key_create_one_user() {
-    let crud = Crud::new().await;
-    let crud = Arc::new(crud);
+    let crud = Arc::new(Crud::new().await);
+    let session: Uuid = sqlx::query_scalar(
+        "select id from session where console_secret_hash is not null and revoked_at is null",
+    )
+    .fetch_one(&crud.h.pool)
+    .await
+    .unwrap();
+    let mut blocker = crud.h.pool.begin().await.unwrap();
+    sqlx::query(
+        "insert into idempotency_record (org_id, session_id, route, key, fingerprint, created_at) \
+         values ($1, $2, 'POST /users', $3, decode(repeat('00', 32), 'hex'), now())",
+    )
+    .bind(crud.h.scope.org_id())
+    .bind(session)
+    .bind(Uuid::parse_str(KEY).unwrap())
+    .execute(&mut *blocker)
+    .await
+    .unwrap();
     let mut tasks = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..3 {
         let crud = crud.clone();
         tasks.push(tokio::spawn(async move {
             crud.call(
@@ -132,6 +148,25 @@ async fn parallel_retries_with_one_key_create_one_user() {
             .await
         }));
     }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&crud.h.pool)
+        .await
+        .unwrap();
+        if waiting >= 3 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the requests never met at the key"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    blocker.rollback().await.unwrap();
     let mut passwords = 0;
     for task in tasks {
         let reply = task.await.unwrap();

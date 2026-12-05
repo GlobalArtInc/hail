@@ -40,6 +40,14 @@ async fn a_revoked_device_is_signed_out_and_never_comes_back() {
     assert_eq!(revoked.body["status"], "revoked");
     assert_eq!(revoked.body["revoked_by"]["email"], "ada@own.test");
     etag(&revoked);
+    let live: i64 = sqlx::query_scalar(
+        "select count(*) from session where device_id = $1::uuid and revoked_at is null",
+    )
+    .bind(&device)
+    .fetch_one(&crud.h.pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0);
     let refreshed = crud.h.refresh(&app.refresh).await;
     assert_eq!(
         refreshed.status,
