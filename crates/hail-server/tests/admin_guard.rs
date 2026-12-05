@@ -10,7 +10,7 @@ use axum::Router;
 use axum::http::{Method, StatusCode, header};
 use axum::routing::get;
 use hail_server::admin::{
-    self, ADMIN_PREFIX, ConsoleSettings, Permission, SESSION_PATH, SIGN_OUT_PATH, permissions,
+    ADMIN_PREFIX, Console, ConsoleSettings, Permission, SESSION_PATH, SIGN_OUT_PATH, permissions,
 };
 use hail_server::api::PROFILE_PATH;
 use hail_server::store::admin_roles::{self, AdminRole};
@@ -94,9 +94,18 @@ async fn every_admin_route_requires_an_admin_console_session() {
     assert_problem(&found, StatusCode::NOT_FOUND, "not_found");
     let wrong_method = send(&h.router, request(Method::DELETE, SESSION_PATH, &[])).await;
     assert_problem(&wrong_method, StatusCode::UNAUTHORIZED, "unauthenticated");
-    let bare = send(&h.router, request(Method::GET, ADMIN_PREFIX, &[])).await;
-    assert_problem(&bare, StatusCode::UNAUTHORIZED, "unauthenticated");
-    assert_no_store(&bare);
+    for path in [ADMIN_PREFIX, "/api/v1/admin/"] {
+        let bare = send(&h.router, request(Method::GET, path, &[])).await;
+        assert_problem(&bare, StatusCode::UNAUTHORIZED, "unauthenticated");
+        assert_no_store(&bare);
+        let bare = send(
+            &h.router,
+            request(Method::GET, path, &[("cookie", &console.cookie)]),
+        )
+        .await;
+        assert_problem(&bare, StatusCode::NOT_FOUND, "not_found");
+        assert_no_store(&bare);
+    }
     h.finish().await;
 }
 
@@ -114,12 +123,12 @@ async fn routes_below_the_admin_prefix_are_guarded_whoever_registers_them() {
     let foreign = Router::new()
         .route(path, get(answered).post(answered))
         .route("/api/v1/administrators", get(answered));
-    let router = admin::mount(
-        foreign,
+    let router = Console::new(
         h.tokens.clone(),
         &app_state(h.pool.clone()).discovery,
         ConsoleSettings::default(),
-    );
+    )
+    .guard(foreign);
 
     let anonymous = send(&router, request(Method::GET, path, &[])).await;
     assert_problem(&anonymous, StatusCode::UNAUTHORIZED, "unauthenticated");
@@ -216,6 +225,51 @@ async fn session_user_and_role_are_checked_again_on_every_request() {
         &get_session(&h, &console.cookie).await,
         StatusCode::UNAUTHORIZED,
         "unauthenticated",
+    );
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_console_secret_on_an_app_session_row_is_refused() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    h.sign_in(ada, None).await;
+    let (app, device): (Uuid, Uuid) =
+        sqlx::query_as("select id, device_id from session where device_id is not null")
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+    sessions::revoke(&h.pool, &h.scope, app).await.unwrap();
+    let console = sign_in(&h, ada).await;
+    sqlx::query("alter table session drop constraint session_console_secret_check")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let moved = sqlx::query(
+        "update session set client_id = 'hail-desktop', device_id = $1 \
+         where console_secret_hash is not null",
+    )
+    .bind(device)
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    sqlx::query(
+        "update session set client_id = 'hail-console', device_id = null \
+         where console_secret_hash is not null",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        get_session(&h, &console.cookie).await.status,
+        StatusCode::OK
     );
     h.finish().await;
 }

@@ -27,6 +27,7 @@ pub const USERS_PATH: &str = "/api/v1/admin/users";
 pub const SIGN_IN_PATH: &str = "/console/sign-in";
 pub const CALLBACK_PATH: &str = "/console/callback";
 pub const CONSOLE_HOME: &str = "/console/";
+const ADMIN_ROOT: &str = "/api/v1/admin/";
 const OTHER_ADMIN_PATHS: &str = "/api/v1/admin/{*rest}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,51 +113,66 @@ impl AdminState {
     }
 }
 
-pub fn mount<S>(
-    app: Router<S>,
-    tokens: TokenService,
-    discovery: &DiscoveryState,
-    settings: ConsoleSettings,
-) -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    let issuer = discovery.config.issuer.url();
-    let origin = issuer.origin().ascii_serialization();
-    let host = issuer.host_str().unwrap_or_default();
-    let server_address = match issuer.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
-    };
-    let mut admin = Router::new();
-    let mut permissions = Vec::new();
-    for route in table() {
-        admin = admin.route(route.permission.path, route.endpoint);
-        permissions.push(route.permission);
+#[derive(Clone)]
+pub struct Console {
+    state: AdminState,
+}
+
+impl Console {
+    pub fn new(
+        tokens: TokenService,
+        discovery: &DiscoveryState,
+        settings: ConsoleSettings,
+    ) -> Console {
+        let issuer = discovery.config.issuer.url();
+        let origin = issuer.origin().ascii_serialization();
+        let host = issuer.host_str().unwrap_or_default();
+        let server_address = match issuer.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        let state = AdminState {
+            tokens,
+            settings: Arc::new(settings),
+            permissions: permissions().into(),
+            callback_url: format!("{origin}{CALLBACK_PATH}").into(),
+            sign_in_url: format!("{origin}{SIGN_IN_PATH}").into(),
+            origin: origin.into(),
+            organisation_name: discovery.config.name.as_str().into(),
+            server_address: server_address.into(),
+            dev_mode: discovery.dev_mode.0,
+        };
+        Console { state }
     }
-    let state = AdminState {
-        tokens,
-        settings: Arc::new(settings),
-        permissions: permissions.into(),
-        callback_url: format!("{origin}{CALLBACK_PATH}").into(),
-        sign_in_url: format!("{origin}{SIGN_IN_PATH}").into(),
-        origin: origin.into(),
-        organisation_name: discovery.config.name.as_str().into(),
-        server_address: server_address.into(),
-        dev_mode: discovery.dev_mode.0,
-    };
-    let admin = admin
-        .route(OTHER_ADMIN_PATHS, routing::any(session::not_found))
-        .with_state(state.clone());
-    let sign_in = Router::new()
-        .route(SIGN_IN_PATH, routing::get(sign_in::start))
-        .route(
-            CALLBACK_PATH,
-            routing::get(sign_in::finish).head(sign_in::refuse_head),
-        )
-        .layer(middleware::map_response(never_cached))
-        .with_state(state.clone());
-    app.merge(admin)
-        .merge(sign_in)
-        .layer(middleware::from_fn_with_state(state, guard::require))
+
+    pub fn routes<S>(&self) -> Router<S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        let mut admin = Router::new();
+        for route in table() {
+            admin = admin.route(route.permission.path, route.endpoint);
+        }
+        let admin = admin
+            .route(ADMIN_PREFIX, routing::any(session::not_found))
+            .route(ADMIN_ROOT, routing::any(session::not_found))
+            .route(OTHER_ADMIN_PATHS, routing::any(session::not_found))
+            .with_state(self.state.clone());
+        let sign_in = Router::new()
+            .route(SIGN_IN_PATH, routing::get(sign_in::start))
+            .route(
+                CALLBACK_PATH,
+                routing::get(sign_in::finish).head(sign_in::refuse_head),
+            )
+            .layer(middleware::map_response(never_cached))
+            .with_state(self.state.clone());
+        admin.merge(sign_in)
+    }
+
+    pub fn guard<S>(self, app: Router<S>) -> Router<S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        app.layer(middleware::from_fn_with_state(self.state, guard::require))
+    }
 }
