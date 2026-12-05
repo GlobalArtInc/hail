@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::size_of;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -41,6 +42,7 @@ const SCOPE_OUTPUT: u32 = code(b"outp");
 const ELEMENT_MAIN: u32 = 0;
 const UTF8: u32 = 0x0800_0100;
 const MAX_TEXT_BYTES: isize = 4_096;
+const LISTENER_PANICKED: OsStatus = i32::from_be_bytes(*b"what");
 const WATCHED: [u32; 3] = [DEVICES, DEFAULT_INPUT, DEFAULT_OUTPUT];
 
 #[link(name = "CoreAudio", kind = "framework")]
@@ -184,11 +186,16 @@ unsafe extern "C" fn on_change(
     _addresses: *const PropertyAddress,
     client: *mut c_void,
 ) -> OsStatus {
-    let listener = listeners().get(&client.addr()).cloned();
-    if let Some(listener) = listener {
-        listener();
+    let notify = AssertUnwindSafe(|| {
+        let listener = listeners().get(&client.addr()).cloned();
+        if let Some(listener) = listener {
+            listener();
+        }
+    });
+    match catch_unwind(notify) {
+        Ok(()) => 0,
+        Err(_) => LISTENER_PANICKED,
     }
-    0
 }
 
 fn listeners() -> std::sync::MutexGuard<'static, BTreeMap<usize, HotPlug>> {
@@ -327,6 +334,15 @@ mod tests {
         let sanitized = list.clone().sanitized();
         assert_eq!(sanitized.default_input, list.default_input);
         assert_eq!(sanitized.default_output, list.default_output);
+    }
+
+    #[test]
+    fn a_panicking_listener_does_not_abort_the_process() {
+        let key = NEXT_LISTENER.fetch_add(1, Ordering::Relaxed);
+        listeners().insert(key, Arc::new(|| panic!("listener failed")));
+        let status = unsafe { on_change(SYSTEM_OBJECT, 0, ptr::null(), client(key)) };
+        listeners().remove(&key);
+        assert_eq!(status, LISTENER_PANICKED);
     }
 
     #[test]
