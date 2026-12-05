@@ -684,7 +684,7 @@ export class MockAdminApi implements AdminApi {
       user.locked_until = null;
       user.version += 1;
       record(data, {
-        action: 'user.password_reset',
+        action: 'password_reset',
         target: user.display_name,
         params: { sign_out_devices: String(request.sign_out_devices) },
       });

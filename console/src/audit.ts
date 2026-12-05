@@ -15,7 +15,7 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'user.updated': 'console.audit.action.user_updated',
   'user.disabled': 'console.audit.action.user_disabled',
   'user.enabled': 'console.audit.action.user_enabled',
-  'user.password_reset': 'console.audit.action.password_reset',
+  password_reset: 'console.audit.action.password_reset',
   'user.unlocked': 'console.audit.action.user_unlocked',
   'account_order.updated': 'console.audit.action.account_order',
   'group.created': 'console.audit.action.group_changed',
@@ -37,8 +37,12 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'policy.updated': 'console.audit.action.policy_updated',
 };
 
+export function isKnownAuditAction(action: string): boolean {
+  return Object.hasOwn(ACTION_KEYS, action);
+}
+
 export function auditActionLabel(entry: AuditEntry): string {
-  const key = ACTION_KEYS[entry.action];
+  const key = isKnownAuditAction(entry.action) ? ACTION_KEYS[entry.action] : undefined;
   if (key === undefined) {
     return t('console.audit.action.unknown');
   }
