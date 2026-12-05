@@ -19,7 +19,7 @@ use crate::provisioning::state::{
     Cause, LineState, ProvisionedAccount, ProvisioningStatus, Shared,
 };
 use crate::provisioning::stream::Listener;
-use crate::provisioning::timer::Timer;
+use crate::provisioning::timer::{Sleep, Timer};
 
 const SCHEMA_VERSION: u32 = 1;
 const DEFAULT_GRACE_DAYS: u32 = 7;
@@ -144,9 +144,11 @@ impl Actor {
         self.start_from_cache().await;
         self.sync().await;
         loop {
-            let grace = self.grace_deadline();
             let poll = self.timer.sleep_until(self.next_sync);
-            let grace_sleep = self.timer.sleep_until(grace.unwrap_or(self.next_sync));
+            let grace: Sleep = match self.grace_deadline() {
+                Some(deadline) => self.timer.sleep_until(deadline),
+                None => Box::pin(std::future::pending()),
+            };
             tokio::select! {
                 biased;
                 cause = revocation(&mut revoked) => return self.end(cause).await,
@@ -163,7 +165,7 @@ impl Actor {
                     self.reschedule(now_connected);
                 }
                 () = poll => self.sync().await,
-                () = grace_sleep, if grace.is_some() => self.check_grace().await,
+                () = grace => self.check_grace().await,
             }
         }
     }
