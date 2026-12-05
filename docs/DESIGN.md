@@ -208,13 +208,21 @@ first call.
 store: macOS/iOS Keychain (stages 1–2); Windows Credential Manager, Linux Secret Service and Android
 Keystore-wrapped storage (stage 3). On Linux without a Secret Service the app refuses to persist
 secrets and asks the user to sign in on each start rather than writing a plaintext file.
+In stage 1 the client core treats a missing or failing store as an error: sign-in fails with that
+error, the refresh token issued a moment earlier is revoked on a best-effort basis, and no session is
+kept in memory only.
 
 ## 3. Client security
 
 - **Server trust.** Server identity is the TLS certificate validated against the OS trust store.
   Managed deployments can pre-set the server URL and an optional SPKI pin through MDM / managed
   config. The sign-in screen always shows the server's domain; browser sign-in only opens URLs on that
-  domain.
+  domain. Stage 1: the client core verifies with rustls against the roots read from the OS trust store
+  (`rustls-native-certs`), which checks neither revocation nor platform trust settings such as Apple's
+  per-certificate policies; moving to the platform verifier is revisited together with its `deny.toml`
+  exception. `AuthClient::new` reads the trust store synchronously, so it is created at start-up or in
+  a blocking task, and a new client is needed to pick up roots added later. System proxies are not used
+  in stage 1.
 - **Dev-mode servers.** If discovery reports `dev_mode: true` (SERVER §4), every app screen shows a
   persistent "development server" banner; nothing else changes.
 - **Profile trust.** A profile is accepted only from the signed-in server over TLS. It can configure
