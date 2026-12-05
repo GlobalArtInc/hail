@@ -38,5 +38,6 @@ uuid = { version = "1.29.3", features = ["v7"] }
 zeroize = "1.9.2"
 
 [dev-dependencies]
+hail-core = { path = "../hail-core" }
 tempfile = "3.27.0"
 trybuild = "1.0.126"

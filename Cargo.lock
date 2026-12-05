@@ -891,6 +891,7 @@ dependencies = [
  "base64ct",
  "clap",
  "getrandom 0.4.3",
+ "hail-core",
  "hail-proto",
  "hyper",
  "hyper-util",
