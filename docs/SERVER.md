@@ -261,6 +261,11 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   before name counter), `known_network`. A password reset or change takes `user_password` first; a code
   exchange does not touch `user_password`. Every new path, such as admin disable and unlock (ROADMAP
   S11b), must follow this order.
+- **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
+  row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
+  create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
+  an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
+  SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -522,6 +527,16 @@ re-wraps. Admins can write but never read SIP passwords. On the device, secrets 
 store (DESIGN ADR-6). Recommendation in the admin guide: `edge` for mobile and for any PBX that only
 supports static passwords. In stage 1 only `static` exists, so the macOS app holds PBX passwords in the
 Keychain; the admin guide says this plainly.
+
+**Writing a SIP password (S11b).** The secret store and the account rows are separate statements, so a
+change runs in this order: the new password is stored as a new secret, then one transaction points the
+account at it (and writes the audit event), and only after that transaction commits is the replaced
+secret deleted. When the transaction fails, the new secret is deleted in the same request; when the
+commit outcome is unknown, both secrets are kept. Deleting an account deletes its secret after the
+account row is gone. The work runs in its own task, so a client that disconnects does not stop it
+halfway. A failure of one of these deletions, or a crash between the steps, leaves a secret that no
+account points to; it is logged without its reference and holds nothing a reader of the database can
+use without the key encryption key.
 
 ### S-ADR-5. Mobile push: Hail edge + push relay run by the app publisher
 
