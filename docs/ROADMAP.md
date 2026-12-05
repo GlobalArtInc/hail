@@ -84,7 +84,7 @@ Risk: **N** native/FFI, **C** concurrency/realtime, **S** security, **—** none
 | S12 | Internal directory search (users + extensions, trigram index) | S2 | Prefix and fuzzy search tests | — | coder |
 | S13a | Console shell: sign-in, layout, i18n, dev-mode banner, users and groups | S11b | Works against a seeded server; all strings are keys | — | coder-pro |
 | S13b | Console screens: SIP servers, accounts and assignments, methods, policies, devices, audit | S13a | Each screen creates, edits and deletes its entity end to end | — | coder-pro |
-| S14 | Deployment: compose (server + Postgres), Quadlet units, deployment guide with the third-party components page; CI smoke test | S15 | CI: compose up, `admin init --password-file`, discovery 200, password sign-in through `hail-cli` | — | coder-pro |
+| S14 | Deployment: compose (server + Postgres), Quadlet units, deployment guide with the third-party components page; CI smoke test | S15 | CI: compose up, `admin init --email <name@domain.tld> --password-file`, discovery 200, password sign-in through `hail-cli` | — | coder-pro |
 | S15 | Bootstrap and dev mode (SERVER §4): `admin init`, random one-time password, `HAIL_DEV_MODE`, loopback guard, `HAIL_DEV_MODE_ALLOW_REMOTE`, audit event, discovery flag, production start-up guard | S6 | Tests: no account exists without `init` or dev mode; second `init` refuses; dev mode seeds `admin/admin` only on an empty database; non-loopback bind fails without the second flag; `dev_mode_enabled` audited at each start; discovery shows `dev_mode: true`; restart without dev mode refuses while `admin/admin` still verifies | S | coder-opus |
 
 ### Client core (built for macOS, and Linux for headless CI)

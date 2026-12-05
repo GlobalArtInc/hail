@@ -151,6 +151,27 @@ pub async fn list<'c>(db: impl PgExecutor<'c>, scope: &OrgScope) -> Result<Vec<U
     rows.iter().map(User::from_row).collect()
 }
 
+pub async fn any<'c>(db: impl PgExecutor<'c>, scope: &OrgScope) -> Result<bool, StoreError> {
+    Ok(
+        sqlx::query_scalar("select exists (select 1 from app_user where org_id = $1)")
+            .bind(scope.org_id())
+            .fetch_one(db)
+            .await?,
+    )
+}
+
+pub async fn dev_seeded<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+) -> Result<Vec<Uuid>, StoreError> {
+    Ok(
+        sqlx::query_scalar("select id from app_user where org_id = $1 and dev_seeded order by id")
+            .bind(scope.org_id())
+            .fetch_all(db)
+            .await?,
+    )
+}
+
 pub async fn update<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,

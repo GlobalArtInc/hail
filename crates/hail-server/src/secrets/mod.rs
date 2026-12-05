@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 use crate::store::{OrgScope, StoreError};
 
+pub(crate) use key::shared_mode;
 pub use key::{Kek, KekId, KeyError, Keyring, generate_key_file};
 pub use pg::{KekUsage, PgSecretStore, ROTATE_LOCK, RotateReport};
 

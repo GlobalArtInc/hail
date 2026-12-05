@@ -17,6 +17,7 @@ use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
 use crate::api::CredentialsApi;
+use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
@@ -111,7 +112,14 @@ pub fn routers(
     Routers { main, metrics }
 }
 
-pub async fn serve(mut config: Config) -> Result<()> {
+pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
+    mode.check_listeners(&[
+        ("server.listen", Some(config.server.listen)),
+        ("server.metrics_listen", config.server.metrics_listen),
+    ])
+    .context("invalid configuration")?;
+    mode.announce();
+    let organisation = mode.organisation(&config.organisation);
     let discovery_config = config.discovery_config().context("invalid configuration")?;
     let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
     let config = &config;
@@ -141,15 +149,17 @@ pub async fn serve(mut config: Config) -> Result<()> {
         config.signin.settings(),
     )
     .context("a sign-in method describes invalid challenge steps")?;
+    let metrics = Metrics::new().context("cannot create metrics registry")?;
+    metrics.set_dev_mode(mode.is_development());
     let state = AppState {
         pool: pool.clone(),
-        metrics: Arc::new(Metrics::new().context("cannot create metrics registry")?),
+        metrics: Arc::new(metrics),
         readiness: readiness.clone(),
         discovery: DiscoveryState::new(
             discovery_config,
             Arc::new(PgMethodSource::new(pool.clone())),
             plugins,
-            DevMode::default(),
+            DevMode(mode.is_development()),
         ),
     };
 
@@ -162,7 +172,10 @@ pub async fn serve(mut config: Config) -> Result<()> {
         shared_secrets,
         Some(signin.clone()),
     );
-    servers.spawn(main_listener, routers.main);
+    servers.spawn(
+        main_listener,
+        http::closed_until_serving(routers.main, readiness.clone()),
+    );
     if let (Some(addr), Some(router)) = (config.server.metrics_listen, routers.metrics) {
         let listener = bind("server.metrics_listen", addr).await?;
         servers.spawn(listener, router);
@@ -183,7 +196,7 @@ pub async fn serve(mut config: Config) -> Result<()> {
     .await;
     let startup = match startup {
         Ok(Migration::Done) => {
-            bootstrap_until(&pool, &config.organisation, BOOTSTRAP_TIMEOUT, async {
+            bootstrap_until(&pool, &organisation, BOOTSTRAP_TIMEOUT, async {
                 let stop = tokio::select! {
                     () = signals.recv() => {
                         tracing::info!("shutdown requested during bootstrap");
@@ -199,11 +212,20 @@ pub async fn serve(mut config: Config) -> Result<()> {
     };
     let (stop, drain) = match startup {
         Ok(Migration::Done) => {
-            let checked = match check_secrets(&secrets, &mut signals, &mut servers).await {
+            let started = Started {
+                mode,
+                pool: &pool,
+                organisation: &organisation,
+                hasher: signin.hasher(),
+            };
+            let checked = match started.run(&mut signals, &mut servers).await {
                 Some(stop) => Some(stop),
-                None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                None => match check_secrets(&secrets, &mut signals, &mut servers).await {
                     Some(stop) => Some(stop),
-                    None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                    None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                        Some(stop) => Some(stop),
+                        None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                    },
                 },
             };
             match checked {
@@ -266,12 +288,12 @@ pub async fn bootstrap_until(
         () = interrupt => Ok(Migration::Interrupted),
     };
     if let Some(backend) = backend.get() {
-        cancel_backend(pool, backend).await;
+        cancel_backend(pool, backend, "bootstrap").await;
     }
     outcome
 }
 
-async fn cancel_backend(pool: &PgPool, backend: i32) {
+async fn cancel_backend(pool: &PgPool, backend: i32, step: &'static str) {
     let attempt = async {
         let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
         let cancelled: bool = sqlx::query_scalar("select pg_cancel_backend($1)")
@@ -286,13 +308,17 @@ async fn cancel_backend(pool: &PgPool, backend: i32) {
             tracing::info!(
                 backend,
                 cancelled,
-                "asked the database to cancel the interrupted bootstrap"
+                step,
+                "asked the database to cancel the interrupted start-up step"
             );
         }
-        Ok(Err(error)) => tracing::warn!(%error, "cannot cancel the interrupted bootstrap"),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, step, "cannot cancel the interrupted start-up step");
+        }
         Err(_) => tracing::warn!(
             timeout_secs = CANCEL_TIMEOUT.as_secs(),
-            "cannot cancel the interrupted bootstrap in time"
+            step,
+            "cannot cancel the interrupted start-up step in time"
         ),
     }
 }
@@ -359,6 +385,46 @@ async fn bootstrap(
         );
     }
     Ok(())
+}
+
+struct Started<'a> {
+    mode: Mode,
+    pool: &'a PgPool,
+    organisation: &'a OrganisationConfig,
+    hasher: &'a PasswordHasher,
+}
+
+impl Started<'_> {
+    async fn run(self, signals: &mut Signals, servers: &mut Servers) -> Option<Stop> {
+        let backend = Cell::new(None);
+        let stop = tokio::select! {
+            started = self.start(&backend) => return started.err().map(Stop::Failed),
+            () = signals.recv() => {
+                tracing::info!("shutdown requested during startup");
+                Stop::Signal
+            }
+            error = servers.stopped_unexpectedly() => Stop::Failed(error),
+        };
+        if let Some(backend) = backend.get() {
+            cancel_backend(self.pool, backend, "start").await;
+        }
+        Some(stop)
+    }
+
+    async fn start(&self, backend: &Cell<Option<i32>>) -> Result<()> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .context("cannot get a start-up connection")?;
+        let pid: i32 = sqlx::query_scalar("select pg_backend_pid()")
+            .fetch_one(&mut *connection)
+            .await
+            .context("cannot read the start-up backend id")?;
+        backend.set(Some(pid));
+        setup::on_start(self.mode, &mut connection, self.organisation, self.hasher).await?;
+        Ok(())
+    }
 }
 
 async fn prepare_tokens(

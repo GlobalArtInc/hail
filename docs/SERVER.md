@@ -136,14 +136,24 @@ The challenge protocol (parameters, PKCE, `status` discriminator, errors, `auth_
 ### Bootstrap and development mode
 
 Production mode is the default and has **no built-in accounts**.
-- `hail-server admin init` creates the organisation and the first admin. The password comes from
-  `--password-file <path>`; without it a random 24-character password is generated and printed once to
-  stdout. Either way the account is flagged `must_change_password` and the first sign-in forces a
-  change. A second `init` on an initialised database refuses to run.
+- `hail-server admin init --email <address>` creates the organisation and the first admin. The password
+  comes from `--password-file <path>` and must meet the password policy; without it a random
+  24-character password is generated and printed once to stdout. Either way the account is flagged
+  `must_change_password` and the first sign-in forces a change. A second `init` on an initialised
+  database refuses to run. `init` takes the organisation advisory lock (the one start-up bootstrap
+  takes) before it checks for accounts and inserts `app_user`, `user_password` and the admin role in
+  one transaction, so concurrent runs create one admin. It writes the audit event `user.created` with
+  actor `system`; the details carry the role, `must_change_password`, `dev_seeded` and the password
+  source (`generated`, `file` or `development`), never the password.
+- `hail-server admin reset-password --email <address>` sets a new password the same way (file or
+  one-time password printed once, a file password must meet the policy), flags the account
+  `must_change_password`, revokes its sessions and refresh tokens, deletes its unused sign-in codes and
+  writes the audit event `password_reset`. It follows the password reset lock order (§4, Lock order).
 
 Development mode exists only for local tests and is switched on solely by `HAIL_DEV_MODE=1`:
 - On an empty database it seeds the organisation "Development" and user `admin` with password `admin`,
-  flagged `dev_seeded`. On a non-empty database it seeds nothing.
+  flagged `dev_seeded`, under the same lock and with the same `user.created` event as `init`. On a
+  non-empty database it seeds nothing.
 - The server listens only on loopback addresses. A non-loopback listen address makes start-up fail
   unless `HAIL_DEV_MODE_ALLOW_REMOTE=1` is also set (for a lab VM), which logs a second warning.
 - At every start: audit event `dev_mode_enabled` (with the allow-remote flag), a WARN log line, metric
@@ -151,8 +161,11 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
 - Discovery reports `"dev_mode": true`; the console shows a red banner that cannot be dismissed; apps
   show a "development server" banner.
 - Production guard: started without dev mode, the server refuses to start while any `dev_seeded`
-  account still verifies against the password `admin`, and names the fix
-  (`hail-server admin reset-password`). A development database cannot silently become production.
+  account, whatever its name now, still verifies against the password `admin`, and names the account
+  and the fix (`hail-server admin reset-password --email <account>`). A development database cannot
+  silently become production. Until start-up finishes, the guard included, the API listener answers
+  only `/healthz`, `/readyz`, discovery and `/metrics`; every other path gets 503 with
+  `Retry-After: 5`, so nobody signs in with `admin` before the guard has run.
 - The App Review demo server (ROADMAP §5) runs in production mode with its own reviewer account.
 
 ### Tokens and sessions
@@ -669,16 +682,19 @@ account templates. Strings through OwnLate.
   healthcheck` is its health command. In Kubernetes use a `startupProbe` on `/healthz` with headroom for
   migrations, a `readinessProbe` on `/readyz` and a `livenessProbe` on `/healthz`. `/healthz` answers as
   soon as the listener is up, before the database is reachable; `/readyz` answers 503 while starting and
-  while draining.
+  while draining. While starting, sign-in, token and API paths answer 503 with `Retry-After: 5`.
 - **Shutdown.** On SIGTERM the server reports not ready for `server.drain_secs` (default 5) so load
   balancers drop the replica, then stops accepting and waits for requests in flight up to
-  `server.shutdown_timeout_secs` (default 30). A second signal exits immediately.
+  `server.shutdown_timeout_secs` (default 30). A second signal exits immediately. A signal during
+  start-up (bootstrap, the development seeding or the production guard) cancels the database query
+  that step is waiting on, so the server exits at once even while another session holds a lock.
   `terminationGracePeriodSeconds` must be at least `drain_secs` + `shutdown_timeout_secs` plus margin.
 - **Metrics port.** The image serves metrics on `:9090` (`HAIL_SERVER_METRICS_LISTEN`) and exposes only
   the API port. Do not publish the metrics port outside the monitoring network.
 - **Database transport and secrets.** For a database outside the local host put `sslmode=verify-full`
   in the connection URL. Files named by `*_file` settings should be readable only by the service user
-  (mode 0400); in Podman and Kubernetes mount them as secrets.
+  (mode 0400); in Podman and Kubernetes mount them as secrets. A key file or an `admin` password file
+  readable by group or others draws a warning naming the file and its mode.
 - **Organisation.** `[organisation] name` (default "Hail") and `slug` (default derived from the name,
   else `default`; `HAIL_ORGANISATION_NAME`, `HAIL_ORGANISATION_SLUG`). The server creates the single
   organisation and the `local` password sign-in method on first start; later starts change nothing, and a

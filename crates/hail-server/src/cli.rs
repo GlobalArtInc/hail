@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+use crate::bootstrap::{self, Mode};
 use crate::config::{self, Config};
 use crate::secrets::command as keys;
 use crate::{healthcheck, logging, serve, tokens};
@@ -39,6 +40,46 @@ pub enum Command {
     Keys(KeysCommand),
     #[command(subcommand, about = "Manage the keys that sign access tokens")]
     Tokens(TokensCommand),
+    #[command(subcommand, about = "Manage administrator accounts")]
+    Admin(AdminCommand),
+}
+
+#[derive(Subcommand)]
+pub enum AdminCommand {
+    #[command(
+        about = "Create the organisation and the first administrator on a database without accounts",
+        long_about = "Create the organisation and the first administrator on a database without accounts. It refuses to run once any account exists.\n\n\
+Without --password-file a random one-time password is printed once to standard output and stored nowhere in clear. Either way the first sign-in asks for a new password."
+    )]
+    Init {
+        #[arg(
+            long,
+            value_name = "ADDRESS",
+            help = "E-mail address the administrator signs in with"
+        )]
+        email: String,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "File holding the first password; one trailing line break is ignored"
+        )]
+        password_file: Option<PathBuf>,
+    },
+    #[command(
+        about = "Set a new password for an account and sign it out everywhere",
+        long_about = "Set a new password for an account and sign it out everywhere: its sessions and refresh tokens are revoked and its unused sign-in codes are deleted.\n\n\
+Without --password-file a random one-time password is printed once to standard output and stored nowhere in clear. Either way the next sign-in asks for a new password. Use it when a production start refuses a development account."
+    )]
+    ResetPassword {
+        #[arg(long, value_name = "ADDRESS", help = "Name the account signs in with")]
+        email: String,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "File holding the new password; one trailing line break is ignored"
+        )]
+        password_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -101,7 +142,22 @@ pub async fn run(cli: Cli) -> Result<()> {
             let listen = config::load_listen(path, &env).context("invalid configuration")?;
             healthcheck::check(listen).await
         }
-        Command::Serve => serve::serve(start(path, &mut env)?).await,
+        Command::Serve => {
+            let config = start(path, &mut env)?;
+            let mode = Mode::from_env(&env).context("invalid configuration")?;
+            serve::serve(config, mode).await
+        }
+        Command::Admin(AdminCommand::Init {
+            email,
+            password_file,
+        }) => bootstrap::init(&start(path, &mut env)?, &email, password_file.as_deref()).await,
+        Command::Admin(AdminCommand::ResetPassword {
+            email,
+            password_file,
+        }) => {
+            bootstrap::reset_password(start(path, &mut env)?, &email, password_file.as_deref())
+                .await
+        }
         Command::Migrate => serve::migrate(&start(path, &mut env)?).await,
         Command::Keys(KeysCommand::Generate { out }) => keys::generate(&out),
         Command::Keys(KeysCommand::Status) => keys::status(start(path, &mut env)?).await,
