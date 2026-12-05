@@ -352,8 +352,8 @@ impl Actor {
             .any(|state| matches!(state, LineState::NoCredentials | LineState::Failed(_)))
             || self
                 .applied
-                .keys()
-                .any(|key| !self.states.contains_key(key))
+                .iter()
+                .any(|(key, applied)| applied.stale || !self.states.contains_key(key))
     }
 
     fn retry_troubled_lines(&mut self) {

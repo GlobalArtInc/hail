@@ -10,7 +10,10 @@ use crate::provisioning::plan::{self, Applied, Change};
 use crate::provisioning::state::{Cause, LineState};
 
 enum Obtained {
-    Ready(SipCredentials),
+    Ready {
+        credentials: SipCredentials,
+        current: bool,
+    },
     Missing(LineState),
     Ended,
 }
@@ -58,10 +61,13 @@ impl Actor {
     async fn apply_line(&mut self, key: &str, line: Line, source: Source) {
         let obtained = match source {
             Source::Server => self.credentials_for(key, &line).await,
-            Source::Cache => self.stored_credentials(key).await,
+            Source::Cache => self.stored_credentials(key, &line).await,
         };
-        let credentials = match obtained {
-            Obtained::Ready(credentials) => credentials,
+        let (credentials, current) = match obtained {
+            Obtained::Ready {
+                credentials,
+                current,
+            } => (credentials, current),
             Obtained::Ended => return,
             Obtained::Missing(state) => {
                 if matches!(state, LineState::Refused { .. }) {
@@ -77,11 +83,24 @@ impl Actor {
         if self.revoked() {
             return;
         }
+        if !current {
+            self.problem(format!(
+                "account {key} changed and keeps its earlier credentials until new ones arrive"
+            ));
+            let unchanged = self
+                .applied
+                .get(key)
+                .is_some_and(|applied| applied.healthy && applied.stale && applied.line == line);
+            if unchanged {
+                return;
+            }
+        }
         self.applied.insert(
             key.to_owned(),
             Applied {
                 line: line.clone(),
                 healthy: false,
+                stale: !current,
             },
         );
         let engine = std::sync::Arc::clone(&self.engine);
@@ -105,18 +124,26 @@ impl Actor {
             .applied
             .get(key)
             .is_some_and(|current| current.line.account == line.account);
-        if unchanged && let Obtained::Ready(credentials) = self.stored_credentials(key).await {
-            return Obtained::Ready(credentials);
+        if unchanged
+            && let Obtained::Ready {
+                credentials,
+                current: true,
+            } = self.stored_credentials(key, line).await
+        {
+            return Obtained::Ready {
+                credentials,
+                current: true,
+            };
         }
-        self.fetch_credentials(key).await
+        self.fetch_credentials(key, line).await
     }
 
-    async fn fetch_credentials(&mut self, key: &str) -> Obtained {
+    async fn fetch_credentials(&mut self, key: &str, line: &Line) -> Obtained {
         let Some(fetched) = self.preempt(self.api.credentials(key)).await else {
             return Obtained::Ended;
         };
         match fetched {
-            Ok(response) => self.keep_credentials(key, response).await,
+            Ok(response) => self.keep_credentials(key, line, response).await,
             Err(ApiFailure::SessionEnded) => {
                 self.shared.revoke(Cause::SessionEnded);
                 Obtained::Ended
@@ -124,19 +151,24 @@ impl Actor {
             Err(ApiFailure::Refused { status }) => Obtained::Missing(LineState::Refused { status }),
             Err(ApiFailure::Unreachable { retry_after }) => {
                 self.asked = self.asked.max(retry_after);
-                self.stored_credentials(key).await
+                self.stored_credentials(key, line).await
             }
             Err(ApiFailure::Rejected { status }) => {
                 self.problem(format!(
                     "the credentials of account {key} were not delivered: HTTP {status}"
                 ));
-                self.stored_credentials(key).await
+                self.stored_credentials(key, line).await
             }
-            Err(ApiFailure::Invalid) => self.stored_credentials(key).await,
+            Err(ApiFailure::Invalid) => self.stored_credentials(key, line).await,
         }
     }
 
-    async fn keep_credentials(&mut self, key: &str, response: CredentialsResponse) -> Obtained {
+    async fn keep_credentials(
+        &mut self,
+        key: &str,
+        line: &Line,
+        response: CredentialsResponse,
+    ) -> Obtained {
         let CredentialsResponse {
             auth_user,
             password,
@@ -146,6 +178,7 @@ impl Actor {
         let stored = StoredCredential {
             auth_user: auth_user.clone(),
             realm: realm.clone(),
+            account_digest: plan::account_digest(&line.account).unwrap_or_default(),
         };
         if let Err(error) = self.cache.remember(key, stored).await {
             self.problem(format!(
@@ -158,14 +191,17 @@ impl Actor {
                 "the password of account {key} cannot be stored: {error}"
             ));
         }
-        Obtained::Ready(SipCredentials {
-            auth_user,
-            password,
-            realm,
-        })
+        Obtained::Ready {
+            credentials: SipCredentials {
+                auth_user,
+                password,
+                realm,
+            },
+            current: true,
+        }
     }
 
-    async fn stored_credentials(&mut self, key: &str) -> Obtained {
+    async fn stored_credentials(&mut self, key: &str, line: &Line) -> Obtained {
         let stored = match self.cache.credential(key).await {
             Ok(Some(stored)) => stored,
             Ok(None) => return Obtained::Missing(LineState::NoCredentials),
@@ -177,11 +213,15 @@ impl Actor {
             }
         };
         match secrets::load(&self.secrets, self.password_key(key)).await {
-            Ok(Some(password)) => Obtained::Ready(SipCredentials {
-                auth_user: stored.auth_user,
-                password,
-                realm: stored.realm,
-            }),
+            Ok(Some(password)) => Obtained::Ready {
+                current: plan::account_digest(&line.account)
+                    .is_some_and(|digest| digest == stored.account_digest),
+                credentials: SipCredentials {
+                    auth_user: stored.auth_user,
+                    password,
+                    realm: stored.realm,
+                },
+            },
             Ok(None) => Obtained::Missing(LineState::NoCredentials),
             Err(error) => {
                 self.problem(format!(

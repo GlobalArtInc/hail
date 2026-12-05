@@ -10,5 +10,6 @@ CREATE TABLE provisioning_credential (
     account_id TEXT NOT NULL,
     auth_user TEXT NOT NULL,
     realm TEXT,
+    account_digest TEXT NOT NULL,
     PRIMARY KEY (issuer, account_id)
 ) STRICT;

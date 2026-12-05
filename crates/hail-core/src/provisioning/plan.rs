@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hail_proto::capabilities::Capability;
-use hail_proto::profile::{AccountState, Profile};
+use hail_proto::profile::{Account, AccountState, Profile};
 use hail_proto::tolerant::UpdateReason;
+use sha2::{Digest, Sha256};
 
 use crate::provisioning::engine::{Line, LinePolicy};
 
@@ -31,6 +34,7 @@ pub(crate) struct Desired {
 pub(crate) struct Applied {
     pub(crate) line: Line,
     pub(crate) healthy: bool,
+    pub(crate) stale: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +51,11 @@ pub(crate) fn usable_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
+}
+
+pub(crate) fn account_digest(account: &Account) -> Option<String> {
+    let encoded = serde_json::to_vec(account).ok()?;
+    Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&encoded)))
 }
 
 pub(crate) fn desired(profile: &Profile, capabilities: &[Capability]) -> Desired {
@@ -99,7 +108,7 @@ pub(crate) fn changes(
         .filter(|(key, line)| {
             applied
                 .get(*key)
-                .is_none_or(|current| !current.healthy || current.line != **line)
+                .is_none_or(|current| !current.healthy || current.stale || current.line != **line)
         })
         .map(|(key, _)| Change::Apply(key.clone()));
     removals.chain(applies).collect()
@@ -135,7 +144,16 @@ mod tests {
         desired(profile, &[])
             .lines
             .into_iter()
-            .map(|(key, line)| (key, Applied { line, healthy }))
+            .map(|(key, line)| {
+                (
+                    key,
+                    Applied {
+                        line,
+                        healthy,
+                        stale: false,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -163,6 +181,24 @@ mod tests {
         let retry = changes(&applied(&after, false), &desired(&after, &[]).lines);
         assert_eq!(retry.len(), 3);
         assert!(changes(&applied(&after, true), &desired(&after, &[]).lines).is_empty());
+    }
+
+    #[test]
+    fn a_line_on_stale_credentials_is_applied_again_until_they_are_renewed() {
+        let current = profile(vec![account("moved", "b.example", &[])]);
+        let mut stale = applied(&current, true);
+        if let Some(line) = stale.get_mut("moved") {
+            line.stale = true;
+        }
+        assert_eq!(
+            changes(&stale, &desired(&current, &[]).lines),
+            vec![Change::Apply("moved".to_owned())]
+        );
+        let before = desired(&profile(vec![account("moved", "a.example", &[])]), &[]);
+        let after = desired(&current, &[]);
+        let digest = |wanted: &Desired| account_digest(&wanted.lines["moved"].account);
+        assert_ne!(digest(&before), digest(&after));
+        assert_eq!(digest(&after), digest(&desired(&current, &[])));
     }
 
     #[test]

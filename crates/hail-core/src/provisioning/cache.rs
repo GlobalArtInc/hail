@@ -16,6 +16,7 @@ pub(crate) struct CachedProfile {
 pub(crate) struct StoredCredential {
     pub(crate) auth_user: String,
     pub(crate) realm: Option<String>,
+    pub(crate) account_digest: String,
 }
 
 #[derive(Clone)]
@@ -113,13 +114,14 @@ impl Cache {
             .call(move |conn| {
                 Ok(conn
                     .query_row(
-                        "SELECT auth_user, realm FROM provisioning_credential \
+                        "SELECT auth_user, realm, account_digest FROM provisioning_credential \
                          WHERE issuer = ?1 AND account_id = ?2",
                         [&issuer, &account_id],
                         |row| {
                             Ok(StoredCredential {
                                 auth_user: row.get(0)?,
                                 realm: row.get(1)?,
+                                account_digest: row.get(2)?,
                             })
                         },
                     )
@@ -137,11 +139,19 @@ impl Cache {
         self.store
             .call(move |conn| {
                 conn.execute(
-                    "INSERT INTO provisioning_credential (issuer, account_id, auth_user, realm) \
-                     VALUES (?1, ?2, ?3, ?4) \
+                    "INSERT INTO provisioning_credential \
+                     (issuer, account_id, auth_user, realm, account_digest) \
+                     VALUES (?1, ?2, ?3, ?4, ?5) \
                      ON CONFLICT (issuer, account_id) DO UPDATE SET \
-                     auth_user = excluded.auth_user, realm = excluded.realm",
-                    params![issuer, account_id, credential.auth_user, credential.realm],
+                     auth_user = excluded.auth_user, realm = excluded.realm, \
+                     account_digest = excluded.account_digest",
+                    params![
+                        issuer,
+                        account_id,
+                        credential.auth_user,
+                        credential.realm,
+                        credential.account_digest
+                    ],
                 )?;
                 Ok(())
             })
