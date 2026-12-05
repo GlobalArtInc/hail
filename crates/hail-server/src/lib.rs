@@ -5,6 +5,7 @@ pub mod cli;
 pub mod config;
 pub mod db;
 pub mod discovery;
+pub mod events;
 pub mod healthcheck;
 pub mod http;
 pub mod logging;

@@ -5,6 +5,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hail_proto::auth::ClientId;
 use hail_proto::problem::{PROBLEM_JSON, Problem};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::store::{OrgScope, StoreError};
@@ -23,6 +24,7 @@ pub struct AuthContext {
     session_id: Uuid,
     device_id: Option<Uuid>,
     client_id: ClientId,
+    access_expires_at: OffsetDateTime,
 }
 
 impl AuthContext {
@@ -33,7 +35,12 @@ impl AuthContext {
             session_id: session.session_id,
             device_id: session.device_id,
             client_id: session.client_id,
+            access_expires_at: session.access_expires_at,
         }
+    }
+
+    pub fn access_expires_at(&self) -> OffsetDateTime {
+        self.access_expires_at
     }
 
     pub fn scope(&self) -> &OrgScope {

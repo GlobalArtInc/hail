@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::api::{self, CredentialsApi, CredentialsMetrics};
 use crate::discovery::{self, DiscoveryState};
+use crate::events::{self, Events};
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
 use crate::tokens::TokenMetrics;
@@ -149,18 +150,42 @@ pub fn app_router_with(
     credentials: CredentialsApi,
     serve_metrics: bool,
 ) -> Router {
+    app_router(state, oauth, credentials, None, serve_metrics)
+}
+
+pub fn app_router_with_events(
+    state: AppState,
+    oauth: OAuthState,
+    credentials: CredentialsApi,
+    events: Events,
+    serve_metrics: bool,
+) -> Router {
+    app_router(state, oauth, credentials, Some(events), serve_metrics)
+}
+
+fn app_router(
+    state: AppState,
+    oauth: OAuthState,
+    credentials: CredentialsApi,
+    events: Option<Events>,
+    serve_metrics: bool,
+) -> Router {
     let tokens = oauth.tokens().clone();
     let discovery = state.discovery.config.clone();
     let credential_metrics = credentials.metrics();
     let readers = oauth.body_readers();
-    let router = base_routes(serve_metrics)
+    let mut router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
         .merge(api::router(
             tokens.clone(),
             &discovery,
             readers,
             credentials,
-        ))
+        ));
+    if let Some(events) = events {
+        router = router.merge(events::router(tokens.clone(), events));
+    }
+    let router = router
         .layer(Extension(tokens.metrics()))
         .layer(Extension(credential_metrics));
     with_instrumentation(router, state)
