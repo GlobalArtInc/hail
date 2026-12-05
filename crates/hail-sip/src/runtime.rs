@@ -30,6 +30,12 @@ use crate::event::{
 use crate::reason;
 use crate::uri::MAX_URI_LEN;
 
+mod audio;
+
+#[cfg(test)]
+pub(crate) use audio::configured;
+use audio::{AudioFallback, AudioRoutes};
+
 const BACKSTOP_MS: u64 = 1_000;
 const MAX_TEXT_CHARS: usize = 256;
 const MAX_COMMANDS_PER_WAKE: usize = 64;
@@ -125,6 +131,7 @@ fn run_engine(
             transfer_outcome: prepared.transfer_outcome_timeout,
             hold_outcome: prepared.hold_outcome_timeout,
         },
+        AudioRoutes::new(prepared.audio.clone()),
     ));
     let reason = {
         let mut runtime = Runtime::new(&ctx, &lease);
@@ -279,6 +286,7 @@ struct CallEntry {
     replacement: Option<CallId>,
     transfer_of: Option<TransferLink>,
     hangup_at: Option<Instant>,
+    audio_fallback: AudioFallback,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -321,6 +329,7 @@ impl CallEntry {
             replacement: None,
             transfer_of: None,
             hangup_at: None,
+            audio_fallback: AudioFallback::default(),
         }
     }
 }
@@ -375,6 +384,7 @@ pub(crate) struct EngineCtx {
     dtmf: UnsafeCell<ffi::Tmr>,
     dtmf_armed: Cell<bool>,
     timeouts: Timeouts,
+    audio: AudioRoutes,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -390,6 +400,7 @@ impl EngineCtx {
         commands: Receiver<Command>,
         events: broadcast::Sender<EngineEvent>,
         timeouts: Timeouts,
+        audio: AudioRoutes,
     ) -> EngineCtx {
         EngineCtx {
             shared,
@@ -403,6 +414,7 @@ impl EngineCtx {
             dtmf: UnsafeCell::new(ffi::Tmr::zeroed()),
             dtmf_armed: Cell::new(false),
             timeouts,
+            audio,
         }
     }
 
@@ -605,6 +617,13 @@ impl EngineCtx {
                 if !reply.is_closed() {
                     answer(reply, Ok(self.snapshot()));
                 }
+            }
+            Command::SetAudioDevice {
+                role,
+                device,
+                reply,
+            } => {
+                answer(reply, self.set_audio_device(role, &device));
             }
             #[cfg(test)]
             Command::Test(job) => job(),

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use hail_sip_sys::ffi;
 use tokio::sync::{broadcast, oneshot, watch};
 
+use crate::audio::{AudioDevice, AudioRole, PreparedAudio};
 use crate::config::{
     AccountConfig, AccountPolicy, DtmfMode, EngineConfig, PreparedAccount, check_policy,
     prepare_account, prepare_digits, prepare_engine, prepare_target, reject_status,
@@ -121,6 +122,11 @@ pub(crate) enum Command {
     Snapshot {
         reply: Responder<Snapshot>,
     },
+    SetAudioDevice {
+        role: AudioRole,
+        device: CString,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -146,7 +152,8 @@ impl Command {
             | Command::SendDtmf { reply, .. }
             | Command::TransferBlind { reply, .. }
             | Command::TransferAttended { reply, .. }
-            | Command::RejectTransfer { reply, .. } => {
+            | Command::RejectTransfer { reply, .. }
+            | Command::SetAudioDevice { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -323,6 +330,7 @@ pub struct SipEngine {
     commands: SyncSender<Command>,
     shared: Arc<Shared>,
     policy: AccountPolicy,
+    audio: PreparedAudio,
     stopped: watch::Receiver<bool>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -339,6 +347,7 @@ impl SipEngine {
     pub fn start(config: EngineConfig) -> Result<(SipEngine, EventStream), EngineError> {
         let prepared = prepare_engine(&config)?;
         let policy = prepared.policy;
+        let audio = prepared.audio.clone();
         let (command_tx, command_rx) = mpsc::sync_channel(prepared.command_queue);
         let (event_tx, event_rx) = broadcast::channel(prepared.event_buffer);
         let (stopped_tx, stopped_rx) = watch::channel(false);
@@ -365,6 +374,7 @@ impl SipEngine {
                     commands: command_tx,
                     shared,
                     policy,
+                    audio,
                     stopped: stopped_rx,
                     thread: Mutex::new(Some(thread)),
                 },
@@ -496,6 +506,19 @@ impl SipEngine {
 
     pub fn snapshot(&self) -> Result<Reply<Snapshot>, EngineError> {
         self.submit(|reply| Command::Snapshot { reply })
+    }
+
+    pub fn set_audio_device(
+        &self,
+        role: AudioRole,
+        device: &AudioDevice,
+    ) -> Result<Reply<()>, EngineError> {
+        let device = self.audio.device(role, device)?;
+        self.submit(|reply| Command::SetAudioDevice {
+            role,
+            device,
+            reply,
+        })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

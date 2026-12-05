@@ -1,3 +1,4 @@
+mod audio;
 mod dtmf;
 mod hold;
 mod incoming_dialog;

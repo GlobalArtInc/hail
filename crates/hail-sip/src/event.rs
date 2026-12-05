@@ -3,6 +3,7 @@ use std::time::SystemTime;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::audio::AudioRole;
 use crate::engine::{AccountId, CallId, TransferId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +44,12 @@ pub enum EngineEvent {
     TransferRequestWithdrawn {
         call: CallId,
         id: TransferId,
+    },
+    #[non_exhaustive]
+    AudioDeviceFailed {
+        call: CallId,
+        role: AudioRole,
+        using_default: bool,
     },
     EventsSkipped {
         count: u64,

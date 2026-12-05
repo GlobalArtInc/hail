@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod audio;
 mod config;
 mod engine;
 mod error;
@@ -14,6 +15,7 @@ mod tests;
 
 pub use uuid::Uuid;
 
+pub use crate::audio::{AudioDevice, AudioRole};
 pub use crate::config::{
     AccountConfig, AudioConfig, Codec, DtmfMode, EngineConfig, MAX_ACCOUNTS, MAX_CALLS,
     MAX_DTMF_DIGITS, MAX_PENDING_TRANSFERS, SrtpMode, TlsPolicy, TlsTrust, Transport,
