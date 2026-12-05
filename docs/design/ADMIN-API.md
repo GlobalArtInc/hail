@@ -30,12 +30,15 @@ console), §12 C-1 (encodings and problem details), C-5 (devices), C-7 (time and
 
 Decisions 1 and 2 (§6) shape this section; both are to be confirmed by the security review in S11a.
 
-- The console signs in through the OAuth server (client `hail-console`, browser flow with PKCE). A
-  server-side callback holds the PKCE verifier, exchanges the code and sets the session cookie; the SPA
-  never sees the code or a token and only follows `sign_in_url`. The cookie name starts with `__Host-` and
+- The console signs in through the OAuth server (client `hail-console`, browser flow with PKCE).
+  `GET /console/sign-in` creates the state and the PKCE verifier, keeps both in a short-lived sign-in
+  cookie and redirects to `/oauth/authorize` with the redirect URI `<origin>/console/callback`, the only
+  one `hail-console` may use. `GET /console/callback` checks the state, exchanges the code and sets the
+  session cookie; the SPA never sees the code or a token and only follows `sign_in_url`. The cookie name starts with `__Host-` and
   the cookie is `HttpOnly; Secure; SameSite=Strict; Path=/`; its name and lifetime are server settings.
 - The cookie is the only credential of this API. Admin routes do not accept a bearer token or an
-  `Authorization` header, and the console session cookie is not accepted on `/api/v1/me/*`. Console
+  `Authorization` header, and the console session cookie is not accepted on `/api/v1/me/*`. Every path
+  below `/api/v1/admin` passes this check, whichever part of the server registers the route. Console
   sessions create no Device (SERVER §9).
 - Stage 1 has one role, `admin`. Every route requires it. No session: `401 unauthenticated`. A session
   without the role: `403 forbidden`.
@@ -48,7 +51,7 @@ Decisions 1 and 2 (§6) shape this section; both are to be confirmed by the secu
   the request exactly once, with the same body and the same `Idempotency-Key`. A second refusal is shown
   as an error.
 - `GET /session` without a session answers `401 unauthenticated` with the problem member `sign_in_url`
-  (the `/oauth/authorize` URL the console sends the browser to). The console follows it only when it is an
+  (the absolute `/console/sign-in` URL on the server's origin, which the console sends the browser to). The console follows it only when it is an
   `http` or `https` URL on the console's own origin whose path starts with exactly one `/` and contains no
   `\`; it navigates to the absolute URL. Any other value is refused with an error on the sign-in page.
 
@@ -1066,8 +1069,10 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 The coordinator settled the questions of earlier drafts on the recommendations of the console review.
 Decisions 1 and 2 are to be confirmed by the security review in S11a.
 
-1. **Console session cookie** (to be confirmed by the security review in S11a). A server-side OAuth
-   callback holds the PKCE verifier, exchanges the code and sets the session cookie. The cookie is
+1. **Console session cookie** (to be confirmed by the security review in S11a). `GET /console/sign-in`
+   keeps the state and the PKCE verifier in a short-lived cookie; the server-side OAuth callback
+   `GET /console/callback` exchanges the code and sets the session cookie. `sign_in_url` points to
+   `/console/sign-in`, and S7 allows `hail-console` exactly the redirect URI `<origin>/console/callback`. The cookie is
    `__Host-`-prefixed, `HttpOnly; Secure; SameSite=Strict; Path=/`. The SPA only follows `sign_in_url`.
    Admin routes do not accept a bearer token, and the console cookie is not accepted on `/api/v1/me/*`
    (§1.2).

@@ -20,6 +20,7 @@ use crate::tokens::TokenService;
 
 pub use cookie::{ConsoleSettings, DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SettingsError};
 
+pub const ADMIN_PREFIX: &str = "/api/v1/admin";
 pub const SESSION_PATH: &str = "/api/v1/admin/session";
 pub const SIGN_OUT_PATH: &str = "/api/v1/admin/session/sign-out";
 pub const USERS_PATH: &str = "/api/v1/admin/users";
@@ -111,7 +112,8 @@ impl AdminState {
     }
 }
 
-pub fn router<S>(
+pub fn mount<S>(
+    app: Router<S>,
     tokens: TokenService,
     discovery: &DiscoveryState,
     settings: ConsoleSettings,
@@ -145,16 +147,16 @@ where
     };
     let admin = admin
         .route(OTHER_ADMIN_PATHS, routing::any(session::not_found))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            guard::require,
-        ))
-        .layer(middleware::map_response(never_cached))
         .with_state(state.clone());
     let sign_in = Router::new()
         .route(SIGN_IN_PATH, routing::get(sign_in::start))
-        .route(CALLBACK_PATH, routing::get(sign_in::finish))
+        .route(
+            CALLBACK_PATH,
+            routing::get(sign_in::finish).head(sign_in::refuse_head),
+        )
         .layer(middleware::map_response(never_cached))
-        .with_state(state);
-    admin.merge(sign_in)
+        .with_state(state.clone());
+    app.merge(admin)
+        .merge(sign_in)
+        .layer(middleware::from_fn_with_state(state, guard::require))
 }

@@ -139,18 +139,22 @@ pub fn app_router_with(
     let discovery = state.discovery.config.clone();
     let credential_metrics = credentials.metrics();
     let readers = oauth.body_readers();
-    let console = admin::router(tokens.clone(), &state.discovery, ConsoleSettings::default());
-    let router = base_routes(serve_metrics)
+    let routes = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
-        .merge(console)
         .merge(api::router(
             tokens.clone(),
             &discovery,
             readers,
             credentials,
-        ))
-        .layer(Extension(tokens.metrics()))
-        .layer(Extension(credential_metrics));
+        ));
+    let router = admin::mount(
+        routes,
+        tokens.clone(),
+        &state.discovery,
+        ConsoleSettings::default(),
+    )
+    .layer(Extension(tokens.metrics()))
+    .layer(Extension(credential_metrics));
     with_instrumentation(router, state)
 }
 

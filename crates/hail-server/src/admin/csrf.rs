@@ -130,6 +130,14 @@ mod tests {
             (
                 headers(&[
                     (&header::ORIGIN, ORIGIN),
+                    (&header::ORIGIN, ORIGIN),
+                    (&CSRF_HEADER, good),
+                ]),
+                CsrfFailure::Origin,
+            ),
+            (
+                headers(&[
+                    (&header::ORIGIN, ORIGIN),
                     (&FETCH_SITE, "same-site"),
                     (&CSRF_HEADER, good),
                 ]),
@@ -157,6 +165,26 @@ mod tests {
                 CsrfFailure::Token,
             ),
         ];
+        for near in [
+            "https://hail.example.com.evil.example",
+            "https://hail.example.comx",
+            "http://hail.example.com",
+            "https://hail.example.com:444",
+            "https://hail.example.com:443",
+            "https://hail.example.com/",
+            "https://HAIL.example.com",
+            "https://evil.hail.example.com",
+            "https://example.com",
+            "hail.example.com",
+            " https://hail.example.com",
+        ] {
+            let headers = headers(&[(&header::ORIGIN, near), (&CSRF_HEADER, good)]);
+            assert_eq!(
+                check(&headers, ORIGIN, &expected),
+                Err(CsrfFailure::Origin),
+                "{near}"
+            );
+        }
         for (headers, failure) in refused {
             assert_eq!(
                 check(&headers, ORIGIN, &expected),

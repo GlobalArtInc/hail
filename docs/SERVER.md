@@ -582,7 +582,8 @@ support, no history or multi-device sync); an own chat service.
 
 React + TypeScript SPA embedded in the server. Signs in through the same OAuth server (browser flow,
 client `hail-console`), keeps the session in an HttpOnly, Secure, SameSite=Strict cookie with a CSRF
-token; strict CSP. Console sessions create no Device. Stage 1 role: `admin`. Stage 1 screens: users and
+token; strict CSP. Sign-in starts at `GET /console/sign-in` and returns through `GET /console/callback`;
+the redirect URI `<origin>/console/callback` is the only one allowed for `hail-console`. Console sessions create no Device. Stage 1 role: `admin`. Stage 1 screens: users and
 groups, SIP servers, SIP accounts and assignments, sign-in methods (password settings; list ready for
 more), policies, devices, audit log; dev-mode banner. Stage 2: push and relay registration, relay
 health, edge status, per-device push state with "test push". Stage 3: `helpdesk` and `auditor` roles,

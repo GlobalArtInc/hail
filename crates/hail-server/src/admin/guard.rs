@@ -10,7 +10,8 @@ use uuid::Uuid;
 use super::cookie::{self, Lookup};
 use super::csrf;
 use super::problem::{Problem, RequestId};
-use super::{AdminState, SESSION_PATH};
+use super::{ADMIN_PREFIX, AdminState, SESSION_PATH};
+use crate::api::never_cached;
 use crate::store::admin_roles::AdminRole;
 use crate::store::{OrgScope, StoreError, console_sessions};
 use crate::tokens::console_secret_hash;
@@ -97,19 +98,32 @@ fn offers_sign_in(method: &Method, path: Option<&str>) -> bool {
     csrf::is_safe(method) && path == Some(SESSION_PATH)
 }
 
-pub async fn require(
-    State(state): State<AdminState>,
+fn is_admin_path(path: &str) -> bool {
+    path.strip_prefix(ADMIN_PREFIX)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+pub async fn require(State(state): State<AdminState>, request: Request, next: Next) -> Response {
+    if !is_admin_path(request.uri().path()) {
+        return next.run(request).await;
+    }
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str().to_owned());
+    never_cached(guarded(&state, path, request, next).await).await
+}
+
+async fn guarded(
+    state: &AdminState,
+    path: Option<String>,
     mut request: Request,
     next: Next,
 ) -> Response {
     let request_id = RequestId::new();
     request.extensions_mut().insert(request_id);
     let method = request.method().clone();
-    let path = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned());
-    let context = match authenticate(&state, request.headers()).await {
+    let context = match authenticate(state, request.headers()).await {
         Ok(context) => context,
         Err(Denied::Unauthenticated(reason)) => {
             tracing::debug!(%request_id, reason, "admin request without a usable console session");
@@ -135,4 +149,30 @@ pub async fn require(
     }
     request.extensions_mut().insert(context);
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_admin_path;
+
+    #[test]
+    fn every_path_below_the_admin_prefix_is_guarded() {
+        for path in [
+            "/api/v1/admin",
+            "/api/v1/admin/",
+            "/api/v1/admin/session",
+            "/api/v1/admin/users/1/reset-password",
+        ] {
+            assert!(is_admin_path(path), "{path}");
+        }
+        for path in [
+            "/api/v1/administrators",
+            "/api/v1/me/profile",
+            "/console/sign-in",
+            "/api/v1",
+            "/",
+        ] {
+            assert!(!is_admin_path(path), "{path}");
+        }
+    }
 }

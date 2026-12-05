@@ -6,13 +6,17 @@ use admin_support::{
     admin, assert_no_store, assert_problem, get_session, request, session_cookie, sign_in,
     unsafe_headers,
 };
+use axum::Router;
 use axum::http::{Method, StatusCode, header};
-use hail_server::admin::{Permission, SESSION_PATH, SIGN_OUT_PATH, permissions};
+use axum::routing::get;
+use hail_server::admin::{
+    self, ADMIN_PREFIX, ConsoleSettings, Permission, SESSION_PATH, SIGN_OUT_PATH, permissions,
+};
 use hail_server::api::PROFILE_PATH;
 use hail_server::store::admin_roles::{self, AdminRole};
 use hail_server::store::sessions;
 use time::Duration;
-use tokens_support::{Harness, Reply, code_form, issued, send};
+use tokens_support::{Harness, Reply, app_state, code_form, issued, send};
 use uuid::Uuid;
 
 async fn call(h: &Harness, permission: &Permission, headers: &[(&str, &str)]) -> Reply {
@@ -50,6 +54,11 @@ async fn every_admin_route_requires_an_admin_console_session() {
         assert_no_store(&reply);
 
         let console = sign_in(&h, ada).await;
+        if permission.method != Method::GET && permission.method != Method::HEAD {
+            let reply = call(&h, permission, &unsafe_headers(&console.cookie, None)).await;
+            assert_problem(&reply, StatusCode::FORBIDDEN, "csrf_invalid");
+            assert_no_store(&reply);
+        }
         let reply = call(
             &h,
             permission,
@@ -85,6 +94,63 @@ async fn every_admin_route_requires_an_admin_console_session() {
     assert_problem(&found, StatusCode::NOT_FOUND, "not_found");
     let wrong_method = send(&h.router, request(Method::DELETE, SESSION_PATH, &[])).await;
     assert_problem(&wrong_method, StatusCode::UNAUTHORIZED, "unauthenticated");
+    let bare = send(&h.router, request(Method::GET, ADMIN_PREFIX, &[])).await;
+    assert_problem(&bare, StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert_no_store(&bare);
+    h.finish().await;
+}
+
+async fn answered() -> &'static str {
+    "answered"
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn routes_below_the_admin_prefix_are_guarded_whoever_registers_them() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let bob = h.user("bob@own.test").await;
+    let path = "/api/v1/admin/foreign";
+    let foreign = Router::new()
+        .route(path, get(answered).post(answered))
+        .route("/api/v1/administrators", get(answered));
+    let router = admin::mount(
+        foreign,
+        h.tokens.clone(),
+        &app_state(h.pool.clone()).discovery,
+        ConsoleSettings::default(),
+    );
+
+    let anonymous = send(&router, request(Method::GET, path, &[])).await;
+    assert_problem(&anonymous, StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert_no_store(&anonymous);
+    let user = session_cookie(&h, bob).await;
+    let reply = send(&router, request(Method::GET, path, &[("cookie", &user)])).await;
+    assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
+
+    let console = sign_in(&h, ada).await;
+    let reply = send(
+        &router,
+        request(Method::POST, path, &unsafe_headers(&console.cookie, None)),
+    )
+    .await;
+    assert_problem(&reply, StatusCode::FORBIDDEN, "csrf_invalid");
+    for method in [Method::GET, Method::POST] {
+        let reply = send(
+            &router,
+            request(
+                method,
+                path,
+                &unsafe_headers(&console.cookie, Some(&console.csrf)),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
+        assert_eq!(reply.raw(), "answered");
+        assert_no_store(&reply);
+    }
+    let outside = send(&router, request(Method::GET, "/api/v1/administrators", &[])).await;
+    assert_eq!(outside.status, StatusCode::OK, "{}", outside.summary());
     h.finish().await;
 }
 

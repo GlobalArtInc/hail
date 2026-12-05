@@ -140,6 +140,16 @@ async fn the_callback_refuses_foreign_state_missing_sign_in_app_codes_and_reuse(
     let reply = callback(&h, &pending, app_code.expose(), &pending.state).await;
     assert_problem(&reply, StatusCode::BAD_REQUEST, "sign_in_failed");
     assert_eq!(live_console_sessions(&h).await, 0);
+    let path = format!("/console/callback?code={code}&state={}", pending.state);
+    let head = send(
+        &h.router,
+        request(Method::HEAD, &path, &[("cookie", &pending.cookie)]),
+    )
+    .await;
+    assert_eq!(head.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(head.headers[header::ALLOW], "GET");
+    assert!(set_cookie(&head, DEFAULT_COOKIE_NAME).is_none());
+    assert_eq!(live_console_sessions(&h).await, 0);
 
     let reply = callback(&h, &pending, &code, &pending.state).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.summary());

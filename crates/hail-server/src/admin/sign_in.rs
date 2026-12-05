@@ -125,6 +125,14 @@ fn failed(request_id: RequestId, problem: Problem<'_>) -> Response {
     response
 }
 
+pub async fn refuse_head() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, HeaderValue::from_static("GET"))],
+    )
+        .into_response()
+}
+
 pub async fn finish(
     State(state): State<AdminState>,
     request_id: RequestId,
