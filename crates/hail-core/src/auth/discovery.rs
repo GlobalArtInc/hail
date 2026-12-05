@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use hail_proto::discovery::{
     AuthMethod, DiscoveryDocument, EndpointName, Flow, Issuer, MethodType,
@@ -8,7 +9,7 @@ use reqwest::StatusCode;
 use url::{Host, Url};
 
 use crate::auth::address::ServerAddress;
-use crate::auth::error::AuthError;
+use crate::auth::error::{AuthError, TransportKind};
 use crate::auth::http::Http;
 use crate::auth::srv::{SrvLookup, SrvTarget};
 
@@ -17,6 +18,7 @@ const ENDPOINT: &str = "discovery";
 const MAX_REDIRECTS: usize = 3;
 const MAX_SRV_TARGETS: usize = 3;
 const HTTPS_PORT: u16 = 443;
+pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInFlow {
@@ -199,6 +201,20 @@ async fn from_srv(
 }
 
 pub(crate) async fn resolve(
+    http: &Http,
+    srv: &dyn SrvLookup,
+    address: &ServerAddress,
+    deadline: Duration,
+) -> Result<Server, AuthError> {
+    tokio::time::timeout(deadline, resolve_unbounded(http, srv, address))
+        .await
+        .map_err(|_| AuthError::Transport {
+            endpoint: ENDPOINT,
+            kind: TransportKind::Timeout,
+        })?
+}
+
+async fn resolve_unbounded(
     http: &Http,
     srv: &dyn SrvLookup,
     address: &ServerAddress,

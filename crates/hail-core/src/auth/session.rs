@@ -1,6 +1,5 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use hail_proto::Secret;
 use hail_proto::auth::{
@@ -11,6 +10,7 @@ use hail_proto::discovery::{EndpointName, Issuer};
 use reqwest::StatusCode;
 use url::Url;
 
+use crate::auth::access::{Access, Started};
 use crate::auth::client::AuthClient;
 use crate::auth::discovery::Server;
 use crate::auth::error::AuthError;
@@ -18,7 +18,6 @@ use crate::auth::secrets::{self, SecretKey, SecretKind};
 
 const TOKEN: &str = "token";
 const REVOKE: &str = "revoke";
-const REFRESH_MARGIN: Duration = Duration::from_secs(30);
 const MAX_EXPIRES_IN: u64 = 86_400;
 
 pub(crate) async fn request_tokens(
@@ -45,26 +44,6 @@ async fn post_tokens(
         Ok(tokens)
     } else {
         Err(AuthError::UnsupportedToken)
-    }
-}
-
-struct Access {
-    token: Secret,
-    refresh_at: Instant,
-}
-
-impl Access {
-    fn new(token: Secret, started: Instant, expires_in: u64) -> Access {
-        let lifetime = Duration::from_secs(expires_in);
-        let margin = REFRESH_MARGIN.min(lifetime / 2);
-        Access {
-            token,
-            refresh_at: started + (lifetime - margin),
-        }
-    }
-
-    fn fresh(&self, now: Instant) -> Option<Secret> {
-        (now < self.refresh_at).then(|| self.token.clone())
     }
 }
 
@@ -96,7 +75,7 @@ struct SessionInner {
     issuer: Issuer,
     token_url: Url,
     revoke_url: Url,
-    device_id: Option<String>,
+    device_id: Option<Secret>,
     refresh_lock: tokio::sync::Mutex<()>,
     state: Mutex<State>,
 }
@@ -111,7 +90,7 @@ impl fmt::Debug for Session {
         let state = self.inner.state();
         f.debug_struct("Session")
             .field("issuer", &self.inner.issuer)
-            .field("device_id", &self.inner.device_id)
+            .field("device_id", &self.device_id())
             .field("has_access_token", &state.access.is_some())
             .field("ended", &state.ended)
             .finish()
@@ -124,7 +103,7 @@ impl Session {
         server: &Server,
         access: Option<Access>,
         refresh: Secret,
-        device_id: Option<String>,
+        device_id: Option<Secret>,
     ) -> Result<Session, AuthError> {
         Ok(Session {
             inner: Arc::new(SessionInner {
@@ -149,24 +128,21 @@ impl Session {
         client: AuthClient,
         server: &Server,
         tokens: TokenResponse,
-        started: Instant,
+        started: Started,
     ) -> Result<Session, AuthError> {
-        let store = client.secrets();
-        if let Some(device_id) = &tokens.device_id {
-            let key = SecretKey::new(SecretKind::DeviceId, server.issuer());
-            secrets::save(store, key, Secret::new(device_id.clone())).await?;
-        }
-        let key = SecretKey::new(SecretKind::RefreshToken, server.issuer());
-        secrets::save(store, key, tokens.refresh_token.clone()).await?;
         let access = Access::new(tokens.access_token.clone(), started, tokens.expires_in);
-        let device_id = tokens.device_id.clone();
-        Session::build(
+        let session = Session::build(
             client,
             server,
             Some(access),
             tokens.refresh_token.clone(),
-            device_id,
-        )
+            tokens.device_id.clone().map(Secret::new),
+        )?;
+        if let Err(error) = session.inner.persist().await {
+            let _abandoned = session.inner.revoke(tokens.refresh_token.clone()).await;
+            return Err(error);
+        }
+        Ok(session)
     }
 
     pub(crate) fn restored(
@@ -175,7 +151,6 @@ impl Session {
         refresh: Secret,
         device_id: Option<Secret>,
     ) -> Result<Session, AuthError> {
-        let device_id = device_id.map(|id| id.expose().to_owned());
         Session::build(client, server, None, refresh, device_id)
     }
 
@@ -184,15 +159,23 @@ impl Session {
     }
 
     pub fn device_id(&self) -> Option<&str> {
-        self.inner.device_id.as_deref()
+        self.inner.device_id.as_ref().map(Secret::expose)
     }
 
     pub async fn access_token(&self) -> Result<Secret, AuthError> {
         if let Some(token) = self.inner.current()? {
             return Ok(token);
         }
+        self.refresh_once(None).await
+    }
+
+    pub async fn refresh_after_rejection(&self, rejected: &Secret) -> Result<Secret, AuthError> {
+        self.refresh_once(Some(rejected.clone())).await
+    }
+
+    async fn refresh_once(&self, rejected: Option<Secret>) -> Result<Secret, AuthError> {
         let inner = Arc::clone(&self.inner);
-        tokio::spawn(async move { inner.refresh_once().await })
+        tokio::spawn(async move { inner.refresh_once(rejected).await })
             .await
             .map_err(|_| AuthError::TaskFailed)?
     }
@@ -214,8 +197,23 @@ impl SessionInner {
         SecretKey::new(SecretKind::RefreshToken, &self.issuer)
     }
 
+    async fn persist(&self) -> Result<(), AuthError> {
+        let (refresh, device_id) = {
+            let state = self.state();
+            (state.refresh.clone(), self.device_id.clone())
+        };
+        let store = self.client.secrets();
+        if let Some(device_id) = device_id {
+            let key = SecretKey::new(SecretKind::DeviceId, &self.issuer);
+            secrets::save(store, key, device_id).await?;
+        }
+        let refresh = refresh.ok_or(AuthError::SignedOut)?;
+        secrets::save(store, self.refresh_key(), refresh).await?;
+        Ok(())
+    }
+
     fn current(&self) -> Result<Option<Secret>, AuthError> {
-        let now = self.client.clock().now();
+        let now = Started::now(self.client.clock().as_ref());
         let state = self.state();
         if let Some(ended) = state.ended {
             return Err(ended.error());
@@ -223,9 +221,23 @@ impl SessionInner {
         Ok(state.access.as_ref().and_then(|access| access.fresh(now)))
     }
 
-    async fn refresh_once(self: Arc<Self>) -> Result<Secret, AuthError> {
+    fn discard(&self, rejected: &Secret) {
+        let mut state = self.state();
+        if state
+            .access
+            .as_ref()
+            .is_some_and(|access| access.is(rejected))
+        {
+            state.access = None;
+        }
+    }
+
+    async fn refresh_once(self: Arc<Self>, rejected: Option<Secret>) -> Result<Secret, AuthError> {
         let seen = self.state().attempts;
         let _flight = self.refresh_lock.lock().await;
+        if let Some(rejected) = &rejected {
+            self.discard(rejected);
+        }
         if let Some(token) = self.current()? {
             return Ok(token);
         }
@@ -246,7 +258,7 @@ impl SessionInner {
             client_id: self.client.client_id().clone(),
             refresh_token: refresh,
         });
-        let started = self.client.clock().now();
+        let started = Started::now(self.client.clock().as_ref());
         let outcome = post_tokens(&self.client, &self.token_url, &request).await;
         drop(request);
         match outcome {

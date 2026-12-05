@@ -3,7 +3,8 @@ use std::fmt;
 
 use hail_proto::Secret;
 use hail_proto::auth::{
-    ChallengeField, ChallengeRequest, ChallengeResponse, ChallengeStep, FieldKind, StepError,
+    ChallengeField, ChallengeRequest, ChallengeResponse, ChallengeStep, FieldKind, OAuthErrorCode,
+    StepError,
 };
 use hail_proto::discovery::{EndpointName, Flow};
 
@@ -49,6 +50,17 @@ impl fmt::Debug for ChallengeSignin {
             .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
+}
+
+fn is_transient(error: &AuthError) -> bool {
+    matches!(
+        error,
+        AuthError::Transport { .. }
+            | AuthError::OAuth {
+                code: OAuthErrorCode::TemporarilyUnavailable,
+                ..
+            }
+    )
 }
 
 fn check_inputs(step: &ChallengeStep, inputs: &BTreeMap<String, Secret>) -> Result<(), AuthError> {
@@ -143,11 +155,18 @@ impl ChallengeSignin {
         let form = AuthClient::encode(&request)?;
         drop(request);
         let url = self.server.endpoint(EndpointName::Challenge)?;
-        let reply = self.client.http().post_form(&url, ENDPOINT, form).await?;
-        let response = match reply.oauth::<ChallengeResponse>(ENDPOINT) {
+        let response = self
+            .client
+            .http()
+            .post_form(&url, ENDPOINT, form)
+            .await
+            .and_then(|reply| reply.oauth::<ChallengeResponse>(ENDPOINT));
+        let response = match response {
             Ok(response) => response,
             Err(error) => {
-                self.cancel();
+                if !is_transient(&error) {
+                    self.cancel();
+                }
                 return Err(error);
             }
         };

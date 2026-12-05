@@ -8,6 +8,7 @@ use hail_proto::client::{ClientInfo, HEADER_NAME};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder, StatusCode};
+use rustls::pki_types::CertificateDer;
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 use zeroize::Zeroizing;
@@ -35,10 +36,14 @@ pub(crate) struct Reply {
     pub(crate) body: Zeroizing<Vec<u8>>,
 }
 
-fn tls_config() -> Result<(rustls::ClientConfig, usize), AuthError> {
+fn tls_config(
+    extra_roots: Vec<CertificateDer<'static>>,
+) -> Result<(rustls::ClientConfig, usize), AuthError> {
     let loaded = rustls_native_certs::load_native_certs();
     let mut roots = rustls::RootCertStore::empty();
-    let (added, _unparsable) = roots.add_parsable_certificates(loaded.certs);
+    let (native, _unparsable) = roots.add_parsable_certificates(loaded.certs);
+    let (extra, _unparsable) = roots.add_parsable_certificates(extra_roots);
+    let added = native + extra;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -85,12 +90,29 @@ fn classify(error: &reqwest::Error) -> TransportKind {
 
 impl Http {
     pub(crate) fn new(transport: Transport, client_info: &ClientInfo) -> Result<Http, AuthError> {
+        Http::build(transport, client_info, Vec::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_roots(
+        transport: Transport,
+        client_info: &ClientInfo,
+        extra_roots: Vec<CertificateDer<'static>>,
+    ) -> Result<Http, AuthError> {
+        Http::build(transport, client_info, extra_roots)
+    }
+
+    fn build(
+        transport: Transport,
+        client_info: &ClientInfo,
+        extra_roots: Vec<CertificateDer<'static>>,
+    ) -> Result<Http, AuthError> {
         let header = client_info
             .to_header()
             .map_err(|_| AuthError::InvalidConfig("client_info cannot be encoded"))?;
         let hail_client = HeaderValue::from_str(&header)
             .map_err(|_| AuthError::InvalidConfig("client_info cannot be encoded"))?;
-        let (tls, trust_anchors) = tls_config()?;
+        let (tls, trust_anchors) = tls_config(extra_roots)?;
         let client = Client::builder()
             .use_preconfigured_tls(tls)
             .https_only(transport == Transport::Tls)
@@ -135,16 +157,17 @@ impl Http {
         &self,
         url: &Url,
         endpoint: &'static str,
-        form: Zeroizing<String>,
+        mut form: Zeroizing<String>,
     ) -> Result<Reply, AuthError> {
         self.check(url)?;
+        let body = std::mem::take(&mut *form).into_bytes();
         let request = self
             .client
             .post(url.clone())
             .header(CONTENT_TYPE, FORM)
             .header(ACCEPT, JSON)
             .header(HEADER_NAME, self.hail_client.clone())
-            .body(form.as_bytes().to_vec());
+            .body(body);
         self.send(request, endpoint).await
     }
 

@@ -128,22 +128,36 @@ impl BrowserSignin {
     pub async fn complete(self) -> Result<Session, AuthError> {
         let opener: Arc<dyn BrowserOpener> = Arc::clone(self.client.browser_opener());
         let url = self.authorize_url.clone();
-        tokio::task::spawn_blocking(move || opener.open(&url))
-            .await
-            .map_err(|_| AuthError::TaskFailed)?
-            .map_err(|error| AuthError::Browser(error.0))?;
+        let mut opening = Some(tokio::task::spawn_blocking(move || opener.open(&url)));
         let pages = self.client.callback_pages();
         let expected = Expected {
             state: &self.state,
             issuer: self.server.issuer().as_str(),
             pages,
         };
-        let callback = tokio::time::timeout(
-            self.client.browser_timeout(),
-            self.loopback.receive(expected),
-        )
-        .await
-        .map_err(|_| AuthError::BrowserTimeout)??;
+        let receiving = self.loopback.receive(expected);
+        tokio::pin!(receiving);
+        let waiting = async {
+            loop {
+                tokio::select! {
+                    received = &mut receiving => return received,
+                    opened = async {
+                        match opening.as_mut() {
+                            Some(handle) => handle.await,
+                            None => std::future::pending().await,
+                        }
+                    }, if opening.is_some() => {
+                        opening = None;
+                        opened
+                            .map_err(|_| AuthError::TaskFailed)?
+                            .map_err(|error| AuthError::Browser(error.0))?;
+                    }
+                }
+            }
+        };
+        let callback = tokio::time::timeout(self.client.browser_timeout(), waiting)
+            .await
+            .map_err(|_| AuthError::BrowserTimeout)??;
         match callback {
             Callback::Code(code) => {
                 self.client

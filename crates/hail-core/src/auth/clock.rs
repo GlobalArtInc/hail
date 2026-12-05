@@ -1,8 +1,9 @@
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> Instant;
+    fn wall(&self) -> SystemTime;
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -12,25 +13,71 @@ impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
     }
+
+    fn wall(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Readings {
+    now: Instant,
+    wall: SystemTime,
 }
 
 #[derive(Debug)]
 pub struct ManualClock {
-    now: Mutex<Instant>,
+    readings: Mutex<Readings>,
 }
 
 impl ManualClock {
     pub fn new() -> ManualClock {
         ManualClock {
-            now: Mutex::new(Instant::now()),
+            readings: Mutex::new(Readings {
+                now: Instant::now(),
+                wall: SystemTime::now(),
+            }),
         }
     }
 
+    fn readings(&self) -> Readings {
+        *self.readings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Readings)) {
+        let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut readings);
+    }
+
     pub fn advance(&self, by: Duration) {
-        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
-        *now = now
-            .checked_add(by)
-            .expect("the manual clock cannot move past the platform's latest instant");
+        self.update(|readings| {
+            readings.now = readings
+                .now
+                .checked_add(by)
+                .expect("the manual clock cannot move past the platform's latest instant");
+            readings.wall = readings
+                .wall
+                .checked_add(by)
+                .expect("the manual clock cannot move past the platform's latest time");
+        });
+    }
+
+    pub fn sleep(&self, by: Duration) {
+        self.update(|readings| {
+            readings.wall = readings
+                .wall
+                .checked_add(by)
+                .expect("the manual clock cannot move past the platform's latest time");
+        });
+    }
+
+    pub fn set_wall_back(&self, by: Duration) {
+        self.update(|readings| {
+            readings.wall = readings
+                .wall
+                .checked_sub(by)
+                .expect("the manual clock cannot move before the platform's earliest time");
+        });
     }
 }
 
@@ -42,6 +89,10 @@ impl Default for ManualClock {
 
 impl Clock for ManualClock {
     fn now(&self) -> Instant {
-        *self.now.lock().unwrap_or_else(PoisonError::into_inner)
+        self.readings().now
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.readings().wall
     }
 }

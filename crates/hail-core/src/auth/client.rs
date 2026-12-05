@@ -7,6 +7,7 @@ use hail_proto::auth::{AuthorizationCodeGrant, ClientId, FormBody, TokenRequest}
 use hail_proto::client::ClientInfo;
 use hail_proto::discovery::Issuer;
 
+use crate::auth::access::Started;
 use crate::auth::address::ServerAddress;
 use crate::auth::browser::{BrowserOpener, BrowserSignin, SystemBrowser};
 use crate::auth::challenge::ChallengeSignin;
@@ -100,7 +101,13 @@ impl AuthClient {
 
     pub async fn discover(&self, input: &str) -> Result<Server, AuthError> {
         let address = ServerAddress::parse(input)?;
-        discovery::resolve(&self.inner.http, self.inner.deps.srv.as_ref(), &address).await
+        discovery::resolve(
+            &self.inner.http,
+            self.inner.deps.srv.as_ref(),
+            &address,
+            discovery::DEADLINE,
+        )
+        .await
     }
 
     pub fn challenge(
@@ -174,7 +181,7 @@ impl AuthClient {
             code_verifier: pkce.verifier().clone(),
             redirect_uri,
         });
-        let started = self.clock().now();
+        let started = Started::now(self.clock().as_ref());
         let tokens = session::request_tokens(self, server, &request).await?;
         drop(request);
         Session::signed_in(self.clone(), server, tokens, started).await

@@ -1,9 +1,12 @@
+mod access;
 mod address;
 mod browser;
 mod challenge;
 mod client;
 mod clock;
 mod discovery;
+#[cfg(test)]
+mod discovery_srv_tests;
 mod error;
 mod http;
 mod loopback;
