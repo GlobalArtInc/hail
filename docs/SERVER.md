@@ -643,7 +643,8 @@ account templates. Strings through OwnLate.
   the API port. Do not publish the metrics port outside the monitoring network.
 - **Database transport and secrets.** For a database outside the local host put `sslmode=verify-full`
   in the connection URL. Files named by `*_file` settings should be readable only by the service user
-  (mode 0400); in Podman and Kubernetes mount them as secrets.
+  (mode 0400); in Podman and Kubernetes mount them as secrets. A key file or an `admin` password file
+  readable by group or others draws a warning naming the file and its mode.
 - **Organisation.** `[organisation] name` (default "Hail") and `slug` (default derived from the name,
   else `default`; `HAIL_ORGANISATION_NAME`, `HAIL_ORGANISATION_SLUG`). The server creates the single
   organisation and the `local` password sign-in method on first start; later starts change nothing, and a

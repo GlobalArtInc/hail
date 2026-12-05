@@ -233,28 +233,35 @@ fn read_key_file(key: &str, path: &Path) -> Result<Kek, KeyError> {
     Kek::decode(text, &origin)
 }
 
-#[cfg(unix)]
 fn warn_if_shared(key: &str, path: &Path, file: &File) {
-    use std::os::unix::fs::PermissionsExt;
-
-    match file.metadata() {
-        Ok(metadata) if metadata.permissions().mode() & 0o077 != 0 => {
+    match shared_mode(file) {
+        Ok(Some(mode)) => {
             tracing::warn!(
                 setting = key,
                 path = %path.display(),
-                mode = format!("{:o}", metadata.permissions().mode() & 0o777),
+                mode = format!("{mode:o}"),
                 "a key encryption key file is readable by group or others; make it readable only by the service user (0400 or 0600)"
             );
         }
-        Ok(_) => {}
+        Ok(None) => {}
         Err(error) => {
             tracing::warn!(setting = key, path = %path.display(), %error, "cannot read the mode of a key encryption key file");
         }
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn shared_mode(file: &File) -> io::Result<Option<u32>> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = file.metadata()?.permissions().mode();
+    Ok((mode & 0o077 != 0).then_some(mode & 0o777))
+}
+
 #[cfg(not(unix))]
-fn warn_if_shared(_key: &str, _path: &Path, _file: &File) {}
+pub(crate) fn shared_mode(_file: &File) -> io::Result<Option<u32>> {
+    Ok(None)
+}
 
 pub fn generate_key_file(path: &Path) -> Result<KekId, KeyError> {
     let mut raw = Zeroizing::new([0_u8; KEY_LEN]);

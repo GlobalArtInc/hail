@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 use super::seed::{self, FirstAdmin, PasswordSource, SeedError};
 use crate::config::Config;
 use crate::passwords::{PasswordHasher, PolicyViolation, normalize_password, normalize_username};
+use crate::secrets::shared_mode;
 use crate::signin::MAX_USERNAME_BYTES;
 use crate::{db, serve};
 
@@ -68,6 +69,17 @@ pub fn read_password_file(path: &Path) -> Result<Secret, InitError> {
         reason,
     };
     let file = std::fs::File::open(path).map_err(unreadable)?;
+    match shared_mode(&file) {
+        Ok(Some(mode)) => tracing::warn!(
+            path = %path.display(),
+            mode = format!("{mode:o}"),
+            "the password file is readable by group or others; make it readable only by its owner (0400 or 0600)"
+        ),
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "cannot read the mode of the password file");
+        }
+    }
     let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_FILE_BYTES as usize + 1));
     file.take(MAX_PASSWORD_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
