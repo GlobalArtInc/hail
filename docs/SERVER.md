@@ -635,7 +635,9 @@ account templates. Strings through OwnLate.
   while draining. While starting, sign-in, token and API paths answer 503 with `Retry-After: 5`.
 - **Shutdown.** On SIGTERM the server reports not ready for `server.drain_secs` (default 5) so load
   balancers drop the replica, then stops accepting and waits for requests in flight up to
-  `server.shutdown_timeout_secs` (default 30). A second signal exits immediately.
+  `server.shutdown_timeout_secs` (default 30). A second signal exits immediately. A signal during
+  start-up (bootstrap, the development seeding or the production guard) cancels the database query
+  that step is waiting on, so the server exits at once even while another session holds a lock.
   `terminationGracePeriodSeconds` must be at least `drain_secs` + `shutdown_timeout_secs` plus margin.
 - **Metrics port.** The image serves metrics on `:9090` (`HAIL_SERVER_METRICS_LISTEN`) and exposes only
   the API port. Do not publish the metrics port outside the monitoring network.

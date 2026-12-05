@@ -288,12 +288,12 @@ pub async fn bootstrap_until(
         () = interrupt => Ok(Migration::Interrupted),
     };
     if let Some(backend) = backend.get() {
-        cancel_backend(pool, backend).await;
+        cancel_backend(pool, backend, "bootstrap").await;
     }
     outcome
 }
 
-async fn cancel_backend(pool: &PgPool, backend: i32) {
+async fn cancel_backend(pool: &PgPool, backend: i32, step: &'static str) {
     let attempt = async {
         let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
         let cancelled: bool = sqlx::query_scalar("select pg_cancel_backend($1)")
@@ -308,13 +308,17 @@ async fn cancel_backend(pool: &PgPool, backend: i32) {
             tracing::info!(
                 backend,
                 cancelled,
-                "asked the database to cancel the interrupted bootstrap"
+                step,
+                "asked the database to cancel the interrupted start-up step"
             );
         }
-        Ok(Err(error)) => tracing::warn!(%error, "cannot cancel the interrupted bootstrap"),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, step, "cannot cancel the interrupted start-up step");
+        }
         Err(_) => tracing::warn!(
             timeout_secs = CANCEL_TIMEOUT.as_secs(),
-            "cannot cancel the interrupted bootstrap in time"
+            step,
+            "cannot cancel the interrupted start-up step in time"
         ),
     }
 }
@@ -392,15 +396,34 @@ struct Started<'a> {
 
 impl Started<'_> {
     async fn run(self, signals: &mut Signals, servers: &mut Servers) -> Option<Stop> {
-        let started = tokio::select! {
-            started = setup::on_start(self.mode, self.pool, self.organisation, self.hasher) => started,
+        let backend = Cell::new(None);
+        let stop = tokio::select! {
+            started = self.start(&backend) => return started.err().map(Stop::Failed),
             () = signals.recv() => {
                 tracing::info!("shutdown requested during startup");
-                return Some(Stop::Signal);
+                Stop::Signal
             }
-            error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+            error = servers.stopped_unexpectedly() => Stop::Failed(error),
         };
-        started.err().map(|error| Stop::Failed(error.into()))
+        if let Some(backend) = backend.get() {
+            cancel_backend(self.pool, backend, "start").await;
+        }
+        Some(stop)
+    }
+
+    async fn start(&self, backend: &Cell<Option<i32>>) -> Result<()> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .context("cannot get a start-up connection")?;
+        let pid: i32 = sqlx::query_scalar("select pg_backend_pid()")
+            .fetch_one(&mut *connection)
+            .await
+            .context("cannot read the start-up backend id")?;
+        backend.set(Some(pid));
+        setup::on_start(self.mode, &mut connection, self.organisation, self.hasher).await?;
+        Ok(())
     }
 }
 

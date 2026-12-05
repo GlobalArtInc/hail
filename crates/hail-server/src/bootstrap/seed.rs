@@ -1,6 +1,6 @@
 use hail_proto::Secret;
 use serde_json::json;
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::config::OrganisationConfig;
@@ -52,11 +52,11 @@ pub(super) struct FirstAdmin<'a> {
     pub source: PasswordSource,
 }
 
-pub(super) async fn locked(
-    pool: &PgPool,
+pub(super) async fn locked<'c>(
+    connection: &'c mut PgConnection,
     organisation: &OrganisationConfig,
-) -> Result<(Transaction<'static, Postgres>, OrgScope), SeedError> {
-    let mut tx = pool.begin().await?;
+) -> Result<(Transaction<'c, Postgres>, OrgScope), SeedError> {
+    let mut tx = connection.begin().await?;
     let (scope, _) =
         store::ensure_single_organisation_in(&mut tx, &organisation.name, &organisation.slug)
             .await?;
@@ -117,12 +117,12 @@ pub(super) async fn create_first_admin(
 }
 
 pub(super) async fn start_development(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     organisation: &OrganisationConfig,
     hasher: &PasswordHasher,
     allow_remote: bool,
 ) -> Result<bool, SeedError> {
-    let (mut tx, scope) = locked(pool, organisation).await?;
+    let (mut tx, scope) = locked(connection, organisation).await?;
     let password = Secret::new(DEV_PASSWORD);
     let seeded = create_first_admin(
         &mut tx,
@@ -151,14 +151,14 @@ pub(super) async fn start_development(
 }
 
 pub(super) async fn account_with_development_password(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     hasher: &PasswordHasher,
 ) -> Result<Option<String>, SeedError> {
-    let scope = OrgScope::single(pool).await?;
+    let scope = OrgScope::single(&mut *connection).await?;
     let password = Secret::new(DEV_PASSWORD);
-    for user_id in users::dev_seeded(pool, &scope).await? {
-        if passwords::verify(pool, &scope, hasher, user_id, &password).await? {
-            let user = users::find_by_id(pool, &scope, user_id).await?;
+    for user_id in users::dev_seeded(&mut *connection, &scope).await? {
+        if passwords::verify(&mut *connection, &scope, hasher, user_id, &password).await? {
+            let user = users::find_by_id(&mut *connection, &scope, user_id).await?;
             return Ok(Some(
                 user.map_or_else(|| format!("user:{user_id}"), |user| user.email),
             ));

@@ -3,7 +3,7 @@ mod mode;
 mod reset;
 mod seed;
 
-use sqlx::PgPool;
+use sqlx::PgConnection;
 
 use crate::config::OrganisationConfig;
 use crate::passwords::PasswordHasher;
@@ -32,13 +32,13 @@ pub enum StartError {
 
 pub async fn on_start(
     mode: Mode,
-    pool: &PgPool,
+    connection: &mut PgConnection,
     organisation: &OrganisationConfig,
     hasher: &PasswordHasher,
 ) -> Result<(), StartError> {
     match mode {
         Mode::Development { allow_remote } => {
-            let seeded = seed::start_development(pool, organisation, hasher, allow_remote)
+            let seeded = seed::start_development(connection, organisation, hasher, allow_remote)
                 .await
                 .map_err(StartError::Development)?;
             if seeded {
@@ -50,7 +50,7 @@ pub async fn on_start(
             Ok(())
         }
         Mode::Production => {
-            match seed::account_with_development_password(pool, hasher)
+            match seed::account_with_development_password(connection, hasher)
                 .await
                 .map_err(StartError::Guard)?
             {

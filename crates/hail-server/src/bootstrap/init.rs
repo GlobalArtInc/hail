@@ -160,7 +160,11 @@ pub async fn init(
         .context("cannot set up password hashing")?;
     let pool = db::pool(&config.database)?;
     let result = async {
-        let (mut tx, scope) = seed::locked(&pool, &config.organisation)
+        let mut connection = pool
+            .acquire()
+            .await
+            .context("cannot get a database connection")?;
+        let (mut tx, scope) = seed::locked(&mut connection, &config.organisation)
             .await
             .map_err(InitError::Seed)?;
         let admin = FirstAdmin {
