@@ -14,7 +14,10 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 - `apply(key, line, credentials)` adds the line under `key` (the profile account id) or replaces the
   line already there. The engine owns `credentials` and drops them when it is done; `SipCredentials`
   carries the password as `hail_proto::Secret`, which is wiped from memory when dropped.
-- `remove(key)` removes the line; an unknown key is not an error.
+- `remove(key)` removes the line; an unknown key is not an error. It should finish within
+  `ENGINE_REMOVE_TIMEOUT` (2 seconds): the sync stops waiting after that, keeps the line as not removed
+  and tries again later. Several lines are removed concurrently, so unregistering at a slow PBX does not
+  add up line by line.
 - The sync may drop an `apply` future before it completes (revocation preempts it). The engine must
   keep such a key removable: a later `remove(key)` takes away whatever the dropped call left behind.
 - `Line` is the profile account as received plus the policy values a line depends on
@@ -33,20 +36,28 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   An account with a `requires` token the client lacks, a malformed account, an id outside
   `[A-Za-z0-9._~-]{1,128}` (or `.`, `..`) and a repeated id are listed as needs update and never reach
   the engine. Removed lines go first, then new, changed and earlier failed lines in id order.
-- A line is applied right after its password is fetched with
-  `POST /api/v1/me/accounts/{id}/credentials`. The password goes to the secret store
+- A new line, or a line whose account changed in the profile, is applied right after its password is
+  fetched with `POST /api/v1/me/accounts/{id}/credentials`. A line whose account is unchanged (only the
+  policy changed, or the engine refused it before) is applied again with its stored password and asks
+  the server only when no password is stored. The password goes to the secret store
   (`SecretKind::SipPassword`, key `sip_password <issuer> <account id>`) and to the engine, nowhere
   else; SQLite keeps only the account id, `auth_user` and `realm`, written before the password so a
-  wipe always finds it. When the server cannot be reached the stored password is used. A `4xx`
-  refusal (`404`, `409`) removes the line and its stored password. A line removed from the profile
-  loses its stored password too.
+  wipe always finds it.
+- Only `404` with code `account_not_found` and `409` with code `credential_mode_unsupported`,
+  `no_credentials` or `account_unusable` are a refusal: the line and its stored password are removed.
+  Any other answer (another `4xx` such as one from a proxy, `429`, `5xx`, a network failure, an invalid
+  body) uses the stored password; without one the line waits as `NoCredentials`. A line removed from
+  the profile loses its stored password too.
+- A line left as `NoCredentials` or `Failed` (the engine refused it), or one the engine did not remove,
+  is retried before the next poll, with the backoff below and not earlier than a `Retry-After` of the
+  server (up to the maximum delay). The status stays `Online`; the line state shows the problem.
 - A `401` on any call refreshes the access token and retries once. When the refresh answers
   `invalid_grant` the session has ended (revoked device or session, disabled user) and everything is
   wiped. A `401` again after a successful refresh counts as the server being unavailable, because key
   rotation on the server can cause it.
 - Polling: every 6 hours while the event stream is connected, every 60 seconds while it is not, and
   after a failure with exponential backoff from 1 second to 5 minutes, each delay drawn from the
-  upper half of its ceiling.
+  upper half of its ceiling and not shorter than a `Retry-After` of the server (up to the maximum).
 
 ## Events
 
@@ -55,7 +66,8 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   development). Messages and frames are limited to 64 KiB.
 - `profile_changed` and `resync` trigger a sync; a first connection without a last event id triggers
   one too, because the server starts such a stream at its newest event. `device_revoked`,
-  `session_revoked` and close code `4003` wipe everything. Close code `4001` and a `401` on the
+  `session_revoked` (recognised by `type` alone, even when `id` or `time` is missing or malformed) and
+  close code `4003` wipe everything. Close code `4001` and a `401` on the
   handshake refresh the token; a refresh that answers `invalid_grant` wipes everything.
 - The id of the last well-formed event (at most 64 characters) is kept in memory and sent as
   `last_event_id` on reconnect. Malformed messages and unknown event types are ignored.
@@ -67,10 +79,17 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 
 Revocation preempts any request in flight. The wipe deletes the stored password of every account the
 sync knows (applied lines, recorded credentials, accounts of the cached profile), then removes every
-line from the engine, then deletes the cached profile and the credential records, and finally signs
-the session out locally, which forgets the refresh token. The status becomes `Revoked` or `SignedOut`
-with `complete: false` when a password, a line or the cache could not be removed; records of passwords
-that could not be deleted stay so a later wipe finds them. The task then ends.
+line from the engine (concurrently, each bounded by `ENGINE_REMOVE_TIMEOUT`), then deletes the cached
+profile and the credential records, and finally signs the session out locally, which forgets the
+refresh token. The status becomes `Revoked` or `SignedOut` with `complete: false` when a password, a
+line or the cache could not be removed; records of passwords that could not be deleted stay so a later
+wipe finds them.
+
+The wipe runs in its own task on the core runtime, so dropping or shutting down the `Provisioning`
+handle does not interrupt it. `sign_out()` returns after the first pass (`WipeIncomplete` when it was
+not complete). An incomplete wipe is repeated with the backoff above until it completes, until the core
+stops, or until a new `Provisioning` starts for the same issuer on the same core; the new one takes
+over, and the credential records that were kept let its own wipe find what is left.
 
 ## Offline grace
 
@@ -85,5 +104,7 @@ again with freshly fetched passwords. Grace is measured on the wall clock of the
   model (transport `auto`, DTMF `inband`, `register: false`, TLS pins).
 - `api` and `min_client_version` from discovery are not checked before the first API call.
 - Starting while the server is down still needs a discovered `Server` for `AuthClient::restore`.
-- A password changed on the server without a profile change reaches the client only when the line is
-  applied again.
+- A password changed on the server without a change of its account in the profile reaches the client
+  only when the line is applied again without a stored password.
+- The profile cache and stored passwords are keyed by issuer only, not by the signed-in user, and a
+  second running `Provisioning` for one issuer is not refused (the app must not start one).
