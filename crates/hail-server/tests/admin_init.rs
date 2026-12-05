@@ -1,15 +1,21 @@
 mod common;
 mod server_support;
 
+use std::os::unix::fs::PermissionsExt;
+
 use common::TestDb;
 use hail_server::bootstrap::ONE_TIME_PASSWORD_CHARS;
 use hail_server::store::admin_roles::{self, AdminRole};
 use hail_server::store::{OrgScope, users};
-use server_support::{admin_init, count, text, verifies};
+use server_support::{
+    admin_init, count, lock_app_user, organisation_lock_holders_waiting_on_app_user, text,
+    verifies, wait_for_count,
+};
 use sqlx::PgPool;
 
 const USERS: &str = "select count(*) from app_user";
 const CREATED: &str = "select count(*) from audit_event where action = 'user.created'";
+const SHARED_FILE: &str = "readable by group or others";
 
 async fn audit_text(pool: &PgPool) -> String {
     let rows: Vec<String> = sqlx::query_scalar(
@@ -110,6 +116,27 @@ async fn inits_started_together_create_exactly_one_admin() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn init_checks_for_accounts_while_holding_the_organisation_lock() {
+    let (database, pool) = TestDb::migrated().await;
+    let mut holder = lock_app_user(&database.url).await;
+    let url = database.url.clone();
+    let run = std::thread::spawn(move || admin_init(&url, &["--email", "ada@example.com"]));
+    wait_for_count(&pool, &organisation_lock_holders_waiting_on_app_user(), 1).await;
+    let users: i64 = sqlx::query_scalar(USERS)
+        .fetch_one(&mut holder)
+        .await
+        .unwrap();
+    assert_eq!(users, 0);
+    drop(holder);
+    let output = run.join().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(count(&pool, USERS).await, 1);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn a_password_file_must_meet_the_policy_and_is_never_printed() {
     let database = TestDb::create().await;
     let dir = tempfile::tempdir().unwrap();
@@ -117,16 +144,23 @@ async fn a_password_file_must_meet_the_policy_and_is_never_printed() {
     let path = file.to_str().unwrap();
 
     std::fs::write(&file, "elevenchars\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
     let short = admin_init(
         &database.url,
         &["--email", "ada@example.com", "--password-file", path],
     );
     assert!(!short.status.success());
     assert!(text(&short.stderr).contains("too_short"));
-    assert!(!text(&short.stderr).contains("elevenchars"));
+    let shown = format!("{}{}", text(&short.stdout), text(&short.stderr));
+    assert!(!shown.contains("elevenchars"), "{shown}");
+    assert!(
+        shown.contains(SHARED_FILE) && shown.contains(path) && shown.contains("640"),
+        "{shown}"
+    );
 
     let chosen = "twelve chars";
     std::fs::write(&file, format!("{chosen}\n")).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     let output = admin_init(
         &database.url,
         &["--email", "ada@example.com", "--password-file", path],
@@ -134,6 +168,7 @@ async fn a_password_file_must_meet_the_policy_and_is_never_printed() {
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(!text(&output.stdout).contains(chosen));
     assert!(!text(&output.stdout).contains("one-time password"));
+    assert!(!text(&output.stdout).contains(SHARED_FILE));
 
     let pool = database.pool().await;
     let scope = OrgScope::single(&pool).await.unwrap();

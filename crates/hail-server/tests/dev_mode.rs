@@ -1,16 +1,27 @@
 mod common;
 mod server_support;
 
+use std::future::Future;
+use std::time::{Duration, Instant};
+
 use common::TestDb;
+use hail_proto::Secret;
+use hail_server::passwords;
+use hail_server::store::users::{NewUser, UserStatus};
 use hail_server::store::{OrgScope, organisations, users};
 use server_support::{
-    Server, admin_init, admin_reset, count, free_port, hold_organisation_lock, text, verifies,
+    APP_USER_WAITERS, Server, admin_init, admin_reset, count, free_port, hasher,
+    hold_organisation_lock, lock_app_user, text, verifies, wait_for_count,
     wait_for_organisation_lock_waiter,
 };
 use sqlx::PgPool;
 
 const DEV: &[(&str, &str)] = &[("HAIL_DEV_MODE", "1")];
 const DEV_REMOTE: &[(&str, &str)] = &[("HAIL_DEV_MODE", "1"), ("HAIL_DEV_MODE_ALLOW_REMOTE", "1")];
+const DEV_REMOTE_METRICS: &[(&str, &str)] = &[
+    ("HAIL_DEV_MODE", "1"),
+    ("HAIL_SERVER_METRICS_LISTEN", "192.0.2.1:9"),
+];
 const USERS: &str = "select count(*) from app_user";
 const DEV_AUDITS: &str = "select count(*) from audit_event where action = 'dev_mode_enabled' \
                           and actor = 'system' and details = '{\"allow_remote\": false}'";
@@ -18,6 +29,9 @@ const REMOTE_AUDITS: &str = "select count(*) from audit_event where action = 'de
                              and actor = 'system' and details = '{\"allow_remote\": true}'";
 const CHALLENGE: &str = "/oauth/challenge";
 const TOKEN: &str = "/oauth/token";
+const SESSIONS: &str = "select count(*) from session";
+const REPLY_LIMIT: Duration = Duration::from_secs(10);
+const STOP_LIMIT: Duration = Duration::from_secs(5);
 
 async fn seeded_by_dev_mode(database: &TestDb) {
     let mut dev = Server::spawn(&database.url, DEV);
@@ -152,38 +166,135 @@ async fn production_refuses_a_renamed_development_account_until_its_password_is_
     let challenge = production.post(CHALLENGE, "{}").await.unwrap();
     assert_ne!(status(&challenge), 503, "{challenge}");
     production.stop();
+
+    add_dev_account(
+        &pool,
+        &scope,
+        "lab@example.com",
+        "a lab password",
+        UserStatus::Active,
+    )
+    .await;
+    add_dev_account(
+        &pool,
+        &scope,
+        "old@example.com",
+        "admin",
+        UserStatus::Disabled,
+    )
+    .await;
+    let mut refused = Server::spawn(&database.url, &[]);
+    assert!(!refused.wait_for_exit().await.success());
+    let output = refused.output();
+    assert!(output.contains("--email \"old@example.com\""), "{output}");
     pool.close().await;
     database.drop_database().await;
 }
 
+async fn add_dev_account(
+    pool: &PgPool,
+    scope: &OrgScope,
+    email: &str,
+    password: &str,
+    status: UserStatus,
+) {
+    let account = NewUser {
+        email: email.to_owned(),
+        display_name: None,
+        attributes: serde_json::json!({}),
+        must_change_password: false,
+        dev_seeded: true,
+    };
+    let user = users::create(pool, scope, &account).await.unwrap();
+    let password = Secret::new(password);
+    passwords::set_password(pool, scope, &hasher(), user.id, &password, false)
+        .await
+        .unwrap();
+    users::set_status(pool, scope, user.id, status)
+        .await
+        .unwrap();
+}
+
+async fn assert_only_open_paths_answer(server: &Server) {
+    assert_eq!(server.get("/healthz").await.map(|reply| reply.0), Some(200));
+    assert_eq!(server.get("/readyz").await.map(|reply| reply.0), Some(503));
+    for path in [CHALLENGE, TOKEN, "/api/v1/me/device"] {
+        let response = within_limit(server.post(path, "{}")).await;
+        assert_eq!(status(&response), 503, "{path}: {response}");
+        assert!(gate_retry(&response), "{path}: {response}");
+    }
+    let discovery = within_limit(server.send("GET", "/.well-known/hail", "")).await;
+    assert_eq!(status(&discovery), 200, "{discovery}");
+    assert!(!gate_retry(&discovery), "{discovery}");
+    let (_, metrics) = server.get("/metrics").await.unwrap();
+    assert!(metrics.contains("\nhail_dev_mode 0\n"), "{metrics}");
+}
+
+async fn within_limit(reply: impl Future<Output = Option<String>>) -> String {
+    tokio::time::timeout(REPLY_LIMIT, reply)
+        .await
+        .expect("no reply in time")
+        .unwrap()
+}
+
+fn gate_retry(response: &str) -> bool {
+    response
+        .to_ascii_lowercase()
+        .contains("\r\nretry-after: 5\r\n")
+}
+
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn a_starting_server_answers_503_on_sign_in_and_token_routes() {
+async fn a_server_in_bootstrap_answers_503_on_sign_in_and_token_routes() {
     let database = TestDb::create().await;
     seeded_by_dev_mode(&database).await;
     let pool = database.pool().await;
     let holder = hold_organisation_lock(&database.url).await;
     let server = Server::spawn(&database.url, &[]);
     wait_for_organisation_lock_waiter(&pool).await;
-
-    assert_eq!(server.get("/healthz").await.map(|reply| reply.0), Some(200));
-    assert_eq!(server.get("/readyz").await.map(|reply| reply.0), Some(503));
-    for path in [CHALLENGE, TOKEN, "/api/v1/me/device"] {
-        let response = server.post(path, "{}").await.unwrap();
-        assert_eq!(status(&response), 503, "{path}: {response}");
-        assert!(
-            response
-                .to_ascii_lowercase()
-                .contains("\r\nretry-after: 5\r\n"),
-            "{path}: {response}"
-        );
-    }
-    let (_, metrics) = server.get("/metrics").await.unwrap();
-    assert!(metrics.contains("\nhail_dev_mode 0\n"), "{metrics}");
+    assert_only_open_paths_answer(&server).await;
     server.stop();
     drop(holder);
-    let sessions = "select count(*) from session";
-    assert_eq!(count(&pool, sessions).await, 0);
+    assert_eq!(count(&pool, SESSIONS).await, 0);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_server_running_the_production_guard_answers_503_on_sign_in_and_token_routes() {
+    let database = TestDb::create().await;
+    seeded_by_dev_mode(&database).await;
+    let pool = database.pool().await;
+    let holder = lock_app_user(&database.url).await;
+    let mut server = Server::spawn(&database.url, &[]);
+    wait_for_count(&pool, APP_USER_WAITERS, 1).await;
+    assert_only_open_paths_answer(&server).await;
+    drop(holder);
+    assert!(!server.wait_for_exit().await.success());
+    assert!(server.output().contains("development password"));
+    assert_eq!(count(&pool, SESSIONS).await, 0);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sigterm_while_the_production_guard_waits_exits_quickly_and_releases_the_backend() {
+    let database = TestDb::create().await;
+    seeded_by_dev_mode(&database).await;
+    let pool = database.pool().await;
+    let holder = lock_app_user(&database.url).await;
+    let mut server = Server::spawn(&database.url, &[]);
+    wait_for_count(&pool, APP_USER_WAITERS, 1).await;
+
+    let signalled = Instant::now();
+    server.terminate();
+    let exit = server.wait_for_exit().await;
+    assert!(signalled.elapsed() < STOP_LIMIT, "{}", server.output());
+    assert_eq!(exit.code(), Some(0), "{}", server.output());
+    wait_for_count(&pool, APP_USER_WAITERS, 0).await;
+    drop(holder);
     pool.close().await;
     database.drop_database().await;
 }
@@ -192,13 +303,26 @@ async fn a_starting_server_answers_503_on_sign_in_and_token_routes() {
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn dev_mode_refuses_a_non_loopback_listener_before_touching_the_database() {
     let database = TestDb::create().await;
-    let mut server = Server::spawn_on(&database.url, "192.0.2.1:9", 9, DEV);
-    assert!(!server.wait_for_exit().await.success());
-    assert!(
-        server.output().contains("HAIL_DEV_MODE_ALLOW_REMOTE=1"),
-        "{}",
-        server.output()
-    );
+    let port = free_port();
+    let loopback = format!("127.0.0.1:{port}");
+    let cases = [
+        ("192.0.2.1:9", DEV, "server.listen"),
+        (
+            loopback.as_str(),
+            DEV_REMOTE_METRICS,
+            "server.metrics_listen",
+        ),
+    ];
+    for (listen, env, key) in cases {
+        let mut server = Server::spawn_on(&database.url, listen, port, env);
+        assert!(!server.wait_for_exit().await.success());
+        let output = server.output();
+        assert!(
+            output.contains(&format!("{key} is 192.0.2.1:9"))
+                && output.contains("HAIL_DEV_MODE_ALLOW_REMOTE=1"),
+            "{output}"
+        );
+    }
     let pool = database.pool().await;
     let migrated: bool = sqlx::query_scalar("select to_regclass('organisation') is not null")
         .fetch_one(&pool)

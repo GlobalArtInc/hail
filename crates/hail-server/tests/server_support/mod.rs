@@ -66,25 +66,47 @@ pub async fn hold_organisation_lock(database_url: &str) -> PgConnection {
     holder
 }
 
+pub const ORGANISATION_LOCK_WAITERS: &str = "select count(*) from pg_stat_activity \
+     where datname = current_database() and wait_event_type = 'Lock' \
+     and query ilike '%pg_advisory_xact_lock%'";
+pub const APP_USER_WAITERS: &str = "select count(*) from pg_locks \
+     where database = (select oid from pg_database where datname = current_database()) \
+     and relation = 'app_user'::regclass and not granted";
+pub fn organisation_lock_holders_waiting_on_app_user() -> String {
+    format!(
+        "select count(*) from pg_locks held join pg_locks waiting on waiting.pid = held.pid \
+         where held.locktype = 'advisory' and held.granted \
+         and held.database = (select oid from pg_database where datname = current_database()) \
+         and (held.classid::bigint << 32) | held.objid::bigint = {ORGANISATION_LOCK} \
+         and waiting.relation = 'app_user'::regclass and not waiting.granted"
+    )
+}
+
 pub async fn wait_for_organisation_lock_waiter(pool: &PgPool) {
+    wait_for_count(pool, ORGANISATION_LOCK_WAITERS, 1).await;
+}
+
+pub async fn wait_for_count(pool: &PgPool, sql: &str, expected: i64) {
     let deadline = Instant::now() + LOCK_WAIT_LIMIT;
     loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "select count(*) from pg_stat_activity where datname = current_database() \
-             and wait_event_type = 'Lock' and query ilike '%pg_advisory_xact_lock%'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
+        let found = count(pool, sql).await;
+        if found == expected {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "nothing waits for the organisation lock"
+            "{found} rows instead of {expected} for {sql}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+pub async fn lock_app_user(database_url: &str) -> PgConnection {
+    let mut holder = PgConnection::connect(database_url).await.unwrap();
+    for statement in ["begin", "lock table app_user in access exclusive mode"] {
+        sqlx::query(statement).execute(&mut holder).await.unwrap();
+    }
+    holder
 }
 
 pub fn text(bytes: &[u8]) -> String {
@@ -175,9 +197,13 @@ impl Server {
     }
 
     pub async fn post(&self, path: &str, body: &str) -> Option<String> {
+        self.send("POST", path, body).await
+    }
+
+    pub async fn send(&self, method: &str, path: &str, body: &str) -> Option<String> {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.ok()?;
         let request = format!(
-            "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
+            "{method} {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
              content-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
@@ -217,6 +243,14 @@ impl Server {
         assert_eq!(status, 200, "{body}");
         let document: serde_json::Value = serde_json::from_str(&body).unwrap();
         document["dev_mode"].as_bool().unwrap()
+    }
+
+    pub fn terminate(&self) {
+        let signalled = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
     }
 
     pub fn stop(mut self) {
