@@ -1,4 +1,5 @@
 mod hasher;
+pub mod method;
 mod policy;
 
 use hail_proto::Secret;

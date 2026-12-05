@@ -60,6 +60,78 @@
       ],
       "type": "object"
     },
+    "AdminAuthMethod": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "position": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "settings": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PasswordSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "user_count": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "enabled",
+        "position",
+        "user_count",
+        "settings",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AdminAuthMethodList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AdminAuthMethod"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "AudioCodec": {
+      "enum": [
+        "opus",
+        "g722",
+        "pcmu",
+        "pcma"
+      ],
+      "type": "string"
+    },
     "AuthMethod": {
       "properties": {
         "flow": {
@@ -86,6 +158,21 @@
         "type",
         "label",
         "flow"
+      ],
+      "type": "object"
+    },
+    "AuthMethodOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "method_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "method_ids"
       ],
       "type": "object"
     },
@@ -159,6 +246,14 @@
         "code_challenge_method"
       ],
       "type": "object"
+    },
+    "AutoUpdate": {
+      "enum": [
+        "auto",
+        "ask",
+        "paused"
+      ],
+      "type": "string"
     },
     "Branding": {
       "properties": {
@@ -688,6 +783,222 @@
       ],
       "type": "object"
     },
+    "EffectiveEntry_AutoUpdate": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "enum": [
+            "auto",
+            "ask",
+            "paused"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_ManualAccounts": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "enum": [
+            "allow",
+            "deny",
+            "allow_domains"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_String": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_Vec_AudioCodec": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "items": {
+            "enum": [
+              "opus",
+              "g722",
+              "pcmu",
+              "pcma"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_bool": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_u32": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectivePolicy": {
+      "properties": {
+        "allowed_versions": {
+          "$ref": "#/components/schemas/EffectiveEntry_String"
+        },
+        "auto_update": {
+          "$ref": "#/components/schemas/EffectiveEntry_AutoUpdate"
+        },
+        "codecs.desktop.audio": {
+          "$ref": "#/components/schemas/EffectiveEntry_Vec_AudioCodec"
+        },
+        "manual_accounts": {
+          "$ref": "#/components/schemas/EffectiveEntry_ManualAccounts"
+        },
+        "max_accounts": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "offline_grace_days": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "session_lifetime_days": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "srtp_required": {
+          "$ref": "#/components/schemas/EffectiveEntry_bool"
+        }
+      },
+      "required": [
+        "manual_accounts",
+        "srtp_required",
+        "offline_grace_days",
+        "codecs.desktop.audio",
+        "max_accounts",
+        "auto_update",
+        "allowed_versions",
+        "session_lifetime_days"
+      ],
+      "type": "object"
+    },
     "Endpoint": {
       "pattern": "^/([!-\"$-.0->@-\\[\\]-~][!-\"$->@-\\[\\]-~]*)?$",
       "type": "string"
@@ -755,6 +1066,39 @@
       },
       "type": "object"
     },
+    "FieldError": {
+      "properties": {
+        "code": {
+          "$ref": "#/components/schemas/FieldErrorCode"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "code"
+      ],
+      "type": "object"
+    },
+    "FieldErrorCode": {
+      "examples": [
+        "required",
+        "invalid",
+        "too_short",
+        "too_long",
+        "out_of_range",
+        "taken",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "FieldKind": {
       "examples": [
         "text",
@@ -782,6 +1126,21 @@
         "x25519-sha256-chacha20poly1305"
       ],
       "type": "string"
+    },
+    "IgnoredChange": {
+      "properties": {
+        "key": {
+          "$ref": "#/components/schemas/PolicyKey"
+        },
+        "locked_by": {
+          "$ref": "#/components/schemas/PolicyScope"
+        }
+      },
+      "required": [
+        "key",
+        "locked_by"
+      ],
+      "type": "object"
     },
     "Issuer": {
       "format": "uri",
@@ -888,6 +1247,32 @@
       ],
       "type": "object"
     },
+    "PasswordSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "lockout_after": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lockout_minutes": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_length": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_length",
+        "lockout_after",
+        "lockout_minutes"
+      ],
+      "type": "object"
+    },
     "Platform": {
       "examples": [
         "macos",
@@ -900,16 +1285,20 @@
     },
     "Policy": {
       "properties": {
-        "allowed_codecs": {
-          "items": {
-            "$ref": "#/components/schemas/Codec"
-          },
-          "type": "array"
+        "allowed_versions": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "auto_update": {
-          "type": [
-            "boolean",
-            "null"
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AutoUpdate"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "codecs": {
@@ -986,6 +1375,14 @@
             }
           ]
         },
+        "session_lifetime_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "show_sip_domains": {
           "type": [
             "boolean",
@@ -1000,6 +1397,284 @@
         }
       },
       "type": "object"
+    },
+    "PolicyKey": {
+      "enum": [
+        "manual_accounts",
+        "srtp_required",
+        "offline_grace_days",
+        "codecs.desktop.audio",
+        "max_accounts",
+        "auto_update",
+        "allowed_versions",
+        "session_lifetime_days"
+      ],
+      "type": "string"
+    },
+    "PolicyLayer": {
+      "properties": {
+        "effective": {
+          "$ref": "#/components/schemas/EffectivePolicy"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "ignored": {
+          "items": {
+            "$ref": "#/components/schemas/IgnoredChange"
+          },
+          "type": "array"
+        },
+        "locked_keys": {
+          "items": {
+            "$ref": "#/components/schemas/PolicyKey"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/components/schemas/PolicyScope"
+        },
+        "settings": {
+          "$ref": "#/components/schemas/PolicySettings"
+        }
+      },
+      "required": [
+        "scope",
+        "settings",
+        "locked_keys",
+        "effective",
+        "ignored",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "PolicyLayerInput": {
+      "additionalProperties": false,
+      "properties": {
+        "locked_keys": {
+          "items": {
+            "$ref": "#/components/schemas/PolicyKey"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/components/schemas/PolicySettings"
+        }
+      },
+      "required": [
+        "settings",
+        "locked_keys"
+      ],
+      "type": "object"
+    },
+    "PolicyScope": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "org"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PolicySettings": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_versions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auto_update": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AutoUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "codecs.desktop.audio": {
+          "items": {
+            "$ref": "#/components/schemas/AudioCodec"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "manual_accounts": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/ManualAccounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_accounts": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offline_grace_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_lifetime_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "srtp_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PolicySource": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "default"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "org"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PortRange": {
       "properties": {
@@ -1064,6 +1739,32 @@
           ]
         },
         "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/components/schemas/FieldError"
+          },
+          "type": "array"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retry_after_seconds": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sign_in_url": {
           "type": [
             "string",
             "null"
@@ -1507,6 +2208,34 @@
       ],
       "type": "string"
     },
+    "UpdateAuthMethodRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PasswordSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "UpdateSettings": {
       "properties": {
         "channel": {
@@ -1546,6 +2275,11 @@
     "bearer": {
       "scheme": "bearer",
       "type": "http"
+    },
+    "console": {
+      "in": "cookie",
+      "name": "__Host-hail-console",
+      "type": "apiKey"
     }
   }
 }

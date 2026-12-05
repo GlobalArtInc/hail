@@ -35,7 +35,18 @@ async fn every_admin_route_requires_an_admin_console_session() {
     let app = h.sign_in(ada, None).await.access;
     let bearer = format!("Bearer {app}");
     let routes = permissions();
-    assert!(routes.len() >= 3);
+    assert!(routes.len() >= 15);
+    for (method, path) in [
+        (Method::PUT, "/api/v1/admin/policies/org"),
+        (Method::POST, "/api/v1/admin/policies/users/{id}/preview"),
+        (Method::PATCH, "/api/v1/admin/auth-methods/{id}"),
+        (Method::PUT, "/api/v1/admin/auth-methods/order"),
+    ] {
+        assert!(
+            routes.iter().any(|p| p.method == method && p.path == path),
+            "{method} {path}"
+        );
+    }
     for permission in &routes {
         assert_eq!(permission.role, AdminRole::Admin, "{}", permission.path);
         let anonymous = call(&h, permission, &unsafe_headers("other=1", None)).await;
@@ -64,12 +75,15 @@ async fn every_admin_route_requires_an_admin_console_session() {
         )
         .await;
         assert!(
-            reply.status.is_success() || reply.status == StatusCode::NOT_IMPLEMENTED,
+            reply.status != StatusCode::UNAUTHORIZED && reply.status != StatusCode::FORBIDDEN,
             "{} {}: {}",
             permission.method,
             permission.path,
             reply.summary()
         );
+        if !reply.status.is_success() {
+            assert!(reply.body["code"].is_string(), "{}", reply.summary());
+        }
         assert_no_store(&reply);
     }
     let unknown = send(

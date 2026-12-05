@@ -81,6 +81,14 @@ pub enum Recording {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoUpdate {
+    Auto,
+    Ask,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     Opus,
@@ -218,10 +226,12 @@ pub struct Policy {
     pub offline_grace_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub srtp_required: Option<bool>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_codecs: Vec<Codec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_update: Option<bool>,
+    pub auto_update: Option<AutoUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_versions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_lifetime_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_sip_domains: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +251,10 @@ pub struct Policy {
 impl Policy {
     pub fn needs_update(&self) -> bool {
         !self.notes.is_empty()
+    }
+
+    pub fn account_limit(&self) -> Option<u32> {
+        self.max_accounts.filter(|limit| *limit > 0)
     }
 }
 
@@ -344,8 +358,9 @@ impl<'de> Deserialize<'de> for Policy {
             recording: policy_value(&map, "recording", Some(Recording::Off), n),
             offline_grace_days: policy_value(&map, "offline_grace_days", None, n),
             srtp_required: policy_value(&map, "srtp_required", Some(true), n),
-            allowed_codecs: codec_names(map.get("allowed_codecs"), "allowed_codecs", n),
-            auto_update: policy_value(&map, "auto_update", None, n),
+            auto_update: policy_value(&map, "auto_update", Some(AutoUpdate::Ask), n),
+            allowed_versions: policy_value(&map, "allowed_versions", None, n),
+            session_lifetime_days: policy_value(&map, "session_lifetime_days", None, n),
             show_sip_domains: policy_value(&map, "show_sip_domains", None, n),
             codecs: codec_policy(map.get("codecs"), n),
             max_accounts: policy_value(&map, "max_accounts", None, n),

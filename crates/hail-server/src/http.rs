@@ -154,7 +154,10 @@ pub fn app_router_with(
     let discovery = state.discovery.config.clone();
     let credential_metrics = credentials.metrics();
     let readers = oauth.body_readers();
-    let console = Console::new(tokens.clone(), &state.discovery, ConsoleSettings::default());
+    let mut console = Console::new(tokens.clone(), &state.discovery, ConsoleSettings::default());
+    if let Some(settings) = oauth.signin_settings() {
+        console = console.with_password_defaults(&settings.policy, &settings.lockout);
+    }
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
         .merge(console.routes())

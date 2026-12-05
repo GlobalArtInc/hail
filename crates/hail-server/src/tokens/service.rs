@@ -20,6 +20,7 @@ use super::jwt::{self, AUDIENCE, AccessClaims, EncodeError, Rejection, VerifiedA
 use super::keys::{KeyError, KeyRing, Purge, Rotation, Signer};
 use super::metrics::{GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN, TokenMetrics};
 use super::opaque::{self, RandomError};
+use crate::profile;
 use crate::secrets::{SecretError, SecretStore};
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::devices::{self, DeviceStatus, NewDevice};
@@ -424,15 +425,26 @@ impl TokenService {
         jwt::encode(signer, &claims)
     }
 
-    fn first_window(&self) -> Duration {
+    fn first_window(&self, policy_lifetime: Option<Duration>) -> Duration {
         self.inner
             .settings
             .refresh_ttl
-            .min(self.inner.settings.session_lifetime)
+            .min(self.lifetime(policy_lifetime))
     }
 
-    fn sliding_expiry(&self, created_at: OffsetDateTime, now: OffsetDateTime) -> OffsetDateTime {
-        let deadline = created_at + self.inner.settings.session_lifetime;
+    fn lifetime(&self, policy_lifetime: Option<Duration>) -> Duration {
+        let configured = self.inner.settings.session_lifetime;
+        policy_lifetime.map_or(configured, |lifetime| lifetime.min(configured))
+    }
+
+    fn sliding_expiry(
+        &self,
+        created_at: OffsetDateTime,
+        lifetime_end: Option<OffsetDateTime>,
+        now: OffsetDateTime,
+    ) -> OffsetDateTime {
+        let configured = created_at + self.inner.settings.session_lifetime;
+        let deadline = lifetime_end.map_or(configured, |end| end.min(configured));
         (now + self.inner.settings.refresh_ttl).min(deadline)
     }
 
@@ -506,11 +518,12 @@ impl TokenService {
                 .collect(),
             None => Vec::new(),
         };
+        let policy_lifetime = profile::session_lifetime(&mut *tx, &scope, code.user_id).await?;
         let new_session = NewSession {
             user_id: code.user_id,
             device_id,
             client_id: code.client_id.as_str().to_owned(),
-            expires_at: now + self.first_window(),
+            expires_at: now + self.first_window(policy_lifetime),
         };
         let session = match sessions::create_at(&mut *tx, &scope, &new_session, now).await {
             Ok(session) => session,
@@ -520,6 +533,10 @@ impl TokenService {
             }
             Err(error) => return Err(error.into()),
         };
+        if policy_lifetime.is_some() {
+            let ends_at = session.created_at + self.lifetime(policy_lifetime);
+            sessions::end_lifetime_at(&mut *tx, &scope, session.id, ends_at).await?;
+        }
         if !replaced.is_empty() {
             let details = json!({
                 "device_id": session.device_id.map(|id| id.to_string()),
@@ -659,7 +676,8 @@ impl TokenService {
         if !found.user_active || found.device_active == Some(false) {
             return Err(GrantError::Rejected("refresh_inactive"));
         }
-        let until = self.sliding_expiry(found.session.created_at, now);
+        let lifetime_end = sessions::lifetime_end(&mut *tx, &scope, session.id).await?;
+        let until = self.sliding_expiry(found.session.created_at, lifetime_end, now);
         sessions::extend(&mut *tx, &scope, session.id, until).await?;
         let details = json!({
             "grant": GRANT_REFRESH_TOKEN,

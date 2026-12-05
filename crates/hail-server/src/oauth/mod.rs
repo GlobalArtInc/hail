@@ -21,7 +21,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::config::{TokenConfig, TrustedProxies};
 use crate::discovery::{CHALLENGE_PATH, REVOKE_PATH, TOKEN_PATH};
 use crate::http::{self, BodyError};
-use crate::signin::SigninService;
+use crate::signin::{SigninService, SigninSettings};
 use crate::tokens::client::{self, ClientHeaderError};
 use crate::tokens::metrics::{ENDPOINT_REVOKE, ENDPOINT_TOKEN};
 use crate::tokens::{GrantError, TokenError, TokenService};
@@ -97,6 +97,10 @@ impl OAuthState {
 
     pub fn body_readers(&self) -> Arc<Semaphore> {
         self.body_readers.clone()
+    }
+
+    pub fn signin_settings(&self) -> Option<SigninSettings> {
+        self.signin.as_ref().map(|signin| *signin.settings())
     }
 }
 

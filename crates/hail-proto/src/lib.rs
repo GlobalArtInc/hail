@@ -1,6 +1,8 @@
 #[macro_use]
 mod common;
 
+pub mod admin;
+pub mod admin_operations;
 pub mod auth;
 pub mod capabilities;
 pub mod client;

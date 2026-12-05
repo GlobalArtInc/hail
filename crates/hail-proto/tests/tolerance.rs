@@ -7,8 +7,8 @@ use hail_proto::device::DeviceStatus;
 use hail_proto::discovery::DiscoveryDocument;
 use hail_proto::events::{EventEnvelope, EventType};
 use hail_proto::profile::{
-    AccountState, Codec, CredentialMode, Dtmf, ManualAccounts, NatMode, Profile, Recording, Srtp,
-    Transport,
+    AccountState, AutoUpdate, Codec, CredentialMode, Dtmf, ManualAccounts, NatMode, Profile,
+    Recording, Srtp, Transport,
 };
 use hail_proto::tolerant::UpdateReason;
 use serde_json::{Value, json};
@@ -236,25 +236,22 @@ fn unknown_policy_values_fall_back_per_key_and_are_noted() {
     let mut profile = common::json("profile");
     profile["policy"]["manual_accounts"] = json!("allow_everything");
     profile["policy"]["recording"] = json!("sometimes");
-    profile["policy"]["allowed_codecs"] = json!(["opus", "g729", "pcma"]);
+    profile["policy"]["auto_update"] = json!("sometimes");
     profile["policy"]["codecs"]["desktop"]["audio"] = json!(["speex", "opus"]);
     let parsed: Profile = serde_json::from_value(profile).unwrap();
     let policy = &parsed.policy;
     assert_eq!(policy.manual_accounts, Some(ManualAccounts::Deny));
     assert_eq!(policy.recording, Some(Recording::Off));
-    assert_eq!(policy.allowed_codecs, [Codec::Opus, Codec::Pcma]);
+    assert_eq!(policy.auto_update, Some(AutoUpdate::Ask));
     let desktop = policy.codecs.as_ref().unwrap().desktop.as_ref().unwrap();
     assert_eq!(desktop.audio, [Codec::Opus]);
     assert_eq!(policy.srtp_required, Some(true));
     assert!(policy.needs_update());
     assert_eq!(
         policy.notes.fell_back_keys,
-        ["manual_accounts", "recording"]
+        ["manual_accounts", "recording", "auto_update"]
     );
-    assert_eq!(
-        policy.notes.dropped_codecs,
-        ["allowed_codecs", "codecs.desktop.audio"]
-    );
+    assert_eq!(policy.notes.dropped_codecs, ["codecs.desktop.audio"]);
 }
 
 fn policy_with(changes: Value) -> Profile {
@@ -268,12 +265,12 @@ fn policy_with(changes: Value) -> Profile {
 #[test]
 fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
     let parsed = policy_with(json!({
-        "allowed_codecs": {},
+        "session_lifetime_days": {},
         "codecs": { "desktop": { "audio": "opus", "video": ["h264"] }, "mobile_wifi": 3 },
         "max_devices": -1
     }));
     let policy = &parsed.policy;
-    assert!(policy.allowed_codecs.is_empty());
+    assert_eq!(policy.session_lifetime_days, None);
     let codecs = policy.codecs.as_ref().unwrap();
     let desktop = codecs.desktop.as_ref().unwrap();
     assert!(desktop.audio.is_empty());
@@ -285,7 +282,7 @@ fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
     assert_eq!(
         policy.notes.fell_back_keys,
         [
-            "allowed_codecs",
+            "session_lifetime_days",
             "codecs.desktop.audio",
             "codecs.mobile_wifi",
             "max_devices"
@@ -302,14 +299,14 @@ fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
 #[test]
 fn null_policy_values_are_absent_and_not_noted() {
     let parsed = policy_with(json!({
-        "allowed_codecs": null,
+        "auto_update": null,
         "locked": null,
         "manual_account_domains": null,
         "recording": null,
         "codecs": { "desktop": { "audio": null } }
     }));
     let policy = &parsed.policy;
-    assert!(policy.allowed_codecs.is_empty() && policy.locked.is_empty());
+    assert!(policy.auto_update.is_none() && policy.locked.is_empty());
     assert!(policy.manual_account_domains.is_empty());
     assert_eq!(policy.recording, None);
     assert!(!policy.needs_update(), "{:?}", policy.notes);

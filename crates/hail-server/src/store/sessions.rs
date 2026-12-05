@@ -320,3 +320,35 @@ pub(super) async fn revoke_user_sessions(
     .await?;
     Ok(result.rows_affected())
 }
+
+pub async fn end_lifetime_at<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    ends_at: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let result = sqlx::query(
+        "update session set lifetime_ends_at = $3, expires_at = least(expires_at, $3) \
+         where org_id = $1 and id = $2",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(ends_at)
+    .execute(db)
+    .await?;
+    one_affected(result)
+}
+
+pub async fn lifetime_end<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<OffsetDateTime>, StoreError> {
+    let ends_at: Option<Option<OffsetDateTime>> =
+        sqlx::query_scalar("select lifetime_ends_at from session where org_id = $1 and id = $2")
+            .bind(scope.org_id())
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    found(ends_at)
+}

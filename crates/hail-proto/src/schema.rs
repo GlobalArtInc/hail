@@ -2,12 +2,17 @@ use schemars::schema_for;
 use serde_json::{Map, Value, json};
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::schema::{AllOfBuilder, AnyOfBuilder, ObjectBuilder, Schema, Type};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{Components, Ref, RefOr};
 use utoipa::{Modify, OpenApi};
 
 use crate::Secret;
 use crate::Timestamp;
+use crate::admin::{
+    AdminAuthMethod, AdminAuthMethodList, AudioCodec, AuthMethodOrderRequest, EffectivePolicy,
+    IgnoredChange, PasswordSettings, PolicyKey, PolicyLayer, PolicyLayerInput, PolicyScope,
+    PolicySettings, PolicySource, UpdateAuthMethodRequest,
+};
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
     ChallengeRequest, ChallengeResponse, ChallengeStep, ClientId, CodeChallengeMethod, FieldKind,
@@ -22,16 +27,19 @@ use crate::discovery::{
 };
 use crate::events::{EventEnvelope, EventType, EventsQuery};
 use crate::keys::{CaPin, HpkePublicKey};
-use crate::problem::Problem;
+use crate::problem::{FieldError, FieldErrorCode, Problem};
 use crate::profile::{
-    Account, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule, DirectorySettings, Dtmf,
-    Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange, PortRanges, Profile,
-    PushSettings, Recording, SipServer, Srtp, Transport, UpdateSettings, VoicemailSettings,
+    Account, AutoUpdate, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule,
+    DirectorySettings, Dtmf, Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange,
+    PortRanges, Profile, PushSettings, Recording, SipServer, Srtp, Transport, UpdateSettings,
+    VoicemailSettings,
 };
 
 pub const OPENAPI_COMPONENTS_FILE: &str = "openapi-components.json";
 pub const OPENAPI_FILE: &str = "openapi.json";
 pub const BEARER_SCHEME: &str = "bearer";
+pub const CONSOLE_SCHEME: &str = "console";
+pub const CONSOLE_COOKIE: &str = "__Host-hail-console";
 const EXTENSIBLE_ENUM: &str = "x-extensible-enum";
 
 pub(crate) fn extensible_union_json(
@@ -107,10 +115,22 @@ impl Modify for BearerScheme {
     }
 }
 
+struct ConsoleScheme;
+
+impl Modify for ConsoleScheme {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let scheme = SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(CONSOLE_COOKIE)));
+        openapi
+            .components
+            .get_or_insert_with(Components::default)
+            .add_security_scheme(CONSOLE_SCHEME, scheme);
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Hail API", version = "1.0.0"),
-    modifiers(&BearerScheme),
+    modifiers(&BearerScheme, &ConsoleScheme),
     paths(
         crate::operations::discovery,
         crate::operations::authorize,
@@ -123,6 +143,18 @@ impl Modify for BearerScheme {
         crate::operations::device,
         crate::operations::update_device,
         crate::operations::events,
+        crate::admin_operations::get_org_policy,
+        crate::admin_operations::get_group_policy,
+        crate::admin_operations::get_user_policy,
+        crate::admin_operations::put_org_policy,
+        crate::admin_operations::put_group_policy,
+        crate::admin_operations::put_user_policy,
+        crate::admin_operations::preview_org_policy,
+        crate::admin_operations::preview_group_policy,
+        crate::admin_operations::preview_user_policy,
+        crate::admin_operations::list_auth_methods,
+        crate::admin_operations::update_auth_method,
+        crate::admin_operations::order_auth_methods,
     ),
     components(schemas(
         Secret,
@@ -159,6 +191,8 @@ impl Modify for BearerScheme {
         OAuthErrorCode,
         FieldKind,
         Problem,
+        FieldError,
+        FieldErrorCode,
         Capability,
         Profile,
         Organisation,
@@ -170,6 +204,7 @@ impl Modify for BearerScheme {
         CodecPolicy,
         CodecList,
         Codec,
+        AutoUpdate,
         ManualAccounts,
         Recording,
         Account,
@@ -194,6 +229,20 @@ impl Modify for BearerScheme {
         EventEnvelope,
         EventType,
         EventsQuery,
+        PolicyKey,
+        AudioCodec,
+        PolicySettings,
+        PolicyLayerInput,
+        PolicyScope,
+        PolicySource,
+        EffectivePolicy,
+        IgnoredChange,
+        PolicyLayer,
+        PasswordSettings,
+        AdminAuthMethod,
+        AdminAuthMethodList,
+        UpdateAuthMethodRequest,
+        AuthMethodOrderRequest,
     ))
 )]
 struct ApiDocument;

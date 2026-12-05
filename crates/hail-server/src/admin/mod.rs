@@ -2,7 +2,10 @@ mod addresses;
 mod cookie;
 mod csrf;
 mod guard;
+mod methods;
+mod policies;
 mod problem;
+mod request;
 mod session;
 mod sign_in;
 
@@ -13,15 +16,24 @@ use axum::handler::Handler;
 use axum::http::Method;
 use axum::middleware;
 use axum::routing::{self, MethodRouter};
+use hail_proto::admin::PasswordSettings;
 
 use crate::api::never_cached;
 use crate::discovery::DiscoveryState;
 use crate::oauth::authorize::CONSOLE_CALLBACK_PATH;
+use crate::passwords::PasswordPolicy;
+use crate::passwords::method;
+use crate::signin::LockoutPolicy;
 use crate::store::admin_roles::AdminRole;
 use crate::tokens::TokenService;
 use addresses::Addresses;
 
 pub use cookie::{ConsoleSettings, DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SettingsError};
+pub use methods::{METHOD_PATH, METHODS_PATH, ORDER_PATH};
+pub use policies::{
+    GROUP_PATH, GROUP_PREVIEW_PATH, ORG_PATH, ORG_PREVIEW_PATH, USER_PATH, USER_PREVIEW_PATH,
+};
+pub use request::MAX_BODY_BYTES;
 
 pub const ADMIN_PREFIX: &str = "/api/v1/admin";
 pub const SESSION_PATH: &str = "/api/v1/admin/session";
@@ -46,19 +58,24 @@ struct AdminRoute {
 }
 
 impl AdminRoute {
+    fn new(
+        method: Method,
+        path: &'static str,
+        role: AdminRole,
+        endpoint: MethodRouter<AdminState>,
+    ) -> AdminRoute {
+        AdminRoute {
+            permission: Permission { method, path, role },
+            endpoint,
+        }
+    }
+
     fn get<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
     where
         H: Handler<T, AdminState>,
         T: 'static,
     {
-        AdminRoute {
-            permission: Permission {
-                method: Method::GET,
-                path,
-                role,
-            },
-            endpoint: routing::get(handler),
-        }
+        AdminRoute::new(Method::GET, path, role, routing::get(handler))
     }
 
     fn post<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
@@ -66,22 +83,44 @@ impl AdminRoute {
         H: Handler<T, AdminState>,
         T: 'static,
     {
-        AdminRoute {
-            permission: Permission {
-                method: Method::POST,
-                path,
-                role,
-            },
-            endpoint: routing::post(handler),
-        }
+        AdminRoute::new(Method::POST, path, role, routing::post(handler))
+    }
+
+    fn put<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        AdminRoute::new(Method::PUT, path, role, routing::put(handler))
+    }
+
+    fn patch<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        AdminRoute::new(Method::PATCH, path, role, routing::patch(handler))
     }
 }
 
 fn table() -> Vec<AdminRoute> {
+    let admin = AdminRole::Admin;
     vec![
-        AdminRoute::get(SESSION_PATH, AdminRole::Admin, session::show),
-        AdminRoute::post(SIGN_OUT_PATH, AdminRole::Admin, session::sign_out),
-        AdminRoute::get(USERS_PATH, AdminRole::Admin, session::not_implemented),
+        AdminRoute::get(SESSION_PATH, admin, session::show),
+        AdminRoute::post(SIGN_OUT_PATH, admin, session::sign_out),
+        AdminRoute::get(USERS_PATH, admin, session::not_implemented),
+        AdminRoute::get(ORG_PATH, admin, policies::get_org),
+        AdminRoute::put(ORG_PATH, admin, policies::put_org),
+        AdminRoute::post(ORG_PREVIEW_PATH, admin, policies::preview_org),
+        AdminRoute::get(GROUP_PATH, admin, policies::get_group),
+        AdminRoute::put(GROUP_PATH, admin, policies::put_group),
+        AdminRoute::post(GROUP_PREVIEW_PATH, admin, policies::preview_group),
+        AdminRoute::get(USER_PATH, admin, policies::get_user),
+        AdminRoute::put(USER_PATH, admin, policies::put_user),
+        AdminRoute::post(USER_PREVIEW_PATH, admin, policies::preview_user),
+        AdminRoute::get(METHODS_PATH, admin, methods::list),
+        AdminRoute::put(ORDER_PATH, admin, methods::order),
+        AdminRoute::patch(METHOD_PATH, admin, methods::update),
     ]
 }
 
@@ -100,6 +139,7 @@ pub struct AdminState {
     organisation_name: Arc<str>,
     server_address: Arc<str>,
     dev_mode: bool,
+    password_defaults: PasswordSettings,
 }
 
 impl AdminState {
@@ -138,8 +178,21 @@ impl Console {
             organisation_name: discovery.config.name.as_str().into(),
             server_address: addresses.server_address.into(),
             dev_mode: discovery.dev_mode.0,
+            password_defaults: method::defaults(
+                &PasswordPolicy::default(),
+                &LockoutPolicy::default(),
+            ),
         };
         Console { state }
+    }
+
+    pub fn with_password_defaults(
+        mut self,
+        policy: &PasswordPolicy,
+        lockout: &LockoutPolicy,
+    ) -> Console {
+        self.state.password_defaults = method::defaults(policy, lockout);
+        self
     }
 
     pub fn routes<S>(&self) -> Router<S>
