@@ -22,6 +22,7 @@ pub struct Registered {
 pub struct FakeEngine {
     pub lines: Mutex<BTreeMap<String, Registered>>,
     pub refusing: Mutex<BTreeSet<String>>,
+    pub stuck: Mutex<BTreeSet<String>>,
     pub log: Arc<Mutex<Vec<String>>>,
 }
 
@@ -30,6 +31,7 @@ impl FakeEngine {
         FakeEngine {
             lines: Mutex::new(BTreeMap::new()),
             refusing: Mutex::new(BTreeSet::new()),
+            stuck: Mutex::new(BTreeSet::new()),
             log,
         }
     }
@@ -72,6 +74,9 @@ impl AccountEngine for FakeEngine {
     fn remove<'a>(&'a self, key: &'a str) -> EngineFuture<'a> {
         Box::pin(async move {
             lock(&self.log).push(format!("remove {key}"));
+            if lock(&self.stuck).contains(key) {
+                std::future::pending::<()>().await;
+            }
             lock(&self.lines).remove(key);
             Ok(())
         })

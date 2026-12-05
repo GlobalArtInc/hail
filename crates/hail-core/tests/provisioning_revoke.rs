@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use hail_core::auth::{AuthError, SecretKey, SecretKind, SecretStore};
-use hail_core::provisioning::ProvisioningStatus;
-use provisioning_support::{Lab, Push, account, eventually, profile};
+use hail_core::provisioning::{ENGINE_REMOVE_TIMEOUT, ProvisioningError, ProvisioningStatus};
+use provisioning_support::{Lab, Push, RETRY_MAX, account, eventually, lock, profile};
 use serde_json::json;
 
 const FIRST: &str = "pbx-first-4c1d97";
@@ -57,9 +57,32 @@ async fn a_device_revoked_event_unregisters_and_wipes_within_five_seconds() {
         "time": "2026-12-05T10:00:00Z"
     })));
     wiped_within_deadline(&lab, since).await;
-    let refresh = SecretKey::new(SecretKind::RefreshToken, lab.session.issuer());
-    assert!(lab.store.load(&refresh).unwrap().is_none());
+    eventually("the session signed out", || {
+        (!refresh_token_kept(&lab)).then_some(())
+    })
+    .await;
     assert_eq!(lab.session.access_token().await, Err(AuthError::SignedOut));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_revoked_event_wipes_within_five_seconds() {
+    let lab = provisioned().await;
+    let since = Instant::now();
+    lab.server.push(Push::Event(json!({
+        "id": "9",
+        "type": "session_revoked",
+        "time": "2026-12-05T10:00:00Z"
+    })));
+    wiped_within_deadline(&lab, since).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revocation_event_without_a_full_envelope_still_wipes() {
+    let lab = provisioned().await;
+    let since = Instant::now();
+    lab.server
+        .push(Push::Event(json!({ "id": "", "type": "device_revoked" })));
+    wiped_within_deadline(&lab, since).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -97,4 +120,94 @@ async fn signing_out_wipes_and_ends_the_session() {
     assert_eq!(lab.password("first"), None);
     assert_eq!(lab.cached_rows(), 0);
     assert_eq!(lab.session.access_token().await, Err(AuthError::SignedOut));
+}
+
+fn refresh_token_kept(lab: &Lab) -> bool {
+    let refresh = SecretKey::new(SecretKind::RefreshToken, lab.session.issuer());
+    lab.store.load(&refresh).unwrap().is_some()
+}
+
+async fn retry_sleep(lab: &Lab) {
+    eventually("a wipe retry", || {
+        (!lab.timer.pending().is_empty()).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removals_run_together_and_a_hanging_engine_cannot_hold_up_the_wipe() {
+    let lab = provisioned().await;
+    lock(&lab.engine.stuck).extend(["first".to_owned(), "second".to_owned()]);
+    lab.server.push(Push::Event(json!({
+        "id": "9",
+        "type": "device_revoked",
+        "time": "2026-12-05T10:00:00Z"
+    })));
+    eventually("both removals started", || {
+        let log = lab.log();
+        (log.contains(&"remove first".to_owned()) && log.contains(&"remove second".to_owned()))
+            .then_some(())
+    })
+    .await;
+    assert_eq!(lab.password("first"), None);
+    lab.timer.advance(ENGINE_REMOVE_TIMEOUT);
+    lab.settled("the first wipe", |snapshot| {
+        snapshot.status == ProvisioningStatus::Revoked { complete: false }
+    })
+    .await;
+    eventually("the session signed out", || {
+        (!refresh_token_kept(&lab)).then_some(())
+    })
+    .await;
+
+    lock(&lab.engine.stuck).clear();
+    retry_sleep(&lab).await;
+    lab.timer.advance(RETRY_MAX);
+    lab.settled("the repeated wipe", |snapshot| {
+        snapshot.status == ProvisioningStatus::Revoked { complete: true }
+    })
+    .await;
+    assert!(lab.engine.keys().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_the_keychain_keeps_at_sign_out_is_deleted_later() {
+    let mut lab = provisioned().await;
+    let first = SecretKey::sip_password(lab.session.issuer(), "first");
+    lock(&lab.guard.undeletable).insert(first);
+    let signed_out = lab.take().sign_out().await;
+    assert_eq!(signed_out, Err(ProvisioningError::WipeIncomplete));
+    assert_eq!(lab.password("first").as_deref(), Some(FIRST));
+    assert_eq!(lab.password("second"), None);
+    assert!(lab.engine.keys().is_empty());
+    assert!(!refresh_token_kept(&lab));
+
+    lock(&lab.guard.undeletable).clear();
+    retry_sleep(&lab).await;
+    lab.timer.advance(RETRY_MAX);
+    eventually("the kept password deleted", || {
+        (lab.password("first").is_none() && lab.cached_rows() == 0).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_session_on_the_same_server_stops_the_old_wipe_retries() {
+    let mut lab = provisioned().await;
+    let first = SecretKey::sip_password(lab.session.issuer(), "first");
+    lock(&lab.guard.undeletable).insert(first);
+    let signed_out = lab.take().sign_out().await;
+    assert_eq!(signed_out, Err(ProvisioningError::WipeIncomplete));
+    retry_sleep(&lab).await;
+
+    lab.sign_in_again().await;
+    lab.active(&["first", "second"]).await;
+    lock(&lab.guard.undeletable).clear();
+    for _ in 0..4 {
+        lab.timer.advance(RETRY_MAX);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(lab.password("first").as_deref(), Some(FIRST));
+    assert_eq!(lab.password("second").as_deref(), Some(SECOND));
+    assert_eq!(lab.engine.keys(), vec!["first", "second"]);
 }

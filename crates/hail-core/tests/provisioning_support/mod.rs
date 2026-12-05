@@ -2,16 +2,18 @@
 
 mod engine;
 mod server;
+mod store;
 
 pub use engine::{FakeEngine, ManualTimer};
-pub use server::{FakeServer, Push};
+pub use server::{FakeServer, Push, Scripted};
+pub use store::GuardedStore;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, BrowserOpenError, BrowserOpener, CallbackPages, ManualClock,
-    MemorySecretStore, SecretKey, SecretKind, SecretStore, Session, SrvFuture, SrvLookup,
+    MemorySecretStore, SecretKey, SecretKind, SecretStore, Server, Session, SrvFuture, SrvLookup,
     Transport,
 };
 use hail_core::provisioning::{
@@ -110,10 +112,13 @@ pub struct Lab {
     pub dir: TempDir,
     pub server: FakeServer,
     pub store: Arc<MemorySecretStore>,
+    pub guard: Arc<GuardedStore>,
     pub clock: Arc<ManualClock>,
     pub timer: Arc<ManualTimer>,
     pub engine: Arc<FakeEngine>,
     pub session: Session,
+    client: AuthClient,
+    discovered: Server,
     core: Option<Core>,
     provisioning: Option<Provisioning>,
 }
@@ -122,9 +127,10 @@ impl Lab {
     pub async fn start(profile: Value, passwords: &[(&str, &str)]) -> Lab {
         let server = FakeServer::start(profile, passwords).await;
         let store = Arc::new(MemorySecretStore::new());
+        let guard = Arc::new(GuardedStore::new(store.clone()));
         let clock = Arc::new(ManualClock::new());
         let deps = AuthDeps {
-            secrets: store.clone(),
+            secrets: guard.clone(),
             clock: clock.clone(),
             browser: Arc::new(NoBrowser),
             srv: Arc::new(NoSrv),
@@ -139,10 +145,13 @@ impl Lab {
             dir: TempDir::new(),
             server,
             store,
+            guard,
             clock,
             timer: Arc::new(ManualTimer::new()),
             engine,
             session,
+            client,
+            discovered,
             core: None,
             provisioning: None,
         };
@@ -171,6 +180,27 @@ impl Lab {
         )
         .unwrap();
         self.core = Some(core);
+        self.provisioning = Some(provisioning);
+    }
+
+    pub async fn sign_in_again(&mut self) {
+        let refresh = SecretKey::new(SecretKind::RefreshToken, self.discovered.issuer());
+        self.store
+            .save(&refresh, &Secret::new("refresh-again"))
+            .unwrap();
+        self.session = self
+            .client
+            .restore(&self.discovered)
+            .await
+            .unwrap()
+            .unwrap();
+        let provisioning = Provisioning::start(
+            self.core.as_ref().unwrap(),
+            self.session.clone(),
+            self.engine.clone(),
+            self.config(),
+        )
+        .unwrap();
         self.provisioning = Some(provisioning);
     }
 

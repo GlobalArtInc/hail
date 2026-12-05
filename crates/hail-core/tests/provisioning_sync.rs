@@ -151,3 +151,20 @@ async fn an_account_the_server_no_longer_delivers_is_removed_with_its_password()
         LineState::Refused { status: 404 }
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_of_another_schema_version_keeps_the_applied_lines() {
+    let lab = Lab::start(
+        profile(vec![account("first", "pbx.example")]),
+        &[("first", FIRST), ("second", SECOND)],
+    )
+    .await;
+    lab.active(&["first"]).await;
+    let mut newer = profile(vec![account("second", "pbx.example")]);
+    newer["schema_version"] = json!(2);
+    *lock(&lab.server.fake.profile) = newer;
+    let snapshot = lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(snapshot.status, ProvisioningStatus::UpdateRequired);
+    assert_eq!(lab.engine.keys(), vec!["first"]);
+    assert_eq!(lab.password("first").as_deref(), Some(FIRST));
+}

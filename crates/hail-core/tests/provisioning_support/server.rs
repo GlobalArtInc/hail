@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -18,6 +18,14 @@ use tokio::sync::{broadcast, watch};
 use super::lock;
 
 #[derive(Debug, Clone)]
+pub struct Scripted {
+    pub account: String,
+    pub status: u16,
+    pub code: &'static str,
+    pub retry_after: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
 pub enum Push {
     Event(Value),
     Close(u16),
@@ -32,12 +40,25 @@ pub struct Fake {
     pub failing: AtomicBool,
     pub down: watch::Sender<bool>,
     pub events_status: AtomicU16,
+    pub events_retry_after: AtomicU64,
+    pub rejecting: AtomicBool,
+    pub scripted: Mutex<Vec<Scripted>>,
     pub log: Arc<Mutex<Vec<String>>>,
     pub if_none_match: Mutex<Vec<Option<String>>>,
     pub stream_queries: Mutex<Vec<Option<String>>>,
     pub stream_tokens: Mutex<Vec<String>>,
     pub pushes: broadcast::Sender<Push>,
     pub generation: AtomicUsize,
+}
+
+fn problem_after(status: StatusCode, code: &str, retry_after: Option<u64>) -> Response {
+    let mut response = problem(status, code);
+    if let Some(seconds) = retry_after {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, seconds.to_string().parse().unwrap());
+    }
+    response
 }
 
 fn problem(status: StatusCode, code: &str) -> Response {
@@ -72,8 +93,10 @@ impl Fake {
             .filter(|token| token.starts_with("access-"))
             .map(str::to_owned);
         let client = headers.get("hail-client").is_some();
+        let rejecting =
+            self.revoked.load(Ordering::SeqCst) || self.rejecting.load(Ordering::SeqCst);
         match token {
-            Some(token) if client && !self.revoked.load(Ordering::SeqCst) => Ok(token),
+            Some(token) if client && !rejecting => Ok(token),
             _ => Err(problem(StatusCode::UNAUTHORIZED, "invalid_token")),
         }
     }
@@ -164,6 +187,15 @@ async fn credentials(
         return refusal;
     }
     lock(&fake.log).push(format!("credentials {id}"));
+    let scripted = {
+        let mut scripted = lock(&fake.scripted);
+        let found = scripted.iter().position(|reply| reply.account == id);
+        found.map(|index| scripted.remove(index))
+    };
+    if let Some(reply) = scripted {
+        let status = StatusCode::from_u16(reply.status).unwrap();
+        return problem_after(status, reply.code, reply.retry_after);
+    }
     let Some(password) = lock(&fake.passwords).get(&id).cloned() else {
         return problem(StatusCode::NOT_FOUND, "account_not_found");
     };
@@ -189,7 +221,15 @@ async fn events(
     };
     if forced != 0 {
         lock(&fake.stream_queries).push(query.get("last_event_id").cloned());
-        return problem(StatusCode::from_u16(forced).unwrap(), "unavailable");
+        let retry_after = match fake.events_retry_after.load(Ordering::SeqCst) {
+            0 => None,
+            seconds => Some(seconds),
+        };
+        return problem_after(
+            StatusCode::from_u16(forced).unwrap(),
+            "unavailable",
+            retry_after,
+        );
     }
     let token = match fake.admit(&headers) {
         Ok(token) => token,
@@ -265,6 +305,9 @@ impl FakeServer {
             failing: AtomicBool::new(false),
             down: watch::Sender::new(false),
             events_status: AtomicU16::new(0),
+            events_retry_after: AtomicU64::new(0),
+            rejecting: AtomicBool::new(false),
+            scripted: Mutex::new(Vec::new()),
             log: Arc::new(Mutex::new(Vec::new())),
             if_none_match: Mutex::new(Vec::new()),
             stream_queries: Mutex::new(Vec::new()),
