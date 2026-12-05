@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use hail_proto::Secret;
 use hail_server::passwords::{self, HashSettings, PasswordHasher};
 use hail_server::store::OrgScope;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
@@ -25,6 +25,8 @@ pub const HASH: HashSettings = HashSettings {
 };
 const READY_LIMIT: Duration = Duration::from_secs(60);
 const EXIT_LIMIT: Duration = Duration::from_secs(60);
+const ORGANISATION_LOCK: i64 = 0x6861_696c_5f6f_7267;
+const LOCK_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 pub fn command(database_url: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hail-server"));
@@ -44,6 +46,45 @@ pub fn admin_init(database_url: &str, args: &[&str]) -> Output {
         .args(args)
         .output()
         .unwrap()
+}
+
+pub fn admin_reset(database_url: &str, args: &[&str]) -> Output {
+    command(database_url)
+        .args(["admin", "reset-password"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+pub async fn hold_organisation_lock(database_url: &str) -> PgConnection {
+    let mut holder = PgConnection::connect(database_url).await.unwrap();
+    sqlx::query("select pg_advisory_lock($1)")
+        .bind(ORGANISATION_LOCK)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    holder
+}
+
+pub async fn wait_for_organisation_lock_waiter(pool: &PgPool) {
+    let deadline = Instant::now() + LOCK_WAIT_LIMIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity where datname = current_database() \
+             and wait_event_type = 'Lock' and query ilike '%pg_advisory_xact_lock%'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "nothing waits for the organisation lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 pub fn text(bytes: &[u8]) -> String {
@@ -76,7 +117,7 @@ pub struct Server {
     _dir: tempfile::TempDir,
 }
 
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -131,6 +172,19 @@ impl Server {
         let status = response.split_whitespace().nth(1)?.parse().ok()?;
         let body = response.split_once("\r\n\r\n")?.1.to_owned();
         Some((status, body))
+    }
+
+    pub async fn post(&self, path: &str, body: &str) -> Option<String> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.ok()?;
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.ok()?;
+        Some(response)
     }
 
     pub async fn wait_until_ready(&mut self) {

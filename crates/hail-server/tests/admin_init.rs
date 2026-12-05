@@ -93,12 +93,15 @@ async fn inits_started_together_create_exactly_one_admin() {
             std::thread::spawn(move || admin_init(&url, &["--email", email]))
         })
         .collect();
-    let succeeded = runs
+    let (succeeded, failed): (Vec<_>, Vec<_>) = runs
         .into_iter()
         .map(|run| run.join().unwrap())
-        .filter(|output| output.status.success())
-        .count();
-    assert_eq!(succeeded, 1);
+        .partition(|output| output.status.success());
+    assert_eq!(succeeded.len(), 1);
+    for output in failed {
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("already has an account"), "{stderr}");
+    }
     let pool = database.pool().await;
     assert_eq!(count(&pool, USERS).await, 1);
     pool.close().await;

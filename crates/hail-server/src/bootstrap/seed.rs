@@ -150,16 +150,19 @@ pub(super) async fn start_development(
     Ok(seeded.is_some())
 }
 
-pub(super) async fn development_password_verifies(
+pub(super) async fn account_with_development_password(
     pool: &PgPool,
     hasher: &PasswordHasher,
-) -> Result<bool, SeedError> {
+) -> Result<Option<String>, SeedError> {
     let scope = OrgScope::single(pool).await?;
     let password = Secret::new(DEV_PASSWORD);
     for user_id in users::dev_seeded(pool, &scope).await? {
         if passwords::verify(pool, &scope, hasher, user_id, &password).await? {
-            return Ok(true);
+            let user = users::find_by_id(pool, &scope, user_id).await?;
+            return Ok(Some(
+                user.map_or_else(|| format!("user:{user_id}"), |user| user.email),
+            ));
         }
     }
-    Ok(false)
+    Ok(None)
 }

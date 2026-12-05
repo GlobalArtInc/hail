@@ -1,5 +1,6 @@
 mod init;
 mod mode;
+mod reset;
 mod seed;
 
 use sqlx::PgPool;
@@ -14,14 +15,15 @@ pub use mode::{
     ALLOW_REMOTE_ENV, DEV_MODE_ENV, DEV_ORGANISATION_NAME, DEV_ORGANISATION_SLUG, Mode, ModeError,
     is_loopback,
 };
+pub use reset::reset_password;
 pub use seed::{DEV_ADMIN, DEV_MODE_ENABLED, PasswordSource, SeedError, USER_CREATED};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error(
-        "a development account still accepts the development password, so this database cannot run in production mode; set a new password with `hail-server admin reset-password`, or start with {DEV_MODE_ENV}=1"
+        "the development account {email:?} still accepts the development password, so this database cannot run in production mode; set a new password with `hail-server admin reset-password --email {email:?}`, or start with {DEV_MODE_ENV}=1"
     )]
-    DevelopmentPassword,
+    DevelopmentPassword { email: String },
     #[error("cannot prepare development mode")]
     Development(#[source] SeedError),
     #[error("cannot check for development accounts")]
@@ -48,13 +50,13 @@ pub async fn on_start(
             Ok(())
         }
         Mode::Production => {
-            if seed::development_password_verifies(pool, hasher)
+            match seed::account_with_development_password(pool, hasher)
                 .await
                 .map_err(StartError::Guard)?
             {
-                return Err(StartError::DevelopmentPassword);
+                Some(email) => Err(StartError::DevelopmentPassword { email }),
+                None => Ok(()),
             }
-            Ok(())
         }
     }
 }

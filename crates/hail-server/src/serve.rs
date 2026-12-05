@@ -172,7 +172,10 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
         shared_secrets,
         Some(signin.clone()),
     );
-    servers.spawn(main_listener, routers.main);
+    servers.spawn(
+        main_listener,
+        http::closed_until_serving(routers.main, readiness.clone()),
+    );
     if let (Some(addr), Some(router)) = (config.server.metrics_listen, routers.metrics) {
         let listener = bind("server.metrics_listen", addr).await?;
         servers.spawn(listener, router);

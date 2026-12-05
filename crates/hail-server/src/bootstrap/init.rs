@@ -46,16 +46,20 @@ pub fn one_time_password() -> Result<Secret, InitError> {
     let mut random = Zeroizing::new([0_u8; 64]);
     while password.len() < ONE_TIME_PASSWORD_CHARS {
         getrandom::fill(&mut random[..]).map_err(|_| InitError::Random)?;
-        for byte in random.iter().map(|byte| usize::from(*byte)) {
-            if password.len() == ONE_TIME_PASSWORD_CHARS {
-                break;
-            }
-            if byte < UNBIASED_BELOW {
-                password.push(char::from(ALPHABET[byte % ALPHABET.len()]));
-            }
-        }
+        push_unbiased(&mut password, &random[..]);
     }
     Ok(Secret::new(std::mem::take(&mut *password)))
+}
+
+fn push_unbiased(password: &mut String, random: &[u8]) {
+    for byte in random.iter().map(|byte| usize::from(*byte)) {
+        if password.len() == ONE_TIME_PASSWORD_CHARS {
+            break;
+        }
+        if byte < UNBIASED_BELOW {
+            password.push(char::from(ALPHABET[byte % ALPHABET.len()]));
+        }
+    }
 }
 
 pub fn read_password_file(path: &Path) -> Result<Secret, InitError> {
@@ -64,7 +68,7 @@ pub fn read_password_file(path: &Path) -> Result<Secret, InitError> {
         reason,
     };
     let file = std::fs::File::open(path).map_err(unreadable)?;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(1024));
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_FILE_BYTES as usize + 1));
     file.take(MAX_PASSWORD_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
@@ -196,6 +200,17 @@ mod tests {
             assert!(password.expose().bytes().all(|b| ALPHABET.contains(&b)));
         }
         assert_ne!(first.expose(), second.expose());
+    }
+
+    #[test]
+    fn random_bytes_from_248_up_are_skipped_so_no_symbol_is_favoured() {
+        let mut password = String::new();
+        let random: Vec<u8> = (248..=255).chain([0, 61, 62, 247]).collect();
+        push_unbiased(&mut password, &random);
+        assert_eq!(password, "A9A9");
+        let mut full = String::new();
+        push_unbiased(&mut full, &[0; ONE_TIME_PASSWORD_CHARS + 1]);
+        assert_eq!(full.len(), ONE_TIME_PASSWORD_CHARS);
     }
 
     #[test]

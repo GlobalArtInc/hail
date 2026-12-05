@@ -65,6 +65,21 @@ Without --password-file a random one-time password is printed once to standard o
         )]
         password_file: Option<PathBuf>,
     },
+    #[command(
+        about = "Set a new password for an account and sign it out everywhere",
+        long_about = "Set a new password for an account and sign it out everywhere: its sessions and refresh tokens are revoked and its unused sign-in codes are deleted.\n\n\
+Without --password-file a random one-time password is printed once to standard output and stored nowhere in clear. Either way the next sign-in asks for a new password. Use it when a production start refuses a development account."
+    )]
+    ResetPassword {
+        #[arg(long, value_name = "ADDRESS", help = "Name the account signs in with")]
+        email: String,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "File holding the new password; one trailing line break is ignored"
+        )]
+        password_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -136,6 +151,13 @@ pub async fn run(cli: Cli) -> Result<()> {
             email,
             password_file,
         }) => bootstrap::init(&start(path, &mut env)?, &email, password_file.as_deref()).await,
+        Command::Admin(AdminCommand::ResetPassword {
+            email,
+            password_file,
+        }) => {
+            bootstrap::reset_password(start(path, &mut env)?, &email, password_file.as_deref())
+                .await
+        }
         Command::Migrate => serve::migrate(&start(path, &mut env)?).await,
         Command::Keys(KeysCommand::Generate { out }) => keys::generate(&out),
         Command::Keys(KeysCommand::Status) => keys::status(start(path, &mut env)?).await,
