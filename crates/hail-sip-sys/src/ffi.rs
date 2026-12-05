@@ -305,6 +305,8 @@ unsafe extern "C" {
         device: *const c_char,
     ) -> c_int;
     pub fn hail_sip_audio_config_get(role: c_int, device: bool) -> *const c_char;
+    pub fn hail_sip_audio_probe(role: c_int, module: *const c_char, device: *const c_char)
+    -> c_int;
 
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;

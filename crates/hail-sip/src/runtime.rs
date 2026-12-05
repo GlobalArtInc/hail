@@ -820,6 +820,7 @@ impl EngineCtx {
             self.forget_call(call);
             return Err(EngineError::UnknownCall);
         }
+        self.before_media(call, handle);
         check(
             unsafe { ffi::ua_answer(ua.as_ptr(), handle.as_ptr(), ffi::VIDMODE_OFF) },
             Operation::Answer,
@@ -1468,6 +1469,7 @@ impl EngineCtx {
         let Some(handle) = NonNull::new(unsafe { ffi::bevent_get_call(event) }) else {
             return;
         };
+        self.before_remote_media(handle);
         let offer = match unsafe { event_text(event) }.as_str() {
             "offer" => true,
             "answer" => false,

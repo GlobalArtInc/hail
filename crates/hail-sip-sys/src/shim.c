@@ -4,6 +4,7 @@
 #include <string.h>
 #include <errno.h>
 #include <re.h>
+#include <rem.h>
 #include <baresip.h>
 
 _Static_assert(sizeof(struct tmr) == HAIL_TMR_SIZE, "struct tmr size differs from ffi.rs");
@@ -135,4 +136,73 @@ const char *hail_sip_audio_config_get(int role, bool device)
 		return NULL;
 
 	return device ? dev_field : mod_field;
+}
+
+enum {
+	HAIL_AUDIO_PROBE_SRATE = 8000,
+	HAIL_AUDIO_PROBE_PTIME = 20,
+};
+
+static void hail_sip_probe_read(struct auframe *af, void *arg)
+{
+	(void)af;
+	(void)arg;
+}
+
+static void hail_sip_probe_error(int err, const char *str, void *arg)
+{
+	(void)err;
+	(void)str;
+	(void)arg;
+}
+
+static void hail_sip_probe_write(struct auframe *af, void *arg)
+{
+	(void)arg;
+	auframe_mute(af);
+}
+
+int hail_sip_audio_probe(int role, const char *mod, const char *dev)
+{
+	struct ausrc_st *src = NULL;
+	struct auplay_st *play = NULL;
+	int err;
+
+	if (!mod || !dev)
+		return EINVAL;
+
+	switch (role) {
+
+	case 0: {
+		struct ausrc_prm prm = {
+			.srate = HAIL_AUDIO_PROBE_SRATE,
+			.ch    = 1,
+			.ptime = HAIL_AUDIO_PROBE_PTIME,
+			.fmt   = AUFMT_S16LE,
+		};
+
+		err = ausrc_alloc(&src, baresip_ausrcl(), mod, &prm, dev,
+				  hail_sip_probe_read, hail_sip_probe_error,
+				  NULL);
+		mem_deref(src);
+		return err;
+	}
+
+	case 1: {
+		struct auplay_prm prm = {
+			.srate = HAIL_AUDIO_PROBE_SRATE,
+			.ch    = 1,
+			.ptime = HAIL_AUDIO_PROBE_PTIME,
+			.fmt   = AUFMT_S16LE,
+		};
+
+		err = auplay_alloc(&play, baresip_auplayl(), mod, &prm, dev,
+				   hail_sip_probe_write, NULL);
+		mem_deref(play);
+		return err;
+	}
+
+	default:
+		return EINVAL;
+	}
 }

@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 
 use hail_sip_sys::ffi;
 
-use super::{EngineCtx, call_is_live};
+use super::{EngineCtx, Phase, call_is_live};
 use crate::audio::{AudioRole, PreparedAudio};
 use crate::engine::CallId;
 use crate::error::EngineError;
@@ -72,6 +72,13 @@ impl AudioRoutes {
         self.prepared.module()
     }
 
+    fn opens(&self, role: AudioRole, device: &CStr) -> bool {
+        let code = unsafe {
+            ffi::hail_sip_audio_probe(role.config_role(), self.module().as_ptr(), device.as_ptr())
+        };
+        code == 0
+    }
+
     fn default_device(&self, role: AudioRole) -> &CStr {
         self.prepared.default_device(role)
     }
@@ -101,6 +108,83 @@ impl EngineCtx {
             self.route_call(call, handle, role);
         }
         Ok(())
+    }
+
+    pub(super) fn before_remote_media(&self, handle: NonNull<ffi::Call>) {
+        let call = {
+            let state = self.state.borrow();
+            let Some(call) = state.call_by_ptr(handle) else {
+                return;
+            };
+            if state
+                .calls
+                .get(&call)
+                .is_none_or(|entry| entry.phase == Phase::Incoming)
+            {
+                return;
+            }
+            call
+        };
+        self.before_media(call, handle);
+    }
+
+    pub(super) fn before_media(&self, call: CallId, handle: NonNull<ffi::Call>) {
+        let Some(audio) = NonNull::new(unsafe { ffi::call_audio(handle.as_ptr()) }) else {
+            return;
+        };
+        if unsafe { ffi::audio_started(audio.as_ptr()) } {
+            return;
+        }
+        let media = unsafe { ffi::stream_sdpmedia(ffi::audio_strm(audio.as_ptr())) };
+        if media.is_null() {
+            return;
+        }
+        let direction = unsafe { ffi::sdp_media_dir(media) };
+        let Some(mut fallback) = self
+            .state
+            .borrow()
+            .calls
+            .get(&call)
+            .map(|entry| entry.audio_fallback)
+        else {
+            return;
+        };
+        let mut failed = Vec::new();
+        for (role, used) in [
+            (AudioRole::Capture, direction & ffi::SDP_SENDONLY != 0),
+            (AudioRole::Playback, direction & ffi::SDP_RECVONLY != 0),
+        ] {
+            let device = self.audio.device(role, fallback);
+            if !used || device.as_c_str() == self.audio.default_device(role) {
+                continue;
+            }
+            if self.audio.opens(role, &device) {
+                continue;
+            }
+            match role {
+                AudioRole::Capture => fallback.capture = true,
+                AudioRole::Playback => fallback.playback = true,
+                AudioRole::Ring => {}
+            }
+            failed.push(role);
+        }
+        if failed.is_empty() {
+            return;
+        }
+        let src = self.audio.device(AudioRole::Capture, fallback);
+        let play = self.audio.device(AudioRole::Playback, fallback);
+        let code =
+            unsafe { ffi::audio_set_devicename(audio.as_ptr(), src.as_ptr(), play.as_ptr()) };
+        if let Some(entry) = self.state.borrow_mut().calls.get_mut(&call) {
+            entry.audio_fallback = fallback;
+        }
+        for role in failed {
+            self.emit(EngineEvent::AudioDeviceFailed {
+                call,
+                role,
+                using_default: code == 0,
+            });
+        }
     }
 
     fn audio_calls(&self) -> Vec<(CallId, NonNull<ffi::Call>)> {
