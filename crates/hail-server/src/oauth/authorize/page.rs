@@ -416,6 +416,27 @@ mod tests {
         assert!(shown.contains("&lt;img"));
     }
 
+    #[tokio::test]
+    async fn a_failure_message_with_markup_in_it_is_escaped() {
+        let hostile = HostedForm {
+            failure: Some(StepFailure::with_params(
+                Key::PolicyTooShort,
+                vec![("min", "<b>9</b>".to_owned())],
+            )),
+            ..sample(&CREDENTIALS)
+        };
+        let page = text(form(
+            &ClientId::Desktop,
+            &hostile,
+            &BTreeMap::new(),
+            "http:",
+            Locale::En,
+        ))
+        .await;
+        assert!(page.contains("at least &lt;b&gt;9&lt;/b&gt; characters"));
+        assert!(!page.contains("<b>"));
+    }
+
     #[test]
     fn the_head_probe_carries_no_language() {
         assert!(!empty().headers().contains_key(header::CONTENT_LANGUAGE));

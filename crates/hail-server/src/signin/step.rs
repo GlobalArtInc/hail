@@ -143,10 +143,6 @@ impl StepFailure {
         }
     }
 
-    pub fn key(&self) -> Key {
-        self.key
-    }
-
     pub fn message(&self, locale: Locale) -> String {
         let params: Vec<(&str, &str)> = self
             .params
@@ -154,6 +150,17 @@ impl StepFailure {
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
         render(locale, self.key, &params)
+    }
+}
+
+#[cfg(test)]
+impl StepFailure {
+    pub(crate) fn with_params(key: Key, params: Vec<(&'static str, String)>) -> StepFailure {
+        StepFailure {
+            code: PASSWORD_POLICY,
+            key,
+            params,
+        }
     }
 }
 
