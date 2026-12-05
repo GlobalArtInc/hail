@@ -851,8 +851,13 @@ Errors:
   request and at the latest 30 minutes after the first; ends when a code is issued, on a terminal
   error, and after 5 failed inputs; bound to client ID, PKCE challenge and, from stage 3, the DPoP key.
   Handled as a secret (`Secret` type, redacted in logs); the client discards it on cancel.
-- Labels and messages are localised by the server from `Accept-Language`. Known limitation: sign-in
-  prompts are English only in stage 1 (ROADMAP S6-i18n).
+- Labels and messages are localised by the server from `Accept-Language` (RFC 9110: weights, regions,
+  `*`; the best supported locale wins, otherwise `en`; a header over 1024 bytes is ignored). Stage 1
+  ships `en` and `ru`: flat JSON catalogs in `crates/hail-server/locales/`, embedded at build time, one
+  key per visible string with `{name}` placeholders; start-up fails when a locale lacks a key, has an
+  unknown one, or uses other placeholders than `en`. Localised responses carry `Content-Language` and
+  `Vary: Accept-Language` and stay `Cache-Control: no-store`. A locked name and a wrong password get
+  the same text. OAuth `error_description` values are for developers and stay English.
 
 ### C-4. Challenge fields
 

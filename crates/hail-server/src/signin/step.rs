@@ -4,6 +4,7 @@ use hail_proto::Secret;
 use hail_proto::auth::{ChallengeField, ChallengeStep, FieldKind, StepError, validate_field_name};
 
 use super::text;
+use crate::i18n::{CatalogError, Key, Locale, render};
 use crate::passwords::{PasswordPolicy, PolicyViolation};
 
 const INVALID_CREDENTIALS: &str = "invalid_credentials";
@@ -20,14 +21,14 @@ pub enum InputKind {
 pub struct FieldSpec {
     pub name: &'static str,
     pub kind: InputKind,
-    pub label: &'static str,
+    pub label: Key,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepSpec {
     pub id: &'static str,
     pub fields: &'static [FieldSpec],
-    pub message: Option<&'static str>,
+    pub message: Option<Key>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +39,8 @@ pub enum StepSpecError {
     InvalidField { step: String, reason: String },
     #[error("step `{0}` is described twice or lists a field twice")]
     Duplicate(String),
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
 }
 
 fn is_step_id(id: &str) -> bool {
@@ -65,7 +68,12 @@ impl StepSpec {
         Ok(())
     }
 
-    pub fn render(&self, auth_session: Secret, failure: Option<StepFailure>) -> ChallengeStep {
+    pub fn render(
+        &self,
+        auth_session: Secret,
+        failure: Option<StepFailure>,
+        locale: Locale,
+    ) -> ChallengeStep {
         ChallengeStep {
             auth_session,
             step: self.id.to_owned(),
@@ -78,15 +86,15 @@ impl StepSpec {
                         InputKind::Text => FieldKind::Text,
                         InputKind::Secret => FieldKind::Secret,
                     },
-                    label: field.label.to_owned(),
+                    label: render(locale, field.label, &[]),
                     required: true,
                     options: None,
                 })
                 .collect(),
-            message: self.message.map(str::to_owned),
+            message: self.message.map(|key| render(locale, key, &[])),
             error: failure.map(|failure| StepError {
                 code: failure.code.to_owned(),
-                message: failure.message,
+                message: failure.message(locale),
             }),
         }
     }
@@ -106,29 +114,46 @@ pub fn validate_steps(steps: &[StepSpec]) -> Result<(), StepSpecError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepFailure {
     pub code: &'static str,
-    pub message: String,
+    key: Key,
+    params: Vec<(&'static str, String)>,
 }
 
 impl StepFailure {
     pub fn invalid_credentials() -> StepFailure {
         StepFailure {
             code: INVALID_CREDENTIALS,
-            message: text::INVALID_CREDENTIALS.to_owned(),
+            key: Key::ErrorInvalidCredentials,
+            params: Vec::new(),
         }
     }
 
     pub fn password_mismatch() -> StepFailure {
         StepFailure {
             code: PASSWORD_MISMATCH,
-            message: text::PASSWORD_MISMATCH.to_owned(),
+            key: Key::ErrorPasswordMismatch,
+            params: Vec::new(),
         }
     }
 
     pub fn password_policy(violation: PolicyViolation, policy: &PasswordPolicy) -> StepFailure {
         StepFailure {
             code: PASSWORD_POLICY,
-            message: text::policy(violation, policy),
+            key: text::policy_key(violation),
+            params: text::policy_params(violation, policy),
         }
+    }
+
+    pub fn key(&self) -> Key {
+        self.key
+    }
+
+    pub fn message(&self, locale: Locale) -> String {
+        let params: Vec<(&str, &str)> = self
+            .params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        render(locale, self.key, &params)
     }
 }
 
@@ -142,7 +167,7 @@ mod tests {
         fields: &[FieldSpec {
             name: "client_id",
             kind: InputKind::Text,
-            label: "Client",
+            label: Key::FieldUsername,
         }],
         message: None,
     };
@@ -153,12 +178,12 @@ mod tests {
             FieldSpec {
                 name: "code",
                 kind: InputKind::Text,
-                label: "Code",
+                label: Key::FieldPassword,
             },
             FieldSpec {
                 name: "code",
                 kind: InputKind::Secret,
-                label: "Code",
+                label: Key::FieldPassword,
             },
         ],
         message: None,
@@ -167,7 +192,7 @@ mod tests {
     #[test]
     fn password_steps_use_valid_unreserved_field_names() {
         validate_steps(&PASSWORD_STEPS).unwrap();
-        let rendered = CREDENTIALS.render(Secret::new("session"), None);
+        let rendered = CREDENTIALS.render(Secret::new("session"), None, Locale::En);
         rendered.validate().unwrap();
         assert_eq!(rendered.fields[1].kind, FieldKind::Secret);
         assert!(rendered.fields.iter().all(|field| field.required));

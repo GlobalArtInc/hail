@@ -7,13 +7,19 @@ use hail_proto::Secret;
 use super::page::{self, Notice};
 use super::redirect::{self, Back};
 use super::{ACCESS_DENIED, ENDPOINT_AUTHORIZE, INVALID_REQUEST, sent};
+use crate::i18n::Locale;
 use crate::oauth::OAuthState;
 use crate::signin::{HostedAnswer, HostedTarget, Refusal, SigninError};
 
 const SERVER_ERROR: &str = "server_error";
 const TEMPORARILY_UNAVAILABLE: &str = "temporarily_unavailable";
 
-pub fn failed(state: &OAuthState, back: &Back<'_>, error: &SigninError) -> (Response, bool) {
+pub fn failed(
+    state: &OAuthState,
+    back: &Back<'_>,
+    error: &SigninError,
+    locale: Locale,
+) -> (Response, bool) {
     state
         .tokens
         .metrics()
@@ -30,7 +36,7 @@ pub fn failed(state: &OAuthState, back: &Back<'_>, error: &SigninError) -> (Resp
             "the server could not complete the sign-in; start again later",
         )
     };
-    (sent(response), false)
+    (sent(response, locale), false)
 }
 
 pub fn deliver(
@@ -38,13 +44,14 @@ pub fn deliver(
     target: &HostedTarget,
     answer: HostedAnswer,
     inputs: &BTreeMap<String, Secret>,
+    locale: Locale,
 ) -> (Response, bool) {
     let metrics = state.tokens.metrics();
     let issuer = state.tokens.settings().issuer.as_str();
     let Some(redirect) = redirect::registered(&target.client_id, &target.redirect_uri, issuer)
     else {
         metrics.rejected(ENDPOINT_AUTHORIZE, "redirect_uri");
-        return (page::notice(Notice::UnknownApp), true);
+        return (page::notice(Notice::UnknownApp, locale), true);
     };
     let back = Back {
         redirect: &redirect,
@@ -55,7 +62,7 @@ pub fn deliver(
     let client_id = &target.client_id;
     let refuse = |reason: &'static str, error: &str, description: &str| {
         metrics.rejected(ENDPOINT_AUTHORIZE, reason);
-        (sent(back.error(error, description)), true)
+        (sent(back.error(error, description), locale), true)
     };
     match answer {
         HostedAnswer::Form { form, failed } => {
@@ -63,18 +70,18 @@ pub fn deliver(
                 metrics.rejected(ENDPOINT_AUTHORIZE, "input");
             }
             (
-                page::form(client_id, &form, inputs, &redirect.form_action),
+                page::form(client_id, &form, inputs, &redirect.form_action, locale),
                 failed,
             )
         }
         HostedAnswer::Busy(form) => {
             metrics.rejected(ENDPOINT_AUTHORIZE, "busy");
             (
-                page::busy(client_id, &form, inputs, &redirect.form_action),
+                page::busy(client_id, &form, inputs, &redirect.form_action, locale),
                 false,
             )
         }
-        HostedAnswer::Code(code) => (sent(back.code(&code)), false),
+        HostedAnswer::Code(code) => (sent(back.code(&code), locale), false),
         HostedAnswer::Refused(Refusal::Denied) => refuse(
             "denied",
             ACCESS_DENIED,
@@ -88,6 +95,6 @@ pub fn deliver(
         HostedAnswer::Refused(Refusal::Problem(problem)) => {
             refuse(problem.label(), INVALID_REQUEST, problem.description())
         }
-        HostedAnswer::Failed(error) => failed(state, &back, &error),
+        HostedAnswer::Failed(error) => failed(state, &back, &error, locale),
     }
 }

@@ -8,8 +8,9 @@ use uuid::Uuid;
 
 use super::{
     FieldSpec, InputKind, LockedSession, SIGN_IN_FAILED, SIGN_IN_LOCKED, SigninError, StepAttempt,
-    StepFailure, StepResult, StepSpec, text,
+    StepFailure, StepResult, StepSpec,
 };
+use crate::i18n::Key;
 use crate::passwords::{HashError, HashTicket};
 use crate::store::refresh_families::TokenHash;
 use crate::store::signin_failures::Trigger;
@@ -20,12 +21,12 @@ pub const CREDENTIALS: StepSpec = StepSpec {
         FieldSpec {
             name: "username",
             kind: InputKind::Text,
-            label: text::USERNAME_LABEL,
+            label: Key::FieldUsername,
         },
         FieldSpec {
             name: "password",
             kind: InputKind::Secret,
-            label: text::PASSWORD_LABEL,
+            label: Key::FieldPassword,
         },
     ],
     message: None,
@@ -37,15 +38,15 @@ pub const CHANGE_PASSWORD: StepSpec = StepSpec {
         FieldSpec {
             name: "new_password",
             kind: InputKind::Secret,
-            label: text::NEW_PASSWORD_LABEL,
+            label: Key::FieldNewPassword,
         },
         FieldSpec {
             name: "confirm_password",
             kind: InputKind::Secret,
-            label: text::CONFIRM_PASSWORD_LABEL,
+            label: Key::FieldConfirmPassword,
         },
     ],
-    message: Some(text::CHANGE_PASSWORD_MESSAGE),
+    message: Some(Key::StepChangePassword),
 };
 
 pub static PASSWORD_STEPS: [StepSpec; 2] = [CREDENTIALS, CHANGE_PASSWORD];

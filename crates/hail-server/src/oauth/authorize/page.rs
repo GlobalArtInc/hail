@@ -5,7 +5,9 @@ use axum::response::{IntoResponse, Response};
 use hail_proto::Secret;
 use hail_proto::auth::ClientId;
 
+use super::words::client_key;
 use crate::discovery::AUTHORIZE_PATH;
+use crate::i18n::{Key, Locale, mark_localized, render};
 use crate::signin::{
     CREDENTIALS, FieldSpec, HostedForm, InputKind, MAX_USERNAME_BYTES, has_control,
 };
@@ -14,7 +16,6 @@ const HTML: &str = "text/html; charset=utf-8";
 const STYLE: &str = "body{margin:0;background:#f4f5f7;color:#1b1f24;font:16px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif}main{box-sizing:border-box;max-width:24rem;margin:4rem auto;padding:2rem;background:#fff;border:1px solid #d5d9de;border-radius:8px}h1{margin:0;font-size:1.5rem}p{margin:.5rem 0 0}label{display:block;margin-top:1rem;font-size:.875rem;font-weight:600}input{box-sizing:border-box;width:100%;margin-top:.25rem;padding:.5rem;font:inherit;border:1px solid #6b737d;border-radius:4px}button{width:100%;margin-top:1.5rem;padding:.625rem;font:inherit;font-weight:600;color:#fff;background:#0a66c2;border:0;border-radius:4px}.error{color:#b3261e;font-weight:600}";
 const STYLE_SOURCE: &str = "'sha256-2KRZQt9+g4BpihCThlUQSBGFcxu6jRNEmiSs7f2jSVc='";
 const DEFAULT_POLICY: &str = "default-src 'none'; style-src 'sha256-2KRZQt9+g4BpihCThlUQSBGFcxu6jRNEmiSs7f2jSVc='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const BUSY: &str = "The server is busy. Try again in a moment.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
@@ -47,34 +48,6 @@ impl Notice {
             Notice::Busy => Some(1),
             Notice::Unavailable => Some(5),
             _ => None,
-        }
-    }
-
-    fn text(self) -> (&'static str, &'static str) {
-        match self {
-            Notice::InvalidLink => (
-                "This sign-in link is not valid",
-                "Start signing in again from the Hail app.",
-            ),
-            Notice::UnknownApp => (
-                "This app is not registered",
-                "The sign-in link names an app or a return address that this server does not know. Start signing in again from the Hail app.",
-            ),
-            Notice::Expired => (
-                "This sign-in page has expired",
-                "Start signing in again from the Hail app.",
-            ),
-            Notice::Resubmitted => (
-                "This form cannot be used again",
-                "The form was already sent or did not come from this page. Start signing in again from the Hail app.",
-            ),
-            Notice::TooMany(_) => ("Too many attempts", "Wait a minute, then try again."),
-            Notice::Busy | Notice::Unavailable => ("The server is busy", "Try again in a moment."),
-            Notice::Timeout => ("The form did not arrive in time", "Go back and try again."),
-            Notice::Failed => (
-                "Sign-in failed",
-                "The server could not complete the sign-in. Try again later.",
-            ),
         }
     }
 }
@@ -130,15 +103,8 @@ pub fn escape(text: &str) -> String {
     escaped
 }
 
-fn client_name(client_id: &ClientId) -> &'static str {
-    match client_id {
-        ClientId::Desktop => "Hail for desktop",
-        ClientId::Ios => "Hail for iOS",
-        ClientId::Android => "Hail for Android",
-        ClientId::Cli => "Hail command line",
-        ClientId::Console => "Hail admin console",
-        ClientId::Unknown(_) => "Hail",
-    }
+fn text(locale: Locale, key: Key, params: &[(&str, &str)]) -> String {
+    escape(&render(locale, key, params))
 }
 
 fn autocomplete(field: &FieldSpec) -> &'static str {
@@ -150,9 +116,10 @@ fn autocomplete(field: &FieldSpec) -> &'static str {
     }
 }
 
-fn document(title: &str, body: &str) -> String {
+fn document(locale: Locale, title: &str, body: &str) -> String {
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{} - Hail</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n{body}</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{} - Hail</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n{body}</main>\n</body>\n</html>\n",
+        locale.tag(),
         escape(title)
     )
 }
@@ -179,25 +146,25 @@ fn form_body(
     client_id: &ClientId,
     form: &HostedForm,
     inputs: &BTreeMap<String, Secret>,
-    notice: Option<&str>,
+    notice: Option<Key>,
+    locale: Locale,
 ) -> String {
+    let client = render(locale, client_key(client_id), &[]);
     let mut out = format!(
-        "<h1>Sign in</h1>\n<p>Continue to {}</p>\n",
-        escape(client_name(client_id))
+        "<h1>{}</h1>\n<p>{}</p>\n",
+        text(locale, Key::PageTitle, &[]),
+        text(locale, Key::PageContinueTo, &[("client", &client)])
     );
     if let Some(message) = form.step.message {
-        out.push_str(&format!("<p>{}</p>\n", escape(message)));
+        out.push_str(&format!("<p>{}</p>\n", text(locale, message, &[])));
     }
-    if let Some(error) = form
-        .failure
-        .as_ref()
-        .map(|failure| failure.message.as_str())
-        .or(notice)
-    {
-        out.push_str(&format!(
-            "<p class=\"error\" role=\"alert\">{}</p>\n",
-            escape(error)
-        ));
+    let error = match (&form.failure, notice) {
+        (Some(failure), _) => Some(escape(&failure.message(locale))),
+        (None, Some(key)) => Some(text(locale, key, &[])),
+        (None, None) => None,
+    };
+    if let Some(error) = error {
+        out.push_str(&format!("<p class=\"error\" role=\"alert\">{error}</p>\n"));
     }
     out.push_str(&format!(
         "<form method=\"post\" action=\"{}\">\n",
@@ -216,7 +183,7 @@ fn form_body(
         let name = escape(field.name);
         out.push_str(&format!(
             "<label for=\"{name}\">{}</label>\n<input id=\"{name}\" name=\"{name}\" {kind} autocomplete=\"{}\" required",
-            escape(field.label),
+            text(locale, field.label, &[]),
             autocomplete(field)
         ));
         if let Some(value) = value {
@@ -228,18 +195,24 @@ fn form_body(
         out.push_str(">\n");
     }
     let action = if form.step.id == CREDENTIALS.id {
-        "Sign in"
+        Key::PageSubmitSignIn
     } else {
-        "Continue"
+        Key::PageSubmitContinue
     };
     out.push_str(&format!(
-        "<button type=\"submit\">{action}</button>\n</form>\n"
+        "<button type=\"submit\">{}</button>\n</form>\n",
+        text(locale, action, &[])
     ));
     out
 }
 
-fn html(status: StatusCode, form_action: Option<&str>, body: String) -> Response {
-    (
+fn html(
+    status: StatusCode,
+    locale: Option<Locale>,
+    form_action: Option<&str>,
+    body: String,
+) -> Response {
+    let mut response = (
         status,
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(HTML)),
@@ -247,7 +220,11 @@ fn html(status: StatusCode, form_action: Option<&str>, body: String) -> Response
         ],
         body,
     )
-        .into_response()
+        .into_response();
+    if let Some(locale) = locale {
+        mark_localized(response.headers_mut(), locale);
+    }
+    response
 }
 
 pub fn form(
@@ -255,9 +232,15 @@ pub fn form(
     form: &HostedForm,
     inputs: &BTreeMap<String, Secret>,
     form_action: &str,
+    locale: Locale,
 ) -> Response {
-    let body = document("Sign in", &form_body(client_id, form, inputs, None));
-    html(StatusCode::OK, Some(form_action), body)
+    let title = render(locale, Key::PageTitle, &[]);
+    let body = document(
+        locale,
+        &title,
+        &form_body(client_id, form, inputs, None, locale),
+    );
+    html(StatusCode::OK, Some(locale), Some(form_action), body)
 }
 
 pub fn busy(
@@ -265,9 +248,20 @@ pub fn busy(
     form: &HostedForm,
     inputs: &BTreeMap<String, Secret>,
     form_action: &str,
+    locale: Locale,
 ) -> Response {
-    let body = document("Sign in", &form_body(client_id, form, inputs, Some(BUSY)));
-    let mut response = html(StatusCode::SERVICE_UNAVAILABLE, Some(form_action), body);
+    let title = render(locale, Key::PageTitle, &[]);
+    let body = document(
+        locale,
+        &title,
+        &form_body(client_id, form, inputs, Some(Key::PageBusy), locale),
+    );
+    let mut response = html(
+        StatusCode::SERVICE_UNAVAILABLE,
+        Some(locale),
+        Some(form_action),
+        body,
+    );
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from(1_u64));
@@ -275,16 +269,22 @@ pub fn busy(
 }
 
 pub fn empty() -> Response {
-    html(StatusCode::OK, None, String::new())
+    html(StatusCode::OK, None, None, String::new())
 }
 
-pub fn notice(notice: Notice) -> Response {
-    let (title, message) = notice.text();
+pub fn notice(notice: Notice, locale: Locale) -> Response {
+    let (title_key, message_key) = notice.keys();
+    let title = render(locale, title_key, &[]);
     let body = document(
-        title,
-        &format!("<h1>{}</h1>\n<p>{}</p>\n", escape(title), escape(message)),
+        locale,
+        &title,
+        &format!(
+            "<h1>{}</h1>\n<p>{}</p>\n",
+            escape(&title),
+            text(locale, message_key, &[])
+        ),
     );
-    let mut response = html(notice.status(), None, body);
+    let mut response = html(notice.status(), Some(locale), None, body);
     if let Some(seconds) = notice.retry_after() {
         response
             .headers_mut()
@@ -353,6 +353,7 @@ mod tests {
             &sample(&CREDENTIALS),
             &inputs,
             "http:",
+            Locale::En,
         ))
         .await;
         assert!(!page.contains("<script>"));
@@ -373,9 +374,50 @@ mod tests {
             &sample(&CHANGE_PASSWORD),
             &BTreeMap::new(),
             "x:",
+            Locale::En,
         ))
         .await;
         assert_eq!(change.matches("autocomplete=\"new-password\"").count(), 2);
         assert_eq!(change.matches(" autofocus").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_page_answers_in_the_chosen_locale_and_says_so() {
+        let reply = form(
+            &ClientId::Desktop,
+            &sample(&CREDENTIALS),
+            &BTreeMap::new(),
+            "http:",
+            Locale::Ru,
+        );
+        assert_eq!(reply.headers()[header::CONTENT_LANGUAGE], "ru");
+        assert_eq!(reply.headers()[header::VARY], "accept-language");
+        let page = text(reply).await;
+        assert!(page.contains("<html lang=\"ru\">"));
+        assert!(page.contains("<label for=\"username\">Электронная почта</label>"));
+        assert!(page.contains("Неверный адрес электронной почты или пароль."));
+        assert!(page.contains("<button type=\"submit\">Войти</button>"));
+        assert!(!page.contains("The email or password"));
+        let notice = notice(Notice::Expired, Locale::En);
+        assert_eq!(notice.headers()[header::CONTENT_LANGUAGE], "en");
+        assert!(text(notice).await.contains("This sign-in page has expired"));
+    }
+
+    #[test]
+    fn substituted_values_are_escaped() {
+        let hostile = "<img src=x onerror=alert(1)>&\"'";
+        let shown = super::text(Locale::En, Key::PageContinueTo, &[("client", hostile)]);
+        assert_eq!(
+            shown,
+            "Continue to &lt;img src=x onerror=alert(1)&gt;&amp;&quot;&#39;"
+        );
+        let shown = super::text(Locale::Ru, Key::PolicyTooShort, &[("min", hostile)]);
+        assert!(!shown.contains('<'));
+        assert!(shown.contains("&lt;img"));
+    }
+
+    #[test]
+    fn the_head_probe_carries_no_language() {
+        assert!(!empty().headers().contains_key(header::CONTENT_LANGUAGE));
     }
 }

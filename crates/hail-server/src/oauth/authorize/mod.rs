@@ -3,6 +3,7 @@ mod origin;
 mod page;
 mod params;
 mod redirect;
+mod words;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -18,6 +19,7 @@ use hail_proto::auth::ClientId;
 use super::rate_limit::{ANY_CLIENT, Decision, LimitKey};
 use super::{Failure, OAuthState, UNKNOWN_CLIENT, read_form};
 use crate::discovery::AUTHORIZE_PATH;
+use crate::i18n::Locale;
 use crate::signin::{HostedOutcome, HostedRequest, HostedStart, SigninService};
 use crate::tokens::client;
 use crate::tokens::codes::is_s256_challenge;
@@ -45,27 +47,28 @@ async fn peek() -> Response {
     page::empty()
 }
 
-fn limited(state: &OAuthState, decision: Decision) -> Option<Response> {
+fn limited(state: &OAuthState, decision: Decision, locale: Locale) -> Option<Response> {
     let Decision::Limit { retry_after_secs } = decision else {
         return None;
     };
     state.tokens.metrics().rate_limited();
-    Some(page::notice(Notice::TooMany(retry_after_secs)))
+    Some(page::notice(Notice::TooMany(retry_after_secs), locale))
 }
 
-fn gate(state: &OAuthState, address: Option<IpAddr>) -> Result<LimitKey, Response> {
+fn gate(state: &OAuthState, address: Option<IpAddr>, locale: Locale) -> Result<LimitKey, Response> {
     let now = Instant::now();
     let network = LimitKey::new(address, ANY_CLIENT);
-    let refused = limited(state, state.requests.admit(network, now))
+    let refused = limited(state, state.requests.admit(network, now), locale)
         .or_else(|| {
             limited(
                 state,
                 state
                     .failures
                     .check(LimitKey::new(address, UNKNOWN_CLIENT), now),
+                locale,
             )
         })
-        .or_else(|| limited(state, state.challenge_failures.admit(network, now)));
+        .or_else(|| limited(state, state.challenge_failures.admit(network, now), locale));
     match refused {
         Some(response) => Err(response),
         None => Ok(network),
@@ -76,12 +79,17 @@ async fn guarded<F>(
     state: &OAuthState,
     network: LimitKey,
     per_client: LimitKey,
+    locale: Locale,
     work: F,
 ) -> Response
 where
     F: Future<Output = (Response, bool)>,
 {
-    if let Some(response) = limited(state, state.failures.check(per_client, Instant::now())) {
+    if let Some(response) = limited(
+        state,
+        state.failures.check(per_client, Instant::now()),
+        locale,
+    ) {
         state.challenge_failures.release(network, Instant::now());
         return response;
     }
@@ -98,8 +106,8 @@ fn client_key(address: Option<IpAddr>, client_id: Option<&ClientId>) -> LimitKey
     LimitKey::new(address, client_id.map_or(UNKNOWN_CLIENT, client::label))
 }
 
-fn sent(response: Option<Response>) -> Response {
-    response.unwrap_or_else(|| page::notice(Notice::Failed))
+fn sent(response: Option<Response>, locale: Locale) -> Response {
+    response.unwrap_or_else(|| page::notice(Notice::Failed, locale))
 }
 
 async fn show(
@@ -108,7 +116,8 @@ async fn show(
     request: Request,
 ) -> Response {
     let address = state.client_ip(&request);
-    let network = match gate(&state, address) {
+    let locale = Locale::from_headers(request.headers());
+    let network = match gate(&state, address, locale) {
         Ok(network) => network,
         Err(response) => return response,
     };
@@ -119,7 +128,8 @@ async fn show(
         &state,
         network,
         per_client,
-        start(&state, &signin, &params, client_id),
+        locale,
+        start(&state, &signin, &params, client_id, locale),
     )
     .await
 }
@@ -129,16 +139,17 @@ async fn start(
     signin: &SigninService,
     params: &Params,
     client_id: Option<ClientId>,
+    locale: Locale,
 ) -> (Response, bool) {
     let metrics = state.tokens.metrics();
     let issuer = state.tokens.settings().issuer.as_str();
     let (Some(client_id), Ok(Some(uri))) = (client_id, params.one("redirect_uri")) else {
         metrics.rejected(ENDPOINT_AUTHORIZE, "request");
-        return (page::notice(Notice::InvalidLink), true);
+        return (page::notice(Notice::InvalidLink, locale), true);
     };
     let Some(redirect) = redirect::registered(&client_id, uri, issuer) else {
         metrics.rejected(ENDPOINT_AUTHORIZE, "redirect_uri");
-        return (page::notice(Notice::UnknownApp), true);
+        return (page::notice(Notice::UnknownApp, locale), true);
     };
     let oauth_state = params
         .one("state")
@@ -153,7 +164,7 @@ async fn start(
     };
     let refuse = |reason: &'static str, error: &str, description: &str| {
         metrics.rejected(ENDPOINT_AUTHORIZE, reason);
-        (sent(back.error(error, description)), true)
+        (sent(back.error(error, description), locale), true)
     };
     let Some(oauth_state) = oauth_state else {
         return refuse(
@@ -205,13 +216,19 @@ async fn start(
     };
     match signin.begin_hosted(&request).await {
         Ok(HostedStart::Form(form)) => (
-            page::form(&client_id, &form, &BTreeMap::new(), &redirect.form_action),
+            page::form(
+                &client_id,
+                &form,
+                &BTreeMap::new(),
+                &redirect.form_action,
+                locale,
+            ),
             false,
         ),
         Ok(HostedStart::Refused(problem)) => {
             refuse(problem.label(), INVALID_REQUEST, problem.description())
         }
-        Err(error) => deliver::failed(state, &back, &error),
+        Err(error) => deliver::failed(state, &back, &error, locale),
     }
 }
 
@@ -229,7 +246,8 @@ async fn submit(
     request: Request,
 ) -> Response {
     let address = state.client_ip(&request);
-    let network = match gate(&state, address) {
+    let locale = Locale::from_headers(request.headers());
+    let network = match gate(&state, address, locale) {
         Ok(network) => network,
         Err(response) => return response,
     };
@@ -250,7 +268,7 @@ async fn submit(
         &parts.headers,
         address,
     );
-    guarded(&state, network, per_client, work).await
+    guarded(&state, network, per_client, locale, work).await
 }
 
 async fn answer(
@@ -263,18 +281,19 @@ async fn answer(
     address: Option<IpAddr>,
 ) -> (Response, bool) {
     let metrics = state.tokens.metrics();
+    let locale = Locale::from_headers(headers);
     if let Err(failure) = form {
         metrics.rejected(ENDPOINT_AUTHORIZE, "request");
         let counted = failure.status != StatusCode::SERVICE_UNAVAILABLE;
-        return (page::notice(body_notice(&failure)), counted);
+        return (page::notice(body_notice(&failure), locale), counted);
     }
     if origin::cross_site(headers, &state.tokens.settings().issuer) {
         metrics.rejected(ENDPOINT_AUTHORIZE, "origin");
-        return (page::notice(Notice::Resubmitted), true);
+        return (page::notice(Notice::Resubmitted, locale), true);
     }
     let Some(mut fields) = fields.filter(|fields| !fields.any_repeated()) else {
         metrics.rejected(ENDPOINT_AUTHORIZE, "request");
-        return (page::notice(Notice::InvalidLink), true);
+        return (page::notice(Notice::InvalidLink, locale), true);
     };
     let session = fields.take("auth_session");
     let csrf = fields.take("csrf_token");
@@ -282,7 +301,7 @@ async fn answer(
     let inputs = fields.into_inputs();
     let (Some(client_id), Some(session)) = (client_id.filter(ClientId::is_known), session) else {
         metrics.rejected(ENDPOINT_AUTHORIZE, "session");
-        return (page::notice(Notice::Expired), true);
+        return (page::notice(Notice::Expired, locale), true);
     };
     let outcome = signin
         .continue_hosted(&client_id, &session, csrf.as_ref(), &inputs, address)
@@ -290,14 +309,14 @@ async fn answer(
     match outcome {
         Ok(HostedOutcome::UnknownSession) => {
             metrics.rejected(ENDPOINT_AUTHORIZE, "session");
-            (page::notice(Notice::Expired), true)
+            (page::notice(Notice::Expired, locale), true)
         }
         Ok(HostedOutcome::Forged) => {
             metrics.rejected(ENDPOINT_AUTHORIZE, "csrf");
-            (page::notice(Notice::Resubmitted), true)
+            (page::notice(Notice::Resubmitted, locale), true)
         }
         Ok(HostedOutcome::Answered { target, answer }) => {
-            deliver::deliver(state, &target, answer, &inputs)
+            deliver::deliver(state, &target, answer, &inputs, locale)
         }
         Err(error) => {
             metrics.rejected(ENDPOINT_AUTHORIZE, "server");
@@ -307,7 +326,7 @@ async fn answer(
             } else {
                 Notice::Failed
             };
-            (page::notice(notice), false)
+            (page::notice(notice, locale), false)
         }
     }
 }
