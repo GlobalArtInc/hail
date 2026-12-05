@@ -321,7 +321,12 @@ not know how to configure. Enabling a method restores access after "none enabled
 disable the last enabled method. Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
 `lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
 (`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
-with 12 while it is unknown (decision 15).
+with 12 while it is unknown (decision 15). The password method applies `min_length` to the forced change
+step of sign-in too; until an administrator saves settings, the route shows the server's `[signin]`
+values (`min_password_chars`, `lockout_threshold` and `lockout_max_secs` in minutes, each held to the
+ranges above). In stage 1 the sign-in limiter keeps counting with the `[signin]` settings:
+`lockout_after` and `lockout_minutes` are stored and shown but not applied. `user_count` of the password
+method is the number of active users. Method settings other than these three are never returned.
 
 The order is what apps list (discovery `auth_methods`). It is fixed in stage 1: the console offers no way
 to change it (decision 18). `PUT /auth-methods/order` exists for later stages and is audited as
@@ -350,7 +355,8 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 - `preview` computes `effective` and `ignored` for a draft layer without saving it; the console calls it on
   every edit.
 - Keys are flat dotted names; this API uses `codecs.desktop.audio` where the profile nests
-  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list.
+  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list;
+  the server stores it as a lock on the profile context `codecs.desktop`.
   Locking `auto_update` is stored as locks on both `auto_update` and `allowed_versions` (the console sends
   both).
 - Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`), `srtp_required` (boolean),
@@ -361,9 +367,12 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
   `ask`, empty, 180.
 - An absent key, or a key set to `null`, inherits. "No limit" on `max_accounts` is the explicit value `0`,
   so a lower layer can lift a limit an upper layer set unless that layer locked it (decision 5).
-- Policy key names are reconciled with SERVER §6 in S11a: SERVER §6 names `allowed_codecs` and
-  `recording` where this contract uses `codecs.desktop.audio` and has no recording key. The members this
-  contract adds to `hail-proto::Policy` reach `hail-proto` and the OpenAPI document in S11a (decision 4).
+- SERVER §6 and `hail-proto::Policy` use these key names (reconciled in S11b): `allowed_codecs` is gone,
+  `auto_update` has the three modes, and `allowed_versions` and `session_lifetime_days` reach the
+  profile through the same merge. `recording` stays a stage 3 profile key without an admin key. The
+  types of this section are in `hail-proto::admin` and the OpenAPI document.
+- `session_lifetime_days` bounds the refresh family of every session that starts while it applies to the
+  user; sessions already running keep the end they started with (SERVER §4).
 - Overrides are counted per group in `GroupSummary.override_count` (the number of keys in its layer).
 
 ### 2.9 Devices
@@ -1072,12 +1081,10 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 
 - Problem details add `request_id`, `errors`, `sign_in_url` and `retry_after_seconds`; `code` is always
   present on this API.
-- The policy keys `auto_update` (three modes), `allowed_versions` and `session_lifetime_days` do not exist in
-  `hail-proto::Policy` (`auto_update` is a boolean there, the version range is `update.min_version` and
-  `update.max_version`, the session lifetime is a constant in stage 1).
+- The profile's `update.min_version` and `update.max_version` come from the server configuration; the
+  policy `allowed_versions` travels next to them in `policy` and does not replace them in stage 1.
 - Credential mode is stored on the account, as in SERVER §5; the SIP server holds the mode new accounts
   start with (decision 6).
-- Policy key names differ from SERVER §6 (`allowed_codecs`, `recording`) until S11a reconciles them.
 - `Device` is the C-5 representation plus `user`, `revoked_at` and `revoked_by`.
 
 ## 6. Decisions
