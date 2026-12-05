@@ -3,11 +3,14 @@ mod api;
 mod backoff;
 mod cache;
 mod engine;
+mod grace;
 mod lines;
 mod plan;
+mod registry;
 mod state;
 mod stream;
 mod timer;
+mod wipe;
 
 use std::fmt;
 use std::sync::Arc;
@@ -26,12 +29,15 @@ use crate::provisioning::state::{Cause, Shared};
 use crate::provisioning::stream::{Listener, StreamSettings};
 
 pub use crate::provisioning::engine::{
-    AccountEngine, EngineFailure, EngineFuture, Line, LinePolicy, SipCredentials,
+    AccountEngine, ENGINE_REMOVE_TIMEOUT, EngineFailure, EngineFuture, Line, LinePolicy,
+    SipCredentials,
 };
 pub use crate::provisioning::state::{
     LineState, ProvisionedAccount, ProvisioningSnapshot, ProvisioningStatus,
 };
 pub use crate::provisioning::timer::{Sleep, Timer, TokioTimer};
+
+pub(crate) use crate::provisioning::registry::Registry;
 
 const COMMAND_QUEUE: usize = 8;
 
@@ -149,6 +155,7 @@ impl Provisioning {
             },
             Arc::clone(&shared),
         )?;
+        let claim = core.provisioning().claim(session.issuer().as_str());
         let actor = Actor::new(Parts {
             api: Api::new(session.clone())?,
             cache: Cache::new(core.store().clone(), session.issuer().as_str()),
@@ -162,6 +169,7 @@ impl Provisioning {
                 retry_max: config.retry_max,
             },
             shared: Arc::clone(&shared),
+            claim,
         });
         let (commands, inbox) = mpsc::channel(COMMAND_QUEUE);
         let task = core.runtime_handle().spawn(actor.run(inbox, listener));

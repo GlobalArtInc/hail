@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use hail_proto::credentials::CredentialsResponse;
 
 use crate::auth::SecretKey;
@@ -18,7 +16,7 @@ enum Obtained {
 }
 
 impl Actor {
-    fn password_key(&self, account_id: &str) -> SecretKey {
+    pub(super) fn password_key(&self, account_id: &str) -> SecretKey {
         SecretKey::sip_password(&self.issuer, account_id)
     }
 
@@ -27,6 +25,7 @@ impl Actor {
             return;
         };
         let desired = plan::desired(&loaded.profile, &self.capabilities);
+        self.asked = None;
         let changes = plan::changes(&self.applied, &desired.lines);
         self.entries = desired.entries;
         self.states.retain(|key, _| desired.lines.contains_key(key));
@@ -36,7 +35,7 @@ impl Actor {
             }
             match change {
                 Change::Remove(key) => {
-                    self.remove_line(&key).await;
+                    self.remove_lines(vec![key.clone()]).await;
                     self.discard_credentials(&key).await;
                 }
                 Change::Apply(key) => {
@@ -53,28 +52,12 @@ impl Actor {
             self.entries = plan::desired(&loaded.profile, &self.capabilities).entries;
         }
         let keys: Vec<String> = self.applied.keys().cloned().collect();
-        for key in keys {
-            self.remove_line(&key).await;
-        }
-    }
-
-    async fn remove_line(&mut self, key: &str) {
-        match self.engine.remove(key).await {
-            Ok(()) => {
-                self.applied.remove(key);
-            }
-            Err(error) => {
-                if let Some(applied) = self.applied.get_mut(key) {
-                    applied.healthy = false;
-                }
-                self.problem(format!("account {key} could not be removed: {error}"));
-            }
-        }
+        self.remove_lines(keys).await;
     }
 
     async fn apply_line(&mut self, key: &str, line: Line, source: Source) {
         let obtained = match source {
-            Source::Server => self.fetch_credentials(key).await,
+            Source::Server => self.credentials_for(key, &line).await,
             Source::Cache => self.stored_credentials(key).await,
         };
         let credentials = match obtained {
@@ -83,7 +66,7 @@ impl Actor {
             Obtained::Missing(state) => {
                 if matches!(state, LineState::Refused { .. }) {
                     if self.applied.contains_key(key) {
-                        self.remove_line(key).await;
+                        self.remove_lines(vec![key.to_owned()]).await;
                     }
                     self.discard_credentials(key).await;
                 }
@@ -117,6 +100,17 @@ impl Actor {
         self.states.insert(key.to_owned(), state);
     }
 
+    async fn credentials_for(&mut self, key: &str, line: &Line) -> Obtained {
+        let unchanged = self
+            .applied
+            .get(key)
+            .is_some_and(|current| current.line.account == line.account);
+        if unchanged && let Obtained::Ready(credentials) = self.stored_credentials(key).await {
+            return Obtained::Ready(credentials);
+        }
+        self.fetch_credentials(key).await
+    }
+
     async fn fetch_credentials(&mut self, key: &str) -> Obtained {
         let Some(fetched) = self.preempt(self.api.credentials(key)).await else {
             return Obtained::Ended;
@@ -128,9 +122,17 @@ impl Actor {
                 Obtained::Ended
             }
             Err(ApiFailure::Refused { status }) => Obtained::Missing(LineState::Refused { status }),
-            Err(ApiFailure::Unreachable | ApiFailure::Invalid) => {
+            Err(ApiFailure::Unreachable { retry_after }) => {
+                self.asked = self.asked.max(retry_after);
                 self.stored_credentials(key).await
             }
+            Err(ApiFailure::Rejected { status }) => {
+                self.problem(format!(
+                    "the credentials of account {key} were not delivered: HTTP {status}"
+                ));
+                self.stored_credentials(key).await
+            }
+            Err(ApiFailure::Invalid) => self.stored_credentials(key).await,
         }
     }
 
@@ -205,50 +207,5 @@ impl Actor {
                 ));
             }
         }
-    }
-
-    pub(super) async fn wipe(&mut self) -> bool {
-        let mut complete = true;
-        let mut ids: BTreeSet<String> = self.applied.keys().cloned().collect();
-        match self.cache.credential_ids().await {
-            Ok(found) => ids.extend(found),
-            Err(error) => {
-                complete = false;
-                self.problem(format!("the stored credentials cannot be listed: {error}"));
-            }
-        }
-        if let Some(loaded) = &self.loaded {
-            ids.extend(
-                loaded
-                    .profile
-                    .accounts
-                    .iter()
-                    .filter_map(|entry| entry.parsed())
-                    .map(|account| account.id.clone())
-                    .filter(|id| plan::usable_id(id)),
-            );
-        }
-        let mut kept = Vec::new();
-        for id in ids {
-            if let Err(error) = secrets::delete(&self.secrets, self.password_key(&id)).await {
-                self.problem(format!(
-                    "the password of account {id} cannot be deleted: {error}"
-                ));
-                kept.push(id);
-            }
-        }
-        let keys: Vec<String> = self.applied.keys().cloned().collect();
-        for key in keys {
-            self.remove_line(&key).await;
-        }
-        complete &= kept.is_empty() && self.applied.is_empty();
-        if let Err(error) = self.cache.wipe(kept).await {
-            complete = false;
-            self.problem(format!("the profile cache cannot be cleared: {error}"));
-        }
-        self.loaded = None;
-        self.entries.clear();
-        self.states.clear();
-        complete
     }
 }

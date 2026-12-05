@@ -10,6 +10,7 @@ use hail_proto::events::{
 };
 use reqwest::header::{AUTHORIZATION, HeaderValue, RETRY_AFTER};
 use rustls::pki_types::ServerName;
+use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -32,6 +33,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_EVENT_ID_LEN: usize = 64;
 const LAST_EVENT_ID: &str = "last_event_id";
+
+#[derive(Deserialize)]
+struct EventKind {
+    r#type: EventType,
+}
 
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -223,20 +229,24 @@ impl Listener {
     }
 
     fn event(&mut self, text: &str) -> Option<Cause> {
+        let kind: EventKind = serde_json::from_str(text).ok()?;
+        match kind.r#type {
+            EventType::DeviceRevoked => return Some(Cause::DeviceRevoked),
+            EventType::SessionRevoked => return Some(Cause::SessionRevoked),
+            _ => {}
+        }
         let envelope: EventEnvelope = serde_json::from_str(text).ok()?;
         if envelope.id.is_empty() || envelope.id.len() > MAX_EVENT_ID_LEN {
             return None;
         }
         self.last_id = Some(envelope.id);
-        match envelope.r#type {
-            EventType::ProfileChanged | EventType::Resync => {
-                self.shared.changed.notify_one();
-                None
-            }
-            EventType::DeviceRevoked => Some(Cause::DeviceRevoked),
-            EventType::SessionRevoked => Some(Cause::SessionRevoked),
-            _ => None,
+        if matches!(
+            envelope.r#type,
+            EventType::ProfileChanged | EventType::Resync
+        ) {
+            self.shared.changed.notify_one();
         }
+        None
     }
 
     async fn connect(&self, token: &Secret) -> Result<Socket, Handshake> {

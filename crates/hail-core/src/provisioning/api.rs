@@ -1,7 +1,9 @@
 use std::future::Future;
+use std::time::Duration;
 
 use hail_proto::Secret;
 use hail_proto::credentials::CredentialsResponse;
+use hail_proto::problem::Problem;
 use hail_proto::profile::CredentialMode;
 use reqwest::StatusCode;
 use url::Url;
@@ -19,7 +21,12 @@ const MAX_PROFILE_BYTES: usize = 1024 * 1024;
 const MAX_CREDENTIALS_BYTES: usize = 16 * 1024;
 const MAX_ETAG_LEN: usize = 256;
 const EMPTY_OBJECT: &str = "{}";
-const ATTEMPTS: usize = 2;
+const REFUSALS: [(StatusCode, &str); 4] = [
+    (StatusCode::NOT_FOUND, "account_not_found"),
+    (StatusCode::CONFLICT, "credential_mode_unsupported"),
+    (StatusCode::CONFLICT, "no_credentials"),
+    (StatusCode::CONFLICT, "account_unusable"),
+];
 
 #[derive(Debug)]
 pub(crate) enum Fetch {
@@ -30,10 +37,13 @@ pub(crate) enum Fetch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ApiFailure {
     SessionEnded,
-    Unreachable,
+    Unreachable { retry_after: Option<Duration> },
+    Rejected { status: u16 },
     Refused { status: u16 },
     Invalid,
 }
+
+const UNREACHABLE: ApiFailure = ApiFailure::Unreachable { retry_after: None };
 
 pub(crate) struct Api {
     session: Session,
@@ -44,18 +54,32 @@ pub(crate) struct Api {
 fn session_failure(error: AuthError) -> ApiFailure {
     match error {
         AuthError::SessionEnded | AuthError::SignedOut => ApiFailure::SessionEnded,
-        _ => ApiFailure::Unreachable,
+        _ => UNREACHABLE,
     }
 }
 
-fn refusal(status: StatusCode) -> ApiFailure {
-    if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
-        ApiFailure::Refused {
-            status: status.as_u16(),
-        }
-    } else {
-        ApiFailure::Unreachable
+fn failure(status: StatusCode, retry_after: Option<Duration>, body: &[u8]) -> ApiFailure {
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return ApiFailure::Unreachable { retry_after };
     }
+    let code = serde_json::from_slice::<Problem>(body)
+        .ok()
+        .and_then(|problem| problem.code);
+    let refused = code.is_some_and(|code| {
+        REFUSALS
+            .iter()
+            .any(|(refusal, known)| *refusal == status && *known == code)
+    });
+    let status = status.as_u16();
+    if refused {
+        ApiFailure::Refused { status }
+    } else {
+        ApiFailure::Rejected { status }
+    }
+}
+
+fn reply_failure(reply: &Reply) -> ApiFailure {
+    failure(reply.status, reply.retry_after, &reply.body)
 }
 
 fn usable_etag(reply: &Reply) -> Option<String> {
@@ -106,7 +130,7 @@ impl Api {
                 })
             }
             StatusCode::NOT_MODIFIED => Ok(Fetch::NotModified),
-            status => Err(refusal(status)),
+            _ => Err(reply_failure(&reply)),
         }
     }
 
@@ -134,7 +158,7 @@ impl Api {
             })
             .await?;
         if reply.status != StatusCode::OK {
-            return Err(refusal(reply.status));
+            return Err(reply_failure(&reply));
         }
         let response: CredentialsResponse =
             serde_json::from_slice(&reply.body).map_err(|_| ApiFailure::Invalid)?;
@@ -150,20 +174,74 @@ impl Api {
         F: Fn(Secret) -> Fut,
         Fut: Future<Output = Result<Reply, AuthError>> + 'a,
     {
-        let mut token = self.session.access_token().await.map_err(session_failure)?;
-        for _ in 0..ATTEMPTS {
-            let reply = send(token.clone())
-                .await
-                .map_err(|_| ApiFailure::Unreachable)?;
-            if reply.status != StatusCode::UNAUTHORIZED {
-                return Ok(reply);
-            }
-            token = self
-                .session
-                .refresh_after_rejection(&token)
-                .await
-                .map_err(session_failure)?;
+        let token = self.session.access_token().await.map_err(session_failure)?;
+        let reply = send(token.clone()).await.map_err(|_| UNREACHABLE)?;
+        if reply.status != StatusCode::UNAUTHORIZED {
+            return Ok(reply);
         }
-        Err(ApiFailure::Unreachable)
+        let token = self
+            .session
+            .refresh_after_rejection(&token)
+            .await
+            .map_err(session_failure)?;
+        let reply = send(token).await.map_err(|_| UNREACHABLE)?;
+        if reply.status == StatusCode::UNAUTHORIZED {
+            return Err(UNREACHABLE);
+        }
+        Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn classify(status: u16, code: Option<&str>) -> ApiFailure {
+        let body = match code {
+            Some(code) => json!({ "type": "about:blank", "status": status, "code": code }),
+            None => json!({ "error": "blocked" }),
+        };
+        failure(
+            StatusCode::from_u16(status).unwrap(),
+            Some(Duration::from_secs(7)),
+            body.to_string().as_bytes(),
+        )
+    }
+
+    #[test]
+    fn only_the_documented_account_refusals_count_as_refused() {
+        for (status, code) in [
+            (404, "account_not_found"),
+            (409, "credential_mode_unsupported"),
+            (409, "no_credentials"),
+            (409, "account_unusable"),
+        ] {
+            assert_eq!(classify(status, Some(code)), ApiFailure::Refused { status });
+        }
+        for (status, code) in [
+            (404, None),
+            (404, Some("no_credentials")),
+            (409, Some("account_not_found")),
+            (400, Some("invalid_body")),
+            (403, Some("console_forbidden")),
+            (408, Some("body_timeout")),
+            (413, None),
+        ] {
+            assert_eq!(classify(status, code), ApiFailure::Rejected { status });
+        }
+    }
+
+    #[test]
+    fn busy_and_failing_servers_are_unreachable_with_their_retry_after() {
+        for status in [429, 500, 503] {
+            assert_eq!(
+                classify(status, Some("unavailable")),
+                ApiFailure::Unreachable {
+                    retry_after: Some(Duration::from_secs(7))
+                }
+            );
+        }
     }
 }

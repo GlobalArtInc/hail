@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use crate::error::CoreError;
 use crate::events::{EventBus, EventSubscription};
 use crate::plain_settings::PlainSettings;
+use crate::provisioning::Registry;
 use crate::store::Store;
 
 const DATABASE_FILE: &str = "hail.db";
@@ -40,6 +41,7 @@ pub struct Core {
     store: Store,
     bus: EventBus,
     settings: PlainSettings,
+    provisioning: Registry,
 }
 
 impl Core {
@@ -77,6 +79,7 @@ impl Core {
             store,
             bus,
             settings,
+            provisioning: Registry::default(),
         })
     }
 
@@ -94,6 +97,10 @@ impl Core {
 
     pub(crate) fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub(crate) fn provisioning(&self) -> &Registry {
+        &self.provisioning
     }
 
     pub(crate) fn bus(&self) -> &EventBus {

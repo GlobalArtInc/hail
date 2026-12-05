@@ -15,15 +15,12 @@ use crate::provisioning::backoff::Backoff;
 use crate::provisioning::cache::Cache;
 use crate::provisioning::engine::AccountEngine;
 use crate::provisioning::plan::{Applied, Entry};
-use crate::provisioning::state::{
-    Cause, LineState, ProvisionedAccount, ProvisioningStatus, Shared,
-};
+use crate::provisioning::registry::Claim;
+use crate::provisioning::state::{Cause, LineState, ProvisioningStatus, Shared};
 use crate::provisioning::stream::Listener;
 use crate::provisioning::timer::{Sleep, Timer};
 
 const SCHEMA_VERSION: u32 = 1;
-const DEFAULT_GRACE_DAYS: u32 = 7;
-const SECONDS_PER_DAY: u64 = 86_400;
 const MAX_PROBLEMS: usize = 16;
 
 pub(crate) enum Command {
@@ -58,9 +55,10 @@ pub(crate) struct Parts {
     pub(crate) timer: Arc<dyn Timer>,
     pub(crate) intervals: Intervals,
     pub(crate) shared: Arc<Shared>,
+    pub(crate) claim: Claim,
 }
 
-struct AbortOnDrop(JoinHandle<()>);
+pub(super) struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -85,12 +83,15 @@ pub(crate) struct Actor {
     pub(super) entries: Vec<Entry>,
     pub(super) loaded: Option<Loaded>,
     pub(super) grace_expired: bool,
+    pub(super) failing: bool,
+    pub(super) status: ProvisioningStatus,
+    pub(super) problems: Vec<String>,
+    pub(super) listener: Option<AbortOnDrop>,
+    pub(super) asked: Option<Duration>,
+    pub(super) claim: Claim,
     failures: Backoff,
-    failing: bool,
+    line_failures: Backoff,
     next_sync: Instant,
-    status: ProvisioningStatus,
-    problems: Vec<String>,
-    listener: Option<AbortOnDrop>,
 }
 
 async fn revocation(revoked: &mut watch::Receiver<Option<Cause>>) -> Cause {
@@ -114,6 +115,9 @@ impl Actor {
             capabilities: client.capabilities().to_vec(),
             next_sync: parts.timer.now(),
             failures: Backoff::new(parts.intervals.retry_min, parts.intervals.retry_max),
+            line_failures: Backoff::new(parts.intervals.retry_min, parts.intervals.retry_max),
+            asked: None,
+            claim: parts.claim,
             session: parts.session,
             api: parts.api,
             cache: parts.cache,
@@ -235,8 +239,11 @@ impl Actor {
                 self.shared.revoke(Cause::SessionEnded);
                 return;
             }
-            Err(ApiFailure::Unreachable) => self.failed(None),
-            Err(ApiFailure::Refused { status }) => {
+            Err(ApiFailure::Unreachable { retry_after }) => {
+                self.asked = retry_after;
+                self.failed(None);
+            }
+            Err(ApiFailure::Rejected { status } | ApiFailure::Refused { status }) => {
                 self.failed(Some(format!(
                     "the profile request was refused with HTTP {status}"
                 )));
@@ -245,6 +252,7 @@ impl Actor {
                 self.failed(Some("the profile response is not valid".to_owned()));
             }
         }
+        self.retry_troubled_lines();
         self.publish();
     }
 
@@ -329,7 +337,37 @@ impl Actor {
         } else {
             ProvisioningStatus::Offline
         };
-        self.next_sync = self.timer.now() + self.failures.next_delay();
+        let delay = self.failures.next_delay().max(self.asked_delay());
+        self.asked = None;
+        self.next_sync = self.timer.now() + delay;
+    }
+
+    fn asked_delay(&self) -> Duration {
+        self.asked.unwrap_or_default().min(self.intervals.retry_max)
+    }
+
+    fn troubled(&self) -> bool {
+        self.states
+            .values()
+            .any(|state| matches!(state, LineState::NoCredentials | LineState::Failed(_)))
+            || self
+                .applied
+                .keys()
+                .any(|key| !self.states.contains_key(key))
+    }
+
+    fn retry_troubled_lines(&mut self) {
+        let asked = self.asked_delay();
+        self.asked = None;
+        if !self.troubled() {
+            self.line_failures.reset();
+            return;
+        }
+        if self.failing || self.grace_expired {
+            return;
+        }
+        let delay = self.line_failures.next_delay().max(asked);
+        self.next_sync = self.next_sync.min(self.timer.now() + delay);
     }
 
     fn reschedule(&mut self, connected: bool) {
@@ -337,95 +375,5 @@ impl Actor {
             let fallback = self.timer.now() + self.intervals.fallback_poll;
             self.next_sync = self.next_sync.min(fallback);
         }
-    }
-
-    fn grace_left(&self) -> Option<Duration> {
-        let loaded = self.loaded.as_ref()?;
-        let days = loaded
-            .profile
-            .policy
-            .offline_grace_days
-            .unwrap_or(DEFAULT_GRACE_DAYS);
-        let grace = Duration::from_secs(u64::from(days) * SECONDS_PER_DAY);
-        let away = self
-            .clock
-            .wall()
-            .duration_since(loaded.last_contact)
-            .unwrap_or_default();
-        Some(grace.saturating_sub(away))
-    }
-
-    fn grace_deadline(&self) -> Option<Instant> {
-        if !self.failing || self.grace_expired {
-            return None;
-        }
-        self.grace_left().map(|left| self.timer.now() + left)
-    }
-
-    async fn check_grace(&mut self) {
-        if self.grace_left() == Some(Duration::ZERO) {
-            self.pause().await;
-            self.publish();
-        }
-    }
-
-    async fn pause(&mut self) {
-        self.grace_expired = true;
-        self.status = ProvisioningStatus::GraceExpired;
-        self.suspend_lines().await;
-    }
-
-    async fn end(&mut self, cause: Cause) -> Result<(), AuthError> {
-        self.listener = None;
-        let complete = self.wipe().await;
-        self.status = match cause {
-            Cause::SignedOut => ProvisioningStatus::SignedOut { complete },
-            Cause::SessionEnded | Cause::SessionRevoked | Cause::DeviceRevoked => {
-                ProvisioningStatus::Revoked { complete }
-            }
-        };
-        self.publish();
-        let signed_out = self.session.sign_out().await;
-        if let Err(error) = &signed_out {
-            self.problem(format!("the session could not be signed out: {error}"));
-            self.publish();
-        }
-        match cause {
-            Cause::SignedOut => signed_out,
-            Cause::SessionEnded | Cause::SessionRevoked | Cause::DeviceRevoked => Ok(()),
-        }
-    }
-
-    pub(super) fn publish(&self) {
-        let accounts = self.accounts();
-        let status = self.status;
-        let problems = self.problems.clone();
-        self.shared.update(|snapshot| {
-            snapshot.status = status;
-            snapshot.accounts = accounts;
-            snapshot.problems = problems;
-        });
-    }
-
-    fn accounts(&self) -> Vec<ProvisionedAccount> {
-        self.entries
-            .iter()
-            .map(|entry| match entry {
-                Entry::Line { id, label } => ProvisionedAccount {
-                    id: Some(id.clone()),
-                    label: Some(label.clone()),
-                    state: if self.grace_expired {
-                        LineState::Paused
-                    } else {
-                        self.states.get(id).cloned().unwrap_or(LineState::Pending)
-                    },
-                },
-                Entry::NeedsUpdate { id, label, reason } => ProvisionedAccount {
-                    id: id.clone(),
-                    label: label.clone(),
-                    state: LineState::NeedsUpdate(reason.clone()),
-                },
-            })
-            .collect()
     }
 }
