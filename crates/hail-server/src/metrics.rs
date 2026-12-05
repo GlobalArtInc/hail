@@ -1,5 +1,6 @@
 use prometheus::{
-    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGaugeVec, Opts, Registry, TextEncoder,
+    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry,
+    TextEncoder,
 };
 use sqlx::PgPool;
 
@@ -8,6 +9,7 @@ pub struct Metrics {
     requests: IntCounterVec,
     duration: HistogramVec,
     pool_connections: IntGaugeVec,
+    dev_mode: IntGauge,
 }
 
 impl Metrics {
@@ -36,13 +38,23 @@ impl Metrics {
         )?;
         registry.register(Box::new(requests.clone()))?;
         registry.register(Box::new(duration.clone()))?;
+        let dev_mode = IntGauge::new(
+            "hail_dev_mode",
+            "1 while the server runs in development mode, 0 otherwise",
+        )?;
         registry.register(Box::new(pool_connections.clone()))?;
+        registry.register(Box::new(dev_mode.clone()))?;
         Ok(Metrics {
             registry,
             requests,
             duration,
             pool_connections,
+            dev_mode,
         })
+    }
+
+    pub fn set_dev_mode(&self, on: bool) {
+        self.dev_mode.set(i64::from(on));
     }
 
     pub fn observe_request(&self, route: &str, code: u16, seconds: f64) {

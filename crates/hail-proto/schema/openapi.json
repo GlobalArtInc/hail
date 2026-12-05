@@ -2068,14 +2068,165 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The server's sign-in page for the method"
+          },
           "302": {
-            "description": "Redirect to the redirect_uri with code and state"
+            "description": "Redirect to the registered redirect_uri with error, error_description, state and iss",
+            "headers": {
+              "Location": {
+                "description": "The redirect_uri with the error parameters",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
-              "application/json": {
+              "text/html": {
                 "schema": {
-                  "$ref": "#/components/schemas/OAuthError"
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unknown client or redirect_uri, or a malformed link; never redirected"
+          },
+          "429": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds after which the client may retry",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "crate::operations"
+        ]
+      },
+      "post": {
+        "operationId": "authorize_form",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "The sign-in page's form: client_id, auth_session and csrf_token, then the fields of the current step",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The next step, or the same step with an error"
+          },
+          "303": {
+            "description": "Redirect to the registered redirect_uri with code, state and iss, or with error, error_description, state and iss",
+            "headers": {
+              "Location": {
+                "description": "The redirect_uri with the result parameters",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unknown, expired or finished sign-in page, or a malformed form"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The form was already used or did not come from the sign-in page"
+          },
+          "408": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The form did not arrive in time"
+          },
+          "429": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds after which the client may retry",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The server failed before it knew where to send the result"
+          },
+          "503": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The server is busy; the page may repeat the form",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds after which the client may retry",
+                "schema": {
+                  "type": "string"
                 }
               }
             }

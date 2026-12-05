@@ -1,11 +1,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes, HttpBody, to_bytes};
 use axum::extract::{FromRef, MatchedPath, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -23,6 +23,14 @@ use crate::tokens::TokenMetrics;
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const READY_CACHE: Duration = Duration::from_secs(1);
 const UNMATCHED_ROUTE: &str = "unmatched";
+const METRICS_PATH: &str = "/metrics";
+const OPEN_WHILE_STARTING: [&str; 4] = [
+    "/healthz",
+    "/readyz",
+    discovery::DISCOVERY_PATH,
+    METRICS_PATH,
+];
+const STARTING_RETRY_AFTER_SECS: &str = "5";
 
 const STARTING: u8 = 0;
 const SERVING: u8 = 1;
@@ -57,6 +65,7 @@ pub async fn read_body(readers: &Semaphore, body: Body, limit: usize) -> Result<
 
 pub struct Readiness {
     phase: AtomicU8,
+    opened: AtomicBool,
     last_check: Mutex<Option<(Instant, bool)>>,
 }
 
@@ -64,12 +73,18 @@ impl Readiness {
     pub fn new() -> Readiness {
         Readiness {
             phase: AtomicU8::new(STARTING),
+            opened: AtomicBool::new(false),
             last_check: Mutex::new(None),
         }
     }
 
     pub fn set_serving(&self) {
+        self.opened.store(true, Ordering::SeqCst);
         self.phase.store(SERVING, Ordering::SeqCst);
+    }
+
+    fn has_served(&self) -> bool {
+        self.opened.load(Ordering::SeqCst)
     }
 
     pub fn set_draining(&self) {
@@ -119,7 +134,7 @@ fn base_routes(serve_metrics: bool) -> Router<AppState> {
         .route("/readyz", get(readyz))
         .route(discovery::DISCOVERY_PATH, get(discovery::discovery));
     if serve_metrics {
-        router.route("/metrics", get(metrics))
+        router.route(METRICS_PATH, get(metrics))
     } else {
         router
     }
@@ -156,12 +171,12 @@ pub fn app_router_with(
 }
 
 pub fn metrics_router(state: AppState) -> Router {
-    with_instrumentation(Router::new().route("/metrics", get(metrics)), state)
+    with_instrumentation(Router::new().route(METRICS_PATH, get(metrics)), state)
 }
 
 pub fn app_metrics_router(state: AppState, tokens: Arc<TokenMetrics>) -> Router {
     let router = Router::new()
-        .route("/metrics", get(metrics))
+        .route(METRICS_PATH, get(metrics))
         .layer(Extension(tokens));
     with_instrumentation(router, state)
 }
@@ -172,10 +187,30 @@ pub fn app_metrics_router_with(
     credentials: Arc<CredentialsMetrics>,
 ) -> Router {
     let router = Router::new()
-        .route("/metrics", get(metrics))
+        .route(METRICS_PATH, get(metrics))
         .layer(Extension(tokens))
         .layer(Extension(credentials));
     with_instrumentation(router, state)
+}
+
+pub fn closed_until_serving(router: Router, readiness: Arc<Readiness>) -> Router {
+    router.layer(middleware::from_fn_with_state(readiness, starting_gate))
+}
+
+async fn starting_gate(
+    State(readiness): State<Arc<Readiness>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if readiness.has_served() || OPEN_WHILE_STARTING.contains(&request.uri().path()) {
+        return next.run(request).await;
+    }
+    let mut response = unavailable("starting");
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_static(STARTING_RETRY_AFTER_SECS),
+    );
+    response
 }
 
 fn with_instrumentation(router: Router<AppState>, state: AppState) -> Router {
@@ -259,5 +294,47 @@ async fn metrics(
             tracing::error!(%error, "cannot encode metrics");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::routing::post;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn status(router: &Router, method: &str, path: &str) -> StatusCode {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        router.clone().oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn the_gate_opens_only_once_the_server_has_served() {
+        let readiness = Arc::new(Readiness::new());
+        let inner = Router::new()
+            .route("/healthz", get(healthz))
+            .route("/oauth/token", post(healthz));
+        let router = closed_until_serving(inner, readiness.clone());
+        assert_eq!(status(&router, "GET", "/healthz").await, StatusCode::OK);
+        assert_eq!(
+            status(&router, "POST", "/oauth/token").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        readiness.set_draining();
+        assert_eq!(
+            status(&router, "POST", "/oauth/token").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        readiness.set_serving();
+        readiness.set_draining();
+        assert_eq!(
+            status(&router, "POST", "/oauth/token").await,
+            StatusCode::OK
+        );
     }
 }

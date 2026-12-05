@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use hail_proto::Secret;
 use hail_proto::auth::{ChallengeRequest, ClientId};
 use hail_server::config::SigninConfig;
-use hail_server::store::signin_sessions::NewSigninSession;
+use hail_server::store::signin_sessions::{BrowserBinding, NewSigninSession};
 use hail_server::store::user_passwords::PasswordRecord;
 use signin_support::{PASSWORD, SigninHarness, code_of};
 use time::OffsetDateTime;
@@ -52,6 +52,11 @@ fn debug_output_of_sign_in_types_hides_passwords_hashes_and_sessions() {
         client_id: "hail-desktop".to_owned(),
         code_challenge: "C".repeat(43),
         device_id: None,
+        browser: Some(BrowserBinding {
+            redirect_uri: "http://127.0.0.1:5000/cb".to_owned(),
+            state: "state".to_owned(),
+            csrf_hash: [9; 32],
+        }),
         created_at: OffsetDateTime::now_utc(),
         expires_at: OffsetDateTime::now_utc(),
     };
@@ -63,7 +68,7 @@ fn debug_output_of_sign_in_types_hides_passwords_hashes_and_sessions() {
         "{record:?} {session:?} {request:?} {:?}",
         SigninConfig::default()
     );
-    for secret in [HASH, "argon2id$", PASSWORD, GUESS, "[7, 7"] {
+    for secret in [HASH, "argon2id$", PASSWORD, GUESS, "[7, 7", "[9, 9"] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
 }

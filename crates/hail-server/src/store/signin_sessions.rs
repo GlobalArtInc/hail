@@ -11,7 +11,8 @@ use super::{OrgScope, StoreError, column, one_affected};
 macro_rules! columns {
     () => {
         "id, method_id, user_id, step, client_id, code_challenge, device_id, \
-         credential_changed_at, failed_inputs, created_at, last_used_at, expires_at, finished_at"
+         credential_changed_at, failed_inputs, created_at, last_used_at, expires_at, finished_at, \
+         redirect_uri, state"
     };
 }
 
@@ -30,6 +31,8 @@ pub struct SigninSession {
     pub last_used_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub finished_at: Option<OffsetDateTime>,
+    pub redirect_uri: Option<String>,
+    pub state: Option<String>,
 }
 
 impl SigninSession {
@@ -52,7 +55,27 @@ impl SigninSession {
             last_used_at: column(row, "last_used_at")?,
             expires_at: column(row, "expires_at")?,
             finished_at: column(row, "finished_at")?,
+            redirect_uri: column(row, "redirect_uri")?,
+            state: column(row, "state")?,
         })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct BrowserBinding {
+    pub redirect_uri: String,
+    pub state: String,
+    pub csrf_hash: TokenHash,
+}
+
+impl fmt::Debug for BrowserBinding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BrowserBinding")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("state", &self.state)
+            .field("csrf_hash", &"<redacted>")
+            .finish()
     }
 }
 
@@ -64,6 +87,7 @@ pub struct NewSigninSession {
     pub client_id: String,
     pub code_challenge: String,
     pub device_id: Option<Uuid>,
+    pub browser: Option<BrowserBinding>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -77,6 +101,7 @@ impl fmt::Debug for NewSigninSession {
             .field("step", &self.step)
             .field("client_id", &self.client_id)
             .field("device_id", &self.device_id)
+            .field("browser", &self.browser)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -95,10 +120,12 @@ pub async fn insert<'c>(
     scope: &OrgScope,
     session: &NewSigninSession,
 ) -> Result<SigninSession, StoreError> {
+    let browser = session.browser.as_ref();
     let row = sqlx::query(concat!(
         "insert into signin_session (id, org_id, session_hash, method_id, step, client_id, ",
-        "code_challenge, device_id, created_at, last_used_at, expires_at) ",
-        "values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10) returning ",
+        "code_challenge, device_id, created_at, last_used_at, expires_at, ",
+        "redirect_uri, state, csrf_hash) ",
+        "values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13) returning ",
         columns!()
     ))
     .bind(Uuid::now_v7())
@@ -111,6 +138,9 @@ pub async fn insert<'c>(
     .bind(session.device_id)
     .bind(session.created_at)
     .bind(session.expires_at)
+    .bind(browser.map(|browser| browser.redirect_uri.as_str()))
+    .bind(browser.map(|browser| browser.state.as_str()))
+    .bind(browser.map(|browser| browser.csrf_hash.as_slice()))
     .fetch_one(db)
     .await?;
     SigninSession::from_row(&row)
@@ -201,6 +231,29 @@ pub async fn advance<'c>(
     .execute(db)
     .await?;
     one_affected(result)
+}
+
+pub async fn rotate_csrf<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+    presented: &TokenHash,
+    next: &TokenHash,
+    now: OffsetDateTime,
+) -> Result<bool, StoreError> {
+    let result = sqlx::query(
+        "update signin_session set csrf_hash = $4 \
+         where org_id = $1 and id = $2 and csrf_hash = $3 \
+         and finished_at is null and expires_at > $5",
+    )
+    .bind(scope.org_id())
+    .bind(id)
+    .bind(presented.as_slice())
+    .bind(next.as_slice())
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn finish<'c>(
