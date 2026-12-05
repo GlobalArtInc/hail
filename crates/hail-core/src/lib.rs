@@ -1,3 +1,4 @@
+pub mod auth;
 mod core;
 mod error;
 mod events;

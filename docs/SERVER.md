@@ -63,8 +63,16 @@ The user types a server address (`hail.example.com`, a full URL) or a work e-mai
 
 1. URL or host: `GET https://<host>/.well-known/hail` (redirects followed only within HTTPS).
 2. E-mail `user@example.com`: `https://example.com/.well-known/hail`, then DNS SRV
-   `_hail._tcp.example.com` → host, then step 1.
+   `_hail._tcp.example.com` → host, then step 1. The client tries at most 3 SRV targets, lowest
+   priority first and, within a priority, the higher weight first (a fixed order, not RFC 2782's random
+   pick). Whole discovery gives up after 60 seconds.
 3. Pre-set by MDM / managed app config, QR code or `hail://connect?server=...` link (stage 3).
+
+A document is accepted only from its issuer's own origin: the origin that finally serves it (after
+redirects) must equal the origin of `issuer`. So the e-mail domain, or an SRV target, either serves a
+document naming itself as issuer or redirects over HTTPS (at most 3 hops) to the issuer's own
+`/.well-known/hail`; a document naming another issuer is rejected. The client checks `api` and
+`min_client_version` before it uses the API (C7, not the sign-in client).
 
 The discovery document is public, cacheable for 5 minutes, and contains no secrets. Its shape is final
 from stage 1; a stage 1 server lists only `local`. Hail servers always emit `dev_mode`. Endpoints are
@@ -192,6 +200,9 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
   180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+  The client forgets the refresh token on sign-out even when revocation fails (no network); that
+  failure is reported and means the session stays live on the server until it expires or the device is
+  revoked from the admin console.
 - Device: created or reused when tokens are issued for an app client; `device_id` returned in the token
   response; mutable data through `PUT /api/v1/me/device` (§12 C-5). Stage 2 adds the device's HPKE key
   and push handle. Stage 3 adds a signing key (P-256, in Secure Enclave / TPM / StrongBox when
@@ -287,7 +298,8 @@ account leave no event.
    `/oauth/authorize?response_type=code&client_id=hail-desktop&method=<id>&redirect_uri=http://127.0.0.1:<port>/cb&state=...&code_challenge=...&code_challenge_method=S256&device_id=<stored id, if any>`.
    iOS uses `ASWebAuthenticationSession` with a callback scheme; Android (stage 3) Custom Tabs with a
    verified App Link (`https://<server>/app/callback`).
-3. Stage 1: the server shows its own password page. Stage 3 OIDC: the server, as confidential relying
+3. Stage 1: the server shows its own password page. It accepts any password method, including
+   methods discovery lists with `flow: challenge`, so a client may offer browser sign-in for them. Stage 3 OIDC: the server, as confidential relying
    party, redirects to the IdP with its own PKCE and nonce; the IdP returns to
    `/oauth/callback/<id>`; the server validates the ID token and maps the identity.
 4. The server redirects to the loopback URI with a one-time Hail code; the client exchanges code +
