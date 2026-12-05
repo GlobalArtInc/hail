@@ -372,7 +372,7 @@ no secret, push handle or HPKE key.
 - `action` is a stable code; the console turns known codes into text and shows other codes as "Other event".
   Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `credentials.delivered`,
   `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`, `user.updated`, `user.disabled`,
-  `user.enabled`, `user.unlocked`, `user.password_reset`, `account_order.updated`, `group.created`,
+  `user.enabled`, `user.unlocked`, `password_reset`, `account_order.updated`, `group.created`,
   `group.updated`, `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`,
   `sip_server.updated`, `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`,
   `assignment.created`, `assignment.updated`, `assignment.deleted`, `method.updated`,
