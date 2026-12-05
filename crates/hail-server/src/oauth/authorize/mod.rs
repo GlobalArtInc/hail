@@ -25,7 +25,9 @@ use page::Notice;
 use params::Params;
 use redirect::Back;
 
-pub use redirect::{CONSOLE_CALLBACK_PATH, DESKTOP_CALLBACK_PATH, IOS_REDIRECT_URI};
+pub use redirect::{
+    CONSOLE_CALLBACK_PATH, DESKTOP_CALLBACK_PATH, IOS_REDIRECT_URI, console_redirect_uri,
+};
 
 pub const ENDPOINT_AUTHORIZE: &str = "authorize";
 const INVALID_REQUEST: &str = "invalid_request";

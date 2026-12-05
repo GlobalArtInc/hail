@@ -29,7 +29,7 @@ impl Session {
         self.revoked_at.is_none() && now < self.expires_at
     }
 
-    fn from_row(row: &PgRow) -> Result<Session, StoreError> {
+    pub(super) fn from_row(row: &PgRow) -> Result<Session, StoreError> {
         Ok(Session {
             id: column(row, "id")?,
             user_id: column(row, "user_id")?,

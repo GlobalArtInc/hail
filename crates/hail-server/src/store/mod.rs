@@ -3,6 +3,7 @@ pub mod assignments;
 pub mod audit;
 pub mod auth_methods;
 pub mod authorization_codes;
+pub mod console_sessions;
 pub mod devices;
 mod error;
 pub mod groups;

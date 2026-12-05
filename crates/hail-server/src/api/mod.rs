@@ -43,7 +43,7 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-async fn never_cached(mut response: Response) -> Response {
+pub(crate) async fn never_cached(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
     headers.insert(header::PRAGMA, HeaderValue::from_static(NO_CACHE));
