@@ -337,6 +337,33 @@ fn audio_devices_are_checked_before_they_reach_the_engine() {
     });
 }
 
+#[test]
+fn a_device_change_applies_even_when_nobody_waits_for_the_reply() {
+    let _guard = exclusive();
+    let files = files();
+    let bench = audio_bench(&files);
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    block_on(async {
+        bench
+            .engine
+            .submit_test(Box::new(move || {
+                hold.recv().expect("the test releases the engine");
+            }))
+            .expect("queued");
+        let reply = bench
+            .engine
+            .set_audio_device(AudioRole::Playback, &named(&files.other_sink))
+            .expect("queued");
+        drop(reply);
+        release.send(()).expect("the engine is waiting");
+        assert_eq!(
+            engine_config(&bench.engine, AudioRole::Playback).await.1,
+            text(&files.other_sink)
+        );
+        bench.engine.shutdown().await;
+    });
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn platform_device_names_fit_the_driver() {
