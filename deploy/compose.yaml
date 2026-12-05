@@ -1,0 +1,139 @@
+name: hail
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: hail
+      POSTGRES_DB: hail
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "hail", "--dbname", "hail"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  server:
+    image: ${HAIL_IMAGE:?set HAIL_IMAGE to the server image, for example in deploy/.env}
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: keep-id:uid=65532,gid=65532
+    environment:
+      HAIL_SERVER_PUBLIC_URL: ${HAIL_PUBLIC_URL:?set HAIL_PUBLIC_URL to the public https URL of the server}
+      HAIL_SERVER_TRUSTED_PROXIES: ${HAIL_TRUSTED_PROXIES:-}
+      HAIL_DATABASE_URL_FILE: /run/secrets/database_url
+      HAIL_SECRETS_KEK_FILE: /run/secrets/kek
+      HAIL_LOG_FORMAT: json
+    secrets:
+      - database_url
+      - kek
+    ports:
+      - "${HAIL_BIND:-127.0.0.1}:${HAIL_PORT:-8080}:8080"
+    networks:
+      - backend
+      - edge
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/hail-server", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+  admin-init:
+    image: ${HAIL_IMAGE:?set HAIL_IMAGE to the server image, for example in deploy/.env}
+    profiles:
+      - tools
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: keep-id:uid=65532,gid=65532
+    environment:
+      HAIL_DATABASE_URL_FILE: /run/secrets/database_url
+      HAIL_SECRETS_KEK_FILE: /run/secrets/kek
+    secrets:
+      - database_url
+      - kek
+      - admin_password
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - admin
+      - init
+      - --email
+      - ${HAIL_ADMIN_EMAIL:?set HAIL_ADMIN_EMAIL to the first administrator's e-mail address}
+      - --password-file
+      - /run/secrets/admin_password
+
+  cli:
+    image: ${HAIL_IMAGE:?set HAIL_IMAGE to the server image, for example in deploy/.env}
+    profiles:
+      - tools
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: keep-id:uid=65532,gid=65532
+    environment:
+      HAIL_DATABASE_URL_FILE: /run/secrets/database_url
+      HAIL_SECRETS_KEK_FILE: /run/secrets/kek
+    secrets:
+      - database_url
+      - kek
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+networks:
+  backend:
+    internal: true
+  edge: {}
+
+volumes:
+  postgres-data: {}
+
+secrets:
+  postgres_password:
+    file: ${HAIL_SECRETS_DIR:?set HAIL_SECRETS_DIR to the directory made by deploy/make-secrets.sh}/postgres_password
+  database_url:
+    file: ${HAIL_SECRETS_DIR:?set HAIL_SECRETS_DIR to the directory made by deploy/make-secrets.sh}/database_url
+  kek:
+    file: ${HAIL_SECRETS_DIR:?set HAIL_SECRETS_DIR to the directory made by deploy/make-secrets.sh}/kek
+  admin_password:
+    file: ${HAIL_SECRETS_DIR:?set HAIL_SECRETS_DIR to the directory made by deploy/make-secrets.sh}/admin_password
