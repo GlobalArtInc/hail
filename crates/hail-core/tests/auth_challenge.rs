@@ -250,3 +250,38 @@ async fn a_redirect_from_the_token_endpoint_is_not_followed() {
     );
     assert_eq!(harness.server.fake.elsewhere_hits.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_busy_server_keeps_the_step_so_the_same_answer_can_be_sent_again() {
+    let script = Script {
+        challenge: vec![
+            (200, credentials_step()),
+            (503, json!({ "error": "temporarily_unavailable" })),
+            (200, code_reply()),
+        ],
+        ..Script::default()
+    };
+    let harness = Harness::new(script).await;
+    let server = harness
+        .client
+        .discover(&harness.server.url())
+        .await
+        .unwrap();
+    let mut signin = harness.client.challenge(&server, "local").unwrap();
+    signin.begin().await.unwrap();
+    let answer = || inputs(&[("username", "ada"), ("password", PASSWORD)]);
+    let busy = signin.answer(answer()).await.err();
+    assert!(
+        matches!(
+            &busy,
+            Some(AuthError::OAuth {
+                code: OAuthErrorCode::TemporarilyUnavailable,
+                ..
+            })
+        ),
+        "{busy:?}"
+    );
+    let session = signed_in(signin.answer(answer()).await.unwrap());
+    assert_eq!(session.access_token().await.unwrap().expose(), "access-1");
+    assert_eq!(harness.challenges()[2]["auth_session"], "session-0");
+}

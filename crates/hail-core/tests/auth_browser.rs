@@ -1,10 +1,10 @@
 mod auth_support;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use auth_support::browser::{Callback, CallbackBrowser, send_raw};
+use auth_support::browser::{Callback, CallbackBrowser, SlowOpener, send_raw};
 use auth_support::{
     CODE, FAILURE_PAGE, FakeSrv, Harness, SUCCESS_PAGE, Script, config, deps, lock, method, s256,
 };
@@ -118,6 +118,8 @@ async fn requests_other_than_the_callback_end_the_listener() {
         Callback::SecondHost,
         Callback::WrongHost,
         Callback::Oversized,
+        Callback::DuplicateCode,
+        Callback::DuplicateState,
     ] {
         let (harness, _, outcome) = run(callback).await;
         assert_eq!(outcome, Err(AuthError::Callback(CallbackError::Malformed)));
@@ -170,4 +172,49 @@ async fn the_browser_wait_ends_after_the_timeout() {
         Some(AuthError::BrowserTimeout)
     );
     assert_eq!(send_raw(port, "GET /cb HTTP/1.1\r\n\r\n"), "");
+}
+
+async fn with_slow_opener(callback: Callback) -> Result<(), AuthError> {
+    let harness = Harness::new(Script {
+        methods: vec![method("sso", "browser")],
+        ..Script::default()
+    })
+    .await;
+    let (release, released) = std::sync::mpsc::channel();
+    let opener = Arc::new(SlowOpener {
+        inner: CallbackBrowser::new(&harness.server.fake, callback),
+        release: Mutex::new(released),
+    });
+    let mut short = config(Transport::TlsOrLoopbackHttp);
+    short.browser_timeout = Duration::from_secs(1);
+    let client = AuthClient::new(
+        short,
+        deps(
+            Arc::new(MemorySecretStore::new()),
+            Arc::new(ManualClock::new()),
+            opener,
+            Arc::new(FakeSrv::default()),
+        ),
+    )
+    .unwrap();
+    let server = client.discover(&harness.server.url()).await.unwrap();
+    let signin = client.browser(&server, "sso").await.unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), signin.complete())
+        .await
+        .expect("the sign-in waited for the browser opener");
+    drop(release);
+    outcome.map(drop)
+}
+
+#[tokio::test]
+async fn a_callback_is_accepted_while_the_browser_opener_is_still_running() {
+    assert_eq!(with_slow_opener(Callback::Code).await, Ok(()));
+}
+
+#[tokio::test]
+async fn the_browser_timeout_covers_an_opener_that_does_not_return() {
+    assert_eq!(
+        with_slow_opener(Callback::Nothing).await,
+        Err(AuthError::BrowserTimeout)
+    );
 }

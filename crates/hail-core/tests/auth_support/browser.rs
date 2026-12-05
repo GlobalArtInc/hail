@@ -19,6 +19,8 @@ pub enum Callback {
     SecondHost,
     WrongHost,
     Oversized,
+    DuplicateCode,
+    DuplicateState,
     Nothing,
 }
 
@@ -99,6 +101,24 @@ impl CallbackBrowser {
                     ("iss", issuer)
                 ])
             ),
+            Callback::DuplicateCode => format!(
+                "/cb?{}",
+                query(&[
+                    ("code", CODE),
+                    ("code", "other"),
+                    ("state", state),
+                    ("iss", issuer)
+                ])
+            ),
+            Callback::DuplicateState => format!(
+                "/cb?{}",
+                query(&[
+                    ("code", CODE),
+                    ("state", state),
+                    ("state", state),
+                    ("iss", issuer)
+                ])
+            ),
             Callback::WrongPath => format!(
                 "/other?{}",
                 query(&[("code", CODE), ("state", state), ("iss", issuer)])
@@ -138,6 +158,19 @@ impl BrowserOpener for CallbackBrowser {
         if let Some(head) = self.head(port, &params["state"]) {
             *lock(&self.answer) = Some(std::thread::spawn(move || send_raw(port, &head)));
         }
+        Ok(())
+    }
+}
+
+pub struct SlowOpener {
+    pub inner: Arc<CallbackBrowser>,
+    pub release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl BrowserOpener for SlowOpener {
+    fn open(&self, url: &Url) -> Result<(), BrowserOpenError> {
+        self.inner.open(url)?;
+        let _released = lock(&self.release).recv_timeout(std::time::Duration::from_secs(30));
         Ok(())
     }
 }

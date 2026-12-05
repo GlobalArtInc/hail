@@ -221,4 +221,7 @@ async fn a_sign_in_that_cannot_store_its_refresh_token_fails() {
             "no keychain".to_owned()
         )))
     );
+    let revokes = lock(&harness.server.fake.revokes).clone();
+    assert_eq!(revokes.len(), 1);
+    assert_eq!(revokes[0]["token"], "refresh-1");
 }

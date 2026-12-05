@@ -23,6 +23,8 @@ pub struct Script {
     pub token_redirect: bool,
     pub refresh_failure: Option<(u16, &'static str)>,
     pub refresh_delay: Duration,
+    pub token_type: &'static str,
+    pub expires_in: u64,
 }
 
 impl Default for Script {
@@ -37,6 +39,8 @@ impl Default for Script {
             token_redirect: false,
             refresh_failure: None,
             refresh_delay: Duration::from_millis(50),
+            token_type: "Bearer",
+            expires_in: 600,
         }
     }
 }
@@ -127,10 +131,14 @@ impl Fake {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let refresh = format!("refresh-{generation}");
         *lock(&self.refresh_token) = Some(refresh.clone());
+        let (token_type, expires_in) = {
+            let script = lock(&self.script);
+            (script.token_type, script.expires_in)
+        };
         json!({
             "access_token": format!("access-{generation}"),
-            "token_type": "Bearer",
-            "expires_in": 600,
+            "token_type": token_type,
+            "expires_in": expires_in,
             "refresh_token": refresh,
             "device_id": "device-1"
         })
