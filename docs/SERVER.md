@@ -241,10 +241,12 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   key (after the old one was deleted) starts every counter and known network afresh. A key reference
   whose secret is missing stops the start.
 - **Lock order.** Every sign-in path takes row locks in this order: `signin_session`, `user_password`,
-  sign-in codes, `app_user`, `device`, `session`, `refresh_family`, `signin_failure` (network counter
-  before name counter), `known_network`. A password reset or change takes `user_password` first; a code
-  exchange does not touch `user_password`. Every new path, such as admin disable and unlock (ROADMAP
-  S11b), must follow this order.
+  sign-in codes, `app_user`, `device`, `session`, `refresh_family`, `event_stream`, `signin_failure`
+  (network counter before name counter), `known_network`. A password reset or change takes
+  `user_password` first; a code exchange does not touch `user_password`. Every new path, such as admin
+  disable and unlock (ROADMAP S11b), must follow this order. `event_stream` rows are taken when an
+  event is written: after every row the change itself locks, and in user id order when one transaction
+  writes events for several users.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -447,6 +449,49 @@ unscoped query compiles) until stage 4 adds real tenants.
   `label`; raw server settings are never copied into it.
 - WebSocket events: `profile_changed`, `session_revoked`, `device_revoked`, `directory_changed`,
   `resync`, `push_test` (stage 2), `call_log_changed` (stage 3). Resumable by last event id (§12 C-9).
+
+#### Event stream
+
+- **Journal.** An event is a row in `event`, written in the same transaction as the change it reports,
+  so a rolled-back change leaves no event and a committed one always has its event. Each user has a
+  counter in `event_stream`; the event id is the next value of that counter, taken under the row lock,
+  so ids of one user are committed in order and without gaps. An insert into `event` sends
+  `NOTIFY hail_events` with the user id as the only payload. Events are kept for 24 hours
+  (`created_at` is the clock time of the insert); one replica at a time deletes older ones every 10
+  minutes. `data` is a JSON object of at most 4 KiB and never carries secrets.
+- **Who writes what.** Revoking a session (sign-out, refresh token reuse, code reuse, a new session on
+  the same device, password reset or forced change, disabling the user) writes `session_revoked` for
+  that session. Revoking a device writes `device_revoked` for that device, then `session_revoked` for
+  its sessions. `profile_changed` and `directory_changed` are written through the same store function
+  by the paths that change profiles and the directory (admin API, ROADMAP S11b and S12).
+- **Audience.** Every event belongs to one user. `session_revoked` is delivered only to streams of
+  that session and `device_revoked` only to streams of that device; other events go to every stream of
+  the user. Console sessions get no device events.
+- **Delivery.** Each replica keeps one connection with `LISTEN hail_events`. A notification wakes the
+  streams of that user on the replica, and each stream reads its next events from the journal (at most
+  64 per read). After the listener reconnects, every stream rereads. Every 30 s a stream also checks
+  that its session, device and user are live and rereads the journal, so a missed notification or a
+  revocation made outside the server ends the stream within 30 s.
+- **Handshake.** `Authorization: Bearer` only; a query with `access_token` is 400 `invalid_request`.
+  The same checks as every `/api/v1` request apply before the upgrade (401, 400 for the `Hail-Client`
+  header). A request with an `Origin` header other than the issuer's origin is 403 `forbidden_origin`;
+  native clients send none. A request that is not a WebSocket upgrade is 400 or 426
+  `websocket_required`, a repeated query parameter 400 `invalid_request`. An unknown, malformed or
+  expired `last_event_id` gets `resync` (with `data.reason` `unknown_last_event_id` or
+  `expired_last_event_id` and the current last id) before the stream continues.
+- **Limits per replica.** 2 streams per session, 10 per user (429 `too_many_connections` with
+  `Retry-After: 5`), 10 000 in total and none while shutting down (503 `unavailable`). Clients send no
+  data messages; frames and messages from the client are limited to 4 KiB.
+- **Liveness and slow clients.** The server pings every 30 s and closes a stream that has sent nothing
+  for 70 s. A frame that the client does not take within 10 s ends the stream: the server holds at most
+  one read of the journal and 64 KiB of outgoing frames per stream, never a growing queue. The client
+  reconnects with its last event id and loses nothing that is still kept.
+- **Close codes.** 4001 when the access token expires (at its `exp` plus the 30 s clock leeway the API
+  accepts), 4003 after `session_revoked` or when the periodic check finds the session, device or user
+  no longer live, 1001 on server shutdown and idle timeout, 1003 for a data message from the client,
+  1008 for a client that does not keep up, 1009 for a frame over the limit, 1011 when the journal
+  cannot be read. Shutdown closes every stream with 1001 before the database pool closes, within
+  `server.shutdown_timeout_secs`.
 
 ### 6.1 SIP profile field reference (from the Bria Solo dashboard)
 
