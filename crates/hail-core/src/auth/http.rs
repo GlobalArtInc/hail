@@ -3,9 +3,12 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hail_proto::Secret;
 use hail_proto::auth::OAuthError;
 use hail_proto::client::{ClientInfo, HEADER_NAME};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
+use reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_TYPE, ETAG, HeaderValue, IF_NONE_MATCH, LOCATION, RETRY_AFTER,
+};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use rustls::pki_types::CertificateDer;
@@ -21,19 +24,31 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
+const BEARER: &str = "Bearer ";
 
 pub(crate) struct Http {
     client: Client,
     transport: Transport,
     trust_anchors: usize,
     hail_client: HeaderValue,
+    tls: Arc<rustls::ClientConfig>,
 }
 
 pub(crate) struct Reply {
     pub(crate) status: StatusCode,
     pub(crate) location: Option<String>,
     pub(crate) retry_after: Option<Duration>,
+    pub(crate) etag: Option<String>,
     pub(crate) body: Zeroizing<Vec<u8>>,
+}
+
+pub(crate) fn bearer(token: &Secret) -> Result<HeaderValue, AuthError> {
+    let mut text = Zeroizing::new(String::with_capacity(BEARER.len() + token.expose().len()));
+    text.push_str(BEARER);
+    text.push_str(token.expose());
+    let mut value = HeaderValue::from_str(&text).map_err(|_| AuthError::UnsupportedToken)?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 fn tls_config(
@@ -113,8 +128,9 @@ impl Http {
         let hail_client = HeaderValue::from_str(&header)
             .map_err(|_| AuthError::InvalidConfig("client_info cannot be encoded"))?;
         let (tls, trust_anchors) = tls_config(extra_roots)?;
+        let tls = Arc::new(tls);
         let client = Client::builder()
-            .use_preconfigured_tls(tls)
+            .use_preconfigured_tls(rustls::ClientConfig::clone(&tls))
             .https_only(transport == Transport::Tls)
             .redirect(Policy::none())
             .referer(false)
@@ -129,7 +145,16 @@ impl Http {
             transport,
             trust_anchors,
             hail_client,
+            tls,
         })
+    }
+
+    pub(crate) fn hail_client(&self) -> &HeaderValue {
+        &self.hail_client
+    }
+
+    pub(crate) fn tls(&self) -> Arc<rustls::ClientConfig> {
+        Arc::clone(&self.tls)
     }
 
     pub(crate) fn check(&self, url: &Url) -> Result<(), AuthError> {
@@ -150,7 +175,49 @@ impl Http {
     pub(crate) async fn get(&self, url: &Url, endpoint: &'static str) -> Result<Reply, AuthError> {
         self.check(url)?;
         let request = self.client.get(url.clone()).header(ACCEPT, JSON);
-        self.send(request, endpoint).await
+        self.send(request, endpoint, MAX_RESPONSE_BYTES).await
+    }
+
+    pub(crate) async fn get_api(
+        &self,
+        url: &Url,
+        endpoint: &'static str,
+        token: &Secret,
+        if_none_match: Option<&str>,
+        limit: usize,
+    ) -> Result<Reply, AuthError> {
+        self.check(url)?;
+        let mut request = self
+            .client
+            .get(url.clone())
+            .header(ACCEPT, JSON)
+            .header(AUTHORIZATION, bearer(token)?)
+            .header(HEADER_NAME, self.hail_client.clone());
+        if let Some(tag) = if_none_match {
+            let tag = HeaderValue::from_str(tag).map_err(|_| AuthError::Unencodable)?;
+            request = request.header(IF_NONE_MATCH, tag);
+        }
+        self.send(request, endpoint, limit).await
+    }
+
+    pub(crate) async fn post_api(
+        &self,
+        url: &Url,
+        endpoint: &'static str,
+        token: &Secret,
+        body: &'static str,
+        limit: usize,
+    ) -> Result<Reply, AuthError> {
+        self.check(url)?;
+        let request = self
+            .client
+            .post(url.clone())
+            .header(CONTENT_TYPE, JSON)
+            .header(ACCEPT, JSON)
+            .header(AUTHORIZATION, bearer(token)?)
+            .header(HEADER_NAME, self.hail_client.clone())
+            .body(body);
+        self.send(request, endpoint, limit).await
     }
 
     pub(crate) async fn post_form(
@@ -168,13 +235,14 @@ impl Http {
             .header(ACCEPT, JSON)
             .header(HEADER_NAME, self.hail_client.clone())
             .body(body);
-        self.send(request, endpoint).await
+        self.send(request, endpoint, MAX_RESPONSE_BYTES).await
     }
 
     async fn send(
         &self,
         request: RequestBuilder,
         endpoint: &'static str,
+        limit: usize,
     ) -> Result<Reply, AuthError> {
         let transport = |error: reqwest::Error| AuthError::Transport {
             endpoint,
@@ -184,7 +252,7 @@ impl Http {
         let too_large = AuthError::ResponseTooLarge { endpoint };
         if response
             .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+            .is_some_and(|length| length > limit as u64)
         {
             return Err(too_large);
         }
@@ -198,11 +266,20 @@ impl Http {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok())
             .map(Duration::from_secs);
+        let etag = headers
+            .get(ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
         let status = response.status();
-        let mut body = Zeroizing::new(Vec::with_capacity(MAX_RESPONSE_BYTES));
+        let mut body = Zeroizing::new(Vec::with_capacity(limit.min(MAX_RESPONSE_BYTES)));
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() > limit {
                 return Err(too_large);
+            }
+            if body.capacity() < body.len() + chunk.len() {
+                let mut grown = Zeroizing::new(Vec::with_capacity(limit));
+                grown.extend_from_slice(&body);
+                body = grown;
             }
             body.extend_from_slice(&chunk);
         }
@@ -210,6 +287,7 @@ impl Http {
             status,
             location,
             retry_after,
+            etag,
             body,
         })
     }

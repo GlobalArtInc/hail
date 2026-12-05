@@ -92,6 +92,14 @@ impl Core {
         &self.handle
     }
 
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(crate) fn bus(&self) -> &EventBus {
+        &self.bus
+    }
+
     pub async fn shutdown(mut self) -> Result<(), CoreError> {
         self.bus.close();
         let stored = self.store.close().await;

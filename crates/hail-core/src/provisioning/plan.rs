@@ -1,0 +1,217 @@
+use std::collections::BTreeMap;
+
+use hail_proto::capabilities::Capability;
+use hail_proto::profile::{AccountState, Profile};
+use hail_proto::tolerant::UpdateReason;
+
+use crate::provisioning::engine::{Line, LinePolicy};
+
+const MAX_ID_LEN: usize = 128;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Entry {
+    Line {
+        id: String,
+        label: String,
+    },
+    NeedsUpdate {
+        id: Option<String>,
+        label: Option<String>,
+        reason: UpdateReason,
+    },
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Desired {
+    pub(crate) lines: BTreeMap<String, Line>,
+    pub(crate) entries: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Applied {
+    pub(crate) line: Line,
+    pub(crate) healthy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    Remove(String),
+    Apply(String),
+}
+
+pub(crate) fn usable_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && id != "."
+        && id != ".."
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
+}
+
+pub(crate) fn desired(profile: &Profile, capabilities: &[Capability]) -> Desired {
+    let policy = LinePolicy::from_policy(&profile.policy);
+    let mut desired = Desired::default();
+    for state in profile.account_states(capabilities) {
+        match state {
+            AccountState::Ready(account) => {
+                let label = account.sip_server.label().to_owned();
+                if !usable_id(&account.id) || desired.lines.contains_key(&account.id) {
+                    desired.entries.push(Entry::NeedsUpdate {
+                        id: Some(account.id.clone()),
+                        label: Some(label),
+                        reason: UpdateReason::Malformed,
+                    });
+                    continue;
+                }
+                desired.entries.push(Entry::Line {
+                    id: account.id.clone(),
+                    label,
+                });
+                desired.lines.insert(
+                    account.id.clone(),
+                    Line {
+                        account: account.clone(),
+                        policy: policy.clone(),
+                    },
+                );
+            }
+            AccountState::NeedsUpdate(update) => desired.entries.push(Entry::NeedsUpdate {
+                id: update.id,
+                label: update.label,
+                reason: update.reason,
+            }),
+        }
+    }
+    desired
+}
+
+pub(crate) fn changes(
+    applied: &BTreeMap<String, Applied>,
+    desired: &BTreeMap<String, Line>,
+) -> Vec<Change> {
+    let removals = applied
+        .keys()
+        .filter(|key| !desired.contains_key(*key))
+        .map(|key| Change::Remove(key.clone()));
+    let applies = desired
+        .iter()
+        .filter(|(key, line)| {
+            applied
+                .get(*key)
+                .is_none_or(|current| !current.healthy || current.line != **line)
+        })
+        .map(|(key, _)| Change::Apply(key.clone()));
+    removals.chain(applies).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn account(id: &str, domain: &str, requires: &[&str]) -> serde_json::Value {
+        json!({
+            "id": id,
+            "aor": format!("sip:{id}@{domain}"),
+            "credential_mode": "static",
+            "requires": requires,
+            "sip_server": { "id": "pbx", "domain": domain }
+        })
+    }
+
+    fn profile(accounts: Vec<serde_json::Value>) -> Profile {
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "organisation": { "name": "Example" },
+            "policy": {},
+            "accounts": accounts
+        }))
+        .unwrap()
+    }
+
+    fn applied(profile: &Profile, healthy: bool) -> BTreeMap<String, Applied> {
+        desired(profile, &[])
+            .lines
+            .into_iter()
+            .map(|(key, line)| (key, Applied { line, healthy }))
+            .collect()
+    }
+
+    #[test]
+    fn new_changed_failed_and_dropped_accounts_produce_their_changes() {
+        let before = profile(vec![
+            account("same", "a.example", &[]),
+            account("changed", "a.example", &[]),
+            account("dropped", "a.example", &[]),
+        ]);
+        let after = profile(vec![
+            account("same", "a.example", &[]),
+            account("changed", "b.example", &[]),
+            account("new", "a.example", &[]),
+        ]);
+        let plan = changes(&applied(&before, true), &desired(&after, &[]).lines);
+        assert_eq!(
+            plan,
+            vec![
+                Change::Remove("dropped".to_owned()),
+                Change::Apply("changed".to_owned()),
+                Change::Apply("new".to_owned()),
+            ]
+        );
+        let retry = changes(&applied(&after, false), &desired(&after, &[]).lines);
+        assert_eq!(retry.len(), 3);
+        assert!(changes(&applied(&after, true), &desired(&after, &[]).lines).is_empty());
+    }
+
+    #[test]
+    fn an_account_needing_an_unknown_capability_is_listed_but_never_a_line() {
+        let wanted = desired(
+            &profile(vec![
+                account("plain", "a.example", &[]),
+                account("video", "a.example", &["video"]),
+                account("future", "a.example", &["teleport"]),
+            ]),
+            &[Capability::Video],
+        );
+        assert_eq!(
+            wanted.lines.keys().collect::<Vec<_>>(),
+            vec!["plain", "video"]
+        );
+        assert!(matches!(
+            &wanted.entries[2],
+            Entry::NeedsUpdate { id: Some(id), reason: UpdateReason::UnsupportedRequires { .. }, .. }
+                if id == "future"
+        ));
+        let stage_one = desired(
+            &profile(vec![account("video", "a.example", &["video"])]),
+            &[],
+        );
+        assert!(stage_one.lines.is_empty());
+    }
+
+    #[test]
+    fn unusable_and_repeated_ids_need_an_update() {
+        let wanted = desired(
+            &profile(vec![
+                account("../oauth", "a.example", &[]),
+                account("twice", "a.example", &[]),
+                account("twice", "b.example", &[]),
+                account("..", "a.example", &[]),
+            ]),
+            &[],
+        );
+        assert_eq!(wanted.lines.keys().collect::<Vec<_>>(), vec!["twice"]);
+        assert_eq!(wanted.lines["twice"].account.sip_server.domain, "a.example");
+        let refused = wanted
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry, Entry::NeedsUpdate { .. }))
+            .count();
+        assert_eq!(refused, 3);
+        assert!(usable_id("0193b6f2-6f43-7c1e-a3a5-6f1f2e8d9c10"));
+        assert!(!usable_id(&"a".repeat(MAX_ID_LEN + 1)));
+        assert!(!usable_id("a b"));
+    }
+}

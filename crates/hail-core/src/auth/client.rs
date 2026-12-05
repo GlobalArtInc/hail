@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use hail_proto::Secret;
 use hail_proto::auth::{AuthorizationCodeGrant, ClientId, FormBody, TokenRequest};
+use hail_proto::capabilities::Capability;
 use hail_proto::client::ClientInfo;
 use hail_proto::discovery::Issuer;
 
@@ -161,6 +162,10 @@ impl AuthClient {
 
     pub(crate) fn browser_timeout(&self) -> Duration {
         self.inner.config.browser_timeout
+    }
+
+    pub(crate) fn capabilities(&self) -> &[Capability] {
+        &self.inner.config.client_info.caps
     }
 
     pub(crate) async fn device_id(&self, issuer: &Issuer) -> Result<Option<Secret>, AuthError> {

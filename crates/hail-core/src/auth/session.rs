@@ -162,6 +162,10 @@ impl Session {
         self.inner.device_id.as_ref().map(Secret::expose)
     }
 
+    pub(crate) fn client(&self) -> &AuthClient {
+        &self.inner.client
+    }
+
     pub async fn access_token(&self) -> Result<Secret, AuthError> {
         if let Some(token) = self.inner.current()? {
             return Ok(token);

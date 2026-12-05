@@ -8,10 +8,10 @@ mod discovery;
 #[cfg(test)]
 mod discovery_srv_tests;
 mod error;
-mod http;
+pub(crate) mod http;
 mod loopback;
 mod pkce;
-mod secrets;
+pub(crate) mod secrets;
 mod session;
 mod srv;
 

@@ -9,6 +9,7 @@ pub enum CoreEvent {
     Started,
     SettingsChanged { key: String },
     EventsSkipped { count: u64 },
+    ProvisioningChanged,
 }
 
 #[derive(Clone)]
