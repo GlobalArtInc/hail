@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hail_core::provisioning::{
     AccountEngine, EngineFailure, EngineFuture, Line, SipCredentials, Sleep, Timer,
 };
+use zeroize::Zeroizing;
 
 use super::lock;
 
@@ -15,7 +16,7 @@ use super::lock;
 pub struct Registered {
     pub line: Line,
     pub auth_user: String,
-    pub password: String,
+    pub password: Zeroizing<String>,
 }
 
 pub struct FakeEngine {
@@ -40,7 +41,7 @@ impl FakeEngine {
     pub fn password(&self, key: &str) -> Option<String> {
         lock(&self.lines)
             .get(key)
-            .map(|registered| registered.password.clone())
+            .map(|registered| registered.password.as_str().to_owned())
     }
 }
 
@@ -61,7 +62,7 @@ impl AccountEngine for FakeEngine {
                 Registered {
                     line: line.clone(),
                     auth_user: credentials.auth_user,
-                    password: credentials.password.expose().to_owned(),
+                    password: Zeroizing::new(credentials.password.expose().to_owned()),
                 },
             );
             Ok(())
