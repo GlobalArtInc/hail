@@ -201,12 +201,23 @@ default or one device; ring draws from outputs. A chosen device that disappears 
 system default, and the role goes back to it when it returns. The engine receives the device name
 (baresip's `coreaudio` module looks devices up by name) or `default`, writes it into the baresip
 configuration for new calls and applies it to every live call: the player is restarted; the source is
-restarted only while the call transmits, otherwise the name is kept for the moment audio starts. A
-device that cannot be opened moves that call to the default and is reported; the call is never ended
-for it. A device change is applied even when the caller drops the reply, so the core does not wait for
-the engine. Known gaps: two devices with the same name in one direction cannot be told apart by the
-module; Bluetooth profile switches that change a device's streams without changing the device list are
-seen only on the next list change; the choices are not persisted yet.
+restarted only while the call transmits, otherwise the name is kept for the moment audio starts. Just
+before a call's audio first starts (the answer to our offer, or our answer to an incoming call), the
+engine opens each chosen non-default device the call is about to use once and closes it again. A
+device that cannot be opened, at that moment or when it is chosen during a live call, moves that call
+to the default and is reported with `AudioDeviceFailed`; the call ends only if the default cannot be
+opened either. A device change is applied even when the caller drops the reply, so the core does not
+wait for the engine. The core hands routes to an `AudioRouteSink` from a runtime worker, so `route`
+must return at once and never wait for the engine; one `AudioDevices` handle routes at a time, and a
+second `start_audio` is refused until the first handle is dropped. Stage 1 ships the routing logic in
+the core and the device command in the engine; the adapter that connects them in the application and
+carries `AudioDeviceFailed` back to the core is not part of it yet, so the mid-call unplug check is run
+by hand (`crates/hail-core/tests/audio_engine_manual.rs`). Known gaps: two devices with the same name in
+one direction cannot be told apart by the module, which opens the first; a device whose name is 64 bytes
+or longer may not be found by the module and then falls back as above; hot-plug notifications in a
+process without a running main run loop are not verified yet; Bluetooth profile switches that change a
+device's streams without changing the device list are seen only on the next list change; the choices
+are not persisted yet.
 
 **Why.** Least new native code before the first call; the modules are proven. A Rust-owned audio graph
 (needed for N-way mixing, recording taps, per-call effects) can replace the modules behind the same
