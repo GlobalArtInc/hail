@@ -2,12 +2,21 @@ use schemars::schema_for;
 use serde_json::{Map, Value, json};
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::schema::{AllOfBuilder, AnyOfBuilder, ObjectBuilder, Schema, Type};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{Components, Ref, RefOr};
 use utoipa::{Modify, OpenApi};
 
 use crate::Secret;
 use crate::Timestamp;
+use crate::admin::{
+    AccountRef, AdminDevice, AdminIdentity, AdminRole, AdminSession, AssignmentVia, AuditActor,
+    AuditActorType, AuditCategory, AuditDetails, AuditDiffRow, AuditEntry, AuditPage, AuditPeriod,
+    AuditResult, CreateGroupRequest, CreateUserRequest, CreateUserResponse, DevicePage, FieldError,
+    FieldErrorCode, Group, GroupPage, GroupRef, GroupSource, GroupSummary, MemberPage,
+    PasswordSpec, ResetPasswordRequest, ResetPasswordResponse, ServerInfo, UpdateGroupRequest,
+    UpdateUserRequest, User, UserAccountEntry, UserAttributes, UserDetail, UserPage, UserRef,
+    UserStatus,
+};
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
     ChallengeRequest, ChallengeResponse, ChallengeStep, ClientId, CodeChallengeMethod, FieldKind,
@@ -32,6 +41,8 @@ use crate::profile::{
 pub const OPENAPI_COMPONENTS_FILE: &str = "openapi-components.json";
 pub const OPENAPI_FILE: &str = "openapi.json";
 pub const BEARER_SCHEME: &str = "bearer";
+pub const CONSOLE_SCHEME: &str = "console";
+pub const CONSOLE_COOKIE: &str = "__Host-hail-console";
 const EXTENSIBLE_ENUM: &str = "x-extensible-enum";
 
 pub(crate) fn extensible_union_json(
@@ -107,10 +118,22 @@ impl Modify for BearerScheme {
     }
 }
 
+struct ConsoleScheme;
+
+impl Modify for ConsoleScheme {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let scheme = SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(CONSOLE_COOKIE)));
+        openapi
+            .components
+            .get_or_insert_with(Components::default)
+            .add_security_scheme(CONSOLE_SCHEME, scheme);
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Hail API", version = "1.0.0"),
-    modifiers(&BearerScheme),
+    modifiers(&BearerScheme, &ConsoleScheme),
     paths(
         crate::operations::discovery,
         crate::operations::authorize,
@@ -123,6 +146,27 @@ impl Modify for BearerScheme {
         crate::operations::device,
         crate::operations::update_device,
         crate::operations::events,
+        crate::admin::operations::session,
+        crate::admin::operations::sign_out,
+        crate::admin::operations::list_users,
+        crate::admin::operations::create_user,
+        crate::admin::operations::get_user,
+        crate::admin::operations::update_user,
+        crate::admin::operations::disable_user,
+        crate::admin::operations::enable_user,
+        crate::admin::operations::unlock_user,
+        crate::admin::operations::reset_password,
+        crate::admin::operations::list_groups,
+        crate::admin::operations::create_group,
+        crate::admin::operations::get_group,
+        crate::admin::operations::update_group,
+        crate::admin::operations::delete_group,
+        crate::admin::operations::list_members,
+        crate::admin::operations::add_member,
+        crate::admin::operations::remove_member,
+        crate::admin::operations::list_devices,
+        crate::admin::operations::revoke_device,
+        crate::admin::operations::audit,
     ),
     components(schemas(
         Secret,
@@ -194,6 +238,46 @@ impl Modify for BearerScheme {
         EventEnvelope,
         EventType,
         EventsQuery,
+        FieldError,
+        FieldErrorCode,
+        GroupRef,
+        UserRef,
+        AccountRef,
+        AdminRole,
+        AdminIdentity,
+        ServerInfo,
+        AdminSession,
+        UserStatus,
+        UserAttributes,
+        User,
+        AssignmentVia,
+        UserAccountEntry,
+        UserDetail,
+        PasswordSpec,
+        CreateUserRequest,
+        CreateUserResponse,
+        UpdateUserRequest,
+        ResetPasswordRequest,
+        ResetPasswordResponse,
+        UserPage,
+        GroupSource,
+        GroupSummary,
+        Group,
+        CreateGroupRequest,
+        UpdateGroupRequest,
+        GroupPage,
+        MemberPage,
+        AdminDevice,
+        DevicePage,
+        AuditResult,
+        AuditCategory,
+        AuditPeriod,
+        AuditActorType,
+        AuditActor,
+        AuditDiffRow,
+        AuditDetails,
+        AuditEntry,
+        AuditPage,
     ))
 )]
 struct ApiDocument;

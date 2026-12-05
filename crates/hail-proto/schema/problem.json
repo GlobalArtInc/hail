@@ -1,4 +1,39 @@
 {
+  "$defs": {
+    "FieldError": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/FieldErrorCode"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "code"
+      ],
+      "type": "object"
+    },
+    "FieldErrorCode": {
+      "enum": [
+        "required",
+        "invalid",
+        "too_short",
+        "too_long",
+        "out_of_range",
+        "taken",
+        "unknown"
+      ],
+      "type": "string"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "code": {
@@ -8,6 +43,35 @@
       ]
     },
     "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "errors": {
+      "items": {
+        "$ref": "#/$defs/FieldError"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "request_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "retry_after_seconds": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "sign_in_url": {
       "type": [
         "string",
         "null"
