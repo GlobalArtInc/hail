@@ -1,0 +1,189 @@
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hail_proto::Secret;
+use hail_proto::auth::{AuthorizationCodeGrant, ClientId, FormBody, TokenRequest};
+use hail_proto::client::ClientInfo;
+use hail_proto::discovery::Issuer;
+
+use crate::auth::address::ServerAddress;
+use crate::auth::browser::{BrowserOpener, BrowserSignin, SystemBrowser};
+use crate::auth::challenge::ChallengeSignin;
+use crate::auth::clock::{Clock, SystemClock};
+use crate::auth::discovery::{self, Server};
+use crate::auth::error::AuthError;
+use crate::auth::http::Http;
+use crate::auth::pkce::Pkce;
+use crate::auth::secrets::{self, SecretKey, SecretKind, SecretStore};
+use crate::auth::session::{self, Session};
+use crate::auth::srv::{SrvLookup, SystemSrv};
+
+const MIN_BROWSER_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_BROWSER_TIMEOUT: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Tls,
+    TlsOrLoopbackHttp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallbackPages {
+    pub success: String,
+    pub failure: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    pub client_id: ClientId,
+    pub client_info: ClientInfo,
+    pub transport: Transport,
+    pub callback_pages: CallbackPages,
+    pub browser_timeout: Duration,
+}
+
+#[derive(Clone)]
+pub struct AuthDeps {
+    pub secrets: Arc<dyn SecretStore>,
+    pub clock: Arc<dyn Clock>,
+    pub browser: Arc<dyn BrowserOpener>,
+    pub srv: Arc<dyn SrvLookup>,
+}
+
+impl AuthDeps {
+    pub fn system(secrets: Arc<dyn SecretStore>) -> AuthDeps {
+        AuthDeps {
+            secrets,
+            clock: Arc::new(SystemClock),
+            browser: Arc::new(SystemBrowser),
+            srv: Arc::new(SystemSrv),
+        }
+    }
+}
+
+struct ClientInner {
+    config: AuthConfig,
+    deps: AuthDeps,
+    http: Http,
+}
+
+#[derive(Clone)]
+pub struct AuthClient {
+    inner: Arc<ClientInner>,
+}
+
+impl fmt::Debug for AuthClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthClient")
+            .field("client_id", &self.inner.config.client_id)
+            .field("transport", &self.inner.config.transport)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AuthClient {
+    pub fn new(config: AuthConfig, deps: AuthDeps) -> Result<AuthClient, AuthError> {
+        if !config.client_id.is_known() {
+            return Err(AuthError::InvalidConfig("client_id is not a Hail client"));
+        }
+        if !(MIN_BROWSER_TIMEOUT..=MAX_BROWSER_TIMEOUT).contains(&config.browser_timeout) {
+            return Err(AuthError::InvalidConfig(
+                "browser_timeout must be between 1 second and 1 hour",
+            ));
+        }
+        let http = Http::new(config.transport, &config.client_info)?;
+        Ok(AuthClient {
+            inner: Arc::new(ClientInner { config, deps, http }),
+        })
+    }
+
+    pub async fn discover(&self, input: &str) -> Result<Server, AuthError> {
+        let address = ServerAddress::parse(input)?;
+        discovery::resolve(&self.inner.http, self.inner.deps.srv.as_ref(), &address).await
+    }
+
+    pub fn challenge(
+        &self,
+        server: &Server,
+        method_id: &str,
+    ) -> Result<ChallengeSignin, AuthError> {
+        ChallengeSignin::new(self.clone(), server, method_id)
+    }
+
+    pub async fn browser(
+        &self,
+        server: &Server,
+        method_id: &str,
+    ) -> Result<BrowserSignin, AuthError> {
+        BrowserSignin::start(self.clone(), server, method_id).await
+    }
+
+    pub async fn restore(&self, server: &Server) -> Result<Option<Session>, AuthError> {
+        let key = SecretKey::new(SecretKind::RefreshToken, server.issuer());
+        let Some(refresh) = secrets::load(&self.inner.deps.secrets, key).await? else {
+            return Ok(None);
+        };
+        let device_id = self.device_id(server.issuer()).await?;
+        Session::restored(self.clone(), server, refresh, device_id).map(Some)
+    }
+
+    pub(crate) fn http(&self) -> &Http {
+        &self.inner.http
+    }
+
+    pub(crate) fn client_id(&self) -> &ClientId {
+        &self.inner.config.client_id
+    }
+
+    pub(crate) fn secrets(&self) -> &Arc<dyn SecretStore> {
+        &self.inner.deps.secrets
+    }
+
+    pub(crate) fn clock(&self) -> &Arc<dyn Clock> {
+        &self.inner.deps.clock
+    }
+
+    pub(crate) fn browser_opener(&self) -> &Arc<dyn BrowserOpener> {
+        &self.inner.deps.browser
+    }
+
+    pub(crate) fn callback_pages(&self) -> &CallbackPages {
+        &self.inner.config.callback_pages
+    }
+
+    pub(crate) fn browser_timeout(&self) -> Duration {
+        self.inner.config.browser_timeout
+    }
+
+    pub(crate) async fn device_id(&self, issuer: &Issuer) -> Result<Option<Secret>, AuthError> {
+        let key = SecretKey::new(SecretKind::DeviceId, issuer);
+        Ok(secrets::load(&self.inner.deps.secrets, key).await?)
+    }
+
+    pub(crate) async fn exchange(
+        &self,
+        server: &Server,
+        code: Secret,
+        pkce: &Pkce,
+        redirect_uri: Option<String>,
+    ) -> Result<Session, AuthError> {
+        let request = TokenRequest::AuthorizationCode(AuthorizationCodeGrant {
+            client_id: self.client_id().clone(),
+            code,
+            code_verifier: pkce.verifier().clone(),
+            redirect_uri,
+        });
+        let started = self.clock().now();
+        let tokens = session::request_tokens(self, server, &request).await?;
+        drop(request);
+        Session::signed_in(self.clone(), server, tokens, started).await
+    }
+
+    pub(crate) fn encode(request: &impl FormBody) -> Result<zeroize::Zeroizing<String>, AuthError> {
+        request
+            .to_form()
+            .map(zeroize::Zeroizing::new)
+            .map_err(|_| AuthError::Unencodable)
+    }
+}
