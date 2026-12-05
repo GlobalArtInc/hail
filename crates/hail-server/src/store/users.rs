@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::user_passwords::PasswordRecord;
-use super::{OrgScope, StoreError, column, found, parsed, sessions};
+use super::{OrgScope, StoreError, column, events, found, parsed, sessions};
 use crate::passwords::normalize_username;
 
 macro_rules! columns {
@@ -221,7 +221,8 @@ pub async fn set_status<'c>(
     .await?;
     let user = User::from_row(&row)?;
     if status == UserStatus::Disabled {
-        sessions::revoke_user_sessions(&mut tx, scope, id).await?;
+        let revoked = sessions::revoke_user_sessions(&mut tx, scope, id).await?;
+        events::sessions_revoked(&mut tx, scope, &revoked).await?;
     }
     tx.commit().await?;
     Ok(user)

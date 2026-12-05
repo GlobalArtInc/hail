@@ -5,9 +5,9 @@ use common::TestDb;
 use hail_proto::profile::CredentialMode;
 use hail_server::store::{
     StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes, devices,
-    groups, identity_links, known_networks, organisations, policies, refresh_families, sessions,
-    signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts, sip_servers,
-    user_passwords, users,
+    events, groups, identity_links, known_networks, organisations, policies, refresh_families,
+    sessions, signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts,
+    sip_servers, user_passwords, users,
 };
 use isolation_support::{
     FOREIGN_CODE_HASH, FOREIGN_FAILURE_KEY, FOREIGN_HASH, FOREIGN_NETWORK_KEY, FOREIGN_SIGNIN_HASH,
@@ -224,6 +224,18 @@ async fn every_store_function_ignores_another_organisation() {
     not_found!(sessions::extend(p, s, f.session, later).await);
     let details = devices::DeviceDetails::default();
     not_found!(devices::update_details(p, s, f.device, f.user, &details).await);
+
+    assert_eq!(
+        events::position(p, s, f.user).await.unwrap(),
+        events::Position::default()
+    );
+    let reader = events::Reader {
+        user_id: f.user,
+        session_id: f.session,
+        device_id: Some(f.device),
+    };
+    empty!(events::after(p, s, &reader, 0, 10).await);
+    assert_eq!(events::delete_before(p, s, later).await.unwrap(), 0);
 
     let now = OffsetDateTime::now_utc();
     nothing!(signing_keys::active(p, s).await);
