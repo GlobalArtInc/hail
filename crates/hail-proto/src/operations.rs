@@ -21,11 +21,44 @@ pub fn discovery() {}
     path = "/oauth/authorize",
     params(AuthorizeQuery),
     responses(
-        (status = 302, description = "Redirect to the redirect_uri with code and state"),
-        (status = 400, body = OAuthError, content_type = "application/json")
+        (status = 200, body = String, content_type = "text/html",
+            description = "The server's sign-in page for the method"),
+        (status = 302, description = "Redirect to the registered redirect_uri with error, error_description, state and iss",
+            headers(("Location" = String, description = "The redirect_uri with the error parameters"))),
+        (status = 400, body = String, content_type = "text/html",
+            description = "Unknown client or redirect_uri, or a malformed link; never redirected"),
+        (status = 429, body = String, content_type = "text/html",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
     )
 )]
 pub fn authorize() {}
+
+#[utoipa::path(
+    post,
+    path = "/oauth/authorize",
+    request_body(content = String, content_type = "application/x-www-form-urlencoded",
+        description = "The sign-in page's form: client_id, auth_session and csrf_token, then the fields of the current step"),
+    responses(
+        (status = 200, body = String, content_type = "text/html",
+            description = "The next step, or the same step with an error"),
+        (status = 303, description = "Redirect to the registered redirect_uri with code, state and iss, or with error, error_description, state and iss",
+            headers(("Location" = String, description = "The redirect_uri with the result parameters"))),
+        (status = 400, body = String, content_type = "text/html",
+            description = "Unknown, expired or finished sign-in page, or a malformed form"),
+        (status = 403, body = String, content_type = "text/html",
+            description = "The form was already used or did not come from the sign-in page"),
+        (status = 408, body = String, content_type = "text/html",
+            description = "The form did not arrive in time"),
+        (status = 429, body = String, content_type = "text/html",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry"))),
+        (status = 500, body = String, content_type = "text/html",
+            description = "The server failed before it knew where to send the result"),
+        (status = 503, body = String, content_type = "text/html",
+            description = "The server is busy; the page may repeat the form",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
+    )
+)]
+pub fn authorize_form() {}
 
 #[utoipa::path(
     post,

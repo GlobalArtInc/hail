@@ -114,6 +114,7 @@ impl Modify for BearerScheme {
     paths(
         crate::operations::discovery,
         crate::operations::authorize,
+        crate::operations::authorize_form,
         crate::operations::challenge,
         crate::operations::token,
         crate::operations::revoke,

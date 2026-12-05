@@ -67,6 +67,24 @@ fn openapi_declares_the_media_type_per_operation() {
         assert!(content.get(form).is_some(), "{path}");
         assert!(content.get("application/json").is_none(), "{path}");
     }
+    let authorize = &document["paths"]["/oauth/authorize"];
+    let content = &authorize["post"]["requestBody"]["content"];
+    assert!(content.get(form).is_some());
+    for (method, status) in [
+        ("get", "200"),
+        ("get", "400"),
+        ("post", "200"),
+        ("post", "403"),
+    ] {
+        let content = &authorize[method]["responses"][status]["content"];
+        assert!(content.get("text/html").is_some(), "{method} {status}");
+        assert!(
+            content.get("application/json").is_none(),
+            "{method} {status}"
+        );
+    }
+    assert!(authorize["get"]["responses"].get("302").is_some());
+    assert!(authorize["post"]["responses"].get("303").is_some());
     let problem = &document["paths"]["/api/v1/me/profile"]["get"]["responses"]["401"]["content"];
     assert!(problem.get("application/problem+json").is_some());
 }
