@@ -206,6 +206,8 @@ async fn only_an_admin_reset_forgets_the_name_counter_and_the_known_networks() {
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await
         .unwrap();

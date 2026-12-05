@@ -1,12 +1,17 @@
+pub mod admin_devices;
+pub mod admin_groups;
 pub mod admin_roles;
+pub mod admin_users;
 pub mod assignments;
 pub mod audit;
+pub mod audit_query;
 pub mod auth_methods;
 pub mod authorization_codes;
 pub mod console_sessions;
 pub mod devices;
 mod error;
 pub mod groups;
+pub mod idempotency;
 pub mod identity_links;
 pub mod known_networks;
 pub mod organisations;

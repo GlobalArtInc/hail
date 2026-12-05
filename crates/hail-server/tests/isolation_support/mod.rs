@@ -12,7 +12,7 @@ pub const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 pub const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 pub const FOREIGN_NETWORK_KEY: [u8; 32] = [15; 32];
 
-pub const OWNED_TABLES: [&str; 23] = [
+pub const OWNED_TABLES: [&str; 24] = [
     "app_user",
     "app_group",
     "group_member",
@@ -36,6 +36,7 @@ pub const OWNED_TABLES: [&str; 23] = [
     "signin_failure",
     "signin_key",
     "known_network",
+    "idempotency_record",
 ];
 
 pub struct Foreign {

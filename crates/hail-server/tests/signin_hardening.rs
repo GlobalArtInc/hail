@@ -53,6 +53,8 @@ async fn a_password_reset_during_the_hash_check_issues_no_code_and_keeps_the_loc
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await
         .unwrap();
@@ -234,6 +236,8 @@ async fn set_and_reset_store_passwords_in_nfkc_form() {
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await
         .unwrap();

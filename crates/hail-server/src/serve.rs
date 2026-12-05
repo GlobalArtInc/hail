@@ -16,6 +16,7 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
+use crate::admin;
 use crate::api::CredentialsApi;
 use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
@@ -237,7 +238,7 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
                 None => {
                     readiness.set_serving();
                     tracing::info!("migrations are up to date, serving");
-                    let background = Background::start(&tokens, &signin);
+                    let background = Background::start(&tokens, &signin, config.audit.retention);
                     let stop = tokio::select! {
                         () = signals.recv() => Stop::Signal,
                         error = servers.stopped_unexpectedly() => Stop::Failed(error),
@@ -472,9 +473,10 @@ struct Background {
 }
 
 impl Background {
-    fn start(tokens: &TokenService, signin: &SigninService) -> Background {
+    fn start(tokens: &TokenService, signin: &SigninService, retention: Duration) -> Background {
         let maintained = tokens.clone();
         let cleaned = tokens.clone();
+        let audited = tokens.clone();
         let signin = signin.clone();
         Background {
             tasks: vec![
@@ -499,6 +501,19 @@ impl Background {
                     async move {
                         if let Err(error) = signin.clean_up().await {
                             tracing::warn!(%error, "sign-in session cleanup failed");
+                        }
+                    }
+                })),
+                tokio::spawn(every(admin::ADMIN_CLEANUP_INTERVAL, move || {
+                    let tokens = audited.clone();
+                    async move {
+                        match admin::clean_up(&tokens, retention).await {
+                            Ok(done) => tracing::debug!(
+                                audit_events = done.audit_events,
+                                idempotency_records = done.idempotency_records,
+                                "admin cleanup finished"
+                            ),
+                            Err(error) => tracing::warn!(%error, "admin cleanup failed"),
                         }
                     }
                 })),

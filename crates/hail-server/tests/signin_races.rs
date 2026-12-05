@@ -109,6 +109,8 @@ async fn a_reset_revokes_a_code_issued_while_it_waited_for_the_password_row() {
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         },),
         async {
             wait_for(&harness, RESET_WAITING).await;

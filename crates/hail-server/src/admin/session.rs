@@ -89,10 +89,6 @@ pub async fn sign_out(
     }
 }
 
-pub async fn not_implemented(request_id: RequestId, _: AdminContext) -> Response {
-    Problem::not_implemented().respond(request_id)
-}
-
 pub async fn not_found(request_id: RequestId, _: AdminContext) -> Response {
     Problem::not_found().respond(request_id)
 }

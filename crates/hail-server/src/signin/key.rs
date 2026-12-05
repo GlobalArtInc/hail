@@ -19,6 +19,7 @@ const SECRET_TIMEOUT: Duration = Duration::from_secs(10);
 const NAME_CONTEXT: u8 = 0;
 const NETWORK_CONTEXT: u8 = 1;
 const KNOWN_NETWORK_CONTEXT: u8 = 2;
+const REQUEST_CONTEXT: u8 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
@@ -73,6 +74,16 @@ impl FailureKey {
         context.update(scope.org_id().as_bytes());
         context.update(&[NAME_CONTEXT]);
         context.update(normalized_name.as_bytes());
+        digest(context.sign())
+    }
+
+    pub fn request(&self, scope: &OrgScope, route: &str, body: &[u8]) -> TokenHash {
+        let mut context = hmac::Context::with_key(&self.key);
+        context.update(scope.org_id().as_bytes());
+        context.update(&[REQUEST_CONTEXT]);
+        context.update(&u64::try_from(route.len()).unwrap_or(u64::MAX).to_be_bytes());
+        context.update(route.as_bytes());
+        context.update(body);
         digest(context.sign())
     }
 

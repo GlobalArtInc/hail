@@ -1,10 +1,23 @@
 mod addresses;
+mod audit;
+mod audit_log;
+mod common;
 mod cookie;
 mod csrf;
+mod cursor;
+mod devices;
+mod groups;
 mod guard;
+mod idempotency;
 mod problem;
+mod request;
 mod session;
 mod sign_in;
+mod user_actions;
+mod user_create;
+mod users;
+mod validate;
+mod views;
 
 use std::sync::Arc;
 
@@ -14,19 +27,37 @@ use axum::http::Method;
 use axum::middleware;
 use axum::routing::{self, MethodRouter};
 
+use tokio::sync::Semaphore;
+
 use crate::api::never_cached;
+use crate::config::TrustedProxies;
 use crate::discovery::DiscoveryState;
+use crate::http::MAX_CONCURRENT_BODIES;
 use crate::oauth::authorize::CONSOLE_CALLBACK_PATH;
+use crate::signin::SigninService;
 use crate::store::admin_roles::AdminRole;
 use crate::tokens::TokenService;
 use addresses::Addresses;
 
+pub use audit::{AdminCleanup, CLEANUP_INTERVAL as ADMIN_CLEANUP_INTERVAL, clean_up};
 pub use cookie::{ConsoleSettings, DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SettingsError};
 
 pub const ADMIN_PREFIX: &str = "/api/v1/admin";
 pub const SESSION_PATH: &str = "/api/v1/admin/session";
 pub const SIGN_OUT_PATH: &str = "/api/v1/admin/session/sign-out";
 pub const USERS_PATH: &str = "/api/v1/admin/users";
+pub const USER_PATH: &str = "/api/v1/admin/users/{id}";
+pub const USER_DISABLE_PATH: &str = "/api/v1/admin/users/{id}/disable";
+pub const USER_ENABLE_PATH: &str = "/api/v1/admin/users/{id}/enable";
+pub const USER_UNLOCK_PATH: &str = "/api/v1/admin/users/{id}/unlock";
+pub const USER_RESET_PASSWORD_PATH: &str = "/api/v1/admin/users/{id}/reset-password";
+pub const GROUPS_PATH: &str = "/api/v1/admin/groups";
+pub const GROUP_PATH: &str = "/api/v1/admin/groups/{id}";
+pub const GROUP_MEMBERS_PATH: &str = "/api/v1/admin/groups/{id}/members";
+pub const GROUP_MEMBER_PATH: &str = "/api/v1/admin/groups/{id}/members/{user_id}";
+pub const DEVICES_PATH: &str = "/api/v1/admin/devices";
+pub const DEVICE_REVOKE_PATH: &str = "/api/v1/admin/devices/{id}/revoke";
+pub const AUDIT_PATH: &str = "/api/v1/admin/audit";
 pub const SIGN_IN_PATH: &str = "/console/sign-in";
 pub const CALLBACK_PATH: &str = CONSOLE_CALLBACK_PATH;
 pub const CONSOLE_HOME: &str = "/console/";
@@ -46,19 +77,30 @@ struct AdminRoute {
 }
 
 impl AdminRoute {
+    fn new<H, T>(method: Method, path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        let endpoint = match method {
+            Method::POST => routing::post(handler),
+            Method::PUT => routing::put(handler),
+            Method::PATCH => routing::patch(handler),
+            Method::DELETE => routing::delete(handler),
+            _ => routing::get(handler),
+        };
+        AdminRoute {
+            permission: Permission { method, path, role },
+            endpoint,
+        }
+    }
+
     fn get<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
     where
         H: Handler<T, AdminState>,
         T: 'static,
     {
-        AdminRoute {
-            permission: Permission {
-                method: Method::GET,
-                path,
-                role,
-            },
-            endpoint: routing::get(handler),
-        }
+        AdminRoute::new(Method::GET, path, role, handler)
     }
 
     fn post<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
@@ -66,22 +108,43 @@ impl AdminRoute {
         H: Handler<T, AdminState>,
         T: 'static,
     {
-        AdminRoute {
-            permission: Permission {
-                method: Method::POST,
-                path,
-                role,
-            },
-            endpoint: routing::post(handler),
-        }
+        AdminRoute::new(Method::POST, path, role, handler)
     }
 }
 
 fn table() -> Vec<AdminRoute> {
+    let admin = AdminRole::Admin;
     vec![
-        AdminRoute::get(SESSION_PATH, AdminRole::Admin, session::show),
-        AdminRoute::post(SIGN_OUT_PATH, AdminRole::Admin, session::sign_out),
-        AdminRoute::get(USERS_PATH, AdminRole::Admin, session::not_implemented),
+        AdminRoute::get(SESSION_PATH, admin, session::show),
+        AdminRoute::post(SIGN_OUT_PATH, admin, session::sign_out),
+        AdminRoute::get(USERS_PATH, admin, users::list),
+        AdminRoute::post(USERS_PATH, admin, user_create::create),
+        AdminRoute::get(USER_PATH, admin, users::show),
+        AdminRoute::new(Method::PATCH, USER_PATH, admin, users::update),
+        AdminRoute::post(USER_DISABLE_PATH, admin, user_actions::disable),
+        AdminRoute::post(USER_ENABLE_PATH, admin, user_actions::enable),
+        AdminRoute::post(USER_UNLOCK_PATH, admin, user_actions::unlock),
+        AdminRoute::post(
+            USER_RESET_PASSWORD_PATH,
+            admin,
+            user_actions::reset_password,
+        ),
+        AdminRoute::get(GROUPS_PATH, admin, groups::list),
+        AdminRoute::post(GROUPS_PATH, admin, groups::create),
+        AdminRoute::get(GROUP_PATH, admin, groups::show),
+        AdminRoute::new(Method::PATCH, GROUP_PATH, admin, groups::update),
+        AdminRoute::new(Method::DELETE, GROUP_PATH, admin, groups::delete),
+        AdminRoute::get(GROUP_MEMBERS_PATH, admin, groups::members),
+        AdminRoute::new(Method::PUT, GROUP_MEMBER_PATH, admin, groups::add_member),
+        AdminRoute::new(
+            Method::DELETE,
+            GROUP_MEMBER_PATH,
+            admin,
+            groups::remove_member,
+        ),
+        AdminRoute::get(DEVICES_PATH, admin, devices::list),
+        AdminRoute::post(DEVICE_REVOKE_PATH, admin, devices::revoke),
+        AdminRoute::get(AUDIT_PATH, admin, audit::list),
     ]
 }
 
@@ -90,8 +153,40 @@ pub fn permissions() -> Vec<Permission> {
 }
 
 #[derive(Clone)]
+pub struct AdminServices {
+    signin: Option<SigninService>,
+    readers: Arc<Semaphore>,
+    trusted_proxies: Arc<TrustedProxies>,
+}
+
+impl AdminServices {
+    pub fn new(
+        signin: Option<SigninService>,
+        readers: Arc<Semaphore>,
+        trusted_proxies: Arc<TrustedProxies>,
+    ) -> AdminServices {
+        AdminServices {
+            signin,
+            readers,
+            trusted_proxies,
+        }
+    }
+}
+
+impl Default for AdminServices {
+    fn default() -> AdminServices {
+        AdminServices::new(
+            None,
+            Arc::new(Semaphore::new(MAX_CONCURRENT_BODIES)),
+            Arc::new(TrustedProxies::default()),
+        )
+    }
+}
+
+#[derive(Clone)]
 pub struct AdminState {
     tokens: TokenService,
+    services: AdminServices,
     settings: Arc<ConsoleSettings>,
     permissions: Arc<[Permission]>,
     origin: Arc<str>,
@@ -138,8 +233,14 @@ impl Console {
             organisation_name: discovery.config.name.as_str().into(),
             server_address: addresses.server_address.into(),
             dev_mode: discovery.dev_mode.0,
+            services: AdminServices::default(),
         };
         Console { state }
+    }
+
+    pub fn with_services(mut self, services: AdminServices) -> Console {
+        self.state.services = services;
+        self
     }
 
     pub fn routes<S>(&self) -> Router<S>
