@@ -194,6 +194,20 @@ detection and tells the engine which device to use for capture, playback and rin
 Android) the OS voice processing path is used (iOS VoiceProcessingIO under the CallKit-activated audio
 session; Android `VOICE_COMMUNICATION` source), and `webrtc_aec` is disabled.
 
+Stage 1 on macOS: the core lists devices through CoreAudio on a blocking-pool thread, never on the
+engine thread, and wakes on CoreAudio listeners for the device list and the default input and output.
+Capture, playback and ring each keep their own choice, stored by CoreAudio device UID: the system
+default or one device; ring draws from outputs. A chosen device that disappears hands its role to the
+system default, and the role goes back to it when it returns. The engine receives the device name
+(baresip's `coreaudio` module looks devices up by name) or `default`, writes it into the baresip
+configuration for new calls and applies it to every live call: the player is restarted; the source is
+restarted only while the call transmits, otherwise the name is kept for the moment audio starts. A
+device that cannot be opened moves that call to the default and is reported; the call is never ended
+for it. A device change is applied even when the caller drops the reply, so the core does not wait for
+the engine. Known gaps: two devices with the same name in one direction cannot be told apart by the
+module; Bluetooth profile switches that change a device's streams without changing the device list are
+seen only on the next list change; the choices are not persisted yet.
+
 **Why.** Least new native code before the first call; the modules are proven. A Rust-owned audio graph
 (needed for N-way mixing, recording taps, per-call effects) can replace the modules behind the same
 core API in stage 3 without UI changes.
