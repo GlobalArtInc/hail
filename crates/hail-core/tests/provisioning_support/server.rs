@@ -40,7 +40,8 @@ pub struct Fake {
     pub failing: AtomicBool,
     pub down: watch::Sender<bool>,
     pub events_status: AtomicU16,
-    pub events_retry_after: AtomicU64,
+    pub retry_after: AtomicU64,
+    pub profile_requests: AtomicUsize,
     pub rejecting: AtomicBool,
     pub scripted: Mutex<Vec<Scripted>>,
     pub log: Arc<Mutex<Vec<String>>>,
@@ -82,9 +83,20 @@ impl Fake {
         *self.down.borrow() || self.failing.load(Ordering::SeqCst)
     }
 
+    fn asked_delay(&self) -> Option<u64> {
+        match self.retry_after.load(Ordering::SeqCst) {
+            0 => None,
+            seconds => Some(seconds),
+        }
+    }
+
     fn admit(&self, headers: &HeaderMap) -> Result<String, Response> {
         if self.is_down() {
-            return Err(problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable"));
+            return Err(problem_after(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                self.asked_delay(),
+            ));
         }
         let token = headers
             .get(header::AUTHORIZATION)
@@ -155,6 +167,7 @@ async fn revoke() -> StatusCode {
 }
 
 async fn serve_profile(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+    fake.profile_requests.fetch_add(1, Ordering::SeqCst);
     if let Err(refusal) = fake.admit(&headers) {
         return refusal;
     }
@@ -221,14 +234,10 @@ async fn events(
     };
     if forced != 0 {
         lock(&fake.stream_queries).push(query.get("last_event_id").cloned());
-        let retry_after = match fake.events_retry_after.load(Ordering::SeqCst) {
-            0 => None,
-            seconds => Some(seconds),
-        };
         return problem_after(
             StatusCode::from_u16(forced).unwrap(),
             "unavailable",
-            retry_after,
+            fake.asked_delay(),
         );
     }
     let token = match fake.admit(&headers) {
@@ -305,7 +314,8 @@ impl FakeServer {
             failing: AtomicBool::new(false),
             down: watch::Sender::new(false),
             events_status: AtomicU16::new(0),
-            events_retry_after: AtomicU64::new(0),
+            retry_after: AtomicU64::new(0),
+            profile_requests: AtomicUsize::new(0),
             rejecting: AtomicBool::new(false),
             scripted: Mutex::new(Vec::new()),
             log: Arc::new(Mutex::new(Vec::new())),

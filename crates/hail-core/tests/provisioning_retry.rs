@@ -162,3 +162,23 @@ async fn a_second_401_after_a_refresh_gives_up_without_another_refresh() {
     );
     assert_eq!(lab.engine.keys(), vec!["first"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_profile_fetch_waits_for_the_retry_after_of_the_server() {
+    let lab = running(vec![account("first", "pbx.example")]).await;
+    lab.active(&["first"]).await;
+    let fake = &lab.server.fake;
+    fake.retry_after.store(5, Ordering::SeqCst);
+    fake.failing.store(true, Ordering::SeqCst);
+    let snapshot = lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(snapshot.status, ProvisioningStatus::Offline);
+    let asked = fake.profile_requests.load(Ordering::SeqCst);
+    lab.timer.advance(Duration::from_secs(4));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(fake.profile_requests.load(Ordering::SeqCst), asked);
+    lab.timer.advance(Duration::from_secs(1));
+    eventually("the profile asked again", || {
+        (fake.profile_requests.load(Ordering::SeqCst) > asked).then_some(())
+    })
+    .await;
+}

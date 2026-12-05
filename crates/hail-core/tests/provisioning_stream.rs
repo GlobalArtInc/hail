@@ -111,10 +111,7 @@ async fn a_resync_event_fetches_the_profile_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_busy_handshake_waits_for_its_retry_after() {
     let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
-    lab.server
-        .fake
-        .events_retry_after
-        .store(5, Ordering::SeqCst);
+    lab.server.fake.retry_after.store(5, Ordering::SeqCst);
     lab.server.fake.events_status.store(429, Ordering::SeqCst);
     eventually("a refused attempt", || (attempts(&lab) == 1).then_some(())).await;
     let delay = eventually("a backoff sleep", || backoff_sleep(&lab)).await;
