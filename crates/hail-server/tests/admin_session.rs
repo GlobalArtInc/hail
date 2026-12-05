@@ -68,13 +68,25 @@ async fn the_callback_sets_a_host_only_strict_cookie_and_returns_to_the_console(
         "https://hail.example.com/console/sign-in"
     );
 
-    let reply = send(&h.router, request(Method::GET, "/console/sign-in", &[])).await;
+    let reply = send(
+        &h.router,
+        request(
+            Method::GET,
+            "/console/sign-in",
+            &[
+                ("host", "evil.example"),
+                ("x-forwarded-host", "evil.example"),
+            ],
+        ),
+    )
+    .await;
     assert_no_store(&reply);
     let location = reply.headers[header::LOCATION].to_str().unwrap();
     assert!(location.starts_with("/oauth/authorize?"), "{location}");
     for part in [
         "response_type=code",
         "client_id=hail-console",
+        "method=local",
         "code_challenge_method=S256",
         "redirect_uri=https%3A%2F%2Fhail.example.com%2Fconsole%2Fcallback",
     ] {

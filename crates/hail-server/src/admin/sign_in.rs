@@ -11,6 +11,7 @@ use super::cookie::{self, Lookup, SIGN_IN_COOKIE_NAME, SIGN_IN_LIFETIME, SameSit
 use super::problem::{Problem, RequestId};
 use super::{AdminState, CONSOLE_HOME};
 use crate::discovery::AUTHORIZE_PATH;
+use crate::store::auth_methods::DEFAULT_METHOD_ID;
 use crate::tokens::GrantError;
 use crate::tokens::codes::s256_challenge;
 use crate::tokens::{console_secret_hash, random_secret};
@@ -26,6 +27,7 @@ fn authorize_location(state: &AdminState, pending: &Pending) -> String {
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("response_type", "code")
         .append_pair("client_id", ClientId::Console.as_str())
+        .append_pair("method", DEFAULT_METHOD_ID)
         .append_pair("redirect_uri", &state.callback_url)
         .append_pair("state", pending.state.expose())
         .append_pair("code_challenge", &s256_challenge(pending.verifier.expose()))

@@ -19,6 +19,10 @@ pub struct Redirect {
     pub form_action: String,
 }
 
+pub fn console_redirect_uri(issuer: &str) -> String {
+    format!("{issuer}{CONSOLE_CALLBACK_PATH}")
+}
+
 pub fn registered(client_id: &ClientId, uri: &str, issuer: &str) -> Option<Redirect> {
     if uri.len() > MAX_REDIRECT_URI_LEN {
         return None;
@@ -26,9 +30,7 @@ pub fn registered(client_id: &ClientId, uri: &str, issuer: &str) -> Option<Redir
     let form_action = match client_id {
         ClientId::Desktop => loopback(uri, DESKTOP_CALLBACK_PATH)?,
         ClientId::Ios => exact(uri, IOS_REDIRECT_URI)?,
-        ClientId::Console if !issuer.is_empty() => {
-            exact(uri, &format!("{issuer}{CONSOLE_CALLBACK_PATH}"))?
-        }
+        ClientId::Console if !issuer.is_empty() => exact(uri, &console_redirect_uri(issuer))?,
         _ => return None,
     };
     Some(Redirect {

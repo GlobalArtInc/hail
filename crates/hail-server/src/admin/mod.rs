@@ -1,3 +1,4 @@
+mod addresses;
 mod cookie;
 mod csrf;
 mod guard;
@@ -15,8 +16,10 @@ use axum::routing::{self, MethodRouter};
 
 use crate::api::never_cached;
 use crate::discovery::DiscoveryState;
+use crate::oauth::authorize::CONSOLE_CALLBACK_PATH;
 use crate::store::admin_roles::AdminRole;
 use crate::tokens::TokenService;
+use addresses::Addresses;
 
 pub use cookie::{ConsoleSettings, DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SettingsError};
 
@@ -25,7 +28,7 @@ pub const SESSION_PATH: &str = "/api/v1/admin/session";
 pub const SIGN_OUT_PATH: &str = "/api/v1/admin/session/sign-out";
 pub const USERS_PATH: &str = "/api/v1/admin/users";
 pub const SIGN_IN_PATH: &str = "/console/sign-in";
-pub const CALLBACK_PATH: &str = "/console/callback";
+pub const CALLBACK_PATH: &str = CONSOLE_CALLBACK_PATH;
 pub const CONSOLE_HOME: &str = "/console/";
 const ADMIN_ROOT: &str = "/api/v1/admin/";
 const OTHER_ADMIN_PATHS: &str = "/api/v1/admin/{*rest}";
@@ -124,22 +127,16 @@ impl Console {
         discovery: &DiscoveryState,
         settings: ConsoleSettings,
     ) -> Console {
-        let issuer = discovery.config.issuer.url();
-        let origin = issuer.origin().ascii_serialization();
-        let host = issuer.host_str().unwrap_or_default();
-        let server_address = match issuer.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        };
+        let addresses = Addresses::of(&discovery.config.issuer);
         let state = AdminState {
             tokens,
             settings: Arc::new(settings),
             permissions: permissions().into(),
-            callback_url: format!("{origin}{CALLBACK_PATH}").into(),
-            sign_in_url: format!("{origin}{SIGN_IN_PATH}").into(),
-            origin: origin.into(),
+            callback_url: addresses.callback_url.into(),
+            sign_in_url: addresses.sign_in_url.into(),
+            origin: addresses.origin.into(),
             organisation_name: discovery.config.name.as_str().into(),
-            server_address: server_address.into(),
+            server_address: addresses.server_address.into(),
             dev_mode: discovery.dev_mode.0,
         };
         Console { state }
