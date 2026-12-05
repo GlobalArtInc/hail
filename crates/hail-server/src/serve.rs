@@ -17,6 +17,7 @@ use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
 use crate::api::CredentialsApi;
+use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
@@ -111,7 +112,14 @@ pub fn routers(
     Routers { main, metrics }
 }
 
-pub async fn serve(mut config: Config) -> Result<()> {
+pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
+    mode.check_listeners(&[
+        ("server.listen", Some(config.server.listen)),
+        ("server.metrics_listen", config.server.metrics_listen),
+    ])
+    .context("invalid configuration")?;
+    mode.announce();
+    let organisation = mode.organisation(&config.organisation);
     let discovery_config = config.discovery_config().context("invalid configuration")?;
     let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
     let config = &config;
@@ -141,15 +149,17 @@ pub async fn serve(mut config: Config) -> Result<()> {
         config.signin.settings(),
     )
     .context("a sign-in method describes invalid challenge steps")?;
+    let metrics = Metrics::new().context("cannot create metrics registry")?;
+    metrics.set_dev_mode(mode.is_development());
     let state = AppState {
         pool: pool.clone(),
-        metrics: Arc::new(Metrics::new().context("cannot create metrics registry")?),
+        metrics: Arc::new(metrics),
         readiness: readiness.clone(),
         discovery: DiscoveryState::new(
             discovery_config,
             Arc::new(PgMethodSource::new(pool.clone())),
             plugins,
-            DevMode::default(),
+            DevMode(mode.is_development()),
         ),
     };
 
@@ -183,7 +193,7 @@ pub async fn serve(mut config: Config) -> Result<()> {
     .await;
     let startup = match startup {
         Ok(Migration::Done) => {
-            bootstrap_until(&pool, &config.organisation, BOOTSTRAP_TIMEOUT, async {
+            bootstrap_until(&pool, &organisation, BOOTSTRAP_TIMEOUT, async {
                 let stop = tokio::select! {
                     () = signals.recv() => {
                         tracing::info!("shutdown requested during bootstrap");
@@ -199,11 +209,20 @@ pub async fn serve(mut config: Config) -> Result<()> {
     };
     let (stop, drain) = match startup {
         Ok(Migration::Done) => {
-            let checked = match check_secrets(&secrets, &mut signals, &mut servers).await {
+            let started = Started {
+                mode,
+                pool: &pool,
+                organisation: &organisation,
+                hasher: signin.hasher(),
+            };
+            let checked = match started.run(&mut signals, &mut servers).await {
                 Some(stop) => Some(stop),
-                None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                None => match check_secrets(&secrets, &mut signals, &mut servers).await {
                     Some(stop) => Some(stop),
-                    None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                    None => match prepare_tokens(&tokens, &mut signals, &mut servers).await {
+                        Some(stop) => Some(stop),
+                        None => prepare_signin(&signin, &mut signals, &mut servers).await,
+                    },
                 },
             };
             match checked {
@@ -359,6 +378,27 @@ async fn bootstrap(
         );
     }
     Ok(())
+}
+
+struct Started<'a> {
+    mode: Mode,
+    pool: &'a PgPool,
+    organisation: &'a OrganisationConfig,
+    hasher: &'a PasswordHasher,
+}
+
+impl Started<'_> {
+    async fn run(self, signals: &mut Signals, servers: &mut Servers) -> Option<Stop> {
+        let started = tokio::select! {
+            started = setup::on_start(self.mode, self.pool, self.organisation, self.hasher) => started,
+            () = signals.recv() => {
+                tracing::info!("shutdown requested during startup");
+                return Some(Stop::Signal);
+            }
+            error = servers.stopped_unexpectedly() => return Some(Stop::Failed(error)),
+        };
+        started.err().map(|error| Stop::Failed(error.into()))
+    }
 }
 
 async fn prepare_tokens(
