@@ -53,6 +53,8 @@ pub enum CoreError {
     Stopped,
     #[error("the audio device is not connected or cannot serve this role")]
     UnknownAudioDevice,
+    #[error("audio devices are already tracked by another handle")]
+    AudioAlreadyStarted,
     #[error(transparent)]
     Audio(#[from] AudioError),
 }

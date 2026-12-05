@@ -10,6 +10,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 pub use manager::AudioDevices;
+pub(crate) use manager::AudioSlot;
 
 pub const MAX_DEVICES: usize = 256;
 

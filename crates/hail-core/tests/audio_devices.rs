@@ -369,3 +369,23 @@ async fn dropping_the_handle_stops_watching_and_routing() {
     drop(bench.sink);
     bench.core.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_handle_routes_audio_at_a_time() {
+    let bench = started(office()).await;
+    let (second_sink, mut second_routed) = FakeSink::new();
+    let refused = bench
+        .core
+        .start_audio(FakeBackend::new(office()), second_sink.clone());
+    assert!(matches!(refused, Err(CoreError::AudioAlreadyStarted)));
+    no_routes(&mut second_routed).await;
+
+    drop(bench.devices);
+    let replacement = bench
+        .core
+        .start_audio(FakeBackend::new(office()), second_sink)
+        .expect("the first handle is gone");
+    assert_eq!(routes(&mut second_routed, 3).await.len(), 3);
+    drop(replacement);
+    bench.core.shutdown().await.unwrap();
+}

@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::oneshot;
 
-use crate::audio::{AudioBackend, AudioDevices, AudioRouteSink};
+use crate::audio::{AudioBackend, AudioDevices, AudioRouteSink, AudioSlot};
 
 use crate::error::CoreError;
 use crate::events::{EventBus, EventSubscription};
@@ -42,6 +42,7 @@ pub struct Core {
     store: Store,
     bus: EventBus,
     settings: PlainSettings,
+    audio: AudioSlot,
 }
 
 impl Core {
@@ -79,6 +80,7 @@ impl Core {
             store,
             bus,
             settings,
+            audio: AudioSlot::default(),
         })
     }
 
@@ -95,7 +97,8 @@ impl Core {
         backend: Arc<dyn AudioBackend>,
         sink: Arc<dyn AudioRouteSink>,
     ) -> Result<AudioDevices, CoreError> {
-        AudioDevices::start(&self.handle, self.bus.clone(), backend, sink)
+        self.audio
+            .start(&self.handle, self.bus.clone(), backend, sink)
     }
 
     pub fn runtime_handle(&self) -> &Handle {

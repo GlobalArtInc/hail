@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
@@ -48,6 +48,27 @@ impl Drop for Running {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct AudioSlot(Mutex<Weak<Running>>);
+
+impl AudioSlot {
+    pub(crate) fn start(
+        &self,
+        handle: &Handle,
+        bus: EventBus,
+        backend: Arc<dyn AudioBackend>,
+        sink: Arc<dyn AudioRouteSink>,
+    ) -> Result<AudioDevices, CoreError> {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.strong_count() > 0 {
+            return Err(CoreError::AudioAlreadyStarted);
+        }
+        let devices = AudioDevices::start(handle, bus, backend, sink)?;
+        *slot = Arc::downgrade(&devices.running);
+        Ok(devices)
+    }
+}
+
 #[derive(Clone)]
 pub struct AudioDevices {
     running: Arc<Running>,
@@ -60,7 +81,7 @@ impl fmt::Debug for AudioDevices {
 }
 
 impl AudioDevices {
-    pub(crate) fn start(
+    fn start(
         handle: &Handle,
         bus: EventBus,
         backend: Arc<dyn AudioBackend>,
