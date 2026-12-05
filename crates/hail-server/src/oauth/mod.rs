@@ -98,6 +98,10 @@ impl OAuthState {
     pub fn body_readers(&self) -> Arc<Semaphore> {
         self.body_readers.clone()
     }
+
+    pub fn trusted_proxies(&self) -> Arc<TrustedProxies> {
+        self.trusted_proxies.clone()
+    }
 }
 
 pub fn router<S>(state: OAuthState) -> Router<S>

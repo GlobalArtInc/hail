@@ -35,7 +35,7 @@ async fn every_admin_route_requires_an_admin_console_session() {
     let app = h.sign_in(ada, None).await.access;
     let bearer = format!("Bearer {app}");
     let routes = permissions();
-    assert!(routes.len() >= 3);
+    assert!(routes.len() >= 16);
     for permission in &routes {
         assert_eq!(permission.role, AdminRole::Admin, "{}", permission.path);
         let anonymous = call(&h, permission, &unsafe_headers("other=1", None)).await;
@@ -64,7 +64,14 @@ async fn every_admin_route_requires_an_admin_console_session() {
         )
         .await;
         assert!(
-            reply.status.is_success() || reply.status == StatusCode::NOT_IMPLEMENTED,
+            reply.status != StatusCode::UNAUTHORIZED && reply.status != StatusCode::FORBIDDEN,
+            "{} {}: {}",
+            permission.method,
+            permission.path,
+            reply.summary()
+        );
+        assert!(
+            !reply.status.is_server_error() || reply.status == StatusCode::NOT_IMPLEMENTED,
             "{} {}: {}",
             permission.method,
             permission.path,

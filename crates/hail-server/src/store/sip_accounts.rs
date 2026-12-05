@@ -15,7 +15,7 @@ macro_rules! columns {
 
 pub(super) use columns;
 
-fn mode_str(mode: CredentialMode) -> &'static str {
+pub(super) fn mode_str(mode: CredentialMode) -> &'static str {
     match mode {
         CredentialMode::Static => "static",
         CredentialMode::Edge => "edge",

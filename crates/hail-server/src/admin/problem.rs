@@ -47,6 +47,32 @@ where
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldCode {
+    Required,
+    Invalid,
+    TooLong,
+    OutOfRange,
+    Taken,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FieldError {
+    pub field: String,
+    pub code: FieldCode,
+}
+
+impl FieldError {
+    pub fn new(field: impl Into<String>, code: FieldCode) -> FieldError {
+        FieldError {
+            field: field.into(),
+            code,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Body<'a> {
     #[serde(rename = "type")]
@@ -56,15 +82,22 @@ struct Body<'a> {
     code: &'static str,
     request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<FieldError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     sign_in_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
 }
 
+#[derive(Debug)]
 pub struct Problem<'a> {
     status: StatusCode,
     code: &'static str,
     title: &'static str,
+    detail: Option<&'static str>,
+    errors: Vec<FieldError>,
     sign_in_url: Option<&'a str>,
     retry_after: Option<u64>,
 }
@@ -75,9 +108,74 @@ impl<'a> Problem<'a> {
             status,
             code,
             title,
+            detail: None,
+            errors: Vec::new(),
             sign_in_url: None,
             retry_after: None,
         }
+    }
+
+    pub fn with_detail(self, detail: &'static str) -> Problem<'a> {
+        Problem {
+            detail: Some(detail),
+            ..self
+        }
+    }
+
+    #[cfg(test)]
+    pub fn field_errors(&self) -> &[FieldError] {
+        &self.errors
+    }
+
+    pub fn bad_request(detail: &'static str) -> Problem<'a> {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "The request is malformed",
+        )
+        .with_detail(detail)
+    }
+
+    pub fn validation(errors: Vec<FieldError>) -> Problem<'a> {
+        Problem {
+            errors,
+            ..Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_failed",
+                "The request failed validation",
+            )
+        }
+    }
+
+    pub fn conflict(errors: Vec<FieldError>) -> Problem<'a> {
+        Problem {
+            errors,
+            ..Problem::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "The request conflicts with the current state",
+            )
+        }
+    }
+
+    pub fn coded_conflict(code: &'static str, title: &'static str) -> Problem<'a> {
+        Problem::new(StatusCode::CONFLICT, code, title)
+    }
+
+    pub fn precondition_failed() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PRECONDITION_FAILED,
+            "precondition_failed",
+            "Someone else changed this resource; nothing was changed",
+        )
+    }
+
+    pub fn precondition_required() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PRECONDITION_REQUIRED,
+            "precondition_required",
+            "This change needs an If-Match header with the current ETag",
+        )
     }
 
     pub fn unauthenticated(sign_in_url: Option<&'a str>) -> Problem<'a> {
@@ -173,6 +271,8 @@ impl<'a> Problem<'a> {
             status: self.status.as_u16(),
             code: self.code,
             request_id: request_id.to_string(),
+            detail: self.detail,
+            errors: self.errors,
             sign_in_url: self.sign_in_url,
             retry_after_seconds: self.retry_after,
         };

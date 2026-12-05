@@ -2,12 +2,18 @@ use schemars::schema_for;
 use serde_json::{Map, Value, json};
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::schema::{AllOfBuilder, AnyOfBuilder, ObjectBuilder, Schema, Type};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{Components, Ref, RefOr};
 use utoipa::{Modify, OpenApi};
 
 use crate::Secret;
 use crate::Timestamp;
+use crate::admin_sip::{
+    AdminNat, AdminNatMode, AdminSipAccount, AdminSipServer, Assignee, AssigneeKey, AssigneeType,
+    Assignment, CreateAssignmentRequest, CreateSipAccountRequest, PasswordState, SipAccountPage,
+    SipServerFields, SipServerPage, SipServerRef, SipServerSummary, UpdateAssignmentRequest,
+    UpdateSipAccountRequest,
+};
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
     ChallengeRequest, ChallengeResponse, ChallengeStep, ClientId, CodeChallengeMethod, FieldKind,
@@ -32,6 +38,8 @@ use crate::profile::{
 pub const OPENAPI_COMPONENTS_FILE: &str = "openapi-components.json";
 pub const OPENAPI_FILE: &str = "openapi.json";
 pub const BEARER_SCHEME: &str = "bearer";
+pub const CONSOLE_SCHEME: &str = "console";
+pub const CONSOLE_COOKIE: &str = "__Host-hail-console";
 const EXTENSIBLE_ENUM: &str = "x-extensible-enum";
 
 pub(crate) fn extensible_union_json(
@@ -107,10 +115,22 @@ impl Modify for BearerScheme {
     }
 }
 
+struct ConsoleScheme;
+
+impl Modify for ConsoleScheme {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let scheme = SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(CONSOLE_COOKIE)));
+        openapi
+            .components
+            .get_or_insert_with(Components::default)
+            .add_security_scheme(CONSOLE_SCHEME, scheme);
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Hail API", version = "1.0.0"),
-    modifiers(&BearerScheme),
+    modifiers(&BearerScheme, &ConsoleScheme),
     paths(
         crate::operations::discovery,
         crate::operations::authorize,
@@ -123,6 +143,19 @@ impl Modify for BearerScheme {
         crate::operations::device,
         crate::operations::update_device,
         crate::operations::events,
+        crate::admin_sip_operations::list_sip_servers,
+        crate::admin_sip_operations::create_sip_server,
+        crate::admin_sip_operations::get_sip_server,
+        crate::admin_sip_operations::update_sip_server,
+        crate::admin_sip_operations::delete_sip_server,
+        crate::admin_sip_operations::list_sip_accounts,
+        crate::admin_sip_operations::create_sip_account,
+        crate::admin_sip_operations::get_sip_account,
+        crate::admin_sip_operations::update_sip_account,
+        crate::admin_sip_operations::delete_sip_account,
+        crate::admin_sip_operations::create_assignment,
+        crate::admin_sip_operations::update_assignment,
+        crate::admin_sip_operations::delete_assignment,
     ),
     components(schemas(
         Secret,
@@ -194,6 +227,24 @@ impl Modify for BearerScheme {
         EventEnvelope,
         EventType,
         EventsQuery,
+        AdminNat,
+        AdminNatMode,
+        SipServerFields,
+        AdminSipServer,
+        SipServerSummary,
+        SipServerPage,
+        SipServerRef,
+        AssigneeType,
+        AssigneeKey,
+        Assignee,
+        Assignment,
+        PasswordState,
+        AdminSipAccount,
+        SipAccountPage,
+        CreateSipAccountRequest,
+        UpdateSipAccountRequest,
+        CreateAssignmentRequest,
+        UpdateAssignmentRequest,
     ))
 )]
 struct ApiDocument;

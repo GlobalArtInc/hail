@@ -1,3 +1,4 @@
+pub mod admin_idempotency;
 pub mod admin_roles;
 pub mod assignments;
 pub mod audit;
@@ -19,6 +20,9 @@ pub mod signin_keys;
 pub mod signin_sessions;
 pub mod signing_keys;
 pub mod sip_accounts;
+pub mod sip_admin_accounts;
+pub mod sip_admin_assignments;
+pub mod sip_admin_servers;
 pub mod sip_servers;
 pub mod user_passwords;
 pub mod users;
