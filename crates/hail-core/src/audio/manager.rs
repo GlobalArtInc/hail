@@ -20,6 +20,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(100);
 struct State {
     list: Option<DeviceList>,
     available: Option<bool>,
+    error: Option<AudioError>,
     choices: [DeviceChoice; 3],
     resolved: [Option<Resolved>; 3],
     applied: [Option<Resolved>; 3],
@@ -116,6 +117,7 @@ impl AudioDevices {
         };
         AudioSnapshot {
             available: state.available == Some(true),
+            error: state.error.clone(),
             inputs: listed(AudioRole::Capture),
             outputs: listed(AudioRole::Playback),
             capture: role_state(AudioRole::Capture),
@@ -195,8 +197,10 @@ impl Shared {
                 }
                 state.list = Some(list);
                 state.available = Some(true);
+                state.error = None;
             }
-            Err(_) => {
+            Err(error) => {
+                state.error = Some(error);
                 if state.available != Some(false) {
                     events.push(CoreEvent::AudioDevicesUnavailable);
                 }

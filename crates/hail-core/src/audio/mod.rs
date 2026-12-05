@@ -146,7 +146,7 @@ pub enum RouteError {
     Rejected,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum AudioError {
     #[error("audio devices are not supported on this platform")]
@@ -208,6 +208,7 @@ pub struct RoleState {
 #[non_exhaustive]
 pub struct AudioSnapshot {
     pub available: bool,
+    pub error: Option<AudioError>,
     pub inputs: Vec<ListedDevice>,
     pub outputs: Vec<ListedDevice>,
     pub capture: RoleState,

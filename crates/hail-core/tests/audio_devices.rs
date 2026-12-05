@@ -9,7 +9,7 @@ use audio_support::{
 };
 use common::TempDir;
 use hail_core::audio::{
-    AudioDevices, AudioRole, DeviceChoice, DeviceList, RouteError, RouteTarget,
+    AudioDevices, AudioError, AudioRole, DeviceChoice, DeviceList, RouteError, RouteTarget,
 };
 use hail_core::{Core, CoreConfig, CoreError, CoreEvent, EventSubscription};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -232,6 +232,13 @@ async fn a_failed_listing_keeps_the_last_devices_and_is_reported() {
     .await;
     let snapshot = bench.devices.snapshot();
     assert!(!snapshot.available);
+    assert_eq!(
+        snapshot.error,
+        Some(AudioError::Platform {
+            operation: "listing audio devices",
+            status: -1,
+        })
+    );
     assert_eq!(ids(&snapshot.inputs), ["builtin-mic", "headset"]);
     no_routes(&mut bench.routed).await;
 
@@ -240,7 +247,8 @@ async fn a_failed_listing_keeps_the_last_devices_and_is_reported() {
         *event == CoreEvent::AudioDevicesChanged
     })
     .await;
-    assert!(bench.devices.snapshot().available);
+    let snapshot = bench.devices.snapshot();
+    assert!(snapshot.available && snapshot.error.is_none());
     bench.core.shutdown().await.unwrap();
 }
 
