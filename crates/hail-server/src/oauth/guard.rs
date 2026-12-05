@@ -30,7 +30,7 @@ impl Admitted {
 }
 
 impl OAuthState {
-    fn client_ip(&self, request: &Request) -> Option<IpAddr> {
+    pub(super) fn client_ip(&self, request: &Request) -> Option<IpAddr> {
         let peer = request
             .extensions()
             .get::<PeerAddr>()

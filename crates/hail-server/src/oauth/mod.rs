@@ -1,3 +1,4 @@
+pub mod authorize;
 mod challenge;
 mod guard;
 pub mod rate_limit;
@@ -106,8 +107,10 @@ where
     let router = Router::new()
         .route(TOKEN_PATH, post(token))
         .route(REVOKE_PATH, post(revoke));
-    let router = if state.signin.is_some() {
-        router.route(CHALLENGE_PATH, post(challenge::challenge))
+    let router = if let Some(signin) = state.signin.clone() {
+        router
+            .route(CHALLENGE_PATH, post(challenge::challenge))
+            .merge(authorize::routes(signin))
     } else {
         router
     };
