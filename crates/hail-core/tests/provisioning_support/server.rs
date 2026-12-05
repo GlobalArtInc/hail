@@ -42,6 +42,7 @@ pub struct Fake {
     pub events_status: AtomicU16,
     pub retry_after: AtomicU64,
     pub profile_requests: AtomicUsize,
+    pub handshakes: AtomicUsize,
     pub rejecting: AtomicBool,
     pub scripted: Mutex<Vec<Scripted>>,
     pub log: Arc<Mutex<Vec<String>>>,
@@ -227,6 +228,7 @@ async fn events(
     Query(query): Query<BTreeMap<String, String>>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    fake.handshakes.fetch_add(1, Ordering::SeqCst);
     let forced = if fake.is_down() {
         503
     } else {
@@ -316,6 +318,7 @@ impl FakeServer {
             events_status: AtomicU16::new(0),
             retry_after: AtomicU64::new(0),
             profile_requests: AtomicUsize::new(0),
+            handshakes: AtomicUsize::new(0),
             rejecting: AtomicBool::new(false),
             scripted: Mutex::new(Vec::new()),
             log: Arc::new(Mutex::new(Vec::new())),

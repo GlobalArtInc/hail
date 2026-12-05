@@ -117,6 +117,7 @@ pub struct Lab {
     pub timer: Arc<ManualTimer>,
     pub engine: Arc<FakeEngine>,
     pub session: Session,
+    idle_timeout: Duration,
     client: AuthClient,
     discovered: Server,
     core: Option<Core>,
@@ -125,6 +126,19 @@ pub struct Lab {
 
 impl Lab {
     pub async fn start(profile: Value, passwords: &[(&str, &str)]) -> Lab {
+        Lab::start_idle(
+            profile,
+            passwords,
+            ProvisioningConfig::DEFAULT_STREAM_IDLE_TIMEOUT,
+        )
+        .await
+    }
+
+    pub async fn start_idle(
+        profile: Value,
+        passwords: &[(&str, &str)],
+        idle_timeout: Duration,
+    ) -> Lab {
         let server = FakeServer::start(profile, passwords).await;
         let store = Arc::new(MemorySecretStore::new());
         let guard = Arc::new(GuardedStore::new(store.clone()));
@@ -150,6 +164,7 @@ impl Lab {
             timer: Arc::new(ManualTimer::new()),
             engine,
             session,
+            idle_timeout,
             client,
             discovered,
             core: None,
@@ -165,6 +180,7 @@ impl Lab {
             fallback_poll_interval: FALLBACK_POLL,
             retry_min: RETRY_MIN,
             retry_max: RETRY_MAX,
+            stream_idle_timeout: self.idle_timeout,
             timer: self.timer.clone(),
             ..ProvisioningConfig::default()
         }

@@ -108,14 +108,54 @@ async fn a_resync_event_fetches_the_profile_again() {
     lab.active(&["first", "second"]).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_busy_handshake_waits_for_its_retry_after() {
+async fn busy_handshake_delay(retry_after: u64) -> Duration {
     let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
-    lab.server.fake.retry_after.store(5, Ordering::SeqCst);
+    lab.server
+        .fake
+        .retry_after
+        .store(retry_after, Ordering::SeqCst);
     lab.server.fake.events_status.store(429, Ordering::SeqCst);
     eventually("a refused attempt", || (attempts(&lab) == 1).then_some(())).await;
+    eventually("a backoff sleep", || backoff_sleep(&lab)).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_handshake_waits_for_its_retry_after() {
+    assert_eq!(busy_handshake_delay(5).await, Duration::from_secs(5));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_handshake_waits_no_longer_than_the_longest_delay() {
+    assert_eq!(busy_handshake_delay(86_400).await, RETRY_MAX);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handshake_rejected_again_after_a_refresh_waits_without_refreshing() {
+    let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
+    lab.stream_open(1).await;
+    eventually("the sync after the stream opened", || {
+        (lock(&lab.server.fake.if_none_match).len() >= 2).then_some(())
+    })
+    .await;
+    lab.provisioning().sync_now().await.unwrap();
+    let fake = &lab.server.fake;
+    let refreshes = fake.generation.load(Ordering::SeqCst);
+    let handshakes = fake.handshakes.load(Ordering::SeqCst);
+    fake.rejecting.store(true, Ordering::SeqCst);
+    lab.server.push(Push::Drop);
+    for round in 1..=3 {
+        let delay = eventually("a backoff sleep", || backoff_sleep(&lab)).await;
+        lab.timer.advance(delay);
+        eventually("a rejected handshake", || {
+            (fake.handshakes.load(Ordering::SeqCst) >= handshakes + round).then_some(())
+        })
+        .await;
+    }
     let delay = eventually("a backoff sleep", || backoff_sleep(&lab)).await;
-    assert_eq!(delay, Duration::from_secs(5));
+    assert_eq!(fake.generation.load(Ordering::SeqCst), refreshes + 1);
+    fake.rejecting.store(false, Ordering::SeqCst);
+    lab.timer.advance(delay);
+    lab.stream_open(2).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
