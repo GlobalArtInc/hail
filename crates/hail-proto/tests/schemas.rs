@@ -140,6 +140,16 @@ fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
             "{status}"
         );
     }
+    let events = &document["paths"]["/api/v1/events"]["get"]["responses"];
+    for status in ["101", "400", "401", "403", "429", "503"] {
+        assert!(events.get(status).is_some(), "{status}");
+    }
+    for status in ["429", "503"] {
+        assert!(
+            events[status]["headers"].get("Retry-After").is_some(),
+            "{status}"
+        );
+    }
 }
 
 #[test]
