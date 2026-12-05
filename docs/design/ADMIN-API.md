@@ -32,13 +32,17 @@ Decisions 1 and 2 (§6) shape this section; both are to be confirmed by the secu
 
 - The console signs in through the OAuth server (client `hail-console`, browser flow with PKCE).
   `GET /console/sign-in` creates the state and the PKCE verifier, keeps both in a short-lived sign-in
-  cookie and redirects to `/oauth/authorize` with the redirect URI `<origin>/console/callback`, the only
-  one `hail-console` may use. `GET /console/callback` checks the state, exchanges the code and sets the
-  session cookie; the SPA never sees the code or a token and only follows `sign_in_url`. The cookie name starts with `__Host-` and
-  the cookie is `HttpOnly; Secure; SameSite=Strict; Path=/`; its name and lifetime are server settings.
+  cookie and redirects to `/oauth/authorize` with the redirect URI `<origin>/console/callback`, the
+  only one `hail-console` may use. `GET /console/callback` checks the state, exchanges the code and
+  sets the session cookie; the SPA never sees the code or a token and only follows `sign_in_url`. The
+  cookie name starts with `__Host-` and the cookie is `HttpOnly; Secure; SameSite=Strict; Path=/`; its
+  name and lifetime are server settings. Until S11b adds the `[console]` configuration section they
+  are fixed at `__Host-hail-console` and 8 hours.
 - The cookie is the only credential of this API. Admin routes do not accept a bearer token or an
-  `Authorization` header, and the console session cookie is not accepted on `/api/v1/me/*`. Every path
-  below `/api/v1/admin` passes this check, whichever part of the server registers the route. Console
+  `Authorization` header: a request that carries one is `401 unauthenticated` even with a valid
+  cookie, so no proxy may add `Authorization` (Basic auth, for example) to requests for the server's
+  host (SERVER §10). The console session cookie is not accepted on `/api/v1/me/*`. Every path below
+  `/api/v1/admin` passes this check, whichever part of the server registers the route. Console
   sessions create no Device (SERVER §9).
 - Stage 1 has one role, `admin`. Every route requires it. No session: `401 unauthenticated`. A session
   without the role: `403 forbidden`.
@@ -51,9 +55,10 @@ Decisions 1 and 2 (§6) shape this section; both are to be confirmed by the secu
   the request exactly once, with the same body and the same `Idempotency-Key`. A second refusal is shown
   as an error.
 - `GET /session` without a session answers `401 unauthenticated` with the problem member `sign_in_url`
-  (the absolute `/console/sign-in` URL on the server's origin, which the console sends the browser to). The console follows it only when it is an
-  `http` or `https` URL on the console's own origin whose path starts with exactly one `/` and contains no
-  `\`; it navigates to the absolute URL. Any other value is refused with an error on the sign-in page.
+  (the absolute `/console/sign-in` URL on the server's origin, which the console sends the browser
+  to). The console follows it only when it is an `http` or `https` URL on the console's own origin
+  whose path starts with exactly one `/` and contains no `\`; it navigates to the absolute URL. Any
+  other value is refused with an error on the sign-in page.
 
 ### 1.3 Secrets
 
@@ -1069,21 +1074,22 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 The coordinator settled the questions of earlier drafts on the recommendations of the console review.
 Decisions 1 and 2 are to be confirmed by the security review in S11a.
 
-1. **Console session cookie** (to be confirmed by the security review in S11a). `GET /console/sign-in`
-   keeps the state and the PKCE verifier in a short-lived cookie; the server-side OAuth callback
-   `GET /console/callback` exchanges the code and sets the session cookie. `sign_in_url` points to
-   `/console/sign-in`, and S7 allows `hail-console` exactly the redirect URI `<origin>/console/callback`. The cookie is
-   `__Host-`-prefixed, `HttpOnly; Secure; SameSite=Strict; Path=/`. The SPA only follows `sign_in_url`.
-   Admin routes do not accept a bearer token, and the console cookie is not accepted on `/api/v1/me/*`
-   (§1.2).
+1. **Console session cookie** (to be confirmed by the security review in S11a).
+   `GET /console/sign-in` keeps the state and the PKCE verifier in a short-lived cookie; the
+   server-side OAuth callback `GET /console/callback` exchanges the code and sets the session cookie.
+   `sign_in_url` points to `/console/sign-in`, and S7 allows `hail-console` exactly the redirect URI
+   `<origin>/console/callback`. The cookie is `__Host-`-prefixed, `HttpOnly; Secure; SameSite=Strict;
+   Path=/`. The SPA only follows `sign_in_url`. Admin routes do not accept a bearer token, and the
+   console cookie is not accepted on `/api/v1/me/*` (§1.2).
 2. **CSRF** (to be confirmed by the security review in S11a). A synchroniser token bound to the session,
    not to the request, plus an `Origin` and `Sec-Fetch-Site` check on every unsafe method. A stale token
    is `403 csrf_invalid`; the console reads `/session` again and repeats the request once (§1.2).
 3. **ETag in header and body.** Both stay: the `ETag` header and the `etag` member carry the same value
    (§1.7).
 4. **Members missing from hail-proto.** The problem members (`request_id`, `errors`, `sign_in_url`,
-   `retry_after_seconds`) and the policy members this contract adds are added to `hail-proto` and the
-   OpenAPI document in S11a (§2.8, §5).
+   `retry_after_seconds`, and `detail` from §1.4) and the policy members this contract adds are added
+   to `hail-proto` and the OpenAPI document in S11b (§2.8, §5). Until then the S11a guard answers from
+   a server-local type with `request_id` and `sign_in_url` and without `detail`.
 5. **"No limit" on `max_accounts`.** An explicit override `0` means no limit; an absent or `null` key
    inherits (§2.8).
 6. **Credential mode.** Stored on the account, non-null, default `static` (SERVER §5, migration 0003). The
@@ -1109,6 +1115,6 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
     version is unknown.
 18. **Order of sign-in methods.** Fixed in stage 1 (§2.7).
 19. **Rate limits.** Separate limits for sign-in and for `reset-password`, answered with `429` and
-    `Retry-After` (§1.4).
+    `Retry-After` (§1.4). S11b adds them; S11a has no admin rate limit.
 20. **Serving the console.** Under `/console/` with a fallback to `index.html`, a strict CSP with
     `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` (§1.1).
