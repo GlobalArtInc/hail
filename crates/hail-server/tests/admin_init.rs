@@ -2,20 +2,46 @@ mod common;
 mod server_support;
 
 use std::os::unix::fs::PermissionsExt;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use common::TestDb;
 use hail_server::bootstrap::ONE_TIME_PASSWORD_CHARS;
+use hail_server::db;
 use hail_server::store::admin_roles::{self, AdminRole};
 use hail_server::store::{OrgScope, users};
 use server_support::{
-    admin_init, count, lock_app_user, organisation_lock_holders_waiting_on_app_user, text,
+    admin_init, command, count, lock_app_user, organisation_lock_holders_waiting_on_app_user, text,
     verifies, wait_for_count,
 };
-use sqlx::PgPool;
+use sqlx::migrate::Migrator;
+use sqlx::{Connection, PgConnection, PgPool};
 
 const USERS: &str = "select count(*) from app_user";
 const CREATED: &str = "select count(*) from audit_event where action = 'user.created'";
 const SHARED_FILE: &str = "readable by group or others";
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+const COMMIT_LOCK: i64 = 7;
+const HOLD_COMMIT: &str = "create function hold_commit() returns trigger language plpgsql as \
+     $$ begin perform pg_advisory_xact_lock(7); return null; end $$; \
+     create constraint trigger hold_commit after insert on app_user \
+     deferrable initially deferred for each row execute function hold_commit();";
+const COMMIT_WAITERS: &str = "select count(*) from pg_locks where locktype = 'advisory' \
+     and objid = 7 and not granted \
+     and database = (select oid from pg_database where datname = current_database())";
+const IGNORE_CANCEL: &str = "create sequence ignored_cancels; \
+     create function ignore_cancel() returns trigger language plpgsql as \
+     $$ begin loop begin perform pg_advisory_xact_lock(7); return null; \
+     exception when query_canceled then perform nextval('ignored_cancels'); end; end loop; end $$; \
+     create trigger ignore_cancel after insert on app_user \
+     for each row execute function ignore_cancel();";
+const IGNORED_CANCELS: &str =
+    "select case when is_called then last_value else 0 end from ignored_cancels";
+const MIGRATION_SLEEPERS: &str = "select count(*) from pg_stat_activity \
+     where datname = current_database() and wait_event = 'PgSleep'";
+const MIGRATION_WAITERS: &str = "select count(*) from pg_stat_activity \
+     where datname = current_database() and wait_event_type = 'Lock' \
+     and query ilike '%pg_advisory_lock%'";
 
 async fn audit_text(pool: &PgPool) -> String {
     let rows: Vec<String> = sqlx::query_scalar(
@@ -131,6 +157,155 @@ async fn init_checks_for_accounts_while_holding_the_organisation_lock() {
     let output = run.join().unwrap();
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(count(&pool, USERS).await, 1);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+fn spawn_init(database_url: &str) -> Child {
+    command(database_url)
+        .args(["admin", "init", "--email", "ada@example.com"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn send(init: &Child, signal: &str) {
+    let sent = Command::new("kill")
+        .args([signal, &init.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+async fn interrupt(mut init: Child, signal: &str) -> (Option<ExitStatus>, Output) {
+    send(&init, signal);
+    let deadline = Instant::now() + STOP_LIMIT;
+    let mut exit = None;
+    while exit.is_none() && Instant::now() < deadline {
+        exit = init.try_wait().unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    if exit.is_none() {
+        init.kill().unwrap();
+    }
+    (exit, init.wait_with_output().unwrap())
+}
+
+async fn hold_lock_seven(database_url: &str) -> PgConnection {
+    let mut holder = PgConnection::connect(database_url).await.unwrap();
+    sqlx::query("select pg_advisory_lock($1)")
+        .bind(COMMIT_LOCK)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    holder
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_signal_while_init_waits_for_the_migration_lock_stops_it() {
+    let database = TestDb::create().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("0001_block.sql"), "select pg_sleep(60);").unwrap();
+    let blocker = Migrator::new(dir.path()).await.unwrap();
+    let mut holder = PgConnection::connect(&database.url).await.unwrap();
+    let pool = database.pool().await;
+    let blocking = db::migrate(&mut holder, &blocker);
+    tokio::pin!(blocking);
+    tokio::select! {
+        result = &mut blocking => panic!("the blocking migration finished: {result:?}"),
+        () = async {
+            wait_for_count(&pool, MIGRATION_SLEEPERS, 1).await;
+            let init = spawn_init(&database.url);
+            wait_for_count(&pool, MIGRATION_WAITERS, 1).await;
+            let (exit, output) = interrupt(init, "-TERM").await;
+            let stderr = text(&output.stderr);
+            assert!(exit.is_some_and(|exit| !exit.success()), "{stderr}");
+            assert!(stderr.contains("before migrations finished"), "{stderr}");
+            assert!(!text(&output.stdout).contains("one-time password"));
+            wait_for_count(&pool, MIGRATION_WAITERS, 0).await;
+        } => {}
+    }
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_second_signal_stops_init_when_the_database_ignores_the_cancel() {
+    let (database, pool) = TestDb::migrated().await;
+    sqlx::raw_sql(IGNORE_CANCEL).execute(&pool).await.unwrap();
+    let holder = hold_lock_seven(&database.url).await;
+    let init = spawn_init(&database.url);
+    wait_for_count(&pool, COMMIT_WAITERS, 1).await;
+    send(&init, "-TERM");
+    wait_for_count(&pool, IGNORED_CANCELS, 1).await;
+    let (exit, output) = interrupt(init, "-TERM").await;
+    let stderr = text(&output.stderr);
+    assert!(exit.is_some_and(|exit| !exit.success()), "{stderr}");
+    assert!(stderr.contains("nothing was created"), "{stderr}");
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("second signal"), "{stdout}");
+    assert!(!stdout.contains("one-time password"), "{stdout}");
+    holder.close().await.unwrap();
+    wait_for_count(&pool, COMMIT_WAITERS, 0).await;
+    assert_eq!(count(&pool, USERS).await, 0);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_signal_while_init_waits_for_the_lock_stops_it_quickly_and_creates_nothing() {
+    let (database, pool) = TestDb::migrated().await;
+    let waiting = organisation_lock_holders_waiting_on_app_user();
+    let holder = lock_app_user(&database.url).await;
+    for signal in ["-TERM", "-INT"] {
+        let init = spawn_init(&database.url);
+        wait_for_count(&pool, &waiting, 1).await;
+        let (exit, output) = interrupt(init, signal).await;
+        let stderr = text(&output.stderr);
+        assert!(
+            exit.is_some_and(|exit| !exit.success()),
+            "{signal}: {stderr}"
+        );
+        assert!(stderr.contains("nothing was created"), "{signal}: {stderr}");
+        assert!(!text(&output.stdout).contains("one-time password"));
+        wait_for_count(&pool, &waiting, 0).await;
+    }
+    drop(holder);
+    assert_eq!(count(&pool, USERS).await, 0);
+    assert_eq!(count(&pool, CREATED).await, 0);
+    let output = admin_init(&database.url, &["--email", "ada@example.com"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(count(&pool, USERS).await, 1);
+    pool.close().await;
+    database.drop_database().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_signal_during_the_commit_warns_that_the_printed_password_may_be_void() {
+    let (database, pool) = TestDb::migrated().await;
+    sqlx::raw_sql(HOLD_COMMIT).execute(&pool).await.unwrap();
+    let holder = hold_lock_seven(&database.url).await;
+    let init = spawn_init(&database.url);
+    wait_for_count(&pool, COMMIT_WAITERS, 1).await;
+    let (exit, output) = interrupt(init, "-TERM").await;
+    let stderr = text(&output.stderr);
+    assert!(exit.is_some_and(|exit| !exit.success()), "{stderr}");
+    assert!(stderr.contains("may or may not exist"), "{stderr}");
+    let stdout = text(&output.stdout);
+    let password = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("one-time password: "))
+        .unwrap();
+    assert_eq!(stdout.matches(password).count(), 1, "{stdout}");
+    assert!(!stderr.contains(password), "{stderr}");
+    wait_for_count(&pool, COMMIT_WAITERS, 0).await;
+    holder.close().await.unwrap();
+    assert_eq!(count(&pool, USERS).await, 0);
     pool.close().await;
     database.drop_database().await;
 }

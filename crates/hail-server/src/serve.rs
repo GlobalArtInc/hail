@@ -72,6 +72,10 @@ fn log_target(config: &Config) -> Result<()> {
 
 pub async fn migrate(config: &Config) -> Result<()> {
     let mut signals = Signals::install().context("cannot install signal handlers")?;
+    migrate_on(config, &mut signals).await
+}
+
+pub(crate) async fn migrate_on(config: &Config, signals: &mut Signals) -> Result<()> {
     log_target(config)?;
     match db::migrate_until(&config.database, &db::migrator(), signals.recv()).await? {
         Migration::Done => {
@@ -293,7 +297,7 @@ pub async fn bootstrap_until(
     outcome
 }
 
-async fn cancel_backend(pool: &PgPool, backend: i32, step: &'static str) {
+pub(crate) async fn cancel_backend(pool: &PgPool, backend: i32, step: &'static str) {
     let attempt = async {
         let mut connection = PgConnection::connect_with(&pool.connect_options()).await?;
         let cancelled: bool = sqlx::query_scalar("select pg_cancel_backend($1)")
@@ -812,14 +816,14 @@ async fn serve_connection(
 }
 
 #[cfg(unix)]
-struct Signals {
+pub(crate) struct Signals {
     terminate: tokio::signal::unix::Signal,
     interrupt: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
 impl Signals {
-    fn install() -> std::io::Result<Signals> {
+    pub(crate) fn install() -> std::io::Result<Signals> {
         use tokio::signal::unix::{SignalKind, signal};
 
         Ok(Signals {
@@ -828,7 +832,7 @@ impl Signals {
         })
     }
 
-    async fn recv(&mut self) {
+    pub(crate) async fn recv(&mut self) {
         tokio::select! {
             Some(()) = self.terminate.recv() => {}
             Some(()) = self.interrupt.recv() => {}
@@ -838,15 +842,15 @@ impl Signals {
 }
 
 #[cfg(not(unix))]
-struct Signals;
+pub(crate) struct Signals;
 
 #[cfg(not(unix))]
 impl Signals {
-    fn install() -> std::io::Result<Signals> {
+    pub(crate) fn install() -> std::io::Result<Signals> {
         Ok(Signals)
     }
 
-    async fn recv(&mut self) {
+    pub(crate) async fn recv(&mut self) {
         if let Err(error) = tokio::signal::ctrl_c().await {
             tracing::error!(%error, "cannot listen for ctrl-c");
             std::future::pending::<()>().await;

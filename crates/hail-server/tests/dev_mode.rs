@@ -191,6 +191,33 @@ async fn production_refuses_a_renamed_development_account_until_its_password_is_
     database.drop_database().await;
 }
 
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn production_refuses_to_start_when_it_cannot_check_a_development_account() {
+    let database = TestDb::create().await;
+    seeded_by_dev_mode(&database).await;
+    let pool = database.pool().await;
+    let scope = OrgScope::single(&pool).await.unwrap();
+    let broken =
+        sqlx::query("update user_password set hash = '$argon2id$broken' where org_id = $1")
+            .bind(scope.org_id())
+            .execute(&pool)
+            .await
+            .unwrap();
+    assert_eq!(broken.rows_affected(), 1);
+
+    let mut refused = Server::spawn(&database.url, &[]);
+    assert!(!refused.wait_for_exit().await.success());
+    let output = refused.output();
+    assert!(
+        output.contains("cannot check for development accounts"),
+        "{output}"
+    );
+    assert_eq!(count(&pool, SESSIONS).await, 0);
+    pool.close().await;
+    database.drop_database().await;
+}
+
 async fn add_dev_account(
     pool: &PgPool,
     scope: &OrgScope,

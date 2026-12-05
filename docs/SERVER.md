@@ -144,15 +144,20 @@ The challenge protocol (parameters, PKCE, `status` discriminator, errors, `auth_
 ### Bootstrap and development mode
 
 Production mode is the default and has **no built-in accounts**.
-- `hail-server admin init --email <address>` creates the organisation and the first admin. The password
-  comes from `--password-file <path>` and must meet the password policy; without it a random
-  24-character password is generated and printed once to stdout. Either way the account is flagged
-  `must_change_password` and the first sign-in forces a change. A second `init` on an initialised
-  database refuses to run. `init` takes the organisation advisory lock (the one start-up bootstrap
-  takes) before it checks for accounts and inserts `app_user`, `user_password` and the admin role in
-  one transaction, so concurrent runs create one admin. It writes the audit event `user.created` with
-  actor `system`; the details carry the role, `must_change_password`, `dev_seeded` and the password
-  source (`generated`, `file` or `development`), never the password.
+- `hail-server admin init --email <address>` first applies pending migrations, then creates the
+  organisation and the first admin. The password comes from `--password-file <path>` and must meet the
+  password policy; without it a random 24-character password is generated and printed once to stdout
+  (see §10, First administrator, for why automation should use the file). Either way the account is
+  flagged `must_change_password` and the first sign-in forces a change. A second `init` on an
+  initialised database refuses to run. `init` takes the organisation advisory lock (the one start-up
+  bootstrap takes) before it checks for accounts and inserts `app_user`, `user_password` and the admin
+  role in one transaction, so concurrent runs create one admin. It writes the audit event `user.created`
+  with actor `system`; the details carry the role, `must_change_password`, `dev_seeded` and the password
+  source (`generated`, `file` or `development`), never the password. SIGTERM or SIGINT stops `init` at
+  any step: before the commit it cancels the database query it waits on, rolls back and exits non-zero
+  saying nothing was created; during the commit it exits non-zero saying the admin may or may not exist,
+  and a second `init` tells which. If the database does not answer the cancel and `init` keeps waiting
+  for its connections to close, a second signal exits immediately with the same message.
 - `hail-server admin reset-password --email <address>` sets a new password the same way (file or
   one-time password printed once, a file password must meet the policy), flags the account
   `must_change_password`, revokes its sessions and refresh tokens, deletes its unused sign-in codes and
@@ -675,6 +680,12 @@ account templates. Strings through OwnLate.
   `*_file` path (Podman and Kubernetes secrets). Runtime settings (methods, policies, PBXs) live in the
   database and are edited in the console. Bootstrap: `hail-server admin init` (§4); dev mode only with
   `HAIL_DEV_MODE=1`.
+- **First administrator.** Without `--password-file`, `admin init` prints the generated one-time password
+  to stdout, so in a container, a Quadlet unit or a Kubernetes Job it lands in the container log and in
+  whatever collects that log. Automation should mount a secret and pass `--password-file` with its path
+  (mode 0400). The change forced at the first sign-in limits the damage of a logged password: once the
+  administrator has signed in and chosen a new one, the logged password no longer works, but until then
+  anyone who reads the log can use it first.
 - **Third-party components page.** The deployment guide lists every upstream component shipped in a
   Hail image with its licence and source location. For `hail-edge` it states that Kamailio is
   GPL-2.0-or-later, runs as a separate unmodified process, is not linked with Hail code, and gives the
