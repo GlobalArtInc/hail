@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 use auth_support::tls::SelfSignedServer;
 use auth_support::{FakeSrv, Harness, NoBrowser, Script, lock, method};
 use hail_core::auth::{
-    AuthError, Availability, ServerAddress, SignInFlow, SrvTarget, Transport, TransportKind,
+    AuthError, Availability, ServerAddress, SignInFlow, SrvLookup, SrvTarget, SystemSrv, Transport,
+    TransportKind,
 };
 use url::Url;
 
@@ -261,4 +262,29 @@ async fn an_email_address_falls_back_to_the_srv_record() {
         matches!(refused, Err(AuthError::Transport { .. })),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs internet access: run by hand to check the system trust store and resolver"]
+async fn a_public_https_host_passes_the_certificate_check_and_srv_lookups_answer() {
+    let harness = Harness::build(
+        Script::default(),
+        Arc::new(NoBrowser),
+        FakeSrv::default(),
+        Transport::Tls,
+    )
+    .await;
+    let outcome = harness.client.discover("example.com").await;
+    assert!(
+        matches!(
+            outcome,
+            Err(AuthError::UnexpectedStatus {
+                endpoint: "discovery",
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    let empty = SystemSrv.lookup("_hail._tcp.example.com.").await;
+    assert_eq!(empty, Ok(Vec::new()));
 }

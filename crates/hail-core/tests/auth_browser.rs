@@ -116,6 +116,7 @@ async fn requests_other_than_the_callback_end_the_listener() {
         Callback::WrongPath,
         Callback::Post,
         Callback::SecondHost,
+        Callback::WrongHost,
         Callback::Oversized,
     ] {
         let (harness, _, outcome) = run(callback).await;

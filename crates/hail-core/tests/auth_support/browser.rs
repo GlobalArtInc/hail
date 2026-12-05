@@ -17,6 +17,7 @@ pub enum Callback {
     WrongPath,
     Post,
     SecondHost,
+    WrongHost,
     Oversized,
     Nothing,
 }
@@ -68,7 +69,11 @@ impl CallbackBrowser {
     fn head(&self, port: u16, state: &str) -> Option<String> {
         let issuer = self.fake.issuer.as_str();
         let target = match self.callback {
-            Callback::Code | Callback::Post | Callback::SecondHost | Callback::Oversized => {
+            Callback::Code
+            | Callback::Post
+            | Callback::SecondHost
+            | Callback::WrongHost
+            | Callback::Oversized => {
                 format!(
                     "/cb?{}",
                     query(&[("code", CODE), ("state", state), ("iss", issuer)])
@@ -105,7 +110,12 @@ impl CallbackBrowser {
         } else {
             "GET"
         };
-        let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n");
+        let host = if self.callback == Callback::WrongHost {
+            "evil.example".to_owned()
+        } else {
+            format!("127.0.0.1:{port}")
+        };
+        let mut head = format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\n");
         if self.callback == Callback::SecondHost {
             head.push_str("Host: evil.example\r\n");
         }
