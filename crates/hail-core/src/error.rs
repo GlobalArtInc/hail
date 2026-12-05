@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::audio::AudioError;
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum StoreError {
@@ -49,4 +51,8 @@ pub enum CoreError {
     CorruptSetting { key: String },
     #[error("core is stopped")]
     Stopped,
+    #[error("the audio device is not connected or cannot serve this role")]
+    UnknownAudioDevice,
+    #[error(transparent)]
+    Audio(#[from] AudioError),
 }

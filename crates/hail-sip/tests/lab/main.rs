@@ -1,3 +1,4 @@
+mod audio;
 mod call;
 mod events;
 mod hold_dtmf;

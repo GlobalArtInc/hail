@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod auth;
 mod core;
 mod error;

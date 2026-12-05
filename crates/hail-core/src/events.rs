@@ -3,12 +3,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::audio::AudioRole;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CoreEvent {
     Started,
     SettingsChanged { key: String },
     EventsSkipped { count: u64 },
+    AudioDevicesChanged,
+    AudioDevicesUnavailable,
+    AudioRouteChanged { role: AudioRole },
+    AudioRouteFailed { role: AudioRole },
 }
 
 #[derive(Clone)]
