@@ -1,5 +1,7 @@
 mod attempt;
 mod budget;
+mod flow;
+mod hosted;
 mod key;
 mod lockout;
 mod password;
@@ -24,14 +26,18 @@ use crate::discovery::{AuthMethodPlugin, PluginRegistry};
 use crate::passwords::{HashError, PasswordHasher, PasswordPolicy};
 use crate::secrets::SecretStore;
 use crate::store::auth_methods::{self, MethodRow};
-use crate::store::signin_sessions::{self, NewSigninSession, SigninSession};
+use crate::store::signin_sessions::{self, SigninSession};
 use crate::store::{OrgScope, StoreError, known_networks, signin_failures};
 use crate::tokens::TokenService;
-use crate::tokens::codes::{self, CodeError};
+use crate::tokens::codes::CodeError;
 use budget::AuditBudget;
+use flow::{Opening, Progress};
 
 pub use attempt::{LockedSession, StepAttempt};
 pub use budget::AUDITED_FAILURES_PER_MINUTE;
+pub use hosted::{
+    HostedAnswer, HostedForm, HostedOutcome, HostedRequest, HostedStart, HostedTarget, Refusal,
+};
 pub use key::{FailureKey, KEY_BYTES, KeyError, load_or_create as load_or_create_key};
 pub use lockout::{
     DEFAULT_BASE, DEFAULT_KNOWN_NETWORK_TTL, DEFAULT_KNOWN_NETWORKS_PER_USER, DEFAULT_MAX,
@@ -219,6 +225,7 @@ fn binding_matches(session: &SigninSession, request: &ChallengeRequest) -> bool 
             .as_deref()
             .is_none_or(|challenge| challenge == session.code_challenge)
         && (request.device_id.is_none() || requested_device(request) == session.device_id)
+        && session.redirect_uri.is_none()
 }
 
 impl SigninService {
@@ -361,38 +368,19 @@ impl SigninService {
         now: OffsetDateTime,
         request: &ChallengeRequest,
     ) -> Result<ChallengeOutcome, SigninError> {
-        let Some(challenge) = request
-            .code_challenge
-            .as_deref()
-            .filter(|challenge| codes::is_s256_challenge(challenge))
-        else {
-            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Challenge));
+        let opening = Opening {
+            client_id: &request.client_id,
+            method: &request.method,
+            code_challenge: request.code_challenge.as_deref(),
+            device_id: requested_device(request),
+            browser: None,
         };
-        let Some((method, plugin)) = self.method(scope, &request.method).await? else {
-            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Method));
-        };
-        let Some(first) = plugin.steps().first() else {
-            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Method));
-        };
-        let (token, hash) = session::generate().ok_or(SigninError::Random)?;
-        signin_sessions::insert(
-            self.pool(),
-            scope,
-            &NewSigninSession {
-                hash,
-                method_id: method.id,
-                step: first.id.to_owned(),
-                client_id: request.client_id.as_str().to_owned(),
-                code_challenge: challenge.to_owned(),
-                device_id: requested_device(request),
-                created_at: now,
-                expires_at: now + SESSION_TTL,
+        Ok(match self.open(scope, now, opening).await? {
+            Ok((token, first)) => ChallengeOutcome::Step {
+                step: first.render(token, None),
+                failed: false,
             },
-        )
-        .await?;
-        Ok(ChallengeOutcome::Step {
-            step: first.render(token, None),
-            failed: false,
+            Err(problem) => ChallengeOutcome::InvalidRequest(problem),
         })
     }
 
@@ -418,54 +406,22 @@ impl SigninService {
             signin_sessions::finish(self.pool(), scope, session.id, now).await?;
             return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Binding));
         }
-        let Some((_, plugin)) = self.method(scope, &session.method_id).await? else {
-            signin_sessions::finish(self.pool(), scope, session.id, now).await?;
-            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Method));
-        };
-        let steps = plugin.steps();
-        let Some(current) = steps.iter().find(|step| step.id == session.step) else {
-            signin_sessions::finish(self.pool(), scope, session.id, now).await?;
-            return Ok(ChallengeOutcome::InvalidSession);
-        };
-        let malformed = current.fields.iter().any(|field| {
-            field.kind == InputKind::Secret
-                && request
-                    .inputs
-                    .get(field.name)
-                    .is_some_and(|value| has_control(value.expose()))
-        });
-        if malformed {
-            signin_sessions::finish(self.pool(), scope, session.id, now).await?;
-            return Ok(ChallengeOutcome::InvalidRequest(RequestProblem::Input));
-        }
-        let Some(_flight) = self.claim(session.id) else {
-            return Ok(ChallengeOutcome::Step {
-                step: current.render(token.clone(), None),
-                failed: false,
-            });
-        };
-        let key = self.failure_key(scope).await?;
-        let attempt = StepAttempt {
-            service: self,
-            scope,
-            now,
-            session: &session,
-            steps,
-            inputs: &request.inputs,
-            client_address,
-            network: NetworkGroup::of(client_address),
-            key,
-        };
-        let result = plugin.challenge(attempt).await?;
-        Ok(match result {
-            StepResult::Prompt { step, failure } => ChallengeOutcome::Step {
-                failed: failure.is_some(),
-                step: step.render(token.clone(), failure),
+        let progress = self
+            .run_step(scope, now, &session, &request.inputs, client_address)
+            .await?;
+        Ok(match progress {
+            Progress::Step { result, .. } => match result {
+                StepResult::Prompt { step, failure } => ChallengeOutcome::Step {
+                    failed: failure.is_some(),
+                    step: step.render(token.clone(), failure),
+                },
+                StepResult::Code(code) => ChallengeOutcome::Code(code),
+                StepResult::Ended => ChallengeOutcome::InvalidSession,
+                StepResult::Denied => ChallengeOutcome::Denied,
+                StepResult::Busy => ChallengeOutcome::Busy,
             },
-            StepResult::Code(code) => ChallengeOutcome::Code(code),
-            StepResult::Ended => ChallengeOutcome::InvalidSession,
-            StepResult::Denied => ChallengeOutcome::Denied,
-            StepResult::Busy => ChallengeOutcome::Busy,
+            Progress::Problem(problem) => ChallengeOutcome::InvalidRequest(problem),
+            Progress::Lost => ChallengeOutcome::InvalidSession,
         })
     }
 

@@ -216,7 +216,7 @@ impl LockedSession {
             user_id,
             code_challenge: self.session.code_challenge.clone(),
             device_id: self.session.device_id.map(|id| id.to_string()),
-            redirect_uri: None,
+            redirect_uri: self.session.redirect_uri.clone(),
         };
         let code = codes::issue(&mut *self.tx, &self.scope, self.now, &params).await?;
         signin_sessions::finish(&mut *self.tx, &self.scope, self.session.id, self.now).await?;
