@@ -41,16 +41,22 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   policy changed, or the engine refused it before) is applied again with its stored password and asks
   the server only when no password is stored. The password goes to the secret store
   (`SecretKind::SipPassword`, key `sip_password <issuer> <account id>`) and to the engine, nowhere
-  else; SQLite keeps only the account id, `auth_user` and `realm`, written before the password so a
-  wipe always finds it.
+  else; SQLite keeps only the account id, `auth_user`, `realm` and a SHA-256 digest of the account the
+  password was fetched for, written before the password so a wipe always finds it.
 - Only `404` with code `account_not_found` and `409` with code `credential_mode_unsupported`,
   `no_credentials` or `account_unusable` are a refusal: the line and its stored password are removed.
   Any other answer (another `4xx` such as one from a proxy, `429`, `5xx`, a network failure, an invalid
   body) uses the stored password; without one the line waits as `NoCredentials`. A line removed from
   the profile loses its stored password too.
-- A line left as `NoCredentials` or `Failed` (the engine refused it), or one the engine did not remove,
-  is retried before the next poll, with the backoff below and not earlier than a `Retry-After` of the
-  server (up to the maximum delay). The status stays `Online`; the line state shows the problem.
+- A changed account that falls back to its stored password runs on credentials fetched for the
+  earlier account. Its password is asked for again on every line retry until the server delivers one;
+  meanwhile the line is not applied to the engine again and the snapshot lists a problem for it. The
+  digest stored with the credentials marks them as fetched for another account, so the request is
+  repeated after a restart too.
+- A line left as `NoCredentials` or `Failed` (the engine refused it), a line on credentials of its
+  earlier account, or one the engine did not remove, is retried before the next poll, with the
+  backoff below and not earlier than a `Retry-After` of the server (up to the maximum delay). The
+  status stays `Online`; the line state or the problem list shows the problem.
 - A `401` on any call refreshes the access token and retries once. When the refresh answers
   `invalid_grant` the session has ended (revoked device or session, disabled user) and everything is
   wiped. A `401` again after a successful refresh counts as the server being unavailable, because key
@@ -68,7 +74,9 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   one too, because the server starts such a stream at its newest event. `device_revoked`,
   `session_revoked` (recognised by `type` alone, even when `id` or `time` is missing or malformed) and
   close code `4003` wipe everything. Close code `4001` and a `401` on the
-  handshake refresh the token; a refresh that answers `invalid_grant` wipes everything.
+  handshake refresh the token; a refresh that answers `invalid_grant` wipes everything. Another `401`
+  on a handshake after such a refresh, before a connection succeeds, waits for the backoff without
+  refreshing again; while the stream is down the fallback poll still finds an ended session.
 - The id of the last well-formed event (at most 64 characters) is kept in memory and sent as
   `last_event_id` on reconnect. Malformed messages and unknown event types are ignored.
 - Reconnects use the same backoff as polling; a connection that stayed up for 30 seconds resets it, and
@@ -108,3 +116,11 @@ again with freshly fetched passwords. Grace is measured on the wall clock of the
   only when the line is applied again without a stored password.
 - The profile cache and stored passwords are keyed by issuer only, not by the signed-in user, and a
   second running `Provisioning` for one issuer is not refused (the app must not start one).
+- An incomplete wipe is repeated only while the core runs. After a restart nothing removes the
+  passwords it left behind until the next session for the same issuer wipes; their credential records
+  stay so that wipe finds them.
+- The final `Revoked` status is published before the session signs out locally. An app that signs in
+  again at once can have its new refresh token deleted by that sign-out, because the token key is the
+  same for the issuer.
+- A line on credentials of its earlier account shows as `Active`; only the problem list tells it
+  apart.
