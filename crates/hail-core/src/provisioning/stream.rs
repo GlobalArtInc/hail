@@ -85,6 +85,7 @@ pub(crate) struct Listener {
     settings: StreamSettings,
     shared: Arc<Shared>,
     last_id: Option<String>,
+    refreshed: bool,
 }
 
 fn session_error(error: &AuthError) -> Round {
@@ -129,6 +130,7 @@ impl Listener {
             settings,
             shared,
             last_id: None,
+            refreshed: false,
         })
     }
 
@@ -162,8 +164,14 @@ impl Listener {
         let socket = match self.connect(&token).await {
             Ok(socket) => socket,
             Err(Handshake::Unauthorized) => {
+                if self.refreshed {
+                    return Round::retry();
+                }
                 return match self.session.refresh_after_rejection(&token).await {
-                    Ok(_) => Round::retry(),
+                    Ok(_) => {
+                        self.refreshed = true;
+                        Round::retry()
+                    }
                     Err(error) => session_error(&error),
                 };
             }
@@ -175,6 +183,7 @@ impl Listener {
             }
             Err(Handshake::Failed) => return Round::retry(),
         };
+        self.refreshed = false;
         self.shared.set_connected(true);
         if self.last_id.is_none() {
             self.shared.changed.notify_one();
