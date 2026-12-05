@@ -1,0 +1,30 @@
+> dial a1 sip:bob@h
+< engine dial c1 a1 sip:bob@h
+= 0:c1:calling:live
+> state e7 established
+= 0:c1:calling:live
+> dial-started c1 e7
+= 0:c1:established:live
+> dial a1 sip:carol@h
+< engine hold e7
+< engine dial c2 a1 sip:carol@h
+= 0:c1:established:hold-pending 1:c2:calling:live
+> dial a1 sip:dave@h
+! call-setting-up
+> hangup c2
+= 0:c1:established:hold-pending 1:c2:calling:live+ending
+> hangup c2
+= 0:c1:established:hold-pending 1:c2:calling:live+ending
+> dial-started c2 e8
+< engine hangup e8
+= 0:c1:established:hold-pending 1:c2:calling:live+ending
+> state e8 terminated:local-hangup
+< notice ended c2 answered=false local-hangup
+= 0:c1:established:hold-pending
+> dial a1 sip:erin@h
+< engine dial c3 a1 sip:erin@h
+> dial-failed c3
+< notice ended c3 answered=false failed
+= 0:c1:established:hold-pending
+> dial-failed c3
+= 0:c1:established:hold-pending

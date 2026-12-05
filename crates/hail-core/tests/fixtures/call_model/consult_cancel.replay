@@ -1,0 +1,34 @@
+> dial a1 sip:bob@h
+< engine dial c1 a1 sip:bob@h
+> dial-started c1 e1
+> state e1 established
+> consult c1 a2 sip:carol@h
+< engine hold e1
+< engine dial c2 a2 sip:carol@h
+> state e1 held-local
+> dial-started c2 e2
+> state e2 established
+> cancel c1
+< engine hangup e2
+= 0:c1:established:held+consulting-c2 1:c2:established:live+ending
+> cancel c1
+= 0:c1:established:held+consulting-c2 1:c2:established:live+ending
+> state e2 terminated:local-hangup
+< notice ended c2 answered=true local-hangup
+< engine resume e1
+= 0:c1:established:resume-pending
+> state e1 established
+= 0:c1:established:live
+> cancel c1
+! no-consultation
+> consult c1 a2 sip:carol@h
+< engine hold e1
+< engine dial c3 a2 sip:carol@h
+> cancel c1
+= 0:c1:established:hold-pending+consulting-c3 1:c3:calling:live+ending
+> dial-started c3 e3
+< engine hangup e3
+> state e3 terminated:local-hangup
+< notice ended c3 answered=false local-hangup
+< engine resume e1
+= 0:c1:established:resume-pending

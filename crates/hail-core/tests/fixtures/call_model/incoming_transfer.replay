@@ -1,0 +1,32 @@
+> incoming e1 a1 sip:alice@h
+< notice incoming c1 plain
+> answer c1
+< engine answer e1
+> state e1 established
+> requested e1 t1 sip:carol@h
+< notice transfer-requested c1 t1 sip:carol@h
+> requested e1 t1 sip:carol@h
+> withdrawn e1 t1
+< notice transfer-withdrawn c1 t1
+> withdrawn e1 t1
+> accept t1
+! unknown-transfer
+> requested e1 t2 sip:dan@h
+< notice transfer-requested c1 t2 sip:dan@h
+> accept t2
+< engine accept-transfer c2 t2
+= 0:c1:established:live 1:c2:calling:live
+> dial-started c2 e9
+> state e9 established
+< engine hold e1
+= 0:c1:established:hold-pending 1:c2:established:live
+> state e1 terminated:transferred
+< notice ended c1 answered=true transferred
+= 1:c2:established:live
+> requested e9 t3 sip:erin@h
+< notice transfer-requested c2 t3 sip:erin@h
+> reject t3
+< engine reject-transfer t3 603
+> reject t3
+! unknown-transfer
+> requested e1 t4 sip:gone@h
