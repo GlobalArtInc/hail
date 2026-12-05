@@ -15,7 +15,7 @@ impl AdminRole {
         }
     }
 
-    fn parse(text: &str) -> Option<AdminRole> {
+    pub(super) fn parse(text: &str) -> Option<AdminRole> {
         match text {
             "admin" => Some(AdminRole::Admin),
             _ => None,

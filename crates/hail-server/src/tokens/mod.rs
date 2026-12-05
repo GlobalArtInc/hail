@@ -2,6 +2,7 @@ pub mod admin;
 pub mod client;
 mod clock;
 pub mod codes;
+mod console;
 pub mod jwt;
 pub mod keys;
 pub mod metrics;
@@ -15,6 +16,9 @@ use crate::config::TokenConfig;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use codes::{CodeError, CodeParams};
+pub use console::{
+    CONSOLE_SESSION_CREATED, CONSOLE_SIGN_OUT, ConsoleSignIn, console_secret_hash, random_secret,
+};
 pub use keys::{Purge, Rotation};
 pub use metrics::TokenMetrics;
 pub use opaque::RandomError;

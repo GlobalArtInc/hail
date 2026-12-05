@@ -1,0 +1,250 @@
+mod admin_support;
+mod common;
+mod tokens_support;
+
+use admin_support::{
+    admin, assert_no_store, assert_problem, get_session, request, session_cookie, sign_in,
+    unsafe_headers,
+};
+use axum::http::{Method, StatusCode, header};
+use hail_server::admin::{Permission, SESSION_PATH, SIGN_OUT_PATH, permissions};
+use hail_server::api::PROFILE_PATH;
+use hail_server::store::admin_roles::{self, AdminRole};
+use hail_server::store::sessions;
+use time::Duration;
+use tokens_support::{Harness, Reply, code_form, issued, send};
+use uuid::Uuid;
+
+async fn call(h: &Harness, permission: &Permission, headers: &[(&str, &str)]) -> Reply {
+    send(
+        &h.router,
+        request(permission.method.clone(), permission.path, headers),
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn every_admin_route_requires_an_admin_console_session() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let bob = h.user("bob@own.test").await;
+    let app = h.sign_in(ada, None).await.access;
+    let bearer = format!("Bearer {app}");
+    let routes = permissions();
+    assert!(routes.len() >= 3);
+    for permission in &routes {
+        assert_eq!(permission.role, AdminRole::Admin, "{}", permission.path);
+        let anonymous = call(&h, permission, &unsafe_headers("other=1", None)).await;
+        assert_problem(&anonymous, StatusCode::UNAUTHORIZED, "unauthenticated");
+        assert_no_store(&anonymous);
+
+        let mut with_bearer = unsafe_headers("other=1", None);
+        with_bearer.push(("authorization", &bearer));
+        let reply = call(&h, permission, &with_bearer).await;
+        assert_problem(&reply, StatusCode::UNAUTHORIZED, "unauthenticated");
+
+        let user = session_cookie(&h, bob).await;
+        let reply = call(&h, permission, &unsafe_headers(&user, None)).await;
+        assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
+        assert_no_store(&reply);
+
+        let console = sign_in(&h, ada).await;
+        let reply = call(
+            &h,
+            permission,
+            &unsafe_headers(&console.cookie, Some(&console.csrf)),
+        )
+        .await;
+        assert!(
+            reply.status.is_success() || reply.status == StatusCode::NOT_IMPLEMENTED,
+            "{} {}: {}",
+            permission.method,
+            permission.path,
+            reply.summary()
+        );
+        assert_no_store(&reply);
+    }
+    let unknown = send(
+        &h.router,
+        request(Method::GET, "/api/v1/admin/nothing", &[]),
+    )
+    .await;
+    assert_problem(&unknown, StatusCode::UNAUTHORIZED, "unauthenticated");
+    assert!(unknown.body.get("sign_in_url").is_none());
+    let console = sign_in(&h, ada).await;
+    let found = send(
+        &h.router,
+        request(
+            Method::GET,
+            "/api/v1/admin/nothing",
+            &[("cookie", &console.cookie)],
+        ),
+    )
+    .await;
+    assert_problem(&found, StatusCode::NOT_FOUND, "not_found");
+    let wrong_method = send(&h.router, request(Method::DELETE, SESSION_PATH, &[])).await;
+    assert_problem(&wrong_method, StatusCode::UNAUTHORIZED, "unauthenticated");
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn session_user_and_role_are_checked_again_on_every_request() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let console = sign_in(&h, ada).await;
+
+    admin_roles::revoke(&h.pool, &h.scope, ada, AdminRole::Admin)
+        .await
+        .unwrap();
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::FORBIDDEN,
+        "forbidden",
+    );
+    admin_roles::grant(&h.pool, &h.scope, ada, AdminRole::Admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        get_session(&h, &console.cookie).await.status,
+        StatusCode::OK
+    );
+
+    sqlx::query("update app_user set status = 'disabled' where id = $1")
+        .bind(ada)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    sqlx::query("update app_user set status = 'active' where id = $1")
+        .bind(ada)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get_session(&h, &console.cookie).await.status,
+        StatusCode::OK
+    );
+
+    let session: Uuid = sqlx::query_scalar(
+        "select id from session where console_secret_hash is not null and revoked_at is null",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    sessions::revoke(&h.pool, &h.scope, session).await.unwrap();
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+
+    let console = sign_in(&h, ada).await;
+    h.clock.advance(Duration::hours(8));
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn sign_out_ends_the_console_session_and_clears_the_cookie() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let console = sign_in(&h, ada).await;
+    let other = sign_in(&h, ada).await;
+    let reply = send(
+        &h.router,
+        request(
+            Method::POST,
+            SIGN_OUT_PATH,
+            &unsafe_headers(&console.cookie, Some(&console.csrf)),
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.summary());
+    assert_no_store(&reply);
+    let cleared = admin_support::set_cookie(&reply, "__Host-hail-console").unwrap();
+    assert!(cleared.starts_with("__Host-hail-console=;"), "{cleared}");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    assert_problem(
+        &get_session(&h, &console.cookie).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    assert_eq!(get_session(&h, &other.cookie).await.status, StatusCode::OK);
+    let audit = h.audit_text().await;
+    assert_eq!(audit.matches("console_sign_out").count(), 1, "{audit}");
+    assert!(!audit.contains(console.secret()));
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn console_sessions_and_app_tokens_never_cross() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let console = sign_in(&h, ada).await;
+    let app = h.sign_in(ada, None).await.access;
+
+    let profile = send(
+        &h.router,
+        request(Method::GET, PROFILE_PATH, &[("cookie", &console.cookie)]),
+    )
+    .await;
+    assert_eq!(profile.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(profile.headers[header::WWW_AUTHENTICATE], "Bearer");
+    let as_bearer = format!("Bearer {}", console.secret());
+    let profile = send(
+        &h.router,
+        request(
+            Method::GET,
+            PROFILE_PATH,
+            &[("authorization", &as_bearer), ("cookie", &console.cookie)],
+        ),
+    )
+    .await;
+    assert_eq!(profile.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(profile.body["code"], "invalid_token");
+
+    let bearer = format!("Bearer {app}");
+    let both = send(
+        &h.router,
+        request(
+            Method::GET,
+            SESSION_PATH,
+            &[("cookie", &console.cookie), ("authorization", &bearer)],
+        ),
+    )
+    .await;
+    assert_problem(&both, StatusCode::UNAUTHORIZED, "unauthenticated");
+
+    let (code, verifier) = h.code(ada, "hail-console", None, None).await;
+    let token = h
+        .post(
+            "/oauth/token",
+            &code_form("hail-console", &code, &verifier, None),
+            None,
+        )
+        .await;
+    let console_bearer = format!("Bearer {}", issued(&token).access);
+    let reply = send(
+        &h.router,
+        request(
+            Method::GET,
+            SESSION_PATH,
+            &[("authorization", &console_bearer)],
+        ),
+    )
+    .await;
+    assert_problem(&reply, StatusCode::UNAUTHORIZED, "unauthenticated");
+    h.finish().await;
+}

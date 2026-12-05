@@ -13,6 +13,7 @@ use axum::{Extension, Router};
 use sqlx::PgPool;
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::admin::{self, ConsoleSettings};
 use crate::api::{self, CredentialsApi, CredentialsMetrics};
 use crate::discovery::{self, DiscoveryState};
 use crate::metrics::Metrics;
@@ -138,8 +139,10 @@ pub fn app_router_with(
     let discovery = state.discovery.config.clone();
     let credential_metrics = credentials.metrics();
     let readers = oauth.body_readers();
+    let console = admin::router(tokens.clone(), &state.discovery, ConsoleSettings::default());
     let router = base_routes(serve_metrics)
         .merge(oauth::router(oauth))
+        .merge(console)
         .merge(api::router(
             tokens.clone(),
             &discovery,

@@ -1,0 +1,198 @@
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hail_proto::problem::{ABOUT_BLANK, PROBLEM_JSON};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::store::StoreError;
+use crate::tokens::TokenError;
+
+const RETRY_AFTER_SECONDS: u64 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestId(Uuid);
+
+impl RequestId {
+    pub fn new() -> RequestId {
+        RequestId(Uuid::now_v7())
+    }
+}
+
+impl Default for RequestId {
+    fn default() -> RequestId {
+        RequestId::new()
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl<S> FromRequestParts<S> for RequestId
+where
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<RequestId, Response> {
+        Ok(parts
+            .extensions
+            .get::<RequestId>()
+            .copied()
+            .unwrap_or_default())
+    }
+}
+
+#[derive(Serialize)]
+struct Body<'a> {
+    #[serde(rename = "type")]
+    problem_type: &'static str,
+    title: &'static str,
+    status: u16,
+    code: &'static str,
+    request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_seconds: Option<u64>,
+}
+
+pub struct Problem<'a> {
+    status: StatusCode,
+    code: &'static str,
+    title: &'static str,
+    sign_in_url: Option<&'a str>,
+    retry_after: Option<u64>,
+}
+
+impl<'a> Problem<'a> {
+    fn new(status: StatusCode, code: &'static str, title: &'static str) -> Problem<'a> {
+        Problem {
+            status,
+            code,
+            title,
+            sign_in_url: None,
+            retry_after: None,
+        }
+    }
+
+    pub fn unauthenticated(sign_in_url: Option<&'a str>) -> Problem<'a> {
+        Problem {
+            sign_in_url,
+            ..Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated",
+                "A console session is required",
+            )
+        }
+    }
+
+    pub fn forbidden() -> Problem<'a> {
+        Problem::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "The administrator role is required",
+        )
+    }
+
+    pub fn csrf_invalid() -> Problem<'a> {
+        Problem::new(
+            StatusCode::FORBIDDEN,
+            "csrf_invalid",
+            "The request failed the cross-site request check",
+        )
+    }
+
+    pub fn not_found() -> Problem<'a> {
+        Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "The resource does not exist",
+        )
+    }
+
+    pub fn not_implemented() -> Problem<'a> {
+        Problem::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "not_implemented",
+            "This route is not available yet",
+        )
+    }
+
+    pub fn sign_in_failed() -> Problem<'a> {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "sign_in_failed",
+            "The console sign-in could not be completed; start again",
+        )
+    }
+
+    pub fn store(error: &StoreError) -> Problem<'a> {
+        if matches!(error, StoreError::Unavailable(_)) {
+            Problem::unavailable()
+        } else {
+            Problem::internal()
+        }
+    }
+
+    pub fn token(error: &TokenError) -> Problem<'a> {
+        if error.is_unavailable() {
+            Problem::unavailable()
+        } else {
+            Problem::internal()
+        }
+    }
+
+    pub fn unavailable() -> Problem<'a> {
+        Problem {
+            retry_after: Some(RETRY_AFTER_SECONDS),
+            ..Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                "The server is temporarily unavailable; nothing was changed",
+            )
+        }
+    }
+
+    pub fn internal() -> Problem<'a> {
+        Problem::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "The server failed to process the request; nothing was changed",
+        )
+    }
+
+    pub fn respond(self, request_id: RequestId) -> Response {
+        let body = Body {
+            problem_type: ABOUT_BLANK,
+            title: self.title,
+            status: self.status.as_u16(),
+            code: self.code,
+            request_id: request_id.to_string(),
+            sign_in_url: self.sign_in_url,
+            retry_after_seconds: self.retry_after,
+        };
+        let mut response = match serde_json::to_vec(&body) {
+            Ok(bytes) => (
+                self.status,
+                [(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON))],
+                bytes,
+            )
+                .into_response(),
+            Err(error) => {
+                tracing::error!(%error, %request_id, "cannot encode an admin problem response");
+                self.status.into_response()
+            }
+        };
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
+    }
+}
