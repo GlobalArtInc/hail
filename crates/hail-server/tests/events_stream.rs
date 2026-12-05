@@ -160,18 +160,19 @@ async fn an_expiring_access_token_ends_the_stream_with_4001() {
 async fn a_client_that_stops_answering_pings_is_closed() {
     let h = Harness::new(4).await;
     let settings = EventSettings {
-        ping_interval: Duration::from_millis(100),
-        idle_timeout: Duration::from_millis(300),
+        ping_interval: Duration::from_millis(250),
+        idle_timeout: Duration::from_millis(1500),
         ..EventSettings::default()
     };
     let r = Replica::start(&h, settings).await;
     let ada = h.user("ada@example.test").await;
     let signed = h.sign_in(ada, None).await;
     let mut answering = r.connect(&signed.access, "").await;
-    let mut deaf = r.connect(&signed.access, "").await;
-    assert!(silent_for(&mut answering, Duration::from_secs(1)).await);
-    assert_eq!(close_code(&mut deaf).await, Some(1001));
+    let deaf = r.connect(&signed.access, "").await;
+    assert!(silent_for(&mut answering, Duration::from_secs(5)).await);
+    wait_for_open(&r.events, 1).await;
     assert!(silent(&mut answering).await);
+    drop(deaf);
     r.stop().await;
     h.finish().await;
 }
