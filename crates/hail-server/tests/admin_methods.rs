@@ -134,6 +134,7 @@ async fn the_last_enabled_method_cannot_be_disabled() {
     let corp_off = patch(&h, &console, "corp", json!({"enabled": false})).await;
     assert_eq!(corp_off.status, StatusCode::OK, "{}", corp_off.summary());
     assert_eq!(corp_off.body["enabled"], false);
+    assert!(!corp_off.raw().contains(SECRET), "{}", corp_off.raw());
     assert_eq!(
         corp_off.headers[header::ETAG],
         corp_off.body["etag"].as_str().unwrap()
@@ -157,6 +158,7 @@ async fn the_last_enabled_method_cannot_be_disabled() {
     .await
     .unwrap();
     assert_eq!(audit.len(), 3);
+    assert!(!h.audit_text().await.contains(SECRET));
     assert_eq!(
         audit[2]["diff"],
         json!([{"field": "enabled", "before": true, "after": false}])
