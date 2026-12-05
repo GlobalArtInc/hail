@@ -37,6 +37,7 @@ const ADMIN: &str = "admin";
 const PBX_PASSWORD: &str = "pbx-line-6f0e2c";
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 const WIPE_LIMIT: Duration = Duration::from_secs(5);
+const FALLBACK_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Engine {
@@ -240,7 +241,10 @@ async fn provision(lab: &Lab, engine: &Arc<Engine>) -> (Core, Provisioning) {
         &core,
         lab.session.clone(),
         engine.clone(),
-        ProvisioningConfig::default(),
+        ProvisioningConfig {
+            fallback_poll_interval: FALLBACK_POLL,
+            ..ProvisioningConfig::default()
+        },
     )
     .unwrap();
     let key = lab.account.to_string();
@@ -276,7 +280,6 @@ async fn a_revoked_device_loses_its_line_and_password_within_five_seconds() {
     devices::revoke(&lab.pool, &lab.scope, device)
         .await
         .unwrap();
-    provisioning.sync_now().await.unwrap();
     until("the wipe", || {
         matches!(
             provisioning.snapshot().status,
