@@ -8,6 +8,7 @@ use admin_support::{
 };
 use axum::http::{Method, StatusCode, header};
 use hail_server::admin::{DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SIGN_OUT_PATH};
+use hail_server::store::admin_roles::{self, AdminRole};
 use tokens_support::{Harness, send};
 
 async fn sign_out(h: &Harness, headers: &[(&str, &str)]) -> tokens_support::Reply {
@@ -163,6 +164,49 @@ async fn the_callback_refuses_foreign_state_missing_sign_in_app_codes_and_reuse(
         StatusCode::UNAUTHORIZED,
         "unauthenticated",
     );
+    assert_eq!(live_console_sessions(&h).await, 0);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_user_without_the_admin_role_gets_no_console_session() {
+    let h = Harness::new(4).await;
+    let bob = h.user("bob@own.test").await;
+    let pending = start(&h).await;
+    let unknown = callback(&h, &pending, "not-a-code", &pending.state).await;
+    let code = console_code(&h, bob, &pending).await;
+    let reply = callback(&h, &pending, &code, &pending.state).await;
+    assert_problem(&reply, StatusCode::BAD_REQUEST, "sign_in_failed");
+    assert!(set_cookie(&reply, DEFAULT_COOKIE_NAME).is_none());
+    let mut body = reply.body.clone();
+    let mut expected = unknown.body.clone();
+    body.as_object_mut().unwrap().remove("request_id");
+    expected.as_object_mut().unwrap().remove("request_id");
+    assert_eq!(body, expected);
+    assert_eq!(live_console_sessions(&h).await, 0);
+
+    let failed: Vec<(String, Option<String>, serde_json::Value)> = sqlx::query_as(
+        "select actor, target, details from audit_event where action = 'sign_in_failed'",
+    )
+    .fetch_all(&h.pool)
+    .await
+    .unwrap();
+    let user = format!("user:{bob}");
+    assert_eq!(
+        failed,
+        [(
+            user.clone(),
+            Some(user),
+            serde_json::json!({ "client_id": "hail-console" })
+        )]
+    );
+
+    admin_roles::grant(&h.pool, &h.scope, bob, AdminRole::Admin)
+        .await
+        .unwrap();
+    let replay = callback(&h, &pending, &code, &pending.state).await;
+    assert_problem(&replay, StatusCode::BAD_REQUEST, "sign_in_failed");
     assert_eq!(live_console_sessions(&h).await, 0);
     h.finish().await;
 }

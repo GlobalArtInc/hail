@@ -8,6 +8,7 @@ use super::codes::{self, CodeRejection, ExchangeError};
 use super::metrics::GRANT_AUTHORIZATION_CODE;
 use super::opaque::{self, RandomError};
 use super::{GrantError, TokenError, TokenService};
+use crate::store::admin_roles::{self, AdminRole};
 use crate::store::audit::{self, NewAuditEvent};
 use crate::store::refresh_families::TokenHash;
 use crate::store::sessions::{self, NewSession};
@@ -17,6 +18,7 @@ use crate::store::{OrgScope, StoreError, authorization_codes, console_sessions};
 pub const CONSOLE_SESSION_CREATED: &str = "console_session_created";
 pub const CONSOLE_SIGN_OUT: &str = "console_sign_out";
 const SESSION_REVOKED: &str = "session_revoked";
+const SIGN_IN_FAILED: &str = "sign_in_failed";
 
 #[derive(Debug)]
 pub struct ConsoleSignIn {
@@ -44,6 +46,15 @@ fn event(
         action: action.to_owned(),
         target: Some(format!("session:{session_id}")),
         details,
+    }
+}
+
+fn refusal(user_id: Uuid) -> NewAuditEvent {
+    NewAuditEvent {
+        actor: format!("user:{user_id}"),
+        action: SIGN_IN_FAILED.to_owned(),
+        target: Some(format!("user:{user_id}")),
+        details: json!({ "client_id": ClientId::Console.as_str() }),
     }
 }
 
@@ -96,6 +107,14 @@ impl TokenService {
         if !user_active {
             tx.commit().await?;
             return Err(GrantError::Rejected("user_inactive"));
+        }
+        let is_admin = admin_roles::roles_of(&mut *tx, &scope, code.user_id)
+            .await?
+            .contains(&AdminRole::Admin);
+        if !is_admin {
+            audit::append(&mut *tx, &scope, &refusal(code.user_id)).await?;
+            tx.commit().await?;
+            return Err(GrantError::Rejected("not_admin"));
         }
         let new_session = NewSession {
             user_id: code.user_id,

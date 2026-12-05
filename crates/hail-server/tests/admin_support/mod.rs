@@ -151,6 +151,15 @@ pub async fn admin(h: &Harness, email: &str) -> Uuid {
     user
 }
 
+pub async fn demoted(h: &Harness, email: &str) -> String {
+    let user = admin(h, email).await;
+    let cookie = session_cookie(h, user).await;
+    admin_roles::revoke(&h.pool, &h.scope, user, AdminRole::Admin)
+        .await
+        .unwrap();
+    cookie
+}
+
 pub fn assert_problem(reply: &Reply, status: StatusCode, code: &str) {
     assert_eq!(reply.status, status, "{}", reply.summary());
     assert_eq!(reply.body["code"], code, "{}", reply.summary());

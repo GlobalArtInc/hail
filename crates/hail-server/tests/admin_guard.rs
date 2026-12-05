@@ -3,8 +3,7 @@ mod common;
 mod tokens_support;
 
 use admin_support::{
-    admin, assert_no_store, assert_problem, get_session, request, session_cookie, sign_in,
-    unsafe_headers,
+    admin, assert_no_store, assert_problem, demoted, get_session, request, sign_in, unsafe_headers,
 };
 use axum::Router;
 use axum::http::{Method, StatusCode, header};
@@ -32,7 +31,7 @@ async fn call(h: &Harness, permission: &Permission, headers: &[(&str, &str)]) ->
 async fn every_admin_route_requires_an_admin_console_session() {
     let h = Harness::new(4).await;
     let ada = admin(&h, "ada@own.test").await;
-    let bob = h.user("bob@own.test").await;
+    let user = demoted(&h, "bob@own.test").await;
     let app = h.sign_in(ada, None).await.access;
     let bearer = format!("Bearer {app}");
     let routes = permissions();
@@ -48,7 +47,6 @@ async fn every_admin_route_requires_an_admin_console_session() {
         let reply = call(&h, permission, &with_bearer).await;
         assert_problem(&reply, StatusCode::UNAUTHORIZED, "unauthenticated");
 
-        let user = session_cookie(&h, bob).await;
         let reply = call(&h, permission, &unsafe_headers(&user, None)).await;
         assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
         assert_no_store(&reply);
@@ -118,7 +116,7 @@ async fn answered() -> &'static str {
 async fn routes_below_the_admin_prefix_are_guarded_whoever_registers_them() {
     let h = Harness::new(4).await;
     let ada = admin(&h, "ada@own.test").await;
-    let bob = h.user("bob@own.test").await;
+    let user = demoted(&h, "bob@own.test").await;
     let path = "/api/v1/admin/foreign";
     let foreign = Router::new()
         .route(path, get(answered).post(answered))
@@ -133,7 +131,6 @@ async fn routes_below_the_admin_prefix_are_guarded_whoever_registers_them() {
     let anonymous = send(&router, request(Method::GET, path, &[])).await;
     assert_problem(&anonymous, StatusCode::UNAUTHORIZED, "unauthenticated");
     assert_no_store(&anonymous);
-    let user = session_cookie(&h, bob).await;
     let reply = send(&router, request(Method::GET, path, &[("cookie", &user)])).await;
     assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
 
