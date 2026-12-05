@@ -285,6 +285,56 @@ sessions in a browser other than the user's default; phishing servers offering a
 the server's domain on every sign-in screen, never opens sign-in URLs on another origin without
 displaying it).
 
+#### Hosted sign-in page (stage 1)
+
+`GET /oauth/authorize` takes the query of step 2: `client_id`, `redirect_uri`, `state`,
+`response_type=code`, `method`, `code_challenge`, `code_challenge_method=S256` and an optional
+`device_id`. Every parameter appears once. The server checks them in this order:
+
+1. `client_id` and `redirect_uri` against the registry below. A missing, unknown or unregistered
+   value gets an HTML page (400), never a redirect.
+2. `state`: required, 1 to 512 visible ASCII characters. Without it the error goes back without
+   `state`.
+3. Everything else. Errors go back as a `302` to `redirect_uri` with `error`, `error_description`,
+   `state` and `iss` (RFC 6749 §4.1.2.1, RFC 9207): `invalid_request`, `unsupported_response_type`,
+   `server_error`, `temporarily_unavailable`.
+
+Registered `redirect_uri` values, compared byte for byte:
+
+| Client | `redirect_uri` |
+|---|---|
+| `hail-desktop` | `http://127.0.0.1:<port>/cb` or `http://[::1]:<port>/cb`, any port 1 to 65535 without leading zeros, or no port (RFC 8252 §7.3) |
+| `hail-ios` | `dev.globalart.hail:/oauth/callback` |
+| `hail-console` | `<issuer>/console/callback` |
+| `hail-cli`, `hail-android`, others | none: the browser flow is refused |
+
+The answer to a valid query is the sign-in page for the method's first step (200, `text/html`). It
+posts back to `POST /oauth/authorize` (`application/x-www-form-urlencoded`) with hidden
+`client_id`, `auth_session` and `csrf_token`, then the step's fields. The page keeps no cookie. Each
+post needs the latest `csrf_token`, which is single use and replaced on every answer; a post whose
+`Sec-Fetch-Site` is not `same-origin` or whose `Origin` is neither absent, `null` nor the issuer's
+origin is refused. The page session follows the `auth_session` rules of C-3 and is bound to its
+client, `redirect_uri` and `state`; `/oauth/challenge` does not accept it, and the page does not
+accept a challenge session.
+
+Answers to a post:
+- the next step, or the same step with an error (200, `text/html`); 503 with `Retry-After` and the
+  same form when the hashers are busy;
+- the code: `303` to `redirect_uri` with `code`, `state` and `iss`;
+- a disabled account (after the right password), a session ended by too many failures or a malformed
+  secret, and server failures while the step runs: `303` to `redirect_uri` with `access_denied`,
+  `invalid_request`, `server_error` or `temporarily_unavailable`;
+- an unknown, expired or finished page, a malformed form (400), a used or cross-site form (403), a
+  slow body (408), limits (429 with `Retry-After`), and server failures before the step runs (500,
+  503): an HTML page, no redirect.
+
+Every response carries `Cache-Control: no-store`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and a CSP with
+`default-src 'none'`, the page style by hash, `frame-ancestors 'none'`, `base-uri 'none'` and
+`form-action 'self'` plus the origin of the registered `redirect_uri`: `http:` for `[::1]`, which CSP
+source expressions cannot name, and the scheme for iOS. `HEAD` answers 200 and starts nothing. A code
+from the page is exchanged at `/oauth/token` with the same `redirect_uri` (C-2).
+
 ### Flow: Kerberos / SPNEGO (stage 3)
 
 Desktop (silent SSO):
@@ -686,9 +736,10 @@ this file differed, this section wins.
 
 - `/oauth/token`, `/oauth/challenge`, `/oauth/revoke`: `POST` with `application/x-www-form-urlencoded`
   bodies (RFC 6749 §4.1.3 and §6, draft-ietf-oauth-first-party-apps §4.1, RFC 7009).
-  `/oauth/authorize`: browser `GET` with query parameters. All `/oauth/*` responses are
-  `application/json`; errors are RFC 6749 §5.2 objects `{error, error_description?, error_uri?}`,
-  plus `auth_session` where C-3 says so.
+  `/oauth/authorize`: browser `GET` with query parameters, and `POST` of its own sign-in page form.
+  It answers with HTML pages and redirects, never JSON (§4 "Hosted sign-in page"). All other
+  `/oauth/*` responses are `application/json`; errors are RFC 6749 §5.2 objects
+  `{error, error_description?, error_uri?}`, plus `auth_session` where C-3 says so.
 - `/api/v1/*`: JSON request and response bodies. Errors are RFC 9457 problem details
   (`application/problem+json`: `type`, `title`, `status`, `detail`, plus `code`, a stable snake_case
   string). Invalid or expired access tokens: 401 with `WWW-Authenticate: Bearer error="invalid_token"`
