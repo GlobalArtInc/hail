@@ -128,14 +128,13 @@ async fn apply(
     }
     let accounts: BTreeSet<Uuid> = seen.iter().map(|line| line.account_id).collect();
     let accounts: Vec<Uuid> = accounts.into_iter().collect();
-    let held = admin_account_order::lock_accounts(&mut *connection, scope, &accounts).await?;
+    admin_account_order::lock_accounts(&mut *connection, scope, &accounts).await?;
     let mut assignments: Vec<Uuid> = seen.iter().map(|line| line.assignment_id).collect();
     assignments.sort();
     let locked =
         admin_account_order::lock_assignments(&mut *connection, scope, &assignments).await?;
     let current = lines(&mut *connection, scope, user_id).await?;
-    if held.len() != accounts.len() || locked.len() != assignments.len() || !same_set(&current, ids)
-    {
+    if !same_set(&current, ids) {
         return Ok(Applied::Refused(mismatch()));
     }
     let before: Vec<Uuid> = current.iter().map(|line| line.assignment_id).collect();
