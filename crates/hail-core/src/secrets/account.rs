@@ -6,11 +6,11 @@ pub(crate) struct Account(String);
 
 impl Account {
     pub(crate) fn of(key: &SecretKey) -> Result<Account, SecretStoreError> {
-        Account::checked(key.account())
+        Account::checked(key.kind(), key.account())
     }
 
-    fn checked(account: String) -> Result<Account, SecretStoreError> {
-        if is_opaque(&account) {
+    fn checked(kind: SecretKind, account: String) -> Result<Account, SecretStoreError> {
+        if is_opaque(kind, &account) {
             Ok(Account(account))
         } else {
             Err(SecretStoreError::Failed(
@@ -24,11 +24,11 @@ impl Account {
     }
 }
 
-fn is_opaque(account: &str) -> bool {
-    let Some((kind, hash)) = account.split_once('.') else {
+fn is_opaque(kind: SecretKind, account: &str) -> bool {
+    let Some((name, hash)) = account.split_once('.') else {
         return false;
     };
-    SecretKind::ALL.iter().any(|known| known.as_str() == kind)
+    name == kind.as_str()
         && hash.len() == ACCOUNT_HASH_LEN
         && hash
             .bytes()
@@ -98,12 +98,38 @@ mod tests {
         assert_ne!(suffix(&accounts[2]), suffix(&accounts[3]));
     }
 
+    fn every_kind() -> [SecretKind; 3] {
+        let kinds = [
+            SecretKind::RefreshToken,
+            SecretKind::DeviceId,
+            SecretKind::SipPassword,
+        ];
+        for kind in kinds {
+            match kind {
+                SecretKind::RefreshToken | SecretKind::DeviceId | SecretKind::SipPassword => {}
+            }
+        }
+        kinds
+    }
+
     #[test]
-    fn only_a_known_kind_and_a_hash_pass_the_backend_guard() {
+    fn only_the_kind_of_the_key_and_a_hash_pass_the_backend_guard() {
         let hash = "0123456789abcdef0123456789abcdef";
-        for kind in SecretKind::ALL {
+        for kind in every_kind() {
             let account = format!("{}.{hash}", kind.as_str());
-            assert_eq!(Account::checked(account.clone()).unwrap().as_str(), account);
+            assert_eq!(
+                Account::checked(kind, account.clone()).unwrap().as_str(),
+                account
+            );
+            for other in every_kind().into_iter().filter(|other| *other != kind) {
+                assert_eq!(
+                    Account::checked(other, account.clone()),
+                    Err(SecretStoreError::Failed(
+                        "the secret key does not map to an opaque account"
+                    )),
+                    "{account}"
+                );
+            }
         }
         for account in [
             String::new(),
@@ -119,7 +145,7 @@ mod tests {
             format!("refresh_token.{}/{}", &hash[..16], &hash[17..]),
         ] {
             assert_eq!(
-                Account::checked(account.clone()),
+                Account::checked(SecretKind::RefreshToken, account.clone()),
                 Err(SecretStoreError::Failed(
                     "the secret key does not map to an opaque account"
                 )),

@@ -18,12 +18,6 @@ pub enum SecretKind {
 }
 
 impl SecretKind {
-    pub(crate) const ALL: [SecretKind; 3] = [
-        SecretKind::RefreshToken,
-        SecretKind::DeviceId,
-        SecretKind::SipPassword,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RefreshToken => "refresh_token",
