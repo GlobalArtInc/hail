@@ -158,3 +158,25 @@ async fn a_panicking_engine_fails_the_line_and_the_next_one_still_works() {
         .unwrap();
     assert_eq!(lines.view().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_resets_only_the_lines_nothing_was_heard_from_since_it_was_asked() {
+    let port = Port::new();
+    let lines = Lines::new(port.clone(), Handle::current());
+    for key in ["line-1", "line-2"] {
+        settle(lines.apply(key, &line(false), credentials()))
+            .await
+            .unwrap();
+    }
+    let mark = lines.mark();
+    lines.note(EngineAccount(1), LineRegistration::Registering);
+    let view = EngineView {
+        accounts: vec![(EngineAccount(1), Some(LineRegistration::Registered))],
+    };
+    lines.reconcile(&view, mark);
+    let registration = |key: &str| lines.view().get(key).unwrap().registration;
+    assert_eq!(registration("line-1"), Some(LineRegistration::Registering));
+    assert_eq!(registration("line-2"), Some(LineRegistration::Unregistered));
+    lines.reconcile(&view, lines.mark());
+    assert_eq!(registration("line-1"), Some(LineRegistration::Registered));
+}

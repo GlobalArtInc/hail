@@ -39,6 +39,18 @@ pub(crate) async fn stored(settings: &PlainSettings) -> Stored {
     }
 }
 
+pub(crate) async fn reload(
+    settings: PlainSettings,
+    secrets: Arc<dyn SecretStore>,
+    auth: AuthClient,
+) -> Restored {
+    match stored(&settings).await {
+        Stored::None => Restored::NoSession,
+        Stored::Unreadable => Restored::Unreachable,
+        Stored::Issuer(issuer) => restore(issuer, secrets, auth).await,
+    }
+}
+
 pub(crate) async fn restore(
     issuer: Issuer,
     secrets: Arc<dyn SecretStore>,

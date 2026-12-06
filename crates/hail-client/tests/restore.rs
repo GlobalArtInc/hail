@@ -2,6 +2,7 @@ mod support;
 
 use std::sync::Arc;
 
+use hail_client::ErrorCode;
 use hail_client::wire::{
     AccountKind, AccountStatusWire, ManualPolicyWire, Mirror, ServerWire, SessionKind,
 };
@@ -9,12 +10,13 @@ use hail_core::auth::{MemorySecretStore, SecretKey, SecretKind, SecretStore};
 use hail_core::secrets::Backend;
 use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
+use serde_json::{Value, json};
 
 use support::server::{
     Discovery, LINE_AOR, LINE_AUTH_USER, LINE_ID, LINE_PASSWORD, REFRESH_TOKEN, remember_issuer,
     store_with_token,
 };
-use support::{Rig, TempDir, until};
+use support::{Rig, TempDir, request, until};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stored_session_is_restored_at_start_with_its_lines_and_policy() {
@@ -137,5 +139,39 @@ async fn a_redirect_to_another_server_does_not_restore_the_session() {
     assert_eq!(state.manual_policy, ManualPolicyWire::Deny);
     assert_eq!((server.hits(), other.hits()), (1, 1));
     assert!(rig.port.registered.lock().unwrap().is_empty());
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_restores_a_session_whose_server_was_down_at_start() {
+    let server = Discovery::start(None).await;
+    server.set_down(true);
+    let dir = TempDir::new();
+    remember_issuer(dir.path(), &server.issuer).await;
+    let rig = Rig::new(
+        dir.path(),
+        store_with_token(&server.issuer),
+        Backend::Memory,
+    );
+    let client = rig.start().await;
+    let mut stream = client.subscribe().await.unwrap();
+    let mut mirror = Mirror::new();
+    until(&mut stream, &mut mirror, |state| !state.session.reachable).await;
+    let retry = || request(json!({ "cmd": "accounts_retry" }));
+    assert_eq!(client.execute(retry()).await, Err(ErrorCode::Failed));
+    assert_eq!(server.hits(), 2);
+    server.set_down(false);
+    assert_eq!(client.execute(retry()).await, Ok(Value::Null));
+    let state = until(&mut stream, &mut mirror, |state| {
+        state.accounts.iter().any(|account| {
+            account.kind == AccountKind::Provisioned
+                && account.status == AccountStatusWire::Registered
+        })
+    })
+    .await;
+    assert!(state.session.reachable);
+    assert!(state.session.server.is_some());
+    assert_eq!(state.manual_policy, ManualPolicyWire::Allow);
+    assert_eq!(server.hits(), 3);
     client.shutdown().await;
 }

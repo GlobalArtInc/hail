@@ -1,17 +1,15 @@
 mod convert;
 mod dispatch;
 mod publish;
+mod restore;
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::Arc;
 
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, SecretStore};
-use hail_core::provisioning::{
-    AccountEngine, Provisioning, ProvisioningConfig, ProvisioningStatus,
-};
+use hail_core::provisioning::{Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreEvent, EventSubscription};
 use hail_sip::EngineError;
@@ -25,10 +23,10 @@ use crate::client::Health;
 use crate::engine::{EngineSignal, EngineView, Lines, SipEvents, SipPort};
 use crate::error::ErrorCode;
 use crate::request::Request;
-use crate::session::{self, Restored, Stored};
+use crate::session::{Restored, Stored};
 use crate::wire::{
-    AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, SessionKind,
-    SessionWire, SignInWire, WireState,
+    AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, SignInWire,
+    WireState,
 };
 use publish::Publisher;
 
@@ -56,7 +54,7 @@ pub(crate) enum Input {
 enum Work {
     Answer(Result<Value, ErrorCode>),
     Restored(Restored),
-    Engine(Result<EngineView, EngineError>),
+    Engine(u64, Result<EngineView, EngineError>),
     Bound,
 }
 
@@ -103,7 +101,9 @@ pub(crate) struct Actor {
     work: JoinSet<Work>,
     pending: HashMap<Id, Reply>,
     restore: Option<Id>,
+    restore_waiters: Vec<Reply>,
     bindings: watch::Sender<usize>,
+    queue_tail: Option<oneshot::Receiver<()>>,
     core_open: bool,
     engine_open: bool,
 }
@@ -130,7 +130,9 @@ impl Actor {
             work: JoinSet::new(),
             pending: HashMap::new(),
             restore: None,
+            restore_waiters: Vec::new(),
             bindings: watch::Sender::new(0),
+            queue_tail: None,
             core_open: true,
             engine_open: !parts.engine_failed,
         }
@@ -153,42 +155,6 @@ impl Actor {
             }
         }
         self.stop(inbox).await;
-    }
-
-    fn begin(&mut self, stored: Stored) {
-        match stored {
-            Stored::None => self.standalone(),
-            Stored::Unreadable => self.session = SessionState::Unrestored,
-            Stored::Issuer(issuer) => {
-                self.session = SessionState::Restoring;
-                let secrets = Arc::clone(&self.secrets);
-                let auth = self.auth.clone();
-                let handle = self.work.spawn(async move {
-                    Work::Restored(session::restore(issuer, secrets, auth).await)
-                });
-                self.restore = Some(handle.id());
-            }
-        }
-    }
-
-    fn standalone(&mut self) {
-        self.session = SessionState::None;
-        let manual = Arc::clone(&self.manual);
-        self.bind(async move {
-            if let Err(error) = manual.standalone().await {
-                tracing::warn!(%error, "manual accounts could not be enabled without a session");
-            }
-        });
-    }
-
-    fn bind(&mut self, binding: impl Future<Output = ()> + Send + 'static) {
-        self.bindings.send_modify(|running| *running += 1);
-        let done = Binding(self.bindings.clone());
-        self.work.spawn(async move {
-            binding.await;
-            drop(done);
-            Work::Bound
-        });
     }
 
     fn subscribe(&mut self, reply: oneshot::Sender<Subscription>) {
@@ -226,8 +192,9 @@ impl Actor {
             }
             Some(EngineSignal::Skipped { .. }) => {
                 let port = Arc::clone(&self.port);
+                let mark = self.lines.mark();
                 self.work
-                    .spawn(async move { Work::Engine(port.snapshot().await) });
+                    .spawn(async move { Work::Engine(mark, port.snapshot().await) });
             }
             Some(EngineSignal::Stopped { requested: false }) => {
                 self.fail("the SIP engine stopped");
@@ -257,13 +224,10 @@ impl Actor {
                     let _ = reply.send(outcome);
                 }
             }
-            Ok((_, Work::Restored(restored))) => {
-                self.restore = None;
-                self.restored(restored);
-            }
-            Ok((_, Work::Engine(view))) => {
+            Ok((_, Work::Restored(restored))) => self.restore_ended(Some(restored)),
+            Ok((_, Work::Engine(mark, view))) => {
                 match view {
-                    Ok(view) => self.lines.reconcile(&view),
+                    Ok(view) => self.lines.reconcile(&view, mark),
                     Err(error) => tracing::warn!(%error, "the engine snapshot failed"),
                 }
                 self.resync();
@@ -272,72 +236,12 @@ impl Actor {
             Err(error) => {
                 tracing::error!("a client task stopped before it finished");
                 if self.restore == Some(error.id()) {
-                    self.restore = None;
-                    self.session = SessionState::Unrestored;
+                    self.restore_ended(None);
                 }
                 self.refresh();
                 if let Some(reply) = self.pending.remove(&error.id()) {
                     let _ = reply.send(Err(ErrorCode::Failed));
                 }
-            }
-        }
-    }
-
-    fn restored(&mut self, restored: Restored) {
-        match restored {
-            Restored::NoSession => self.standalone(),
-            Restored::Unreachable => self.session = SessionState::Unrestored,
-            Restored::Session { session, server } => {
-                let wire = ServerWire {
-                    domain: server.domain().to_owned(),
-                    name: server.name().to_owned(),
-                    dev_mode: server.dev_mode(),
-                };
-                let engine: Arc<dyn AccountEngine> = self.lines.clone();
-                match Provisioning::start(
-                    &self.core,
-                    session,
-                    engine,
-                    self.provisioning_config.clone(),
-                ) {
-                    Ok(provisioning) => {
-                        let provisioning = Arc::new(provisioning);
-                        let manual = Arc::clone(&self.manual);
-                        let followed = Arc::clone(&provisioning);
-                        self.bind(async move {
-                            if let Err(error) = manual.follow(&followed).await {
-                                tracing::warn!(%error, "manual accounts could not follow the session");
-                            }
-                        });
-                        self.provisioning = Some(provisioning);
-                        self.session = SessionState::Restored(wire);
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "provisioning did not start for the stored session");
-                        self.session = SessionState::Unrestored;
-                    }
-                }
-            }
-        }
-        self.refresh();
-    }
-
-    fn session_wire(&self) -> SessionWire {
-        match &self.session {
-            SessionState::None => SessionWire::none(),
-            SessionState::Restoring => signed_in(None, true, false),
-            SessionState::Unrestored => signed_in(None, false, false),
-            SessionState::Restored(server) => {
-                let status = self
-                    .provisioning
-                    .as_ref()
-                    .map(|provisioning| provisioning.snapshot().status);
-                let reachable = !matches!(
-                    status,
-                    Some(ProvisioningStatus::Offline | ProvisioningStatus::GraceExpired)
-                );
-                let revoked = matches!(status, Some(ProvisioningStatus::Revoked { .. }));
-                signed_in(Some(server.clone()), reachable, revoked)
             }
         }
     }
@@ -383,7 +287,7 @@ impl Actor {
             }
         }
         self.work.shutdown().await;
-        for (_, reply) in self.pending.drain() {
+        for reply in self.pending.into_values().chain(self.restore_waiters) {
             let _ = reply.send(Err(ErrorCode::Stopping));
         }
         self.publisher.close();
@@ -395,14 +299,5 @@ impl Actor {
         if let Ok(manual) = Arc::try_unwrap(self.manual) {
             manual.shutdown().await;
         }
-    }
-}
-
-fn signed_in(server: Option<ServerWire>, reachable: bool, revoked: bool) -> SessionWire {
-    SessionWire {
-        kind: SessionKind::SignedIn,
-        revoked,
-        server,
-        reachable,
     }
 }

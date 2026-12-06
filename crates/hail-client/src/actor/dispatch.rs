@@ -4,8 +4,9 @@ use std::sync::Arc;
 use hail_core::CoreError;
 use hail_core::audio::{AudioDeviceId, AudioRole, DeviceChoice};
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
-use super::{Actor, Reply, Work};
+use super::{Actor, Reply, SessionState, Work};
 use crate::error::{ErrorCode, manual_error};
 use crate::request::{AudioRoleArg, AudioSelect, Request};
 use crate::wire::DEFAULT_ROLE;
@@ -21,6 +22,14 @@ impl Actor {
             Request::AudioSelect(args) => {
                 let outcome = self.select_audio(args);
                 self.answer(reply, outcome);
+            }
+            Request::AccountsRetry
+                if matches!(
+                    self.session,
+                    SessionState::Restoring | SessionState::Unrestored
+                ) =>
+            {
+                self.retry_restore(reply);
             }
             Request::AccountsRetry => {
                 let manual = Arc::clone(&self.manual);
@@ -102,15 +111,22 @@ impl Actor {
         let _ = reply.send(outcome);
     }
 
-    fn spawn_bound(
+    pub(super) fn spawn_bound(
         &mut self,
         reply: Reply,
         work: impl Future<Output = Result<Value, ErrorCode>> + Send + 'static,
     ) {
         let mut bindings = self.bindings.subscribe();
+        let (done, finished) = oneshot::channel();
+        let previous = self.queue_tail.replace(finished);
         let handle = self.work.spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
             let _ = bindings.wait_for(|running| *running == 0).await;
-            Work::Answer(work.await)
+            let outcome = work.await;
+            let _ = done.send(());
+            Work::Answer(outcome)
         });
         self.pending.insert(handle.id(), reply);
     }

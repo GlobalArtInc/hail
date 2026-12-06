@@ -19,6 +19,7 @@ pub(crate) struct LineInfo {
     pub(crate) aor: String,
     pub(crate) auth_user: Option<String>,
     pub(crate) registration: Option<LineRegistration>,
+    pub(crate) touched: u64,
 }
 
 struct Target {
@@ -29,6 +30,7 @@ struct Target {
 #[derive(Default)]
 struct Book {
     next_op: u64,
+    stamp: u64,
     tails: BTreeMap<String, (u64, oneshot::Receiver<()>)>,
     lines: BTreeMap<String, LineInfo>,
     early: VecDeque<(EngineAccount, LineRegistration)>,
@@ -59,10 +61,17 @@ impl Lines {
         self.inner.book().lines.clone()
     }
 
+    pub(crate) fn mark(&self) -> u64 {
+        self.inner.book().stamp
+    }
+
     pub(crate) fn note(&self, account: EngineAccount, state: LineRegistration) {
         let mut book = self.inner.book();
+        book.stamp += 1;
+        let stamp = book.stamp;
         if let Some(info) = book.lines.values_mut().find(|info| info.account == account) {
             info.registration = Some(state);
+            info.touched = stamp;
             return;
         }
         if state == LineRegistration::Unregistered {
@@ -75,9 +84,9 @@ impl Lines {
         book.early.push_back((account, state));
     }
 
-    pub(crate) fn reconcile(&self, view: &EngineView) {
+    pub(crate) fn reconcile(&self, view: &EngineView, mark: u64) {
         let mut book = self.inner.book();
-        for info in book.lines.values_mut() {
+        for info in book.lines.values_mut().filter(|info| info.touched <= mark) {
             info.registration = match view.accounts.iter().find(|(id, _)| *id == info.account) {
                 Some((_, registration)) => *registration,
                 None => Some(LineRegistration::Unregistered),
@@ -178,6 +187,8 @@ impl Inner {
             .get(key)
             .filter(|info| info.account == account)
             .and_then(|info| info.registration);
+        book.stamp += 1;
+        let touched = book.stamp;
         book.lines.insert(
             key.to_owned(),
             LineInfo {
@@ -185,6 +196,7 @@ impl Inner {
                 aor: target.aor,
                 auth_user: target.auth_user,
                 registration: registration.or(kept),
+                touched,
             },
         );
     }
