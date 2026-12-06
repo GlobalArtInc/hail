@@ -161,3 +161,69 @@ async fn a_password_the_keychain_did_not_store_is_asked_for_again_after_a_restar
     .await;
     renewed(&lab).await;
 }
+
+const MOVED: &str = "moved.example";
+
+fn fail_second_once(lab: &Lab) {
+    lock(&lab.server.fake.scripted).push(Scripted {
+        account: "second".to_owned(),
+        status: 503,
+        code: "unavailable",
+        retry_after: None,
+    });
+}
+
+fn sent_to_moved(lab: &Lab) -> Vec<String> {
+    lock(&lab.engine.history)
+        .iter()
+        .filter(|registered| {
+            registered.line.account.id == "second"
+                && registered.line.account.sip_server.domain == MOVED
+        })
+        .map(|registered| registered.password.as_str().to_owned())
+        .collect()
+}
+
+async fn delivered_after_the_restart(lab: &mut Lab, asked: usize) {
+    lab.launch();
+    eventually("the failed request after the restart", || {
+        (count(lab, "credentials second") > asked).then_some(())
+    })
+    .await;
+    lab.provisioning().sync_now().await.unwrap();
+    eventually("the new password after the restart", || {
+        (sent_to_moved(lab).last().map(String::as_str) == Some(RENEWED)).then_some(())
+    })
+    .await;
+    assert!(!sent_to_moved(lab).iter().any(|password| password == SECOND));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_account_whose_new_password_was_not_stored_never_gets_the_earlier_one() {
+    let mut lab = running().await;
+    let key = SecretKey::sip_password(lab.session.issuer(), "second");
+    lock(&lab.guard.unsavable).insert(key);
+    change_second(&lab, account("second", MOVED), 0);
+    lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(lab.password("second").as_deref(), Some(SECOND));
+    let asked = count(&lab, "credentials second");
+    lab.halt().await;
+    fail_second_once(&lab);
+    delivered_after_the_restart(&mut lab, asked).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_without_a_registrar_digest_keeps_its_password_from_a_moved_account() {
+    let mut lab = running().await;
+    lab.halt().await;
+    let conn = rusqlite::Connection::open(lab.dir.path().join("hail.db")).unwrap();
+    conn.execute(
+        "UPDATE provisioning_credential SET registrar_digest = ''",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let asked = count(&lab, "credentials second");
+    change_second(&lab, account("second", MOVED), 1);
+    delivered_after_the_restart(&mut lab, asked).await;
+}
