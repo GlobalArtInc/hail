@@ -6,6 +6,7 @@ mod cookie;
 mod csrf;
 mod cursor;
 mod devices;
+mod group_members;
 mod groups;
 mod guard;
 mod idempotency;
@@ -134,13 +135,13 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::get(GROUP_PATH, admin, groups::show),
         AdminRoute::new(Method::PATCH, GROUP_PATH, admin, groups::update),
         AdminRoute::new(Method::DELETE, GROUP_PATH, admin, groups::delete),
-        AdminRoute::get(GROUP_MEMBERS_PATH, admin, groups::members),
-        AdminRoute::new(Method::PUT, GROUP_MEMBER_PATH, admin, groups::add_member),
+        AdminRoute::get(GROUP_MEMBERS_PATH, admin, group_members::list),
+        AdminRoute::new(Method::PUT, GROUP_MEMBER_PATH, admin, group_members::add),
         AdminRoute::new(
             Method::DELETE,
             GROUP_MEMBER_PATH,
             admin,
-            groups::remove_member,
+            group_members::remove,
         ),
         AdminRoute::get(DEVICES_PATH, admin, devices::list),
         AdminRoute::post(DEVICE_REVOKE_PATH, admin, devices::revoke),
