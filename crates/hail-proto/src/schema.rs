@@ -166,6 +166,8 @@ impl Modify for ConsoleScheme {
         crate::admin::operations::unlock_user,
         crate::admin::operations::reset_password,
         crate::admin::user_operations::set_account_order,
+        crate::admin::user_operations::grant_admin_role,
+        crate::admin::user_operations::revoke_admin_role,
         crate::admin::operations::list_groups,
         crate::admin::operations::create_group,
         crate::admin::operations::get_group,

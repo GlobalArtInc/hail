@@ -3,6 +3,7 @@ pub mod admin_devices;
 pub mod admin_groups;
 pub mod admin_idempotency;
 pub mod admin_roles;
+pub mod admin_user_changes;
 pub mod admin_users;
 pub mod assignments;
 pub mod audit;

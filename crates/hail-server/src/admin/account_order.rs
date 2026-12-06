@@ -17,7 +17,10 @@ use super::request::{self, Rejection, reject};
 use super::users::{detail, shown};
 use super::wire::{self, IfMatch, etag};
 use crate::store::admin_account_order::{self, OrderedAssignment};
-use crate::store::{OrgScope, StoreError, admin_users, sip_admin_accounts, sip_admin_assignments};
+use crate::store::{
+    OrgScope, StoreError, admin_user_changes, admin_users, sip_admin_accounts,
+    sip_admin_assignments,
+};
 
 const FIELD: &str = "assignment_ids";
 
@@ -148,7 +151,7 @@ async fn apply(
     for account_id in touched {
         sip_admin_accounts::bump(&mut *connection, scope, account_id).await?;
     }
-    admin_account_order::bump_user(&mut *connection, scope, user_id).await?;
+    admin_user_changes::bump_user(&mut *connection, scope, user_id).await?;
     audit_log::record(
         connection,
         scope,

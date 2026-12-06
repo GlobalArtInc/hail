@@ -87,6 +87,8 @@ export interface AdminApi {
   unlockUser(id: Id): Promise<User>;
   resetUserPassword(id: Id, request: ResetPasswordRequest): Promise<ResetPasswordResponse>;
   setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail>;
+  grantAdminRole(id: Id): Promise<User>;
+  revokeAdminRole(id: Id): Promise<User>;
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>>;
   createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group>;

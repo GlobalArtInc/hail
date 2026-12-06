@@ -76,6 +76,7 @@ import {
   buildSession,
   byteCompare,
   disableRefusal,
+  revokeRefusal,
   etagOf,
   findAccount,
   findGroup,
@@ -742,6 +743,44 @@ export class MockAdminApi implements AdminApi {
         diff: [{ field: 'assignment_ids', before, after: [...request.assignment_ids] }],
       });
       return this.userDetail(data, id);
+    });
+  }
+
+  grantAdminRole(id: Id): Promise<User> {
+    return this.write((data) => {
+      const user = findUser(data, id);
+      if (!user.admin) {
+        user.admin = true;
+        user.version += 1;
+        record(data, {
+          action: 'user.role_granted',
+          target: user.display_name,
+          params: { user: user.display_name, role: 'admin' },
+          diff: [{ field: 'roles', before: [], after: ['admin'] }],
+        });
+      }
+      return toUser(data, user);
+    });
+  }
+
+  revokeAdminRole(id: Id): Promise<User> {
+    return this.write((data) => {
+      const refusal = revokeRefusal(data.users, ADMIN_ID, id);
+      if (refusal !== null) {
+        throw problem(409, refusal, { request_id: REQUEST_ID });
+      }
+      const user = findUser(data, id);
+      if (user.admin) {
+        user.admin = false;
+        user.version += 1;
+        record(data, {
+          action: 'user.role_revoked',
+          target: user.display_name,
+          params: { user: user.display_name, role: 'admin' },
+          diff: [{ field: 'roles', before: ['admin'], after: [] }],
+        });
+      }
+      return toUser(data, user);
     });
   }
 

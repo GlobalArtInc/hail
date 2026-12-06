@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CreateUserRequest } from '../contract';
 import { allAudit, createMock, rejection } from '../../test/mockApi';
-import { disableRefusal } from './engine';
+import { disableRefusal, revokeRefusal } from './engine';
 import type { UserRecord } from './records';
 
 function account(id: string, admin: boolean, status: UserRecord['status']): UserRecord {
@@ -173,6 +173,34 @@ describe('mock self-lockout protection', () => {
       null,
     );
     expect(disableRefusal(users, 'actor', 'gone')).toBe(null);
+  });
+
+  it("grants and removes the admin role, never one's own or the last one", async () => {
+    const { api } = createMock();
+    const roleEvents = async (): Promise<string[]> =>
+      (await allAudit(api))
+        .map((entry) => entry.action)
+        .filter((action) => action.startsWith('user.role_'));
+    const plain = await api.getUser('usr_ana');
+    expect(plain.roles).toEqual([]);
+    const granted = await api.grantAdminRole('usr_ana');
+    expect(granted.roles).toEqual(['admin']);
+    expect(granted.etag).not.toBe(plain.etag);
+    expect((await api.grantAdminRole('usr_ana')).etag).toBe(granted.etag);
+    const revoked = await api.revokeAdminRole('usr_ana');
+    expect(revoked.roles).toEqual([]);
+    expect((await api.revokeAdminRole('usr_ana')).etag).toBe(revoked.etag);
+    expect(await roleEvents()).toEqual(['user.role_revoked', 'user.role_granted']);
+    const session = await api.getSession();
+    expect(await rejection(api.revokeAdminRole(session.admin.id))).toMatchObject({
+      status: 409,
+      code: 'cannot_revoke_self',
+    });
+    expect((await rejection(api.grantAdminRole('nobody'))).status).toBe(404);
+    const users = [account('actor', false, 'active'), account('last', true, 'active')];
+    expect(revokeRefusal(users, 'actor', 'last')).toBe('last_admin');
+    expect(revokeRefusal(users, 'last', 'last')).toBe('cannot_revoke_self');
+    expect(revokeRefusal([...users, account('other', true, 'active')], 'actor', 'last')).toBe(null);
   });
 
   it('unlocks a locked user without a password reset', async () => {

@@ -1,7 +1,7 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{OrgScope, StoreError, one_affected};
+use super::{OrgScope, StoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderedUser {
@@ -67,17 +67,4 @@ pub async fn lock_assignments(
             position,
         })
         .collect())
-}
-
-pub async fn bump_user(
-    connection: &mut PgConnection,
-    scope: &OrgScope,
-    id: Uuid,
-) -> Result<(), StoreError> {
-    let result = sqlx::query("update app_user set version = version where org_id = $1 and id = $2")
-        .bind(scope.org_id())
-        .bind(id)
-        .execute(&mut *connection)
-        .await?;
-    one_affected(result)
 }

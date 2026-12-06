@@ -3753,6 +3753,12 @@
               }
             ]
           },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRole"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/UserStatus"
           }
@@ -3762,6 +3768,7 @@
           "email",
           "display_name",
           "status",
+          "roles",
           "must_change_password",
           "groups",
           "account_count",
@@ -8133,6 +8140,132 @@
         ],
         "tags": [
           "crate::admin::operations"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/roles/admin": {
+      "delete": {
+        "operationId": "revoke_admin_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The user does not hold the role; their console sessions ended",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "cannot_revoke_self or last_admin"
+          }
+        },
+        "security": [
+          {
+            "console": []
+          }
+        ],
+        "tags": [
+          "crate::admin::user_operations"
+        ]
+      },
+      "put": {
+        "operationId": "grant_admin_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The user holds the role; a repeat changes nothing",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "console": []
+          }
+        ],
+        "tags": [
+          "crate::admin::user_operations"
         ]
       }
     },

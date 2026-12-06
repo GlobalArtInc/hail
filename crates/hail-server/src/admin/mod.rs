@@ -1,5 +1,6 @@
 mod account_order;
 mod addresses;
+mod admins;
 mod assignments;
 mod audit;
 mod audit_log;
@@ -30,6 +31,7 @@ mod sip_server_fields;
 mod sip_servers;
 mod user_actions;
 mod user_create;
+mod user_roles;
 mod user_update;
 mod users;
 mod validate;
@@ -78,6 +80,7 @@ pub const USER_ENABLE_PATH: &str = "/api/v1/admin/users/{id}/enable";
 pub const USER_UNLOCK_PATH: &str = "/api/v1/admin/users/{id}/unlock";
 pub const USER_RESET_PASSWORD_PATH: &str = "/api/v1/admin/users/{id}/reset-password";
 pub const USER_ACCOUNT_ORDER_PATH: &str = "/api/v1/admin/users/{id}/account-order";
+pub const USER_ADMIN_ROLE_PATH: &str = "/api/v1/admin/users/{id}/roles/admin";
 pub const GROUPS_PATH: &str = "/api/v1/admin/groups";
 pub const GROUP_PATH: &str = "/api/v1/admin/groups/{id}";
 pub const GROUP_MEMBERS_PATH: &str = "/api/v1/admin/groups/{id}/members";
@@ -187,6 +190,8 @@ fn table() -> Vec<AdminRoute> {
             user_actions::reset_password,
         ),
         AdminRoute::put(USER_ACCOUNT_ORDER_PATH, admin, account_order::set),
+        AdminRoute::put(USER_ADMIN_ROLE_PATH, admin, user_roles::grant),
+        AdminRoute::delete(USER_ADMIN_ROLE_PATH, admin, user_roles::revoke),
         AdminRoute::get(GROUPS_PATH, admin, groups::list),
         AdminRoute::post(GROUPS_PATH, admin, groups::create),
         AdminRoute::get(GROUP_PATH, admin, groups::show),

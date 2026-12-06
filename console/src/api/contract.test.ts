@@ -25,6 +25,8 @@ const OPERATIONS = [
   'unlockUser',
   'resetUserPassword',
   'setUserAccountOrder',
+  'grantAdminRole',
+  'revokeAdminRole',
   'listGroups',
   'createGroup',
   'getGroup',

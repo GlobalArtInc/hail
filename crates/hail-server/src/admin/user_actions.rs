@@ -5,6 +5,7 @@ use hail_proto::admin::{PasswordSpec, ResetPasswordRequest, ResetPasswordRespons
 use serde_json::json;
 
 use super::AdminState;
+use super::admins::{Admins, last_admin};
 use super::audit_log::{self, Change};
 use super::common::{
     actor, failure_key, hash_failed, respond, set_password_policy, signin_of, store_failed,
@@ -58,26 +59,11 @@ async fn disable_user(
         .begin()
         .await
         .map_err(|error| failed(error.into()))?;
-    let admins = admin_users::lock_admins(&mut tx, scope)
-        .await
-        .map_err(failed)?;
-    let target_is_active_admin = admins
-        .iter()
-        .any(|(admin, status)| *admin == id && *status == UserStatus::Active);
-    let others = admins
-        .iter()
-        .filter(|(admin, status)| *admin != id && *status == UserStatus::Active)
-        .count();
-    if target_is_active_admin && others == 0 {
-        return Err(reject(
-            Problem::coded_conflict("last_admin", "This is the last active administrator"),
-            request_id,
-        ));
+    let admins = Admins::lock(&mut tx, scope).await.map_err(failed)?;
+    if admins.last_active(id) {
+        return Err(reject(last_admin(), request_id));
     }
-    let actor_active = admins
-        .iter()
-        .any(|(admin, status)| *admin == context.user_id && *status == UserStatus::Active);
-    if !actor_active {
+    if !admins.is_active(context.user_id) {
         return Err(reject(Problem::forbidden(), request_id));
     }
     let Some(target) = admin_users::lock(&mut tx, scope, id)
@@ -315,7 +301,7 @@ async fn reset_user_password(
         }
     };
     let context_details = actor.context();
-    let reset = passwords::reset_password(
+    let reset = passwords::reset_password_keeping(
         state.tokens.pool(),
         scope,
         signin.hasher(),
@@ -333,6 +319,7 @@ async fn reset_user_password(
             end_sessions: input.sign_out_devices,
             context: Some(&context_details),
         },
+        Some(context.session_id),
     )
     .await;
     match reset {

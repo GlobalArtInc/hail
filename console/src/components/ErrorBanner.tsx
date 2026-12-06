@@ -17,13 +17,15 @@ export function ErrorBanner({ error, title, className }: ErrorBannerProps) {
   const message =
     code === 'cannot_disable_self'
       ? t('console.common.cannot_disable_self')
-      : code === 'last_admin'
-        ? t('console.common.last_admin')
-        : conflict
-          ? t('console.common.conflict')
-          : forbidden
-            ? t('console.common.forbidden')
-            : t('console.common.error.body');
+      : code === 'cannot_revoke_self'
+        ? t('console.common.cannot_revoke_self')
+        : code === 'last_admin'
+          ? t('console.common.last_admin')
+          : conflict
+            ? t('console.common.conflict')
+            : forbidden
+              ? t('console.common.forbidden')
+              : t('console.common.error.body');
   return (
     <Banner tone="danger" role="alert" title={title} className={className}>
       <span>{message}</span>

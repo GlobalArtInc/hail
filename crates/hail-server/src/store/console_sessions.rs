@@ -56,11 +56,7 @@ pub async fn authorization<'c>(
         return Ok(None);
     };
     let user_status: String = column(&row, "user_status")?;
-    let roles: Vec<String> = column(&row, "roles")?;
-    let roles = roles
-        .iter()
-        .map(|role| AdminRole::parse(role).ok_or(StoreError::Malformed("roles")))
-        .collect::<Result<Vec<_>, _>>()?;
+    let roles = AdminRole::parse_all(&column::<Vec<String>>(&row, "roles")?)?;
     Ok(Some(ConsoleAuthorization {
         session: Session::from_row(&row)?,
         user_active: UserStatus::parse(&user_status) == Some(UserStatus::Active),

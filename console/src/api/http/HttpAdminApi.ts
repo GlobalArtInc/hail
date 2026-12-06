@@ -389,6 +389,14 @@ export class HttpAdminApi implements AdminApi {
     return this.request('PUT', `/users/${segment(id)}/account-order`, { body: request, etag });
   }
 
+  grantAdminRole(id: Id): Promise<User> {
+    return this.request('PUT', `/users/${segment(id)}/roles/admin`);
+  }
+
+  revokeAdminRole(id: Id): Promise<User> {
+    return this.request('DELETE', `/users/${segment(id)}/roles/admin`);
+  }
+
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>> {
     return this.request('GET', '/groups', { query });
   }

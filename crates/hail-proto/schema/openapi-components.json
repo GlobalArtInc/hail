@@ -3752,6 +3752,12 @@
             }
           ]
         },
+        "roles": {
+          "items": {
+            "$ref": "#/components/schemas/AdminRole"
+          },
+          "type": "array"
+        },
         "status": {
           "$ref": "#/components/schemas/UserStatus"
         }
@@ -3761,6 +3767,7 @@
         "email",
         "display_name",
         "status",
+        "roles",
         "must_change_password",
         "groups",
         "account_count",

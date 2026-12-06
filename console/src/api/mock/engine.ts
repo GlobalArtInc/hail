@@ -223,6 +223,7 @@ export function toUser(data: MockData, record: UserRecord): User {
     email: record.email,
     display_name: record.display_name,
     status: record.status,
+    roles: record.admin ? ['admin'] : [],
     locked_until: isLocked(record, data) ? record.locked_until : null,
     must_change_password: record.must_change_password,
     groups: userGroups(data, record.id).map(groupRef),
@@ -328,4 +329,17 @@ export function disableRefusal(
     (user) => user.admin && user.status === 'active' && user.id !== targetId,
   );
   return others.length === 0 ? 'last_admin' : null;
+}
+
+export type RevokeRefusal = 'cannot_revoke_self' | 'last_admin';
+
+export function revokeRefusal(
+  users: readonly UserRecord[],
+  actorId: Id,
+  targetId: Id,
+): RevokeRefusal | null {
+  if (actorId === targetId) {
+    return 'cannot_revoke_self';
+  }
+  return disableRefusal(users, actorId, targetId) === 'last_admin' ? 'last_admin' : null;
 }

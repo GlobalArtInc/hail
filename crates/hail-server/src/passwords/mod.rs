@@ -109,6 +109,17 @@ pub async fn reset_password(
     failure_key: &FailureKey,
     reset: Reset<'_>,
 ) -> Result<PasswordReset, PasswordError> {
+    reset_password_keeping(db, scope, hasher, failure_key, reset, None).await
+}
+
+pub async fn reset_password_keeping(
+    db: &PgPool,
+    scope: &OrgScope,
+    hasher: &PasswordHasher,
+    failure_key: &FailureKey,
+    reset: Reset<'_>,
+    keep_session: Option<Uuid>,
+) -> Result<PasswordReset, PasswordError> {
     let Reset {
         user_id,
         password,
@@ -135,7 +146,7 @@ pub async fn reset_password(
         authorization_codes::delete_unused_for_user(&mut *tx, scope, user_id).await?;
     users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
     let revoked_sessions = if end_sessions {
-        sessions::revoke_for_user(&mut *tx, scope, user_id).await?
+        sessions::revoke_for_user_except(&mut *tx, scope, user_id, keep_session).await?
     } else {
         0
     };

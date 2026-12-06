@@ -143,23 +143,6 @@ async fn versions(crud: &Crud, accounts: &[Uuid]) -> Vec<i64> {
     found
 }
 
-async fn wait_for_waiters(crud: &Crud, wanted: i64) {
-    for _ in 0..500 {
-        let waiting: i64 = sqlx::query_scalar(
-            "select count(*) from pg_stat_activity \
-             where datname = current_database() and wait_event_type = 'Lock'",
-        )
-        .fetch_one(&crud.h.pool)
-        .await
-        .unwrap();
-        if waiting >= wanted {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("fewer than {wanted} requests waited for a row lock");
-}
-
 async fn lockable(crud: &Crud, sql: &'static str, id: Uuid) -> bool {
     let mut tx = crud.h.pool.begin().await.unwrap();
     let outcome = sqlx::query(sql).bind(id).execute(&mut *tx).await;
@@ -293,7 +276,7 @@ async fn two_reorders_of_one_user_at_once_let_one_through() {
     let two = [l.second, l.shared, l.first];
     let matching = [("if-match", tag.as_str())];
     let release = async {
-        wait_for_waiters(&crud, 2).await;
+        crud.wait_for_lock_waiters(2).await;
         holder.commit().await.unwrap();
     };
     let (a, b, ()) = tokio::join!(
@@ -337,7 +320,7 @@ async fn a_reorder_locks_the_user_then_the_accounts_then_the_assignments() {
         .await
         .unwrap();
     let probe = async {
-        wait_for_waiters(&crud, 1).await;
+        crud.wait_for_lock_waiters(1).await;
         let user_row = "select id from app_user where id = $1 for update nowait";
         assert!(!lockable(&crud, user_row, l.bob).await);
         let account_row = "select id from sip_account where id = $1 for update nowait";

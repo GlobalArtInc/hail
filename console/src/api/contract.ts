@@ -33,6 +33,7 @@ export type KnownErrorCode =
   | 'last_auth_method'
   | 'last_admin'
   | 'cannot_disable_self'
+  | 'cannot_revoke_self'
   | 'idempotency_conflict'
   | 'rate_limited'
   | 'service_unavailable'
@@ -115,6 +116,7 @@ export interface UserSummary {
   email: string;
   display_name: string;
   status: UserStatus;
+  roles: AdminRole[];
   locked_until: Timestamp | null;
   must_change_password: boolean;
   groups: GroupRef[];

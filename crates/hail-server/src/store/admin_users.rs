@@ -4,6 +4,7 @@ use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::admin_roles::AdminRole;
 use super::refresh_families::TokenHash;
 use super::users::UserStatus;
 use super::{OrgScope, StoreError, column, events, parsed, sessions};
@@ -19,7 +20,9 @@ macro_rules! summary {
          and d.status = 'active') as device_count, \
          (select count(distinct a.account_id) from assignment a where a.org_id = u.org_id \
          and (a.user_id = u.id or a.group_id in (select m.group_id from group_member m \
-         where m.org_id = u.org_id and m.user_id = u.id))) as account_count \
+         where m.org_id = u.org_id and m.user_id = u.id))) as account_count, \
+         array(select r.role from admin_role r where r.org_id = u.org_id and r.user_id = u.id \
+         order by r.role) as roles \
          from app_user u left join user_password p on p.org_id = u.org_id and p.user_id = u.id "
     };
 }
@@ -50,6 +53,7 @@ pub struct AdminUser {
     pub last_sign_in: Option<OffsetDateTime>,
     pub device_count: i64,
     pub account_count: i64,
+    pub roles: Vec<AdminRole>,
     pub sort_key: String,
 }
 
@@ -72,6 +76,7 @@ impl AdminUser {
             last_sign_in: column(row, "last_sign_in")?,
             device_count: column(row, "device_count")?,
             account_count: column(row, "account_count")?,
+            roles: AdminRole::parse_all(&column::<Vec<String>>(row, "roles")?)?,
             sort_key: column(row, "sort_key")?,
         })
     }
@@ -310,7 +315,7 @@ pub async fn sign_out_everywhere(
     .fetch_all(&mut *connection)
     .await?;
     devices.sort();
-    let revoked = sessions::revoke_user_sessions(connection, scope, user_id).await?;
+    let revoked = sessions::revoke_user_sessions(connection, scope, user_id, None).await?;
     for device_id in &devices {
         events::device_revoked(connection, scope, user_id, *device_id).await?;
     }

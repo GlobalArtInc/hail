@@ -17,6 +17,8 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'user.enabled': 'console.audit.action.user_enabled',
   password_reset: 'console.audit.action.password_reset',
   'user.unlocked': 'console.audit.action.user_unlocked',
+  'user.role_granted': 'console.audit.action.role_granted',
+  'user.role_revoked': 'console.audit.action.role_revoked',
   'account_order.updated': 'console.audit.action.account_order',
   'group.created': 'console.audit.action.group_changed',
   'group.updated': 'console.audit.action.group_changed',

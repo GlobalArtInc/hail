@@ -21,6 +21,13 @@ impl AdminRole {
             _ => None,
         }
     }
+
+    pub(super) fn parse_all(texts: &[String]) -> Result<Vec<AdminRole>, StoreError> {
+        texts
+            .iter()
+            .map(|text| AdminRole::parse(text).ok_or(StoreError::Malformed("roles")))
+            .collect()
+    }
 }
 
 pub async fn grant<'c>(
