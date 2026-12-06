@@ -1,9 +1,10 @@
 import { Link } from 'react-router';
 import type { AttentionItem, Overview } from '../api/contract';
+import { errorCode } from '../api/errorText';
 import { useApi } from '../app/ApiProvider';
 import { auditActionLabel, auditActorLabel } from '../audit';
 import { LinkButton } from '../components/Button';
-import { Badge, ErrorState, PageHead, Skeleton } from '../components/Display';
+import { Badge, EmptyState, ErrorState, PageHead, Skeleton } from '../components/Display';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
 import { Card } from '../components/Panels';
@@ -318,6 +319,17 @@ export function OverviewPage() {
       />
       {overview.data !== null ? (
         <OverviewContent overview={overview.data} />
+      ) : overview.status === 'error' && errorCode(overview.error) === 'not_found' ? (
+        <EmptyState
+          icon="dashboard"
+          title={t('console.overview.unavailable.title')}
+          body={t('console.overview.unavailable.body')}
+          actions={
+            <LinkButton variant="primary" icon="users" to="/users">
+              {t('console.overview.unavailable.action')}
+            </LinkButton>
+          }
+        />
       ) : overview.status === 'error' ? (
         <ErrorState
           title={t('console.overview.error.title')}

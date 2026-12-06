@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { expectNoViolations, renderRoute } from '../test/render';
+import { problem } from '../api/errors';
+import { createApi, expectNoViolations, renderRoute } from '../test/render';
 
 describe('overview', () => {
   it('shows the tiles, the attention list and the server card', async () => {
@@ -35,6 +36,20 @@ describe('overview', () => {
     state.scenario = 'default';
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'Needs attention' })).toBeInTheDocument();
+  });
+
+  it('says the overview is not available yet when the server does not route it', async () => {
+    const prepared = createApi();
+    prepared.api.getOverview = () => Promise.reject(problem(404, 'not_found'));
+    const { user } = renderRoute('/', { prepared });
+    expect(
+      await screen.findByRole('heading', {
+        name: "The overview isn't available on this server yet",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Go to users' }));
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
   });
 
   it('shows the dev-mode banner only when the server reports dev_mode', async () => {
