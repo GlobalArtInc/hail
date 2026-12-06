@@ -12,6 +12,8 @@ use manual_support::{Rig, input, manual_entries, manual_keys};
 use provisioning_support::{FakeEngine, Push, account, eventually, lock, profile};
 use serde_json::json;
 
+const LIMIT: Duration = Duration::from_secs(10);
+
 struct Hanging {
     inner: Arc<FakeEngine>,
     entered: AtomicBool,
@@ -76,7 +78,9 @@ async fn deny_does_not_wait_for_an_engine_that_is_still_registering_a_manual_lin
             "time": "2026-12-05T10:00:00Z"
         })));
     };
-    let (created, ()) = tokio::join!(creating, denying);
+    let (created, ()) = tokio::time::timeout(LIMIT, async { tokio::join!(creating, denying) })
+        .await
+        .expect("the create call waited for the engine");
     let id = created.unwrap();
 
     rig.access("deny", ManualAccess::Deny).await;
@@ -98,7 +102,9 @@ async fn an_engine_that_never_answers_marks_the_line_failed_after_the_apply_time
         rig.timer
             .advance(ENGINE_APPLY_TIMEOUT + Duration::from_secs(1));
     };
-    let (created, ()) = tokio::join!(creating, waiting);
+    let (created, ()) = tokio::time::timeout(LIMIT, async { tokio::join!(creating, waiting) })
+        .await
+        .expect("the create call waited for the engine");
     created.unwrap();
     let status = manual_entries(&rig.manual().snapshot())[0].status.clone();
     assert!(

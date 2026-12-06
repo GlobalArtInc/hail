@@ -136,6 +136,7 @@ async fn a_refused_line_is_retried_later_and_a_lost_password_is_reported() {
     solo.manual().update(&id, changed).await.unwrap();
     let status = manual_entries(&solo.manual().snapshot())[0].status.clone();
     assert!(matches!(status, AccountStatus::Line(LineState::Failed(_))));
+    assert!(!format!("{:?}", solo.manual().snapshot()).contains("second-pw"));
 
     lock(&solo.engine.refusing).clear();
     eventually("a retry timer", || {
