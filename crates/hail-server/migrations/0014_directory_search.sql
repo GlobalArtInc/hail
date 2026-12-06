@@ -5,5 +5,5 @@ create index app_user_directory_idx on app_user using gin (
 );
 
 create index sip_account_directory_idx on sip_account using gin (
-    (lower(substring(aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$'))) gin_trgm_ops
+    (lower(substring(aor from '^[sS][iI][pP][sS]?:([^;:@]+)[^@]*@[^@]*$'))) gin_trgm_ops
 );

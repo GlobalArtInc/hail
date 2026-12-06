@@ -116,7 +116,7 @@ pub fn search_query(scope: &OrgScope, search: &Search) -> Query<'static, Postgre
              select assigned.user_id, 0 from assignment assigned \
              join sip_account account on account.org_id = assigned.org_id and account.id = assigned.account_id \
              where assigned.org_id = $1 and assigned.user_id is not null \
-             and lower(substring(account.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$')) like lower($7) escape '\\' \
+             and lower(substring(account.aor from '^[sS][iI][pP][sS]?:([^;:@]+)[^@]*@[^@]*$')) like lower($7) escape '\\' \
              union all \
              select fuzzy.id, 100 - (word_similarity(lower($8), lower(' ' || coalesce(fuzzy.display_name, '') || ' ' || fuzzy.email || ' ' || coalesce(case when jsonb_typeof(fuzzy.attributes -> 'department') = 'string' then fuzzy.attributes ->> 'department' end, ''))) * 100)::int \
              from app_user fuzzy where fuzzy.org_id = $1 \
@@ -137,7 +137,7 @@ pub fn search_query(scope: &OrgScope, search: &Search) -> Query<'static, Postgre
          select page.id, page.rank, page.sort_key, page.name, page.email, page.department, \
          array( \
              select ext.extension from ( \
-                 select substring(own_account.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$') as extension, min(own_line.position) as position \
+                 select substring(own_account.aor from '^[sS][iI][pP][sS]?:([^;:@]+)[^@]*@[^@]*$') as extension, min(own_line.position) as position \
                  from assignment own_line join sip_account own_account \
                  on own_account.org_id = own_line.org_id and own_account.id = own_line.account_id \
                  where own_line.org_id = $1 and own_line.user_id = page.id group by 1 \

@@ -199,6 +199,28 @@ async fn entries_carry_only_the_contract_fields() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_extension_stops_before_a_password_or_parameters() {
+    let h = Harness::new(4).await;
+    let ivan = person(&h, "ivan@own.test", Some("Ivan"), json!({})).await;
+    line(&h, ivan, "sip:2002;phone-context=x@pbx.own.test", 0).await;
+    line(&h, ivan, "sip:user:secret@pbx.own.test", 1).await;
+    line(&h, ivan, "sip:3003@pbx.own.test;transport=tls", 2).await;
+    line(&h, ivan, "sip:4004@a@pbx.own.test", 3).await;
+    let access = h.sign_in(ivan, None).await.access;
+    let reply = search(&h, &access, "q=ivan").await;
+    assert_eq!(page(&reply).entries[0].extensions, ["2002", "user", "3003"]);
+    for hidden in ["secret", "phone-context", "transport", "4004"] {
+        assert!(!reply.raw().contains(hidden), "{hidden}");
+    }
+    assert_eq!(names(&h, &access, "2002").await, ["Ivan"]);
+    for nothing in ["2002;", "user:", "4004"] {
+        assert!(names(&h, &access, nothing).await.is_empty(), "{nothing}");
+    }
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn another_organisation_stays_invisible() {
     let h = Harness::new(4).await;
     let s = staff(&h).await;
