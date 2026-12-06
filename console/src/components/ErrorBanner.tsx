@@ -21,11 +21,13 @@ export function ErrorBanner({ error, title, className }: ErrorBannerProps) {
         ? t('console.common.cannot_revoke_self')
         : code === 'last_admin'
           ? t('console.common.last_admin')
-          : conflict
-            ? t('console.common.conflict')
-            : forbidden
-              ? t('console.common.forbidden')
-              : t('console.common.error.body');
+          : code === 'console_sign_in_method'
+            ? t('console.common.console_sign_in_method')
+            : conflict
+              ? t('console.common.conflict')
+              : forbidden
+                ? t('console.common.forbidden')
+                : t('console.common.error.body');
   return (
     <Banner tone="danger" role="alert" title={title} className={className}>
       <span>{message}</span>

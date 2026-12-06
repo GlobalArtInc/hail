@@ -76,6 +76,7 @@ import {
   buildSession,
   byteCompare,
   disableRefusal,
+  methodDisableRefusal,
   revokeRefusal,
   etagOf,
   findAccount,
@@ -1329,12 +1330,10 @@ export class MockAdminApi implements AdminApi {
         ...(request.settings === undefined ? [] : validatePasswordSettings(request.settings)),
       ].filter((error) => error !== null);
       throwIfInvalid(errors);
-      if (
-        request.enabled === false &&
-        method.enabled &&
-        data.methods.filter((item) => item.enabled).length === 1
-      ) {
-        throw problem(409, 'last_auth_method', { request_id: REQUEST_ID });
+      const refusal =
+        request.enabled === false ? methodDisableRefusal(data.methods, method.id) : null;
+      if (refusal !== null) {
+        throw problem(409, refusal, { request_id: REQUEST_ID });
       }
       const before = {
         enabled: method.enabled,

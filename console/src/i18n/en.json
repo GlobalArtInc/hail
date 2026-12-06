@@ -140,6 +140,7 @@
   "console.common.close": "Close",
   "console.common.close_menu": "Close menu",
   "console.common.conflict": "Someone else changed this while you were editing. Reload to see the latest version, then try again.",
+  "console.common.console_sign_in_method": "This console signs in only with this method, so it can't be turned off.",
   "console.common.copied": "Copied.",
   "console.common.copy": "Copy",
   "console.common.copy_failed": "Copy failed. Select the password and copy it by hand.",

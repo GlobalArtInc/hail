@@ -16,7 +16,9 @@ use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use super::wire::{etag, if_match, json_response, read_json, require_if_match, store_problem};
 use crate::passwords::method::{self, LOCKOUT_AFTER, LOCKOUT_MINUTES, MIN_LENGTH};
-use crate::store::auth_methods::{self, DEFAULT_METHOD_KIND, MethodRow, VersionedMethod};
+use crate::store::auth_methods::{
+    self, DEFAULT_METHOD_ID, DEFAULT_METHOD_KIND, MethodRow, VersionedMethod,
+};
 use crate::store::{OrgScope, StoreError, audit};
 
 pub const METHODS_PATH: &str = "/api/v1/admin/auth-methods";
@@ -213,8 +215,12 @@ async fn apply(
         .iter()
         .filter(|row| row.enabled && row.id != current.id)
         .count();
-    if change.enabled == Some(false) && current.enabled && enabled_others == 0 {
+    let disabling = change.enabled == Some(false) && current.enabled;
+    if disabling && enabled_others == 0 {
         return Ok(Updated::Refused(Problem::last_auth_method()));
+    }
+    if disabling && current.id == DEFAULT_METHOD_ID {
+        return Ok(Updated::Refused(Problem::console_sign_in_method()));
     }
     let mut next = current.clone();
     if let Some(enabled) = change.enabled {

@@ -206,7 +206,8 @@ pub fn list_auth_methods() {}
         (status = 403, body = Problem, content_type = "application/problem+json"),
         (status = 404, body = Problem, content_type = "application/problem+json"),
         (status = 409, body = Problem, content_type = "application/problem+json",
-            description = "last_auth_method: the last enabled method cannot be disabled"),
+            description = "last_auth_method: the last enabled method cannot be disabled; \
+                console_sign_in_method: the console signs in through local"),
         (status = 412, body = Problem, content_type = "application/problem+json"),
         (status = 422, body = Problem, content_type = "application/problem+json"),
         (status = 428, body = Problem, content_type = "application/problem+json")

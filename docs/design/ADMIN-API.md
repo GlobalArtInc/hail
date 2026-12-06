@@ -504,6 +504,7 @@ export type KnownErrorCode =
   | 'sip_server_in_use'
   | 'assignment_exists'
   | 'last_auth_method'
+  | 'console_sign_in_method'
   | 'last_admin'
   | 'cannot_disable_self'
   | 'cannot_revoke_self'

@@ -171,6 +171,14 @@ impl<'a> Problem<'a> {
         )
     }
 
+    pub fn console_sign_in_method() -> Problem<'a> {
+        Problem::new(
+            StatusCode::CONFLICT,
+            "console_sign_in_method",
+            "The console signs in through this method, so it cannot be disabled",
+        )
+    }
+
     pub fn unauthenticated(sign_in_url: Option<&'a str>) -> Problem<'a> {
         Problem {
             sign_in_url,
