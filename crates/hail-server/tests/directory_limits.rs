@@ -9,8 +9,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use directory_support::{DIRECTORY, page, person, refused, search, search_on};
 use hail_server::api::{DirectoryApi, DirectorySettings, directory_router};
+use hail_server::store::users::{self, UserChanges};
 use serde_json::json;
 use tokens_support::{Harness, send};
+use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
@@ -97,6 +99,54 @@ async fn pages_follow_rank_then_name_and_stay_stable_under_inserts() {
         }
     }
     assert_eq!(everyone.len(), 10);
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn namesakes_are_paged_by_id_without_gaps_or_repeats() {
+    let h = Harness::new(4).await;
+    let ada = person(&h, "ada@own.test", Some("Ada"), json!({})).await;
+    let mut created = Vec::new();
+    for index in 0..40 {
+        let email = format!("same{index}@own.test");
+        created.push((person(&h, &email, Some("Pending"), json!({})).await, email));
+    }
+    created.sort();
+    for (id, email) in created.iter().rev() {
+        let changes = UserChanges {
+            email: email.clone(),
+            display_name: Some("Same Name".to_owned()),
+            attributes: json!({}),
+            must_change_password: false,
+        };
+        users::update(&h.pool, &h.scope, *id, &changes)
+            .await
+            .unwrap();
+    }
+    let namesakes: Vec<Uuid> = created.iter().map(|(id, _)| *id).collect();
+    let access = h.sign_in(ada, None).await.access;
+    for (filter, limit) in [("", 7), ("q=same&", 3)] {
+        let mut seen = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let query = format!("{filter}limit={limit}&cursor={cursor}");
+            let current = page(&search(&h, &access, &query).await);
+            assert!(current.entries.len() <= limit);
+            seen.extend(
+                current
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.name == "Same Name")
+                    .map(|entry| Uuid::parse_str(&entry.id).unwrap()),
+            );
+            match current.next_cursor {
+                Some(next) => cursor = next,
+                None => break,
+            }
+        }
+        assert_eq!(seen, namesakes, "{filter}limit={limit}");
+    }
     h.finish().await;
 }
 
