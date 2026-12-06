@@ -127,6 +127,11 @@ pub(crate) enum Command {
         device: CString,
         reply: Responder<()>,
     },
+    SetMute {
+        call: CallId,
+        muted: bool,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -153,7 +158,8 @@ impl Command {
             | Command::TransferBlind { reply, .. }
             | Command::TransferAttended { reply, .. }
             | Command::RejectTransfer { reply, .. }
-            | Command::SetAudioDevice { reply, .. } => {
+            | Command::SetAudioDevice { reply, .. }
+            | Command::SetMute { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -519,6 +525,10 @@ impl SipEngine {
             device,
             reply,
         })
+    }
+
+    pub fn set_mute(&self, call: CallId, muted: bool) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::SetMute { call, muted, reply })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

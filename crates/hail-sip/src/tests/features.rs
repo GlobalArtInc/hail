@@ -6,6 +6,7 @@ mod dtmf;
 mod hold;
 mod incoming_dialog;
 mod lifecycle;
+mod mute;
 mod support;
 mod transfer_in;
 mod transfer_in_limits;

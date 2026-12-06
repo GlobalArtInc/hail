@@ -285,6 +285,7 @@ unsafe extern "C" {
     pub fn audio_set_source(au: *mut Audio, module: *const c_char, device: *const c_char) -> c_int;
     pub fn audio_set_player(au: *mut Audio, module: *const c_char, device: *const c_char) -> c_int;
     pub fn audio_set_devicename(au: *mut Audio, src: *const c_char, play: *const c_char) -> c_int;
+    pub fn audio_mute(au: *mut Audio, muted: bool);
     pub fn stream_sdpmedia(strm: *const Stream) -> *mut SdpMedia;
     pub fn sdp_media_rdir(m: *const SdpMedia) -> c_int;
     pub fn sdp_media_dir(m: *const SdpMedia) -> c_int;

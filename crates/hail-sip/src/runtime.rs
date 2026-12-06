@@ -31,6 +31,7 @@ use crate::reason;
 use crate::uri::MAX_URI_LEN;
 
 mod audio;
+mod mute;
 
 #[cfg(test)]
 pub(crate) use audio::configured;
@@ -287,6 +288,7 @@ struct CallEntry {
     transfer_of: Option<TransferLink>,
     hangup_at: Option<Instant>,
     audio_fallback: AudioFallback,
+    muted: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -330,6 +332,7 @@ impl CallEntry {
             transfer_of: None,
             hangup_at: None,
             audio_fallback: AudioFallback::default(),
+            muted: false,
         }
     }
 }
@@ -624,6 +627,9 @@ impl EngineCtx {
                 reply,
             } => {
                 answer(reply, self.set_audio_device(role, &device));
+            }
+            Command::SetMute { call, muted, reply } => {
+                answer(reply, self.set_mute(call, muted));
             }
             #[cfg(test)]
             Command::Test(job) => job(),
@@ -1422,6 +1428,7 @@ impl EngineCtx {
                     started: entry.started,
                     local_hold: entry.local_hold,
                     remote_hold: entry.remote_hold,
+                    muted: entry.muted,
                 })
                 .collect(),
             transfer_requests: state
