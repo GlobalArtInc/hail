@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use hail_proto::Secret;
-use hail_proto::profile::{Account, Codec, CodecList, Policy};
+use hail_proto::profile::{Account, CodecList, Policy};
 use thiserror::Error;
 
 pub const ENGINE_REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
