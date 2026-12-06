@@ -1,3 +1,7 @@
+mod audio;
+mod audio_probe;
+mod audio_start;
+mod audio_support;
 mod dtmf;
 mod hold;
 mod incoming_dialog;

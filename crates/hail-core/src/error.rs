@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::audio::AudioError;
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum StoreError {
@@ -51,4 +53,10 @@ pub enum CoreError {
     Stopped,
     #[error("the system clock is set before 1970")]
     ClockBeforeEpoch,
+    #[error("the audio device is not connected or cannot serve this role")]
+    UnknownAudioDevice,
+    #[error("audio devices are already tracked by another handle")]
+    AudioAlreadyStarted,
+    #[error(transparent)]
+    Audio(#[from] AudioError),
 }

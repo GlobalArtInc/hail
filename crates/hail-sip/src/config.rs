@@ -6,6 +6,7 @@ use std::time::Duration;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::audio::PreparedAudio;
 use crate::error::{EngineError, Limit};
 use crate::secret::Secret;
 use crate::uri::{Endpoint, MAX_URI_LEN, MAX_USER_LEN, Scheme, SipUri, parse_auth_user};
@@ -215,6 +216,7 @@ pub(crate) struct PreparedEngine {
     pub(crate) transfer_request_timeout: Duration,
     pub(crate) transfer_outcome_timeout: Duration,
     pub(crate) hold_outcome_timeout: Duration,
+    pub(crate) audio: PreparedAudio,
 }
 
 pub(crate) struct Instance {
@@ -310,6 +312,7 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
         TlsPolicy::AllowInsecureTls => None,
     };
     let conf = render_engine_conf(config.tls_policy, &config.audio)?;
+    let audio = PreparedAudio::new(&config.audio)?;
     let user_agent = CString::new(user_agent.as_str())
         .map_err(|_| EngineError::InvalidConfig("user_agent contains NUL"))?;
     let instance = match config.instance_uuid {
@@ -330,6 +333,7 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
         transfer_request_timeout: config.transfer_request_timeout,
         transfer_outcome_timeout: config.transfer_outcome_timeout,
         hold_outcome_timeout: config.hold_outcome_timeout,
+        audio,
     })
 }
 
@@ -443,7 +447,7 @@ fn platform_audio() -> Result<(String, String), EngineError> {
     ))
 }
 
-fn audio_path(path: &Path) -> Result<&str, EngineError> {
+pub(crate) fn audio_path(path: &Path) -> Result<&str, EngineError> {
     let text = path
         .to_str()
         .ok_or(EngineError::InvalidConfig("audio file path must be UTF-8"))?;

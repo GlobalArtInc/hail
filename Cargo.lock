@@ -900,6 +900,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hail-proto",
+ "hail-sip",
  "hickory-resolver",
  "rcgen",
  "reqwest",

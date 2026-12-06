@@ -39,6 +39,12 @@ pub const SDP_RECVONLY: c_int = 1;
 pub const SDP_SENDONLY: c_int = 2;
 pub const SDP_SENDRECV: c_int = 3;
 
+pub const AUDIO_ROLE_SOURCE: c_int = 0;
+pub const AUDIO_ROLE_PLAYER: c_int = 1;
+pub const AUDIO_ROLE_ALERT: c_int = 2;
+pub const AUDIO_MODULE_SIZE: usize = 16;
+pub const AUDIO_DEVICE_SIZE: usize = 128;
+
 #[repr(C)]
 pub struct ModExport {
     pub name: *const c_char,
@@ -275,8 +281,13 @@ unsafe extern "C" {
     pub fn call_audio(call: *const Call) -> *mut Audio;
 
     pub fn audio_strm(au: *const Audio) -> *mut Stream;
+    pub fn audio_started(au: *const Audio) -> bool;
+    pub fn audio_set_source(au: *mut Audio, module: *const c_char, device: *const c_char) -> c_int;
+    pub fn audio_set_player(au: *mut Audio, module: *const c_char, device: *const c_char) -> c_int;
+    pub fn audio_set_devicename(au: *mut Audio, src: *const c_char, play: *const c_char) -> c_int;
     pub fn stream_sdpmedia(strm: *const Stream) -> *mut SdpMedia;
     pub fn sdp_media_rdir(m: *const SdpMedia) -> c_int;
+    pub fn sdp_media_dir(m: *const SdpMedia) -> c_int;
 
     pub fn bevent_register(eh: Option<BeventH>, arg: *mut c_void) -> c_int;
     pub fn bevent_unregister(eh: Option<BeventH>);
@@ -288,6 +299,14 @@ unsafe extern "C" {
     pub fn hail_sip_tmr_layout(field: usize) -> usize;
     pub fn hail_sip_uuid_clear();
     pub fn hail_sip_listen_unhandled() -> c_int;
+    pub fn hail_sip_audio_config_set(
+        role: c_int,
+        module: *const c_char,
+        device: *const c_char,
+    ) -> c_int;
+    pub fn hail_sip_audio_config_get(role: c_int, device: bool) -> *const c_char;
+    pub fn hail_sip_audio_probe(role: c_int, module: *const c_char, device: *const c_char)
+    -> c_int;
 
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;

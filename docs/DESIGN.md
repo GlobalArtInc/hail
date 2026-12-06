@@ -194,6 +194,34 @@ detection and tells the engine which device to use for capture, playback and rin
 Android) the OS voice processing path is used (iOS VoiceProcessingIO under the CallKit-activated audio
 session; Android `VOICE_COMMUNICATION` source), and `webrtc_aec` is disabled.
 
+Stage 1 on macOS: the core lists devices through CoreAudio on a blocking-pool thread, never on the
+engine thread, and wakes on CoreAudio listeners for the device list and the default input and output.
+Capture, playback and ring each keep their own choice, stored by CoreAudio device UID: the system
+default or one device; ring draws from outputs. A chosen device that disappears hands its role to the
+system default, and the role goes back to it when it returns. The engine receives the device name
+(baresip's `coreaudio` module looks devices up by name) or `default`, writes it into the baresip
+configuration for new calls and applies it to every live call: the player is restarted; the source is
+restarted only while the call transmits, otherwise the name is kept for the moment audio starts. Just
+before a call's audio first starts (the answer to our offer, or our answer to an incoming call), the
+engine opens each chosen non-default device the call is about to use once and closes it again. A
+device that cannot be opened, at that moment or when it is chosen during a live call, moves that call
+to the default and is reported with `AudioDeviceFailed`; the call ends only if the default cannot be
+opened either. A device change is applied even when the caller drops the reply, so the core does not
+wait for the engine. The core hands routes to an `AudioRouteSink` from a runtime worker, so `route`
+must return at once and never wait for the engine; one `AudioDevices` handle routes at a time, a
+second `start_audio` is refused until the first handle is dropped, and the new handle sends its first
+route only after the old one has finished its last. Stage 1 ships the routing logic in
+the core and the device command in the engine; the adapter that connects them in the application and
+carries `AudioDeviceFailed` back to the core is not part of it yet, so the mid-call unplug check is run
+by hand (`crates/hail-core/tests/audio_engine_manual.rs`). Known gaps: two devices with the same name in
+one direction cannot be told apart by the module, which opens the first; a device whose name is 64 bytes
+or longer may not be found by the module and then falls back as above; hot-plug notifications in a
+process without a running main run loop are not verified yet; Bluetooth profile switches that change a
+device's streams without changing the device list are seen only on the next list change; the open
+check before audio starts runs on the engine thread at 8 kHz mono, so on a Bluetooth headset it may
+switch the profile once more and delay the start of the call, and a device that passes it may still
+fail to open with the call's own format (not measured yet); the choices are not persisted yet.
+
 **Why.** Least new native code before the first call; the modules are proven. A Rust-owned audio graph
 (needed for N-way mixing, recording taps, per-call effects) can replace the modules behind the same
 core API in stage 3 without UI changes.
