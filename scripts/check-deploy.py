@@ -33,6 +33,10 @@ GUIDE_PHRASES = {
     "4. Install with compose": ["not as root", "keep-id", "podman-restart.service"],
     "9. Install with Quadlet": ["EnvironmentFile=", "%h"],
 }
+CONSOLE_FEATURE = "--features console-embed"
+CONSOLE_INSTALL = "pnpm install --frozen-lockfile"
+CONSOLE_BUILD = "pnpm --filter @hail/console build"
+CONSOLE_DIST = "COPY --from=console /src/console/dist ./console/dist"
 PLAIN_REFERENCE = re.compile(r"\$\{[A-Z_]+\}")
 BARE_ASSIGNMENT = re.compile(r"^[A-Z][A-Z0-9_]*=\S*$")
 
@@ -291,8 +295,29 @@ def check_rotation(path):
     return problems
 
 
+def check_containerfile(path):
+    problems = []
+    lines = [line.strip() for line in path.read_text().splitlines()]
+    for number, line in enumerate(lines, 1):
+        if line.startswith("#"):
+            problems.append(f"{path.name}: comments are not allowed (line {number})")
+        if line.startswith("FROM ") and not re.search(r"@sha256:[0-9a-f]{64}(\s|$)", line):
+            problems.append(f"{path.name}: line {number} must pin its base image by digest")
+    runs = [line for line in lines if line.startswith("RUN ")]
+    if not any(CONSOLE_INSTALL in line for line in runs):
+        problems.append(f"{path.name}: the console stage must run {CONSOLE_INSTALL}")
+    if not any(CONSOLE_BUILD in line for line in runs):
+        problems.append(f"{path.name}: the console stage must run {CONSOLE_BUILD}")
+    if CONSOLE_DIST not in lines:
+        problems.append(f"{path.name}: the build stage must copy the console bundle")
+    if not any(line.startswith("RUN cargo build") and CONSOLE_FEATURE in line for line in runs):
+        problems.append(f"{path.name}: the server must be built with {CONSOLE_FEATURE}")
+    return problems
+
+
 def main():
     problems = check_compose(DEPLOY / "compose.yaml")
+    problems += check_containerfile(DEPLOY / "Containerfile.server")
     for unit in sorted((DEPLOY / "quadlet").glob("*.container")):
         problems += check_container_unit(unit)
     for unit in sorted((DEPLOY / "quadlet").glob("*.network")):

@@ -61,6 +61,29 @@ expect_json() {
     jq -e "$filter" "$work/reply.json" >/dev/null || fail "$what: unexpected answer, status $(jq -r '.status // .error // "none"' "$work/reply.json")"
 }
 
+header_value() {
+    awk -v name="$2" '{ sub(/\r$/, "") } tolower($0) ~ "^" name ":" { sub(/^[^:]*:[ \t]*/, ""); print; exit }' "$1"
+}
+
+check_console() {
+    local status asset policy
+    status="$(curl --silent --max-time 10 --dump-header "$work/console.headers" --output "$work/console.html" --write-out '%{http_code}' "$base/console/" || true)"
+    [ "$status" = "200" ] || fail "GET /console/ answered ${status:-none}"
+    grep -q '<div id="root"></div>' "$work/console.html" || fail "GET /console/ did not return the console index"
+    [ "$(header_value "$work/console.headers" cache-control)" = "no-cache" ] || fail "the console index is not revalidated"
+    policy="$(header_value "$work/console.headers" content-security-policy)"
+    case "$policy" in
+        "default-src 'self';"*"frame-ancestors 'none'"*) ;;
+        *) fail "the console index has no strict content security policy" ;;
+    esac
+    asset="$(grep -o '/console/assets/[A-Za-z0-9._-]*\.js' "$work/console.html" | head -n 1 || true)"
+    [ -n "$asset" ] || fail "the console index references no script"
+    status="$(curl --silent --max-time 10 --dump-header "$work/asset.headers" --output /dev/null --write-out '%{http_code}' "$base$asset" || true)"
+    [ "$status" = "200" ] || fail "GET $asset answered ${status:-none}"
+    [ "$(header_value "$work/asset.headers" cache-control)" = "public, max-age=31536000, immutable" ] || fail "$asset is not cached as immutable"
+    echo "smoke: the console answers 200 with its index and script"
+}
+
 sign_in_with_curl() {
     local password new_password verifier challenge session code status
     password="$(tr -d '\r\n' <"$password_file")"
@@ -93,6 +116,8 @@ sign_in_with_curl() {
 wait_for_discovery
 jq -e --arg issuer "$base" '.issuer == $issuer' "$work/discovery.json" >/dev/null || fail "discovery issuer is not $base"
 echo "smoke: discovery answers 200"
+
+check_console
 
 sign_in_with_curl
 

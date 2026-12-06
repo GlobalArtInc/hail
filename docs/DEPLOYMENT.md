@@ -8,7 +8,7 @@ All values in the examples that you must replace look like `hail.example.com`, `
 
 | File | Purpose |
 |---|---|
-| `Containerfile.server` | Builds the server image: Rust build stage, distroless `cc-debian12:nonroot` run stage, user `nonroot` (65532), no shell. |
+| `Containerfile.server` | Builds the server image: Node stage that builds the admin console, Rust build stage that embeds it, distroless `cc-debian12:nonroot` run stage, user `nonroot` (65532), no shell. |
 | `compose.yaml` | Server and PostgreSQL 17, one-shot `admin-init` and `cli` services (profile `tools`). |
 | `compose.rotation.yaml` | Override that mounts the previous key encryption key during a rotation (section 8). |
 | `env.example` | Settings for compose; copy to `deploy/.env`. |
@@ -23,7 +23,7 @@ What the files enforce, and CI checks with `scripts/check-deploy.py` and `deploy
 - PostgreSQL publishes no port and sits on an internal network without a route out; the server is the only container on the edge network;
 - the server publishes only its API port, bound to `127.0.0.1` unless you change `HAIL_BIND`; the metrics port 9090 is never published;
 - secrets reach the containers only as files (`HAIL_DATABASE_URL_FILE`, `HAIL_SECRETS_KEK_FILE`, `POSTGRES_PASSWORD_FILE`) with mode 0400; no secret is in an environment variable, in the compose file, in the image or in the shell history;
-- the PostgreSQL image is pinned by digest.
+- the PostgreSQL image and every base image of `Containerfile.server` are pinned by digest; the console is installed from `pnpm-lock.yaml` with `--frozen-lockfile` and the server is built with the `console-embed` feature.
 
 One limit to know: the server connects to PostgreSQL as the `hail` user, which `POSTGRES_USER` makes the PostgreSQL superuser of this instance. The database holds only Hail's data and is reachable only from the server's network, but a separate role with just the rights of the schema would be a second line of defence; the files here do not create one.
 
@@ -46,6 +46,17 @@ Or build it from a checkout. Use `--format docker`: the default OCI format drops
 ```
 podman build --format docker --file deploy/Containerfile.server --tag localhost/hail-server:local .
 ```
+
+The image carries the admin console. Its first stage (`node:24-bookworm-slim`, pinned by digest) installs `pnpm` 12.21.0, installs the console's packages from `pnpm-lock.yaml` with `--frozen-lockfile` and runs `pnpm --filter @hail/console build`; the Rust stage copies `console/dist` next to the sources and builds with `cargo build --release --locked -p hail-server --features console-embed`, which embeds every file of `console/dist` in the binary. The server then answers on `/console/` with the console. Node and the build tools stay in the build stage; the run stage gets only the binary.
+
+Without the `console-embed` feature (`cargo build`, `cargo test` and CI's Rust jobs) nothing is embedded, no Node is needed, and every path below `/console/` other than the sign-in routes answers 404. With the feature, `console/dist` must exist when Cargo compiles the server: build the console first (`pnpm install --frozen-lockfile && pnpm --filter @hail/console build`), or the compilation stops with `console/dist is not a directory`.
+
+How the console is served:
+
+- `GET /console` and `GET /console/` answer with `index.html`, `Cache-Control: no-cache` and an `ETag`; a matching `If-None-Match` gets 304. Files under `/console/assets/` carry a content hash in their names and are served with `Cache-Control: public, max-age=31536000, immutable`; other files are revalidated like the index.
+- A path below `/console/` whose last segment has no `.` answers with `index.html`, so the console's own links can be opened and reloaded. A path whose last segment has a `.` is a file and answers 404 when the bundle has no such file. `/console/sign-in`, `/console/callback`, `/console/sign-out`, `/console/session`, everything below `/console/api/` and everything below `/console/assets/` never fall back to the console.
+- Paths with `%`, `\`, control characters, an empty segment or a segment that starts with `.` answer 404; the server never decodes or normalises them. Files are looked up in the embedded bundle only, never on disk.
+- Every answer below `/console/` other than the sign-in routes carries `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Permissions-Policy` that grants no powerful feature (camera, microphone, geolocation and others). The policy allows no inline script or style: the console must not use inline `<script>`, `<style>`, `style` attributes in markup or `data:` URLs.
 
 ## 4. Install with compose
 
@@ -98,6 +109,8 @@ Stop with `podman compose stop server postgres`. The server gets 45 seconds (`st
 ## 6. Behind a reverse proxy
 
 The proxy terminates TLS and forwards to `127.0.0.1:8080` (or the address in `HAIL_BIND` and `HAIL_PORT`). It must pass WebSockets and must not add an `Authorization` header: the admin API refuses every request that carries one, so Basic auth in front of the server cannot work.
+
+Forward `/console/` unchanged, without rewriting the path and without a cache of its own that ignores `Cache-Control`: the console index must be revalidated, or browsers keep loading a script that a newer release removed.
 
 Tell the server which proxies to trust, as a comma-separated CIDR list, in `.env`:
 
@@ -250,6 +263,19 @@ The runtime libraries are dynamically linked system libraries, which is why the 
 
 **PostgreSQL image.** `docker.io/library/postgres:17`, pinned by digest in `compose.yaml` and the Quadlet unit (17.12 on Debian 13 at the time of writing). Hail does not rebuild or redistribute it: your host pulls it from Docker Hub. PostgreSQL is under the PostgreSQL License (a permissive licence similar to MIT/BSD, source https://www.postgresql.org/ftp/source/); the image also holds `gosu` (Apache-2.0, https://github.com/tianon/gosu) and Debian packages, each with its licence in `/usr/share/doc/<package>/copyright`. Image build files: https://github.com/docker-library/postgres.
 
+**Admin console bundle.** The console in `console/dist` is embedded in the `hail-server` binary. Its JavaScript bundle contains these npm packages (`pnpm list --prod --depth Infinity` in `console/`, versions from `pnpm-lock.yaml` as of this guide), all MIT:
+
+| Package | Version | Source |
+|---|---|---|
+| `react` | 19.3.1 | https://github.com/react/react |
+| `react-dom` | 19.3.1 | https://github.com/react/react |
+| `scheduler` | 0.28.0 | https://github.com/react/react |
+| `react-router` | 8.5.3 | https://github.com/remix-run/react-router |
+| `@remix-run/route-pattern` | 0.22.1 | https://github.com/remix-run/remix |
+| `cookie-es` | 3.1.1 | https://github.com/unjs/cookie-es |
+
+`node scripts/check-npm-licenses.mjs` checks the licences of every npm package against the same allow-list as `deny.toml`. The build stage image `docker.io/library/node:24-bookworm-slim`, `pnpm` and the console's development packages (TypeScript, Vite and others) run only while the image is built and are not in it.
+
 **Tools used by CI only, not shipped.** `podman-compose` (GPL-2.0-only, https://github.com/containers/podman-compose) runs the smoke test; Podman (Apache-2.0) and `jq` (MIT) are installed on the runner.
 
 The native components of the desktop client (`baresip`, `re` and others) are listed in `THIRD_PARTY_NOTICES.md` in the repository root; they are not part of the server image.
@@ -262,6 +288,6 @@ The native components of the desktop client (`baresip`, `re` and others) are lis
 HAIL_IMAGE=localhost/hail-server:local deploy/run-smoke.sh
 ```
 
-It creates a throw-away secrets directory and a compose project of its own (`hail-smoke-<pid>`), so it does not touch a real installation, then: starts PostgreSQL, runs `admin init --password-file`, starts the server, runs `check-runtime.sh` (read-only filesystems, dropped capabilities, no secret in the environment, non-root user, no PostgreSQL port, 0400 secrets), runs `smoke.sh` (discovery answers 200 with the expected issuer, password sign-in through `/oauth/challenge` with the forced password change, code exchange at `/oauth/token`), stops both containers and checks that they exit with 0.
+It creates a throw-away secrets directory and a compose project of its own (`hail-smoke-<pid>`), so it does not touch a real installation, then: starts PostgreSQL, runs `admin init --password-file`, starts the server, runs `check-runtime.sh` (read-only filesystems, dropped capabilities, no secret in the environment, non-root user, no PostgreSQL port, 0400 secrets), runs `smoke.sh` (discovery answers 200 with the expected issuer, `/console/` answers 200 with the console index, `no-cache` and the content security policy, and the first script it references answers 200 as immutable, password sign-in through `/oauth/challenge` with the forced password change, code exchange at `/oauth/token`), stops both containers and checks that they exit with 0.
 
 Extension point: when `hail-cli` exists, point `HAIL_SMOKE_EXTRA` at an executable. After the curl sign-in `smoke.sh` runs it with the base URL and the user name as arguments and the path of a file with the current password in `HAIL_SMOKE_PASSWORD_FILE`. Its failure fails the test.
