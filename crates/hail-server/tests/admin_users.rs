@@ -141,10 +141,21 @@ async fn creation_is_validated_and_set_passwords_follow_the_policy() {
 
     let mut set = new_user("carol@own.test");
     set["password"] = json!({"mode": "set", "value": "a long enough secret"});
-    let reply = crud.post("/users", Some(set)).await;
+    let key = [("idempotency-key", KEY)];
+    let reply = crud
+        .call(Method::POST, "/users", Some(set.clone()), &key)
+        .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.summary());
     assert_eq!(reply.body["one_time_password"], Value::Null);
+    assert_eq!(reply.body["password_unavailable"], false);
     assert_eq!(reply.body["user"]["must_change_password"], true);
+    let replay = crud.call(Method::POST, "/users", Some(set), &key).await;
+    assert_eq!(replay.status, StatusCode::CREATED, "{}", replay.summary());
+    assert_eq!(replay.headers["idempotency-replayed"], "true");
+    assert_eq!(replay.body["one_time_password"], Value::Null);
+    assert_eq!(replay.body["password_unavailable"], false);
+    assert_eq!(replay.body["user"]["id"], reply.body["user"]["id"]);
+    assert_eq!(users_with(&crud, "carol@own.test").await, 1);
     assert!(!crud.audit_text().await.contains("a long enough secret"));
     crud.finish().await;
 }
