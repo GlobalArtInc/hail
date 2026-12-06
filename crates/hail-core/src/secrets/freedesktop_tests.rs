@@ -141,7 +141,8 @@ impl Bus {
             format!(
                 "<busconfig><type>session</type><listen>unix:path={}</listen>\
                  <servicedir>{}</servicedir><policy context=\"default\">\
-                 <allow send_destination=\"*\"/><allow own=\"*\"/></policy></busconfig>",
+                 <allow send_destination=\"*\"/><allow receive_sender=\"*\"/>\
+                 <allow own=\"*\"/></policy></busconfig>",
                 dir.join("bus").display(),
                 services.display()
             ),
