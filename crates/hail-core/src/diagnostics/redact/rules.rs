@@ -1,6 +1,7 @@
 use std::ops::Range;
 
-use super::text::{backslash_run_end, skip_blanks, starts_with_ignore_case, value_end};
+use super::fields::{Value, scheme_token_start, unseparated_value, value_range};
+use super::text::{backslash_run_end, skip_blanks, starts_with_ignore_case};
 
 const SENSITIVE_NAME_PARTS: &[&str] = &[
     "authorization",
@@ -18,7 +19,11 @@ const SENSITIVE_NAME_PARTS: &[&str] = &[
     "crypto",
     "inline",
     "keymgmt",
+    "masterkey",
+    "srtpkey",
 ];
+
+const SENSITIVE_NAMES: &[&str] = &["key", "pass", "pw", "psk", "ha1", "refresh", "auth", "salt"];
 
 const URL_SECRET_PARAMS: &[&str] = &[
     "code",
@@ -33,12 +38,14 @@ const URL_SECRET_PARAMS: &[&str] = &[
 ];
 
 const TOKEN_SCHEMES: &[&[u8]] = &[b"bearer", b"basic"];
+const TOKEN_USERINFO_SCHEMES: &[&[u8]] =
+    &[b"http", b"https", b"ws", b"wss", b"ftp", b"ftps", b"sftp"];
 
 const MIN_JWT_HEAD: usize = 10;
 const PEM_HEADER_LIMIT: usize = 64;
 const MAX_USERINFO: usize = 1024;
 
-fn is_name_byte(byte: u8) -> bool {
+pub(super) fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
 
@@ -59,7 +66,7 @@ fn normalized(name: &[u8], buffer: &mut String) {
     );
 }
 
-fn name_end(b: &[u8], start: usize) -> usize {
+pub(super) fn name_end(b: &[u8], start: usize) -> usize {
     let mut end = start;
     while end < b.len() && is_name_byte(b[end]) {
         end += 1;
@@ -88,22 +95,8 @@ fn separator_end(b: &[u8], name_end: usize) -> Option<usize> {
     }
 }
 
-fn quoted_end(b: &[u8], value: usize) -> Option<usize> {
-    let open = backslash_run_end(b, value);
-    let quote = *b.get(open).filter(|byte| matches!(byte, b'"' | b'\''))?;
-    let depth = open - value;
-    let mut i = open + 1;
-    while i < b.len() {
-        let run = backslash_run_end(b, i);
-        if b.get(run) != Some(&quote) {
-            i = run.max(i + 1);
-        } else if run - i <= depth {
-            return Some(run + 1);
-        } else {
-            i = run + 1;
-        }
-    }
-    Some(b.len())
+fn is_sensitive(name: &str) -> bool {
+    SENSITIVE_NAMES.contains(&name) || SENSITIVE_NAME_PARTS.iter().any(|part| name.contains(part))
 }
 
 pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
@@ -116,28 +109,32 @@ pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
         }
         let start = i;
         i = name_end(b, start);
-        let Some(separator) = separator_end(b, i) else {
+        let separated = separator_end(b, i).map(|separator| Value::Rest(skip_blanks(b, separator)));
+        let Some(value) = separated.or_else(|| unseparated_value(b, start, i)) else {
             continue;
         };
         let path_segment = start >= 2 && &b[start - 2..start] == b"::";
         normalized(&b[start..i], &mut buffer);
-        if path_segment
-            || !SENSITIVE_NAME_PARTS
-                .iter()
-                .any(|part| buffer.contains(part))
-        {
+        if path_segment || !is_sensitive(&buffer) {
             continue;
         }
-        let value = skip_blanks(b, separator);
-        let end = value_end(b, value).max(quoted_end(b, value).unwrap_or(0));
-        out.push(value..end);
-        i = end.max(i);
+        let range = value_range(b, value);
+        i = range.end.max(i);
+        out.push(range);
     }
+}
+
+fn after_amp_entities(b: &[u8], mut at: usize) -> usize {
+    while starts_with_ignore_case(b, at, b"amp;") {
+        at += 4;
+    }
+    at
 }
 
 fn url_param_start(b: &[u8], at: usize) -> Option<usize> {
     match b[at] {
-        b'?' | b'&' => Some(at + 1),
+        b'&' => Some(after_amp_entities(b, at + 1)),
+        b'?' | b'#' => Some(at + 1),
         b'%' if starts_with_ignore_case(b, at, b"%3f")
             || starts_with_ignore_case(b, at, b"%26") =>
         {
@@ -203,10 +200,9 @@ pub(super) fn schemes(b: &[u8], out: &mut Vec<Range<usize>>) {
         {
             continue;
         }
-        let token = skip_blanks(b, i);
-        if token == i {
+        let Some(token) = scheme_token_start(b, i) else {
             continue;
-        }
+        };
         let mut end = token;
         while end < b.len() && is_token_byte(b[end]) {
             end += 1;
@@ -235,7 +231,7 @@ fn authority_stop(byte: u8) -> bool {
     )
 }
 
-fn userinfo_password(b: &[u8], start: usize, out: &mut Vec<Range<usize>>) {
+fn userinfo_secret(b: &[u8], start: usize, whole: bool, out: &mut Vec<Range<usize>>) {
     let limit = b.len().min(start + MAX_USERINFO);
     let mut end = start;
     while end < limit && !authority_stop(b[end]) {
@@ -244,9 +240,23 @@ fn userinfo_password(b: &[u8], start: usize, out: &mut Vec<Range<usize>>) {
     if b.get(end) != Some(&b'@') {
         return;
     }
-    if let Some(colon) = b[start..end].iter().position(|byte| *byte == b':') {
-        out.push(start + colon + 1..end);
+    match b[start..end].iter().position(|byte| *byte == b':') {
+        Some(colon) => out.push(start + colon + 1..end),
+        None if whole => out.push(start..end),
+        None => {}
     }
+}
+
+fn carries_token_userinfo(b: &[u8], colon: usize) -> bool {
+    let mut start = colon;
+    while start > 0 && b[start - 1].is_ascii_alphanumeric() {
+        start -= 1;
+    }
+    let boundary = start == 0 || !matches!(b[start - 1], b'+' | b'-' | b'.');
+    boundary
+        && TOKEN_USERINFO_SCHEMES
+            .iter()
+            .any(|scheme| b[start..colon].eq_ignore_ascii_case(scheme))
 }
 
 pub(super) fn userinfo(b: &[u8], out: &mut Vec<Range<usize>>) {
@@ -255,7 +265,7 @@ pub(super) fn userinfo(b: &[u8], out: &mut Vec<Range<usize>>) {
             continue;
         }
         if b[at..].starts_with(b"://") {
-            userinfo_password(b, at + 3, out);
+            userinfo_secret(b, at + 3, carries_token_userinfo(b, at), out);
             continue;
         }
         if at > 0 && b[at - 1].is_ascii_alphanumeric() {
@@ -263,7 +273,7 @@ pub(super) fn userinfo(b: &[u8], out: &mut Vec<Range<usize>>) {
         }
         for scheme in [&b"sips:"[..], &b"sip:"[..]] {
             if starts_with_ignore_case(b, at, scheme) {
-                userinfo_password(b, at + scheme.len(), out);
+                userinfo_secret(b, at + scheme.len(), false, out);
                 break;
             }
         }

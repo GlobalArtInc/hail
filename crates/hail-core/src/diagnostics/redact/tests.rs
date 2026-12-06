@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
@@ -192,4 +194,172 @@ fn sdes_attribute_hides_keys_of_any_key_method() {
 
     assert_hidden(&output, &[SDES_KEY]);
     assert!(output.starts_with("m=audio 4000 RTP/SAVP 0\r\na=crypto:"));
+}
+
+#[allow(dead_code)]
+#[derive(Debug)]
+struct RefreshToken(&'static str);
+
+#[allow(dead_code)]
+#[derive(Debug)]
+struct Authorization(String);
+
+#[allow(dead_code)]
+#[derive(Debug)]
+struct MasterKey(Vec<u8>);
+
+#[allow(dead_code)]
+#[derive(Debug)]
+enum Credential {
+    Bearer(&'static str),
+    Basic(&'static str),
+}
+
+#[allow(dead_code)]
+#[derive(Debug)]
+struct Password(Option<&'static str>);
+
+#[allow(dead_code)]
+#[derive(Debug)]
+struct Token {
+    value: &'static str,
+}
+
+#[test]
+fn debug_pairs_and_newtype_wrappers_hide_their_values() {
+    let header = vec![(
+        "Authorization",
+        format!("Digest username=\"alice\", {DIGEST}"),
+    )];
+    let form = [("grant_type", "refresh_token"), ("refresh_token", TOKEN)];
+    let wrapped = Authorization(format!("Digest username=\"alice\", {DIGEST}"));
+    let digest = "d41d8cd98f00b204e9800998ecf8427e";
+
+    for (input, secret) in [
+        (format!("{header:?}"), digest),
+        (format!("{header:#?}"), digest),
+        (format!("{:?}", format!("{header:?}")), digest),
+        (format!("{form:?}"), TOKEN),
+        (format!("{form:#?}"), TOKEN),
+        (format!("{:?}", RefreshToken(TOKEN)), TOKEN),
+        (format!("{:#?}", RefreshToken(TOKEN)), TOKEN),
+        (format!("{wrapped:?}"), digest),
+        (
+            format!("{:?}", MasterKey(TOKEN.as_bytes().to_vec())),
+            "114, 116, 95",
+        ),
+    ] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[secret]);
+    }
+    let output = redactor().redact(&format!("{form:?}"));
+    assert!(output.starts_with("[(\"grant_type\", \"refresh_token\"), (\"refresh_token\", "));
+}
+
+#[test]
+fn short_secret_names_match_only_as_whole_names() {
+    let sdes = format!("{:?}", serde_json::json!({ "tag": 1, "key": TOKEN }));
+    for input in [
+        format!("key: \"{TOKEN}\""),
+        format!("master_key: {TOKEN}"),
+        format!("srtp_key={TOKEN}"),
+        format!("SdesKey {{ tag: 1, key: \"{TOKEN}\" }}"),
+        sdes,
+        format!("pass={TOKEN}"),
+        format!("pw={TOKEN}"),
+        format!("psk={TOKEN}"),
+        format!("ha1={TOKEN}"),
+        format!("refresh={TOKEN}"),
+        format!("salt={TOKEN}"),
+        format!("auth: \"Digest {DIGEST}\""),
+    ] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[TOKEN, "d41d8cd98f00b204e9800998ecf8427e"]);
+    }
+    let plain = "keyboard: us monkey=1 passive=true";
+    assert_eq!(redactor().redact(plain), plain);
+}
+
+#[test]
+fn fragments_html_urls_token_userinfo_elements_options_and_bare_digest_are_hidden() {
+    for input in [
+        format!("https://hail.example/cb#code={TOKEN}"),
+        format!("<a href=\"https://hail.example/cb?state=ok&amp;code={TOKEN}\">"),
+        format!("GET https://{TOKEN}@hail.example/v1"),
+        format!("connect wss://{TOKEN}@hail.example/events"),
+        format!("<password>{TOKEN}</password>"),
+        format!("hail-cli --password {TOKEN} --verbose"),
+        format!("header value Digest username=\"alice\", {DIGEST}"),
+    ] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[TOKEN, "d41d8cd98f00b204e9800998ecf8427e"]);
+    }
+    let output = redactor().redact(&format!("hail-cli --password {TOKEN} --verbose"));
+    assert!(output.ends_with(" --verbose"));
+    let challenge =
+        "WWW-Authenticate: Digest realm=\"pbx\", nonce=\"84a4cc6f\", qop=\"auth\" <b>bold</b>";
+    assert_eq!(redactor().redact(challenge), challenge);
+}
+
+#[test]
+fn one_call_reaches_a_fixed_point() {
+    for input in [
+        "sip:token::@password=",
+        "https://token::pre-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----post@host",
+    ] {
+        let once = redactor().redact(input);
+
+        assert_eq!(redactor().redact(&once), once);
+    }
+}
+
+#[test]
+fn authorization_headers_are_hidden_by_name_whatever_the_scheme() {
+    let negotiate = "YIIBhwYGKwYBBQUCoIIBezCCAXeg";
+    let ntlm = "TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAKAGFKAAAADw";
+    let opaque = "opaque-session-value-1234567890";
+    let raw = format!(
+        "Authorization: Negotiate {negotiate}\r\n\
+         Proxy-Authorization: NTLM {ntlm}\r\n\
+         authorization: {opaque}\r\n"
+    );
+    let json = serde_json::json!({
+        "Authorization": format!("Negotiate {negotiate}"),
+        "Proxy-Authorization": format!("NTLM {ntlm}"),
+        "authorization": opaque,
+    })
+    .to_string();
+
+    for input in [raw.clone(), format!("{raw:?}"), json] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[negotiate, ntlm, opaque]);
+    }
+}
+
+#[test]
+fn digest_words_without_a_response_are_scanned_in_linear_time() {
+    let input = "Digest a=1, ".repeat(64 * 1024 / 12);
+    let started = Instant::now();
+
+    let output = redactor().redact(&input);
+
+    let elapsed = started.elapsed();
+    assert_eq!(output, input);
+    assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+}
+
+#[test]
+fn scheme_calls_nested_wrappers_secret_types_and_ftp_userinfo_are_hidden() {
+    for input in [
+        format!("{:?}", Credential::Bearer(TOKEN)),
+        format!("{:?}", Credential::Basic(TOKEN)),
+        format!("{:?}", Password(Some(TOKEN))),
+        format!("{:?}", Token { value: TOKEN }),
+        format!("{:#?}", Token { value: TOKEN }),
+        format!("fetch ftp://{TOKEN}@files.hail.example/a.txt"),
+        format!("<a href=\"https://hail.example/cb?x=1&amp;amp;sig={TOKEN}\">"),
+    ] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[TOKEN]);
+    }
 }
