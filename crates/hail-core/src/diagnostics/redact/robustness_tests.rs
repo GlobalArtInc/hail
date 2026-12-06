@@ -2,8 +2,12 @@ use std::time::{Duration, Instant};
 
 use super::{NumberPolicy, REDACTED, Redactor};
 
-const LINEAR_INPUT_BYTES: usize = 64 * 1024;
-const LINEAR_BUDGET: Duration = Duration::from_secs(3);
+const SMALL_INPUT_BYTES: usize = 16 * 1024;
+const LARGE_INPUT_BYTES: usize = 4 * SMALL_INPUT_BYTES;
+const MAX_LINEAR_GROWTH: u32 = 10;
+const TIMING_NOISE_FLOOR: Duration = Duration::from_millis(500);
+const TIMING_ATTEMPTS: usize = 2;
+const CHAINED_USERINFO_LEVELS: usize = 5;
 const FUZZ_CASES: usize = 3000;
 const FUZZ_PIECES: usize = 24;
 
@@ -88,6 +92,34 @@ fn redaction_that_does_not_settle_within_the_pass_limit_hides_the_whole_text() {
 }
 
 #[test]
+fn userinfo_chain_needing_six_passes_settles_instead_of_hiding_everything() {
+    let mut chained = format!("sip:x:{}", ".".repeat(900));
+    for _ in 1..CHAINED_USERINFO_LEVELS {
+        chained = format!("sip:x:{}{chained}", ".".repeat(1000));
+    }
+    chained.push_str("@host");
+
+    let settled = redactor(NumberPolicy::Keep).redact(&chained);
+    let cut_short = redactor(NumberPolicy::Keep).redact_within(&chained, CHAINED_USERINFO_LEVELS);
+
+    assert_eq!(settled, format!("sip:x:{REDACTED}@host"));
+    assert_eq!(cut_short, REDACTED);
+}
+
+fn redaction_time(input: &str) -> (Duration, String) {
+    let started = Instant::now();
+    let output = redactor(NumberPolicy::Mask).redact(input);
+    (started.elapsed(), output)
+}
+
+fn linear_output(small: &str, large: &str) -> Option<String> {
+    let (small_time, _) = redaction_time(small);
+    let (large_time, output) = redaction_time(large);
+    (large_time < TIMING_NOISE_FLOOR || large_time < small_time * MAX_LINEAR_GROWTH)
+        .then_some(output)
+}
+
+#[test]
 fn new_rules_scan_repeated_partial_forms_in_linear_time() {
     for unit in [
         "Bearer( ",
@@ -112,13 +144,13 @@ fn new_rules_scan_repeated_partial_forms_in_linear_time() {
         "\\t",
         "sip:a@",
     ] {
-        let input = unit.repeat(LINEAR_INPUT_BYTES / unit.len());
-        let started = Instant::now();
+        let small = unit.repeat(SMALL_INPUT_BYTES / unit.len());
+        let large = unit.repeat(LARGE_INPUT_BYTES / unit.len());
 
-        let output = redactor(NumberPolicy::Mask).redact(&input);
+        let output = (0..TIMING_ATTEMPTS)
+            .find_map(|_| linear_output(&small, &large))
+            .unwrap_or_else(|| panic!("{unit:?} grows faster than linearly"));
 
-        let elapsed = started.elapsed();
-        assert!(elapsed < LINEAR_BUDGET, "{unit:?} took {elapsed:?}");
         assert_eq!(redactor(NumberPolicy::Mask).redact(&output), output);
     }
 }
