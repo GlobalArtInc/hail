@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import re
+
+SECRET_REF = re.compile(r"\$\{\{ secrets\.([A-Z0-9_]+) \}\}")
+PRESENCE_REF = re.compile(r"\$\{\{ secrets\.([A-Z0-9_]+) != '' \}\}")
+XTRACE = re.compile(r"\bset\s+[-+][A-Za-z]*x|\bset\s+-o\s+xtrace|\b(?:ba)?sh\s+-[A-Za-z]*x")
+OUTPUT = re.compile(
+    r"\b(?:echo|printf|cat|tee|logger)\b|GITHUB_(?:OUTPUT|ENV|STEP_SUMMARY|PATH)|>&2|/dev/std(?:out|err)"
+)
+MODE_CALL = re.compile(r"scripts/release/(sign-app|installers|verify)\.sh\s+(\S+)")
+ALLOWED_ACTIONS = (
+    "actions/checkout@",
+    "actions/setup-node@",
+    "actions/upload-artifact@",
+    "actions/download-artifact@",
+    "pnpm/action-setup@",
+    "Swatinem/rust-cache@",
+)
+FORBIDDEN_TEXT = (
+    "--draft=false",
+    "draft: false",
+    "gh release edit",
+    "gh api",
+    "make_latest",
+    "--latest",
+    "ACTIONS_STEP_DEBUG",
+    "ACTIONS_RUNNER_DEBUG",
+    "pull_request_target",
+)
+RELEASE_ONLY_SCRIPTS = ("signing-setup.sh", "notarize.sh", "updater.sh", "signing-cleanup.sh")
+BUILD_MARKERS = ("pnpm install", "build-app.sh", "cargo ", "brew ")
+JOBS = {"mode", "dry-run", "release", "publish"}
+DRY_RUN_IF = "!cancelled() && (needs.mode.result == 'skipped' || needs.mode.outputs.mode == 'dry-run')"
+RELEASE_IF = "needs.mode.outputs.mode == 'release'"
+SCRIPT_HEADER = "#!/usr/bin/env bash\nset -euo pipefail\n"
+EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+SECRETS_WORD = re.compile(r"\bsecrets\b")
+
+
+def mentions_secrets(text: str) -> bool:
+    return any(SECRETS_WORD.search(expression) for expression in EXPRESSION.findall(text))
+
+
+def problems(text: str, scripts: dict[str, str]) -> list[str]:
+    import yaml
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        return [f"release.yml: not valid YAML: {error}"]
+    found = []
+    for line in text.splitlines():
+        for forbidden in FORBIDDEN_TEXT:
+            if forbidden in line:
+                found.append(f"release.yml: forbidden {forbidden!r}")
+    secret_names = set()
+    found.extend(_secret_placement(data, (), secret_names))
+    found.extend(_trigger_problems(data))
+    if data.get("permissions") != {"contents": "read"}:
+        found.append("release.yml: the default permissions must be contents: read")
+    jobs = data.get("jobs") or {}
+    if set(jobs) != JOBS:
+        found.append(f"release.yml: the jobs must be exactly {sorted(JOBS)}")
+        return found
+    for name, job in jobs.items():
+        found.extend(_job_problems(name, job, secret_names))
+    found.extend(_mode_job(jobs["mode"]))
+    found.extend(_dry_run_job(jobs["dry-run"]))
+    found.extend(_release_job(jobs["release"]))
+    found.extend(_publish_job(jobs["publish"]))
+    for script, body in sorted(scripts.items()):
+        found.extend(_script_problems(script, body, secret_names))
+    return found
+
+
+def _secret_placement(node, path, secret_names) -> list[str]:
+    found = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            found.extend(_secret_placement(value, path + (key,), secret_names))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found.extend(_secret_placement(value, path + (index,), secret_names))
+    elif isinstance(node, str) and mentions_secrets(node):
+        where = ".".join(str(part) for part in path)
+        in_step_env = len(path) == 6 and path[0] == "jobs" and path[2] == "steps" and path[4] == "env"
+        secret = SECRET_REF.fullmatch(node)
+        presence = PRESENCE_REF.fullmatch(node)
+        if in_step_env and secret and secret.group(1) == path[5]:
+            secret_names.add(path[5])
+        elif in_step_env and presence and path[5] == "HAS_" + presence.group(1):
+            pass
+        else:
+            found.append(f"release.yml: {where}: secrets only go into a step env under their own name")
+    return found
+
+
+def _trigger_problems(data) -> list[str]:
+    triggers = data.get("on", data.get(True)) or {}
+    found = []
+    if not isinstance(triggers, dict) or triggers.get("push") != {"tags": ["v*"]}:
+        found.append("release.yml: push must trigger only on tags v*")
+    if isinstance(triggers, dict) and "workflow_run" in triggers:
+        found.append("release.yml: workflow_run must not trigger a release")
+    return found
+
+
+def _steps(job) -> list[dict]:
+    return [step for step in job.get("steps") or [] if isinstance(step, dict)]
+
+
+def _step_secrets(step) -> list[str]:
+    env = step.get("env") or {}
+    return [name for name, value in env.items() if isinstance(value, str) and SECRET_REF.fullmatch(value)]
+
+
+def _runs(job) -> str:
+    return "\n".join(step.get("run", "") for step in _steps(job))
+
+
+def _normal_if(value) -> str:
+    text = str(value or "").strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    return text
+
+
+def _job_problems(name, job, secret_names) -> list[str]:
+    found = []
+    permissions = job.get("permissions")
+    if name == "publish":
+        if permissions != {"contents": "write"}:
+            found.append("release.yml: publish needs exactly contents: write")
+    elif permissions not in (None, {"contents": "read"}):
+        found.append(f"release.yml: {name} must not widen the permissions")
+    if "env" in job and mentions_secrets(repr(job["env"])):
+        found.append(f"release.yml: {name} has secrets in the job env")
+    for step in _steps(job):
+        uses = step.get("uses")
+        if uses is not None and not str(uses).startswith(ALLOWED_ACTIONS):
+            found.append(f"release.yml: {name} uses an unreviewed action {uses}")
+        if uses is not None and _step_secrets(step):
+            found.append(f"release.yml: {name} hands secrets to the action {uses}")
+        run = step.get("run", "")
+        shell = str(step.get("shell", ""))
+        if "${{" in run:
+            found.append(f"release.yml: {name}: expressions go through env, not into run")
+        if XTRACE.search(run) or XTRACE.search(shell):
+            found.append(f"release.yml: {name}: shell tracing would print secrets")
+        for secret in secret_names:
+            if re.search(r"\$\{?!?" + secret + r"\b", run):
+                found.append(f"release.yml: {name}: run expands the secret {secret}")
+        for line in run.splitlines():
+            if "gh release create" in line and "--draft" not in line:
+                found.append(f"release.yml: {name}: gh release create without --draft")
+    return found
+
+
+def _mode_job(job) -> list[str]:
+    found = []
+    condition = _normal_if(job.get("if"))
+    if "github.event_name == 'push'" not in condition or "startsWith(github.ref, 'refs/tags/v')" not in condition:
+        found.append("release.yml: mode runs only for pushed v* tags")
+    if job.get("environment") != "release":
+        found.append("release.yml: mode reads the release environment")
+    for step in _steps(job):
+        if _step_secrets(step):
+            found.append("release.yml: mode only checks that secrets are present")
+    return found
+
+
+def _dry_run_job(job) -> list[str]:
+    found = []
+    if _normal_if(job.get("if")) != DRY_RUN_IF:
+        found.append("release.yml: dry-run runs exactly when the release mode is off")
+    if "environment" in job:
+        found.append("release.yml: dry-run must not use the release environment")
+    if mentions_secrets(repr(job)):
+        found.append("release.yml: dry-run must not read secrets")
+    runs = _runs(job)
+    for script in RELEASE_ONLY_SCRIPTS:
+        if script in runs:
+            found.append(f"release.yml: dry-run must not call {script}")
+    modes = MODE_CALL.findall(runs)
+    if {script for script, _ in modes} != {"sign-app", "installers", "verify"}:
+        found.append("release.yml: dry-run signs ad-hoc, builds the installers and verifies them")
+    for script, mode in modes:
+        if mode != "dry-run":
+            found.append(f"release.yml: dry-run calls {script}.sh in mode {mode}")
+    return found
+
+
+def _release_job(job) -> list[str]:
+    found = []
+    if _normal_if(job.get("if")) != RELEASE_IF:
+        found.append("release.yml: release runs only in the release mode")
+    if job.get("environment") != "release":
+        found.append("release.yml: release must use the release environment")
+    steps = _steps(job)
+    secret_steps = [index for index, step in enumerate(steps) if _step_secrets(step)]
+    build_steps = [index for index, step in enumerate(steps) if "build-app.sh" in step.get("run", "")]
+    if len(build_steps) != 1 or not secret_steps or build_steps[0] > min(secret_steps):
+        found.append("release.yml: release builds the app once, before any secret is on the runner")
+    for index, step in enumerate(steps):
+        run = step.get("run", "")
+        if any(marker in run for marker in BUILD_MARKERS) and index in secret_steps:
+            found.append("release.yml: a build step must not see secrets")
+    cleanup = [index for index, step in enumerate(steps) if "signing-cleanup.sh" in step.get("run", "")]
+    if len(cleanup) != 1 or _normal_if(steps[cleanup[0]].get("if")) != "always()":
+        found.append("release.yml: release removes the keychain in an always() step")
+    elif secret_steps and cleanup[0] < max(secret_steps):
+        found.append("release.yml: the keychain is removed after the last step with secrets")
+    for script, mode in MODE_CALL.findall(_runs(job)):
+        if mode != "release":
+            found.append(f"release.yml: release calls {script}.sh in mode {mode}")
+    return found
+
+
+def _publish_job(job) -> list[str]:
+    found = []
+    if job.get("needs") not in ("release", ["release"]):
+        found.append("release.yml: publish waits for release")
+    if "environment" in job or any(_step_secrets(step) for step in _steps(job)):
+        found.append("release.yml: publish holds no signing secrets")
+    if "gh release create" not in _runs(job):
+        found.append("release.yml: publish creates the draft release")
+    return found
+
+
+def _script_problems(name, body, secret_names) -> list[str]:
+    found = []
+    if not body.startswith(SCRIPT_HEADER):
+        found.append(f"scripts/release/{name}: must start with bash and set -euo pipefail")
+    for number, line in _logical_lines(body):
+        where = f"scripts/release/{name}:{number}"
+        if XTRACE.search(line):
+            found.append(f"{where}: shell tracing would print secrets")
+        for secret in secret_names:
+            if re.search(r"\$\{?!?" + secret + r"\b", line) and OUTPUT.search(line):
+                found.append(f"{where}: the secret {secret} reaches output")
+    return found
+
+
+def _logical_lines(body: str) -> list[tuple[int, str]]:
+    lines = []
+    start = None
+    pending = ""
+    for number, line in enumerate(body.splitlines(), start=1):
+        if start is None:
+            start = number
+        if line.endswith("\\"):
+            pending += line[:-1] + " "
+            continue
+        lines.append((start, pending + line))
+        start = None
+        pending = ""
+    if start is not None:
+        lines.append((start, pending))
+    return lines
