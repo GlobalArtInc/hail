@@ -69,7 +69,6 @@ pub(crate) struct Parts {
     pub(crate) auth: AuthClient,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) backend: Backend,
-    pub(crate) stored: Stored,
     pub(crate) provisioning_config: ProvisioningConfig,
     pub(crate) engine_failed: bool,
     pub(crate) health: watch::Sender<Health>,
@@ -101,7 +100,7 @@ pub(crate) struct Actor {
 
 impl Actor {
     pub(crate) fn start(parts: Parts) -> Actor {
-        let mut actor = Actor {
+        Actor {
             core: parts.core,
             core_events: parts.core_events,
             engine_events: parts.engine_events,
@@ -123,12 +122,11 @@ impl Actor {
             restore: None,
             core_open: true,
             engine_open: !parts.engine_failed,
-        };
-        actor.begin(parts.stored);
-        actor
+        }
     }
 
-    pub(crate) async fn run(mut self, mut inbox: mpsc::Receiver<Input>) {
+    pub(crate) async fn run(mut self, stored: Stored, mut inbox: mpsc::Receiver<Input>) {
+        self.begin(stored);
         loop {
             tokio::select! {
                 input = inbox.recv() => match input {

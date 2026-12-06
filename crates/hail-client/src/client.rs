@@ -139,14 +139,13 @@ impl Client {
             auth,
             secrets,
             backend,
-            stored,
             provisioning_config: provisioning,
             engine_failed,
             health: health_sender.clone(),
         });
         let (inbox, receiver) = mpsc::channel(INBOX);
         let runtime = core.runtime_handle().clone();
-        let task = runtime.spawn(actor.run(receiver));
+        let task = runtime.spawn(actor.run(stored, receiver));
         let supervisor = runtime.spawn(supervise(task, health_sender));
         Ok(Client {
             inbox,
