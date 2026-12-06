@@ -135,7 +135,11 @@ function SettingsForm({ method, settings: current, onSaved }: SettingsFormProps)
           {t('console.methods.hosted_page')} <a href={authorizePath}>{authorizePath}</a>
         </p>
         {save.error !== null && save.error.fieldErrors.length === 0 ? (
-          <ErrorBanner error={save.error} title={t('console.methods.password.settings')} />
+          <ErrorBanner
+            error={save.error}
+            title={t('console.methods.password.settings')}
+            onReload={onSaved}
+          />
         ) : null}
       </div>
       <div className="form-foot">
@@ -176,7 +180,11 @@ function MethodRow({ method, isLastEnabled, onToggled }: MethodRowProps) {
           })}
         </span>
         {toggle.error === null ? null : (
-          <ErrorBanner error={toggle.error} title={t('console.methods.last_error')} />
+          <ErrorBanner
+            error={toggle.error}
+            title={t('console.methods.last_error')}
+            onReload={onToggled}
+          />
         )}
       </div>
       <div className="row">

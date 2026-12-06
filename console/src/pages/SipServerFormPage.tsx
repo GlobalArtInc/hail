@@ -140,9 +140,10 @@ function focusField(id: string): void {
 
 interface SipServerFormProps {
   server: SipServer | null;
+  onReload?: (() => void) | undefined;
 }
 
-function SipServerForm({ server }: SipServerFormProps) {
+function SipServerForm({ server, onReload }: SipServerFormProps) {
   const api = useApi();
   const navigate = useNavigate();
   const toast = useToast();
@@ -200,6 +201,7 @@ function SipServerForm({ server }: SipServerFormProps) {
           error={save.error}
           title={t('console.sip.form.save_failed')}
           className="mb-4"
+          onReload={onReload}
         />
       ) : null}
       {links.length > 0 ? (
@@ -613,7 +615,11 @@ function SipServerForm({ server }: SipServerFormProps) {
         >
           <p>{t('console.sip.delete.body')}</p>
           {remove.error === null ? null : (
-            <ErrorBanner error={remove.error} title={t('console.sip.delete.submit')} />
+            <ErrorBanner
+              error={remove.error}
+              title={t('console.sip.delete.submit')}
+              onReload={onReload}
+            />
           )}
         </Dialog>
       ) : null}
@@ -646,7 +652,11 @@ export function SipServerFormPage() {
       {existingId === null ? (
         <SipServerForm key="new" server={null} />
       ) : server.status === 'success' ? (
-        <SipServerForm key={server.data?.etag ?? 'missing'} server={server.data} />
+        <SipServerForm
+          key={server.data?.etag ?? 'missing'}
+          server={server.data}
+          onReload={server.reload}
+        />
       ) : server.status === 'error' ? (
         <ErrorState
           title={t('console.sip.error.title')}

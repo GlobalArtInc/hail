@@ -241,6 +241,14 @@ function UserContent({ user, reload }: UserContentProps) {
 
   const actionError = enable.error ?? reorder.error ?? update.error ?? removeMember.error;
 
+  const reloadAfterConflict = (): void => {
+    enable.clear();
+    reorder.clear();
+    update.clear();
+    removeMember.clear();
+    reload();
+  };
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -276,7 +284,9 @@ function UserContent({ user, reload }: UserContentProps) {
           )}
         </div>
       </div>
-      {actionError === null ? null : <ErrorBanner error={actionError} title={user.display_name} />}
+      {actionError === null ? null : (
+        <ErrorBanner error={actionError} title={user.display_name} onReload={reloadAfterConflict} />
+      )}
       {disabled ? (
         <Banner
           tone="warning"

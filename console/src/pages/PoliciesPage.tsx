@@ -513,7 +513,12 @@ function PolicyEditor({ target, layerType, layer, emptyName, onSaved }: PolicyEd
         ))}
       </div>
       {save.error === null ? null : (
-        <ErrorBanner error={save.error} title={t('console.policies.title')} className="mt-5" />
+        <ErrorBanner
+          error={save.error}
+          title={t('console.policies.title')}
+          className="mt-5"
+          onReload={onSaved}
+        />
       )}
       <div className="form-actions">
         {dirty ? <span className="hint flex-1">{t('console.policies.unsaved')}</span> : null}
