@@ -130,3 +130,21 @@ async fn searches_are_limited_per_user_and_a_full_table_refuses_newcomers() {
     page(&search(&h, &bob_access, "q=ada").await);
     h.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_server_allows_each_user_120_searches_a_minute() {
+    let h = Harness::new(4).await;
+    let ada = person(&h, "ada@own.test", Some("Ada"), json!({})).await;
+    let bob = person(&h, "bob@own.test", Some("Bob"), json!({})).await;
+    let ada_access = h.sign_in(ada, None).await.access;
+    let bob_access = h.sign_in(bob, None).await.access;
+    for _ in 0..120 {
+        page(&search(&h, &ada_access, "limit=1").await);
+    }
+    let reply = search(&h, &ada_access, "limit=1").await;
+    refused(&reply, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    assert!(reply.headers.contains_key(header::RETRY_AFTER));
+    page(&search(&h, &bob_access, "limit=1").await);
+    h.finish().await;
+}

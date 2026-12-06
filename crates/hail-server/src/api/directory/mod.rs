@@ -164,3 +164,15 @@ fn respond(page: Page) -> Response {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_limits_are_the_documented_ones() {
+        let settings = DirectorySettings::default();
+        assert_eq!(settings.per_user_per_minute, 120);
+        assert_eq!(settings.tracked_users, 10_000);
+    }
+}
