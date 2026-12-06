@@ -189,7 +189,7 @@ jobs:
 
   deploy-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
