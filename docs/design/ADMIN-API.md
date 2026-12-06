@@ -1215,7 +1215,10 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
     `account_order.updated` is audited. Like every `PUT` it is idempotent by definition and takes no
     `Idempotency-Key` (§1.8). It locks `app_user` (`for no key update`, which does not wait for the
     key-share lock of an assignment insert), then the `sip_account` rows, then the `assignment` rows,
-    each in ID order (SERVER §4, Lock order) (§2.3).
+    each in ID order (SERVER §4, Lock order) (§2.3). Disable and a role change lock the administrators
+    and the target user `for no key update` too, not `for update`: otherwise a reorder holding one
+    administrator, a role change holding another and an assignment insert waiting for the key-share
+    lock on it wait in a cycle and the role change answers `500`.
 22. **Role `admin`.** Granted and removed only by `PUT` and `DELETE /users/{id}/roles/admin`, never by
     `PATCH /users/{id}`; no `If-Match`, as for group membership. `UserSummary.roles` shows it. Both run
     under the lock on the administrators that `disable` takes: removing one's own role is
