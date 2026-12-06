@@ -58,6 +58,8 @@ describe('mock users', () => {
     const detail = await api.getUser('usr_ana');
     const ids = detail.accounts.map((entry) => entry.assignment_id);
     expect(ids.length).toBeGreaterThan(1);
+    const moved = detail.accounts[0]?.account.id ?? '';
+    const accountTag = (await api.getSipAccount(moved)).etag;
     const orders = async (): Promise<number> =>
       (await allAudit(api)).filter((entry) => entry.action === 'account_order.updated').length;
     const subset = await rejection(
@@ -89,6 +91,7 @@ describe('mock users', () => {
     );
     expect(reordered.accounts.map((entry) => entry.assignment_id)).toEqual([...ids].reverse());
     expect(reordered.etag).not.toBe(detail.etag);
+    expect((await api.getSipAccount(moved)).etag).not.toBe(accountTag);
     expect(await orders()).toBe(1);
     expect(
       (await rejection(api.setUserAccountOrder('usr_ana', { assignment_ids: ids }, detail.etag)))
