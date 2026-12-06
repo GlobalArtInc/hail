@@ -105,6 +105,12 @@ fn new_rules_scan_repeated_partial_forms_in_linear_time() {
         "\\u0026sig=",
         "&#x0000000",
         "\\\\\\\\",
+        "\\n",
+        "\\r\\n",
+        "\\u000a",
+        "\\x0a",
+        "\\t",
+        "sip:a@",
     ] {
         let input = unit.repeat(LINEAR_INPUT_BYTES / unit.len());
         let started = Instant::now();
