@@ -78,8 +78,8 @@ pub fn parse_account(
     f.finish(value)
 }
 
-pub fn account_etag(id: Uuid, revision: i64) -> String {
-    etag(KIND, id, revision)
+pub fn account_etag(id: Uuid, version: i64) -> String {
+    etag(KIND, id, version)
 }
 
 pub fn assignment_view(view: &AssignmentView) -> Assignment {
@@ -98,7 +98,7 @@ pub fn assignment_view(view: &AssignmentView) -> Assignment {
         id: view.id.to_string(),
         assignee,
         position: u32::try_from(view.position).unwrap_or_default(),
-        etag: etag(ASSIGNMENT_KIND, view.id, view.revision),
+        etag: etag(ASSIGNMENT_KIND, view.id, view.version),
     }
 }
 
@@ -131,7 +131,7 @@ fn account_view(row: &AdminAccountRow, assignments: &[AssignmentView]) -> AdminS
             .collect(),
         created_at: Timestamp::new(row.created_at),
         updated_at: Timestamp::new(row.updated_at),
-        etag: account_etag(row.id, row.revision),
+        etag: account_etag(row.id, row.version),
     }
 }
 

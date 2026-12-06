@@ -248,8 +248,8 @@ pub fn count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()
 }
 
-pub fn server_etag(id: Uuid, revision: i64) -> String {
-    etag(KIND, id, revision)
+pub fn server_etag(id: Uuid, version: i64) -> String {
+    etag(KIND, id, version)
 }
 
 pub fn detail(row: &AdminServerRow) -> Result<AdminSipServer, StoreError> {
@@ -259,7 +259,7 @@ pub fn detail(row: &AdminServerRow) -> Result<AdminSipServer, StoreError> {
         account_count: count(row.account_count),
         created_at: Timestamp::new(row.row.created_at),
         updated_at: Timestamp::new(row.row.updated_at),
-        etag: server_etag(row.row.id, row.revision),
+        etag: server_etag(row.row.id, row.version),
     })
 }
 
@@ -275,7 +275,7 @@ pub fn summary(row: &AdminServerRow) -> SipServerSummary {
         register_expires: server.register_expires,
         credential_mode: row.default_credential_mode,
         account_count: count(row.account_count),
-        etag: server_etag(row.row.id, row.revision),
+        etag: server_etag(row.row.id, row.version),
     }
 }
 

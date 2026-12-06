@@ -235,7 +235,7 @@ pub async fn save(
 ) -> Result<(), StoreError> {
     let result = sqlx::query(
         "update auth_method set label = $3, enabled = $4, position = $5, config = $6, \
-         version = version + 1, updated_at = now() where org_id = $1 and id = $2",
+         updated_at = now() where org_id = $1 and id = $2",
     )
     .bind(scope.org_id())
     .bind(&method.id)

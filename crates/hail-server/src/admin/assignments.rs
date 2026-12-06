@@ -163,7 +163,7 @@ async fn create_in(
         .await
         .doing("lock a SIP account")?
         .ok_or_else(not_found)?;
-    if !matches(given, &account_etag(account_id, locked.revision)) {
+    if !matches(given, &account_etag(account_id, locked.version)) {
         return Err(stale());
     }
     let position = match input.position {
@@ -299,7 +299,7 @@ async fn edit(call: &Call, id: Uuid, given: &str, edit: Edit) -> Outcome {
         .await
         .doing("lock an assignment")?
         .ok_or_else(not_found)?;
-    if !matches(given, &etag(ASSIGNMENT_KIND, id, locked.revision)) {
+    if !matches(given, &etag(ASSIGNMENT_KIND, id, locked.version)) {
         return Err(stale());
     }
     let account = account_name(&mut tx, call, account_id).await?;

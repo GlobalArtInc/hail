@@ -80,7 +80,7 @@ pub async fn upsert<'c>(
                  values ($1, $2, $3, $4, $5) \
                  on conflict (org_id) where scope = 'org' \
                  do update set settings = excluded.settings, locked_keys = excluded.locked_keys, \
-                 version = policy.version + 1, updated_at = now() \
+                 updated_at = now() \
                  returning id, scope, scope_id, settings, locked_keys, version, created_at, updated_at",
             )
             .bind(Uuid::now_v7())
@@ -97,7 +97,7 @@ pub async fn upsert<'c>(
                  values ($1, $2, $3, $4, $5, $6) \
                  on conflict (org_id, scope, scope_id) where scope_id is not null \
                  do update set settings = excluded.settings, locked_keys = excluded.locked_keys, \
-                 version = policy.version + 1, updated_at = now() \
+                 updated_at = now() \
                  returning id, scope, scope_id, settings, locked_keys, version, created_at, updated_at",
             )
             .bind(Uuid::now_v7())
@@ -259,8 +259,7 @@ pub async fn replace(
     locked_keys: &[String],
 ) -> Result<Policy, StoreError> {
     let row = sqlx::query(
-        "update policy set settings = $3, locked_keys = $4, version = version + 1, \
-         updated_at = now() where org_id = $1 and id = $2 \
+        "update policy set settings = $3, locked_keys = $4, updated_at = now() where org_id = $1 and id = $2 \
          returning id, scope, scope_id, settings, locked_keys, version, created_at, updated_at",
     )
     .bind(scope.org_id())

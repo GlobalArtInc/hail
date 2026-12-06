@@ -13,7 +13,7 @@ macro_rules! account_columns {
     () => {
         "c.id, c.sip_server_id, s.label as server_label, s.domain as server_domain, c.aor, \
          c.auth_user, c.display_name, c.call_display, c.credential_mode, \
-         c.secret_ref is not null as has_secret, c.password_changed_at, c.revision, \
+         c.secret_ref is not null as has_secret, c.password_changed_at, c.version, \
          c.created_at, c.updated_at, lower(coalesce(c.display_name, c.aor)) as sort_key"
     };
 }
@@ -31,7 +31,7 @@ pub struct AdminAccountRow {
     pub credential_mode: CredentialMode,
     pub has_secret: bool,
     pub password_changed_at: Option<OffsetDateTime>,
-    pub revision: i64,
+    pub version: i64,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
     pub sort_key: String,
@@ -51,7 +51,7 @@ impl AdminAccountRow {
             credential_mode: parsed(row, "credential_mode", parse_mode)?,
             has_secret: column(row, "has_secret")?,
             password_changed_at: column(row, "password_changed_at")?,
-            revision: column(row, "revision")?,
+            version: column(row, "version")?,
             created_at: column(row, "created_at")?,
             updated_at: column(row, "updated_at")?,
             sort_key: column(row, "sort_key")?,
@@ -70,7 +70,7 @@ pub struct AccountFilter {
 pub struct LockedAccount {
     pub id: Uuid,
     pub sip_server_id: Uuid,
-    pub revision: i64,
+    pub version: i64,
     pub secret_ref: Option<String>,
 }
 
@@ -79,7 +79,7 @@ impl fmt::Debug for LockedAccount {
         f.debug_struct("LockedAccount")
             .field("id", &self.id)
             .field("sip_server_id", &self.sip_server_id)
-            .field("revision", &self.revision)
+            .field("version", &self.version)
             .field("has_secret", &self.secret_ref.is_some())
             .finish()
     }
@@ -168,18 +168,18 @@ pub async fn find<'c>(
     row.as_ref().map(AdminAccountRow::from_row).transpose()
 }
 
-pub async fn revision<'c>(
+pub async fn version<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
     id: Uuid,
 ) -> Result<Option<i64>, StoreError> {
-    let revision =
-        sqlx::query_scalar("select revision from sip_account where org_id = $1 and id = $2")
+    let version =
+        sqlx::query_scalar("select version from sip_account where org_id = $1 and id = $2")
             .bind(scope.org_id())
             .bind(id)
             .fetch_optional(db)
             .await?;
-    Ok(revision)
+    Ok(version)
 }
 
 pub async fn lock<'c>(
@@ -188,7 +188,7 @@ pub async fn lock<'c>(
     id: Uuid,
 ) -> Result<Option<LockedAccount>, StoreError> {
     let row = sqlx::query(
-        "select id, sip_server_id, revision, secret_ref from sip_account \
+        "select id, sip_server_id, version, secret_ref from sip_account \
          where org_id = $1 and id = $2 for update",
     )
     .bind(scope.org_id())
@@ -200,7 +200,7 @@ pub async fn lock<'c>(
             Ok(LockedAccount {
                 id: column(row, "id")?,
                 sip_server_id: column(row, "sip_server_id")?,
-                revision: column(row, "revision")?,
+                version: column(row, "version")?,
                 secret_ref: column(row, "secret_ref")?,
             })
         })
@@ -243,7 +243,7 @@ pub async fn change<'c>(
         "update sip_account set sip_server_id = $3, aor = $4, auth_user = $5, display_name = $6, \
          call_display = $7, credential_mode = $8, secret_ref = coalesce($9, secret_ref), \
          password_changed_at = case when $9::text is null then password_changed_at else now() end, \
-         revision = revision + 1, updated_at = now() where org_id = $1 and id = $2",
+         updated_at = now() where org_id = $1 and id = $2",
     )
     .bind(scope.org_id())
     .bind(id)
@@ -265,7 +265,7 @@ pub async fn bump<'c>(
     id: Uuid,
 ) -> Result<(), StoreError> {
     let result =
-        sqlx::query("update sip_account set revision = revision + 1 where org_id = $1 and id = $2")
+        sqlx::query("update sip_account set version = version where org_id = $1 and id = $2")
             .bind(scope.org_id())
             .bind(id)
             .execute(db)

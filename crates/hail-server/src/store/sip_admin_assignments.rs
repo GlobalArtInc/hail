@@ -7,7 +7,7 @@ use super::{OrgScope, StoreError, column, found, one_affected};
 
 macro_rules! view_columns {
     () => {
-        "a.id, a.account_id, a.user_id, a.group_id, a.position, a.revision, \
+        "a.id, a.account_id, a.user_id, a.group_id, a.position, a.version, \
          coalesce(u.display_name, u.email) as user_name, g.name as group_name, \
          (select count(*) from group_member m where m.org_id = a.org_id \
          and m.group_id = a.group_id) as member_count"
@@ -33,7 +33,7 @@ pub struct AssignmentView {
     pub account_id: Uuid,
     pub assignee: AssigneeView,
     pub position: i32,
-    pub revision: i64,
+    pub version: i64,
 }
 
 impl AssignmentView {
@@ -57,7 +57,7 @@ impl AssignmentView {
             account_id: column(row, "account_id")?,
             assignee,
             position: column(row, "position")?,
-            revision: column(row, "revision")?,
+            version: column(row, "version")?,
         })
     }
 }
@@ -67,7 +67,7 @@ pub struct LockedAssignment {
     pub id: Uuid,
     pub account_id: Uuid,
     pub position: i32,
-    pub revision: i64,
+    pub version: i64,
 }
 
 pub async fn views_for_accounts<'c>(
@@ -129,7 +129,7 @@ pub async fn lock<'c>(
     account_id: Uuid,
 ) -> Result<Option<LockedAssignment>, StoreError> {
     let row = sqlx::query(
-        "select id, account_id, position, revision from assignment \
+        "select id, account_id, position, version from assignment \
          where org_id = $1 and id = $2 and account_id = $3 for update",
     )
     .bind(scope.org_id())
@@ -143,7 +143,7 @@ pub async fn lock<'c>(
                 id: column(row, "id")?,
                 account_id: column(row, "account_id")?,
                 position: column(row, "position")?,
-                revision: column(row, "revision")?,
+                version: column(row, "version")?,
             })
         })
         .transpose()
@@ -215,14 +215,12 @@ pub async fn set_position<'c>(
     id: Uuid,
     position: i32,
 ) -> Result<(), StoreError> {
-    let result = sqlx::query(
-        "update assignment set position = $3, revision = revision + 1 where org_id = $1 and id = $2",
-    )
-    .bind(scope.org_id())
-    .bind(id)
-    .bind(position)
-    .execute(db)
-    .await?;
+    let result = sqlx::query("update assignment set position = $3 where org_id = $1 and id = $2")
+        .bind(scope.org_id())
+        .bind(id)
+        .bind(position)
+        .execute(db)
+        .await?;
     one_affected(result)
 }
 

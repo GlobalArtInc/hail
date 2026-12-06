@@ -228,7 +228,7 @@ async fn replace_in(call: &Call, id: Uuid, given: &str, fields: &SipServerFields
         .await
         .doing("lock a SIP server")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &server_etag(id, locked.revision)) {
+    if !matches(given, &server_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = sip_admin_servers::find(&mut *tx, scope, id)
@@ -319,7 +319,7 @@ async fn remove_in(call: &Call, id: Uuid, given: &str) -> Outcome {
         .await
         .doing("lock a SIP server")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &server_etag(id, locked.revision)) {
+    if !matches(given, &server_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let row = sip_admin_servers::find(&mut *tx, scope, id)

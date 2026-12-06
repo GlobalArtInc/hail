@@ -21,8 +21,8 @@ pub const IDEMPOTENCY_REPLAYED: HeaderName = HeaderName::from_static("idempotenc
 const JSON: &str = "application/json";
 const ANY: &str = "*";
 
-pub fn etag(kind: &str, id: Uuid, revision: i64) -> String {
-    format!("\"{kind}-{}-{revision}\"", id.simple())
+pub fn etag(kind: &str, id: Uuid, version: i64) -> String {
+    format!("\"{kind}-{}-{version}\"", id.simple())
 }
 
 pub fn json_response<T: Serialize>(

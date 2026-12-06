@@ -115,11 +115,11 @@ async fn replace_in(
 }
 
 async fn current(call: &Call, id: Uuid, given: &str) -> Result<(), Refusal> {
-    let revision = sip_admin_accounts::revision(call.state.tokens.pool(), call.scope(), id)
+    let version = sip_admin_accounts::version(call.state.tokens.pool(), call.scope(), id)
         .await
-        .doing("read a SIP account revision")?
+        .doing("read a SIP account version")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if matches(given, &account_etag(id, revision)) {
+    if matches(given, &account_etag(id, version)) {
         Ok(())
     } else {
         Err(Refusal::Problem(Problem::precondition_failed()))
@@ -149,7 +149,7 @@ async fn change(
         .await
         .doing("lock a SIP account")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &account_etag(id, locked.revision)) {
+    if !matches(given, &account_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = load(&mut tx, scope, id)

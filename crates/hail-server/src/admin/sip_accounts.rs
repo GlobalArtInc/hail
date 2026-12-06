@@ -290,7 +290,7 @@ async fn delete_row(call: &Call, id: Uuid, given: &str) -> Result<Option<SecretR
         .await
         .doing("lock a SIP account")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &account_etag(id, locked.revision)) {
+    if !matches(given, &account_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = load(&mut tx, scope, id)

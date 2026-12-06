@@ -11,7 +11,7 @@ use super::{OrgScope, StoreError, column, one_affected, parsed};
 macro_rules! server_columns {
     () => {
         "s.id, s.label, s.domain, s.port, s.settings, s.created_at, s.updated_at, \
-         s.default_credential_mode, s.revision, lower(coalesce(s.label, s.domain)) as sort_key"
+         s.default_credential_mode, s.version, lower(coalesce(s.label, s.domain)) as sort_key"
     };
 }
 
@@ -19,7 +19,7 @@ macro_rules! server_columns {
 pub struct AdminServerRow {
     pub row: SipServerRow,
     pub default_credential_mode: CredentialMode,
-    pub revision: i64,
+    pub version: i64,
     pub account_count: i64,
     pub sort_key: String,
 }
@@ -29,7 +29,7 @@ impl AdminServerRow {
         Ok(AdminServerRow {
             row: SipServerRow::from_row(row)?,
             default_credential_mode: parsed(row, "default_credential_mode", parse_mode)?,
-            revision: column(row, "revision")?,
+            version: column(row, "version")?,
             account_count: column(row, "account_count")?,
             sort_key: column(row, "sort_key")?,
         })
@@ -40,7 +40,7 @@ impl AdminServerRow {
 pub struct LockedServer {
     pub id: Uuid,
     pub domain: String,
-    pub revision: i64,
+    pub version: i64,
 }
 
 pub async fn page<'c>(
@@ -101,11 +101,11 @@ pub async fn lock<'c>(
 ) -> Result<Option<LockedServer>, StoreError> {
     let row = if exclusive {
         sqlx::query(
-            "select id, domain, revision from sip_server where org_id = $1 and id = $2 for update",
+            "select id, domain, version from sip_server where org_id = $1 and id = $2 for update",
         )
     } else {
         sqlx::query(
-            "select id, domain, revision from sip_server where org_id = $1 and id = $2 for share",
+            "select id, domain, version from sip_server where org_id = $1 and id = $2 for share",
         )
     }
     .bind(scope.org_id())
@@ -117,7 +117,7 @@ pub async fn lock<'c>(
             Ok(LockedServer {
                 id: column(row, "id")?,
                 domain: column(row, "domain")?,
-                revision: column(row, "revision")?,
+                version: column(row, "version")?,
             })
         })
         .transpose()
@@ -158,7 +158,7 @@ pub async fn replace<'c>(
 ) -> Result<(), StoreError> {
     let result = sqlx::query(
         "update sip_server set label = $3, domain = $4, port = $5, settings = $6, \
-         default_credential_mode = $7, revision = revision + 1, updated_at = now() \
+         default_credential_mode = $7, updated_at = now() \
          where org_id = $1 and id = $2",
     )
     .bind(scope.org_id())
@@ -181,7 +181,7 @@ pub async fn readdress_accounts<'c>(
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
         "update sip_account set aor = regexp_replace(aor, '@[^@]*$', '@' || $3), \
-         revision = revision + 1, updated_at = now() \
+         updated_at = now() \
          where org_id = $1 and sip_server_id = $2",
     )
     .bind(scope.org_id())

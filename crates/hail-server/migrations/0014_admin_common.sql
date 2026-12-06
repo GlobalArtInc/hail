@@ -1,18 +1,11 @@
-alter table sip_server
-    add column default_credential_mode text not null default 'static'
-        check (default_credential_mode in ('static', 'edge', 'ephemeral')),
-    add column revision bigint not null default 1 check (revision > 0);
-
-alter table sip_account
-    add column password_changed_at timestamptz,
-    add column revision bigint not null default 1 check (revision > 0);
-
-create unique index sip_account_server_aor_key on sip_account (org_id, sip_server_id, aor);
-
-create index assignment_account_idx on assignment (org_id, account_id);
-
-alter table assignment
-    add column revision bigint not null default 1 check (revision > 0);
+create function next_row_version() returns trigger
+language plpgsql
+as $$
+begin
+    new.version := old.version + 1;
+    return new;
+end;
+$$;
 
 create table admin_idempotency (
     org_id uuid not null references organisation (id),
@@ -30,3 +23,16 @@ create table admin_idempotency (
 );
 
 create index admin_idempotency_expiry_idx on admin_idempotency (org_id, expires_at);
+
+create or replace function audit_event_reject_change() returns trigger
+language plpgsql
+as $$
+begin
+    if tg_op = 'DELETE' then
+        if old.at < now() - interval '30 days' then
+            return old;
+        end if;
+    end if;
+    raise exception 'audit_event is append-only' using errcode = 'restrict_violation';
+end;
+$$;
