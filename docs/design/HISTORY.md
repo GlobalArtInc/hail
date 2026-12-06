@@ -19,14 +19,17 @@
 - Accounts: `HistoryAccount::provisioned(issuer, account_id)` or `HistoryAccount::manual(account_id)`.
 - Limits: `HistoryLimits` (default 10 000 entries and 365 days). Both are enforced in the transaction of every
   `record` and at the start of every first page (the oldest by start time go first). `Core::history_with` takes
-  other limits.
+  other limits. An entry that the limits remove in its own transaction (older than the age limit, or older than every
+  entry of a full history) is not kept, and `record` returns `false` for it.
 - Queries: `page(HistoryQuery)` returns up to 200 entries newest first, ordered by start time and row id, and a
   `HistoryCursor` that continues strictly after the last entry (`started_ms`, `id`), so pages never repeat or skip an
   entry that exists at both reads. `search` is a case-insensitive substring of the number or URI and the display name
-  (at most 64 characters, no control characters, `%` and `_` are plain text). `delete(id)` and `clear()` remove
-  entries.
-- Events: `CoreEvent::HistoryChanged` after a new entry, a delete, a non-empty clear and a sign-out wipe; it carries no
-  data.
+  (at most 64 characters, no control characters, `%` and `_` are plain text). Runs of white space count as one space
+  in both the query and the searchable copy of the number and name; the stored name is shown as it arrived.
+  `delete(id)` and `clear()` remove entries.
+- Events: `CoreEvent::HistoryChanged` after a kept new entry, a delete, a non-empty clear, a sign-out wipe and any
+  removal by the limits (in `record` or on a first page); it carries no data. A `record` that keeps nothing and removes
+  nothing publishes no event.
 - Privacy: numbers and names are stored in the database only. The only log line is at info level and carries the kind;
   `Debug` of entries, queries and cursors omits numbers, names and search text. Untrusted text from SIP is stripped of
   control characters and cut to 512 (peer), 256 (name) and 256 (account) characters.
@@ -35,8 +38,12 @@
 
 DESIGN section 3 lists what revocation removes. The history of provisioned accounts is added: the wipe of
 `hail_core::provisioning` (sign-out, `device_revoked`, `session_revoked`, `invalid_grant`) deletes every history row of
-the issuer in the same transaction as the profile cache. Manual accounts and rows of other issuers stay. A call that
-ends after the wipe has finished and is recorded for that issuer stays until the next wipe.
+the issuer in the same transaction as the profile cache. Manual accounts and rows of other issuers stay.
+
+`History::record` does not know which issuers were wiped. A call that the wipe itself ends (its lines go first, so the
+end reason is `AccountRemoved`) and that is recorded after the wipe has finished would stay on the device until the next
+wipe. The executor (C12, D3) must close this gap: it either records the end before the wipe finishes or drops the
+record of an issuer whose session has ended, and its brief must state which as an acceptance criterion.
 
 ## Directory client
 
@@ -49,8 +56,9 @@ ends after the wipe has finished and is recorded for that issuer stays until the
 - `401` refreshes the access token once (single flight in `Session`) and repeats the request; a second `401` is
   `Unavailable`, as in provisioning. An ended session is `SessionEnded`.
 - `429` is `RateLimited { retry_after }` with the server's `Retry-After` (default 10 seconds, at most 300); until it
-  ends further searches fail the same way without a request. `503` is `Unavailable`; its `Retry-After`, if any, blocks
-  in the same way. The client also keeps at most 60 requests per minute. A network failure is `Unreachable`.
+  ends further searches fail the same way without a request. A `5xx` reply is `Unavailable`; its `Retry-After`, if
+  any, blocks in the same way, and `Unavailable.retry_after` is the capped delay the client blocks for. The client
+  also keeps at most 60 requests per minute. A network failure is `Unreachable`.
 - Entries are `id`, `name`, `extensions`, `email`, `department` and `source`, the issuer of the session the entry came
   from. A page with more entries than asked for, or with an entry without id or name, is `InvalidResponse`. Fields the
   server may add are ignored.
@@ -58,7 +66,7 @@ ends after the wipe has finished and is recorded for that issuer stays until the
 
 ## Not covered yet
 
-- The executor that turns `CallEnded` into `record` (C12, D3) and measures the timing.
+- The executor that turns `CallEnded` into `record` (C12, D3), measures the timing and closes the sign-out gap above.
 - The directory result is not cached; there is no handling of the `directory_changed` event (not written by the server
   yet).
 - Calls refused by the model are not in the history.

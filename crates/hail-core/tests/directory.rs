@@ -143,6 +143,27 @@ async fn a_rate_limit_without_a_delay_uses_the_default_and_a_huge_delay_is_cappe
 }
 
 #[tokio::test]
+async fn an_unavailable_server_reports_the_capped_delay_it_blocks_for() {
+    let lab = Lab::start(staff()).await;
+    lab.server.script(Script::Status {
+        status: 503,
+        code: "unavailable",
+        retry_after: Some(1_000_000_000_000_000_000),
+    });
+    let capped = Err(DirectoryError::Unavailable {
+        retry_after: Some(hail_core::directory::MAX_RETRY_AFTER),
+    });
+    assert_eq!(lab.directory.search(DirectoryQuery::new("a")).await, capped);
+    assert_eq!(
+        lab.directory.search(DirectoryQuery::new("a")).await,
+        Err(DirectoryError::RateLimited {
+            retry_after: hail_core::directory::MAX_RETRY_AFTER
+        })
+    );
+    assert_eq!(lab.server.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn a_rejected_token_is_refreshed_once_and_the_search_repeated() {
     let lab = Lab::start(staff()).await;
     lab.server
