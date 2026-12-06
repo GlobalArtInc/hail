@@ -6,3 +6,6 @@ node_modules/
 .claude/worktrees/
 dist/
 *.tsbuildinfo
+/spikes/ios-callkit/Frameworks/
+.build/
+.swiftpm/
