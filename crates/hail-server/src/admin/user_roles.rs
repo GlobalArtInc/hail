@@ -80,7 +80,7 @@ async fn change(
         .await
         .map_err(|error| failed(error.into()))?;
     let admins = Admins::lock(&mut tx, scope).await.map_err(failed)?;
-    let Some(target) = admin_users::lock(&mut tx, scope, id)
+    let Some(target) = admin_users::lock_no_key_update(&mut tx, scope, id)
         .await
         .map_err(failed)?
     else {

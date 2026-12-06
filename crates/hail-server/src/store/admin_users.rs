@@ -204,14 +204,42 @@ pub async fn lock(
     scope: &OrgScope,
     id: Uuid,
 ) -> Result<Option<LockedUser>, StoreError> {
-    let row = sqlx::query(
+    locked(
+        connection,
+        scope,
+        id,
         "select id, email, display_name, status, attributes, must_change_password, version \
          from app_user where org_id = $1 and id = $2 for update",
     )
-    .bind(scope.org_id())
-    .bind(id)
-    .fetch_optional(&mut *connection)
-    .await?;
+    .await
+}
+
+pub async fn lock_no_key_update(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<LockedUser>, StoreError> {
+    locked(
+        connection,
+        scope,
+        id,
+        "select id, email, display_name, status, attributes, must_change_password, version \
+         from app_user where org_id = $1 and id = $2 for no key update",
+    )
+    .await
+}
+
+async fn locked(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    id: Uuid,
+    query: &'static str,
+) -> Result<Option<LockedUser>, StoreError> {
+    let row = sqlx::query(query)
+        .bind(scope.org_id())
+        .bind(id)
+        .fetch_optional(&mut *connection)
+        .await?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -233,7 +261,7 @@ pub async fn lock_admins(
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "select u.id, u.status from app_user u join admin_role r \
          on r.org_id = u.org_id and r.user_id = u.id \
-         where u.org_id = $1 and r.role = 'admin' order by u.id for update of u",
+         where u.org_id = $1 and r.role = 'admin' order by u.id for no key update of u",
     )
     .bind(scope.org_id())
     .fetch_all(&mut *connection)

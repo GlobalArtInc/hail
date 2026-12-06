@@ -66,7 +66,7 @@ async fn disable_user(
     if !admins.is_active(context.user_id) {
         return Err(reject(Problem::forbidden(), request_id));
     }
-    let Some(target) = admin_users::lock(&mut tx, scope, id)
+    let Some(target) = admin_users::lock_no_key_update(&mut tx, scope, id)
         .await
         .map_err(failed)?
     else {
