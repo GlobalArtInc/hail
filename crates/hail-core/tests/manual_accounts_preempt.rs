@@ -2,12 +2,14 @@ mod common;
 mod manual_support;
 mod provisioning_support;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use hail_core::accounts::{AccountStatus, ENGINE_APPLY_TIMEOUT, ManualAccess};
+use hail_core::auth::{MemorySecretStore, SecretKey, SecretStore, SecretStoreError};
 use hail_core::provisioning::{AccountEngine, EngineFuture, Line, LineState, SipCredentials};
+use hail_proto::Secret;
 use manual_support::{Rig, input, manual_entries, manual_keys};
 use provisioning_support::{FakeEngine, Push, account, eventually, lock, profile};
 use serde_json::json;
@@ -44,7 +46,7 @@ async fn hanging_rig() -> (Rig, Arc<Hanging>) {
         &[("first", "pbx-first-4c1d97")],
     )
     .await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     if let Some(manual) = rig.manual.take() {
         manual.shutdown().await;
     }
@@ -111,4 +113,99 @@ async fn an_engine_that_never_answers_marks_the_line_failed_after_the_apply_time
         matches!(&status, AccountStatus::Line(LineState::Failed(text)) if text.contains("in time")),
         "{status:?}"
     );
+}
+
+struct SlowStore {
+    inner: Arc<MemorySecretStore>,
+    armed: AtomicBool,
+    entered: AtomicBool,
+    released: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl SlowStore {
+    fn release(&self) {
+        *lock(&self.released) = true;
+        self.wake.notify_all();
+    }
+}
+
+impl SecretStore for SlowStore {
+    fn load(&self, key: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        if self.armed.load(Ordering::SeqCst) {
+            self.entered.store(true, Ordering::SeqCst);
+            let mut released = lock(&self.released);
+            while !*released {
+                released = self
+                    .wake
+                    .wait(released)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+        }
+        self.inner.load(key)
+    }
+
+    fn save(&self, key: &SecretKey, value: &Secret) -> Result<(), SecretStoreError> {
+        self.inner.save(key, value)
+    }
+
+    fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
+        self.inner.delete(key)
+    }
+}
+
+struct Release(Arc<SlowStore>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deny_does_not_wait_for_a_secret_store_that_is_still_reading_a_password() {
+    let mut rig = Rig::start(
+        profile(vec![account("first", "pbx.example")]),
+        &[("first", "pbx-first-4c1d97")],
+    )
+    .await;
+    rig.online().await;
+    if let Some(manual) = rig.manual.take() {
+        manual.shutdown().await;
+    }
+    let store = Arc::new(SlowStore {
+        inner: rig.lab.store.clone(),
+        armed: AtomicBool::new(false),
+        entered: AtomicBool::new(false),
+        released: Mutex::new(false),
+        wake: Condvar::new(),
+    });
+    let _release = Release(store.clone());
+    rig.attach_with(rig.lab.engine.clone(), store.clone()).await;
+    let running = rig.manual().create(input("sip.example")).await.unwrap();
+    rig.keys(&["first".to_owned(), format!("manual:{running}")])
+        .await;
+
+    store.armed.store(true, Ordering::SeqCst);
+    let creating = rig.manual().create(input("sip.example"));
+    let denying = async {
+        eventually("the store to start reading", || {
+            store.entered.load(Ordering::SeqCst).then_some(())
+        })
+        .await;
+        let mut denied = profile(vec![account("first", "pbx.example")]);
+        denied["policy"]["manual_accounts"] = json!("deny");
+        *lock(&rig.lab.server.fake.profile) = denied;
+        rig.lab.server.push(Push::Event(json!({
+            "id": "e-1",
+            "type": "profile_changed",
+            "time": "2026-12-05T10:00:00Z"
+        })));
+    };
+    let (created, ()) = tokio::time::timeout(LIMIT, async { tokio::join!(creating, denying) })
+        .await
+        .expect("the create call waited for the secret store");
+    created.unwrap();
+    rig.keys(&["first".to_owned()]).await;
+    assert!(rig.lab.log().contains(&format!("remove manual:{running}")));
 }

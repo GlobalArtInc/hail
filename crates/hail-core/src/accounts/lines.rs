@@ -106,21 +106,34 @@ impl Actor {
     }
 
     async fn apply_line(&mut self, key: &str, stored: &Stored, line: Line) -> bool {
-        let password =
-            match secrets::load(&self.secrets, SecretKey::manual_password(&stored.id)).await {
-                Ok(Some(password)) => password,
-                Ok(None) => {
-                    self.states.insert(key.to_owned(), LineState::NoCredentials);
-                    return true;
-                }
-                Err(error) => {
-                    self.states.insert(
-                        key.to_owned(),
-                        LineState::Failed(format!("the password cannot be read: {error}")),
-                    );
-                    return true;
-                }
-            };
+        let loaded = self
+            .preempt(secrets::load(
+                &self.secrets,
+                SecretKey::manual_password(&stored.id),
+            ))
+            .await;
+        let password = match loaded {
+            Outcome::Preempted => return false,
+            Outcome::Done(Ok(Some(password))) => password,
+            Outcome::Done(Ok(None)) => {
+                self.states.insert(key.to_owned(), LineState::NoCredentials);
+                return true;
+            }
+            Outcome::Done(Err(error)) => {
+                self.states.insert(
+                    key.to_owned(),
+                    LineState::Failed(format!("the password cannot be read: {error}")),
+                );
+                return true;
+            }
+            Outcome::TimedOut => {
+                self.states.insert(
+                    key.to_owned(),
+                    LineState::Failed("the password could not be read in time".to_owned()),
+                );
+                return true;
+            }
+        };
         let credentials = SipCredentials {
             auth_user: stored.fields.auth_user_or_username(),
             password,

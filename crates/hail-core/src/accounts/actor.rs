@@ -207,13 +207,23 @@ impl Actor {
             id: id.to_owned(),
             fields: validated.fields,
         };
-        let changed_password = validated.password.is_some();
-        if let Some(password) = validated.password {
-            secrets::save(&self.secrets, SecretKey::manual_password(id), password).await?;
-        }
         self.repo.update(&stored).await?;
-        if changed_password && let Some(applied) = self.applied.get_mut(&engine_key(id)) {
-            applied.current = false;
+        if let Some(password) = validated.password {
+            let saved =
+                secrets::save(&self.secrets, SecretKey::manual_password(id), password).await;
+            if let Err(error) = saved {
+                let previous = self.accounts[index].clone();
+                if let Err(revert) = self.repo.update(&previous).await {
+                    self.notices.push(format!(
+                        "account {id} keeps its new settings with the old password: {revert}"
+                    ));
+                    self.accounts[index] = stored;
+                }
+                return Err(error.into());
+            }
+            if let Some(applied) = self.applied.get_mut(&engine_key(id)) {
+                applied.current = false;
+            }
         }
         self.accounts[index] = stored;
         Ok(())

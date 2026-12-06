@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use hail_core::CoreEvent;
 use hail_core::accounts::{AccountStatus, Field, ManualAccess, ManualError};
+use hail_core::auth::{SecretKey, SecretStore};
 use hail_core::provisioning::LineState;
 use hail_proto::Secret;
 use manual_support::{PASSWORD, Solo, input, manual_entries};
@@ -125,7 +126,7 @@ async fn invalid_input_changes_nothing_and_a_missing_password_is_refused_on_crea
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_line_is_retried_later_and_a_lost_password_is_reported() {
+async fn a_refused_line_is_retried_later() {
     let solo = Solo::start().await;
     solo.manual().standalone().await.unwrap();
     let id = solo.manual().create(input("pbx.example")).await.unwrap();
@@ -137,6 +138,7 @@ async fn a_refused_line_is_retried_later_and_a_lost_password_is_reported() {
     let status = manual_entries(&solo.manual().snapshot())[0].status.clone();
     assert!(matches!(status, AccountStatus::Line(LineState::Failed(_))));
     assert!(!format!("{:?}", solo.manual().snapshot()).contains("second-pw"));
+    assert_eq!(solo.engine.password(&key).as_deref(), Some(PASSWORD));
 
     lock(&solo.engine.refusing).clear();
     eventually("a retry timer", || {
@@ -144,22 +146,77 @@ async fn a_refused_line_is_retried_later_and_a_lost_password_is_reported() {
     })
     .await;
     solo.timer.advance(RETRY_MAX + Duration::from_secs(1));
-    eventually("the line active", || {
-        (solo.engine.keys() == vec![key.clone()]).then_some(())
+    eventually("the retried line", || {
+        (solo.engine.password(&key).as_deref() == Some("second-pw")
+            && manual_entries(&solo.manual().snapshot())[0].status
+                == AccountStatus::Line(LineState::Active))
+        .then_some(())
     })
     .await;
+}
 
-    use hail_core::auth::{SecretKey, SecretStore};
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_password_is_reported_and_the_line_stays_off() {
+    let mut solo = Solo::start().await;
+    solo.manual().standalone().await.unwrap();
+    let id = solo.manual().create(input("pbx.example")).await.unwrap();
     solo.secrets
         .delete(&SecretKey::manual_password(&id))
         .unwrap();
-    lock(&solo.engine.lines).clear();
-    let snapshot = solo.manual().sync_now().await.unwrap();
+    solo.restart().await;
+    solo.manual().standalone().await.unwrap();
+    let snapshot = solo.manual().snapshot();
     assert_eq!(
         manual_entries(&snapshot)[0].status,
         AccountStatus::Line(LineState::NoCredentials)
     );
     assert!(solo.engine.keys().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_row_write_keeps_the_old_password() {
+    let solo = Solo::start().await;
+    solo.manual().standalone().await.unwrap();
+    let id = solo.manual().create(input("pbx.example")).await.unwrap();
+    solo.sql(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON manual_account BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    let mut changed = input("pbx.example");
+    changed.password = Some(Secret::new("second-pw"));
+    assert!(matches!(
+        solo.manual().update(&id, changed).await,
+        Err(ManualError::Store(_))
+    ));
+    assert_eq!(solo.password(&id).as_deref(), Some(PASSWORD));
+    solo.manual().sync_now().await.unwrap();
+    assert_eq!(
+        solo.engine.password(&format!("manual:{id}")).as_deref(),
+        Some(PASSWORD)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_password_write_keeps_the_old_row() {
+    let solo = Solo::start().await;
+    solo.manual().standalone().await.unwrap();
+    let id = solo.manual().create(input("pbx.example")).await.unwrap();
+    lock(&solo.guard.unsavable).insert(SecretKey::manual_password(&id));
+    let mut changed = input("other.example");
+    changed.password = Some(Secret::new("second-pw"));
+    assert!(matches!(
+        solo.manual().update(&id, changed).await,
+        Err(ManualError::Secrets(_))
+    ));
+    let conn = rusqlite::Connection::open(solo.dir.path().join("hail.db")).unwrap();
+    let domain: String = conn
+        .query_row("SELECT domain FROM manual_account", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(domain, "pbx.example");
+    let snapshot = solo.manual().sync_now().await.unwrap();
+    let entry = manual_entries(&snapshot)[0];
+    assert_eq!(entry.manual.as_ref().unwrap().domain, "pbx.example");
+    assert!(snapshot.problems.is_empty());
+    assert_eq!(solo.password(&id).as_deref(), Some(PASSWORD));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

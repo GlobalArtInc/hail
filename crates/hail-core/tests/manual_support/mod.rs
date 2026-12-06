@@ -14,7 +14,7 @@ use hail_proto::profile::{Srtp, Transport};
 
 use crate::common::TempDir;
 use crate::provisioning_support::{
-    FakeEngine, Lab, ManualTimer, RETRY_MAX, RETRY_MIN, eventually, lock,
+    FakeEngine, GuardedStore, Lab, ManualTimer, RETRY_MAX, RETRY_MIN, eventually, lock,
 };
 
 pub const PASSWORD: &str = "manual-pw-7c21e5";
@@ -62,6 +62,7 @@ pub struct Solo {
     pub core: Option<Core>,
     pub engine: Arc<FakeEngine>,
     pub secrets: Arc<MemorySecretStore>,
+    pub guard: Arc<GuardedStore>,
     pub timer: Arc<ManualTimer>,
     pub manual: Option<ManualAccounts>,
 }
@@ -72,20 +73,18 @@ impl Solo {
         let core = Core::start(CoreConfig::new(dir.path())).unwrap();
         let engine = Arc::new(FakeEngine::new(Arc::default()));
         let secrets = Arc::new(MemorySecretStore::new());
+        let guard = Arc::new(GuardedStore::new(secrets.clone()));
         let timer = Arc::new(ManualTimer::new());
-        let manual = ManualAccounts::start(
-            &core,
-            engine.clone(),
-            secrets.clone(),
-            manual_config(&timer),
-        )
-        .await
-        .unwrap();
+        let manual =
+            ManualAccounts::start(&core, engine.clone(), guard.clone(), manual_config(&timer))
+                .await
+                .unwrap();
         Solo {
             dir,
             core: Some(core),
             engine,
             secrets,
+            guard,
             timer,
             manual: Some(manual),
         }
@@ -112,7 +111,7 @@ impl Solo {
             ManualAccounts::start(
                 &core,
                 self.engine.clone(),
-                self.secrets.clone(),
+                self.guard.clone(),
                 manual_config(&self.timer),
             )
             .await
@@ -126,6 +125,11 @@ impl Solo {
             .load(&SecretKey::manual_password(id))
             .unwrap()
             .map(|secret| secret.expose().to_owned())
+    }
+
+    pub fn sql(&self, statement: &str) {
+        let conn = rusqlite::Connection::open(self.dir.path().join("hail.db")).unwrap();
+        conn.execute_batch(statement).unwrap();
     }
 
     pub fn rows(&self) -> i64 {
@@ -164,14 +168,18 @@ impl Rig {
     }
 
     pub async fn attach(&mut self, engine: Arc<dyn AccountEngine>) {
-        let manual = ManualAccounts::start(
-            self.lab.core(),
-            engine,
-            self.lab.store.clone(),
-            manual_config(&self.timer),
-        )
-        .await
-        .unwrap();
+        self.attach_with(engine, self.lab.store.clone()).await;
+    }
+
+    pub async fn attach_with(
+        &mut self,
+        engine: Arc<dyn AccountEngine>,
+        secrets: Arc<dyn SecretStore>,
+    ) {
+        let manual =
+            ManualAccounts::start(self.lab.core(), engine, secrets, manual_config(&self.timer))
+                .await
+                .unwrap();
         manual.follow(self.lab.provisioning()).await.unwrap();
         self.manual = Some(manual);
     }
@@ -188,6 +196,12 @@ impl Rig {
         lock(&self.lab.engine.lines).clear();
         self.lab.launch();
         self.attach(self.lab.engine.clone()).await;
+    }
+
+    pub async fn online(&self) {
+        self.lab.stream_open(1).await;
+        self.access("allow from the profile", ManualAccess::Allow)
+            .await;
     }
 
     pub async fn access(&self, what: &str, wanted: ManualAccess) {
