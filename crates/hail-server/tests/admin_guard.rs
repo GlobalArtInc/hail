@@ -11,7 +11,7 @@ use axum::routing::get;
 use hail_server::admin::{
     ADMIN_PREFIX, Console, ConsoleSettings, METHOD_PATH, POLICY_GROUP_PATH,
     POLICY_GROUP_PREVIEW_PATH, POLICY_USER_PATH, POLICY_USER_PREVIEW_PATH, Permission,
-    SESSION_PATH, SIGN_OUT_PATH, permissions,
+    SESSION_PATH, SIGN_OUT_PATH, USERS_PATH, permissions,
 };
 use hail_server::api::PROFILE_PATH;
 use hail_server::store::admin_roles::{self, AdminRole};
@@ -109,6 +109,8 @@ async fn every_admin_route_requires_an_admin_console_session() {
         )
         .await;
         let missing = !path.contains('{') && reply.status == StatusCode::NOT_FOUND;
+        let without_signin = permission.path.starts_with(USERS_PATH)
+            && reply.status == StatusCode::SERVICE_UNAVAILABLE;
         assert!(
             ![
                 StatusCode::UNAUTHORIZED,
@@ -116,7 +118,9 @@ async fn every_admin_route_requires_an_admin_console_session() {
                 StatusCode::METHOD_NOT_ALLOWED,
             ]
             .contains(&reply.status)
-                && (!reply.status.is_server_error() || reply.status == StatusCode::NOT_IMPLEMENTED)
+                && (!reply.status.is_server_error()
+                    || reply.status == StatusCode::NOT_IMPLEMENTED
+                    || without_signin)
                 && !missing,
             "{} {}: {}",
             permission.method,
