@@ -10,6 +10,7 @@ use hail_proto::auth::{
 
 use super::rate_limit::{ANY_CLIENT, LimitKey};
 use super::{Failure, OAuthState, UNKNOWN_CLIENT, client_failure, json_response};
+use crate::i18n::{Locale, mark_localized};
 use crate::signin::{ChallengeOutcome, SigninError, SigninService};
 use crate::tokens::client;
 
@@ -83,6 +84,11 @@ fn encoded(response: &ChallengeResponse) -> Response {
             .into_response()
         }
     }
+}
+
+fn localized(mut response: Response, locale: Locale) -> Response {
+    mark_localized(response.headers_mut(), locale);
+    response
 }
 
 pub(super) async fn challenge(State(state): State<OAuthState>, request: Request) -> Response {
@@ -169,7 +175,14 @@ async fn answer(
         abandon(signin, &request).await;
         return (client_failure(error).into_response(), true);
     }
-    respond(signin, &request, address, state).await
+    respond(
+        signin,
+        &request,
+        address,
+        state,
+        Locale::from_headers(headers),
+    )
+    .await
 }
 
 async fn abandon(signin: &SigninService, request: &ChallengeRequest) {
@@ -183,9 +196,10 @@ async fn respond(
     request: &ChallengeRequest,
     address: Option<IpAddr>,
     state: &OAuthState,
+    locale: Locale,
 ) -> (Response, bool) {
     let metrics = state.tokens.metrics();
-    let outcome = match signin.challenge(request, address).await {
+    let outcome = match signin.challenge(request, address, locale).await {
         Ok(outcome) => outcome,
         Err(error) => {
             metrics.rejected(ENDPOINT_CHALLENGE, "server");
@@ -198,7 +212,10 @@ async fn respond(
             if failed {
                 metrics.rejected(ENDPOINT_CHALLENGE, "input");
             }
-            (encoded(&ChallengeResponse::Step(step)), failed)
+            (
+                localized(encoded(&ChallengeResponse::Step(step)), locale),
+                failed,
+            )
         }
         ChallengeOutcome::Code(code) => (
             encoded(&ChallengeResponse::Code(AuthorizationCode {

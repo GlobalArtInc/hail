@@ -23,6 +23,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::discovery::{AuthMethodPlugin, PluginRegistry};
+use crate::i18n::{self, Locale};
 use crate::passwords::{HashError, PasswordHasher, PasswordPolicy};
 use crate::secrets::SecretStore;
 use crate::store::auth_methods::{self, MethodRow};
@@ -236,6 +237,7 @@ impl SigninService {
         secrets: Arc<dyn SecretStore>,
         settings: SigninSettings,
     ) -> Result<SigninService, StepSpecError> {
+        i18n::verify()?;
         for plugin in plugins.iter() {
             validate_steps(plugin.steps())?;
         }
@@ -338,6 +340,7 @@ impl SigninService {
         &self,
         request: &ChallengeRequest,
         client_address: Option<IpAddr>,
+        locale: Locale,
     ) -> Result<ChallengeOutcome, SigninError> {
         let scope = match self.inner.tokens.scope().await {
             Ok(scope) => scope,
@@ -354,9 +357,9 @@ impl SigninService {
         }
         let now = self.inner.tokens.now();
         match &request.auth_session {
-            None => self.begin(&scope, now, request).await,
+            None => self.begin(&scope, now, request, locale).await,
             Some(token) => {
-                self.resume(&scope, now, request, token, client_address)
+                self.resume(&scope, now, request, token, client_address, locale)
                     .await
             }
         }
@@ -367,6 +370,7 @@ impl SigninService {
         scope: &OrgScope,
         now: OffsetDateTime,
         request: &ChallengeRequest,
+        locale: Locale,
     ) -> Result<ChallengeOutcome, SigninError> {
         let opening = Opening {
             client_id: &request.client_id,
@@ -377,7 +381,7 @@ impl SigninService {
         };
         Ok(match self.open(scope, now, opening).await? {
             Ok((token, first)) => ChallengeOutcome::Step {
-                step: first.render(token, None),
+                step: first.render(token, None, locale),
                 failed: false,
             },
             Err(problem) => ChallengeOutcome::InvalidRequest(problem),
@@ -391,6 +395,7 @@ impl SigninService {
         request: &ChallengeRequest,
         token: &Secret,
         client_address: Option<IpAddr>,
+        locale: Locale,
     ) -> Result<ChallengeOutcome, SigninError> {
         if !session::is_well_formed(token.expose()) {
             return Ok(ChallengeOutcome::InvalidSession);
@@ -413,7 +418,7 @@ impl SigninService {
             Progress::Step { result, .. } => match result {
                 StepResult::Prompt { step, failure } => ChallengeOutcome::Step {
                     failed: failure.is_some(),
-                    step: step.render(token.clone(), failure),
+                    step: step.render(token.clone(), failure, locale),
                 },
                 StepResult::Code(code) => ChallengeOutcome::Code(code),
                 StepResult::Ended => ChallengeOutcome::InvalidSession,
