@@ -23,7 +23,9 @@ User part: `[A-Za-z0-9._~+*-]`, 64 bytes at most. Authentication user: printable
 and `\`, 128 bytes at most. Label and display name: 64 characters, trimmed, no control, line-separator
 or direction characters. Port: 1 to 65535. Password: 1 to 256 bytes without control characters. Create
 needs a password; update replaces every field (an absent label falls back to the domain) and keeps the
-stored password when none is given.
+stored password when none is given. Update writes the row first and the password second; when the
+password cannot be saved the row goes back to its previous fields, so the row and the password never
+disagree after a failed update.
 
 ## Engine keys and identity
 
@@ -43,7 +45,7 @@ equal. The API of manual accounts looks ids up in the manual table only; an id o
 | `Pending` | signed in, policy not known yet (no cache, server not answered) | off |
 | `Allow` | policy `allow`, or the key absent | on |
 | `Deny` | policy `deny`, or an unknown value | off |
-| `AllowDomains(list)` | policy `allow_domains` and `manual_account_domains` | only domains in the list (exact, case-insensitive) |
+| `AllowDomains(list)` | policy `allow_domains` and `manual_account_domains` | only domains in the list (exact, case-insensitive, IP literals compared in canonical form) |
 
 The app calls `standalone()` when no session exists and `follow(&provisioning)` right after
 `Provisioning::start`. After `follow` the access comes from the provisioning actor: `Pending` from the
@@ -52,10 +54,20 @@ start, the cached or fetched profile as soon as one is loaded (not after the lin
 `Provisioning` keeps the last access, so a restart never opens a window. A restart under `deny` therefore
 starts `Unresolved`, becomes `Pending` and then `Deny` from the cache without registering anything.
 
+The binding is the app's duty and has a fixed order:
+
+1. At launch without a session, call `standalone()`; with a restored session, start `Provisioning` and
+   call `follow` before anything else touches the accounts.
+2. After a sign-out or revocation the followed provisioning reports `Standalone` by itself; the app does
+   not call `standalone()` while a `Provisioning` is alive, because that drops the policy.
+3. On a new sign-in, start the new `Provisioning` and call `follow` with it at once. Until then the
+   manual accounts keep the access of the previous binding.
+
 Accounts the access does not permit are removed from the engine; their rows and passwords stay. While
 they are off, create, update and delete refuse with `Forbidden`. A change of access preempts a line that
-is still being registered; `ENGINE_APPLY_TIMEOUT` (10 seconds) and `ENGINE_REMOVE_TIMEOUT` bound the
-engine calls. A line the engine refused, did not register in time or did not remove is retried with the
+is still being registered or whose password is still being read from the secret store;
+`ENGINE_APPLY_TIMEOUT` (10 seconds) bounds the password read and the engine apply, and
+`ENGINE_REMOVE_TIMEOUT` bounds the engine removal. A line the engine refused, did not register in time or did not remove is retried with the
 backoff of `ManualConfig`.
 
 ## Snapshot and events
@@ -63,7 +75,8 @@ backoff of `ManualConfig`.
 `ManualAccounts::snapshot()` lists the provisioned accounts of the followed provisioning first
 (`origin: Provisioned`, `locked: true`) and then the manual ones (`origin: Manual`, `locked: false`).
 A manual account the access does not permit has `status: DisabledByPolicy`, no label and no details; the
-UI hides it (`AccountEntry::visible`). `CoreEvent::AccountsChanged` is raised when the manual accounts,
+UI hides it (`AccountEntry::visible`). An `id` is unique only within its origin: a provisioned account and
+a manual one may share it, so the UI keys a row by the pair `(origin, id)`. `CoreEvent::AccountsChanged` is raised when the manual accounts,
 their line states or the access change; provisioned changes still raise `ProvisioningChanged`.
 
 ## Not covered
@@ -72,3 +85,5 @@ their line states or the access change; provisioned changes still raise `Provisi
 - `srtp_required` and `allowed_codecs` of the profile do not apply to manual lines.
 - Organisation domain rules beyond the exact list (wildcards, suffixes) are not defined by the server.
 - A line that lost its password in the secret store shows `NoCredentials` and is not retried by timer.
+- The password of a row that can no longer be read stays in the secret store; the app offers no way to
+  delete it yet.
