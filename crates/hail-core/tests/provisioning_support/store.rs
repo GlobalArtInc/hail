@@ -31,9 +31,7 @@ impl SecretStore for GuardedStore {
 
     fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
         if lock(&self.undeletable).contains(key) {
-            return Err(SecretStoreError::Unavailable(
-                "the keychain is locked".to_owned(),
-            ));
+            return Err(SecretStoreError::Locked);
         }
         self.inner.delete(key)
     }

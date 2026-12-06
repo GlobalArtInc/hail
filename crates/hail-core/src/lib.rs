@@ -8,6 +8,7 @@ mod events;
 mod migrations;
 mod plain_settings;
 pub mod provisioning;
+pub mod secrets;
 mod store;
 
 pub use crate::core::{Core, CoreConfig};
