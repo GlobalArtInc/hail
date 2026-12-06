@@ -83,8 +83,11 @@ async fn three_characters_or_more_also_find_names_with_a_typo() {
     assert_eq!(names(&h, &access, "финансы").await, ["Ольга Смирнова"]);
     assert_eq!(names(&h, &access, "nair.priya").await, ["Priya Nair"]);
     assert!(names(&h, &access, "xyzzy").await.is_empty());
-    let ranked = page(&search(&h, &access, "q=kobayashi&limit=50").await);
-    assert_eq!(ranked.entries.len(), 1);
+    person(&h, "ren@own.test", Some("Ren Kobayasi"), json!({})).await;
+    assert_eq!(
+        names(&h, &access, "kobayasi").await,
+        ["Ren Kobayasi", "Hana Kobayashi"]
+    );
     h.finish().await;
 }
 
