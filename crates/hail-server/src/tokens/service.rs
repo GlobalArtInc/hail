@@ -172,6 +172,7 @@ pub struct AuthorizedSession {
     pub session_id: Uuid,
     pub device_id: Option<Uuid>,
     pub client_id: ClientId,
+    pub access_expires_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -775,6 +776,7 @@ impl TokenService {
             session_id: session.id,
             device_id: session.device_id,
             client_id: verified.client_id,
+            access_expires_at: verified.expires_at,
         })
     }
 

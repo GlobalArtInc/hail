@@ -9,7 +9,7 @@ publish = false
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 anyhow = "1.0.105"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
-axum = { version = "0.8.9", default-features = false, features = ["matched-path", "tracing"] }
+axum = { version = "0.8.9", default-features = false, features = ["matched-path", "tracing", "ws"] }
 base64 = "0.23.1"
 base64ct = "1.8.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
@@ -32,12 +32,15 @@ toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json"] }
+tungstenite = { version = "0.29.0", default-features = false }
 unicode-normalization = "0.1.26"
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v7"] }
 zeroize = "1.9.2"
 
 [dev-dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 hail-core = { path = "../hail-core" }
 tempfile = "3.27.0"
+tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
 trybuild = "1.0.126"

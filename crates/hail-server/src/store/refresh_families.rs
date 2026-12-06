@@ -5,6 +5,7 @@ use sqlx::{Acquire, PgConnection, PgExecutor, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::events::{self, RevokedSession};
 use super::{OrgScope, StoreError, column, found, one_affected, parsed};
 
 pub type TokenHash = [u8; 32];
@@ -265,13 +266,13 @@ pub async fn rotate<'c>(
             RotateOutcome::Rotated { family_id }
         }
         Some(TokenStatus::Rotated) => {
-            sqlx::query(
-                "update session set revoked_at = coalesce(revoked_at, clock_timestamp()) \
-                 where org_id = $1 and id = $2",
+            let revoked: Option<Uuid> = sqlx::query_scalar(
+                "update session set revoked_at = clock_timestamp() \
+                 where org_id = $1 and id = $2 and revoked_at is null returning user_id",
             )
             .bind(scope.org_id())
             .bind(session_id)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
             sqlx::query(
                 "update refresh_family set revoked_at = clock_timestamp() \
@@ -281,6 +282,13 @@ pub async fn rotate<'c>(
             .bind(family_id)
             .execute(&mut *tx)
             .await?;
+            if let Some(user_id) = revoked {
+                let session = RevokedSession {
+                    id: session_id,
+                    user_id,
+                };
+                events::sessions_revoked(&mut tx, scope, &[session]).await?;
+            }
             RotateOutcome::ReuseDetected { family_id }
         }
         None => return Err(StoreError::Malformed("status")),

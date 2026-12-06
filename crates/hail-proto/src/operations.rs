@@ -204,8 +204,23 @@ pub fn update_device() {}
     security(("bearer" = [])),
     responses(
         (status = 101, description = "Upgrade to WebSocket"),
+        (status = 400, body = Problem, content_type = "application/problem+json",
+            description = "Not a WebSocket upgrade, a repeated parameter, a token in the query or an invalid Hail-Client header"),
         (status = 401, body = Problem, content_type = "application/problem+json",
-            headers(("WWW-Authenticate" = String, description = "Bearer error=\"invalid_token\"")))
+            headers(("WWW-Authenticate" = String, description = "Bearer error=\"invalid_token\""))),
+        (status = 403, body = Problem, content_type = "application/problem+json",
+            description = "An Origin header other than the issuer's origin"),
+        (status = 405, body = Problem, content_type = "application/problem+json",
+            description = "A method other than GET"),
+        (status = 426, body = Problem, content_type = "application/problem+json",
+            description = "The connection cannot be upgraded to WebSocket",
+            headers(("Upgrade" = String, description = "websocket"))),
+        (status = 429, body = Problem, content_type = "application/problem+json",
+            description = "Too many event streams for the session or the user",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry"))),
+        (status = 503, body = Problem, content_type = "application/problem+json",
+            description = "The replica is full, shutting down or cannot reach its database",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
     )
 )]
 pub fn events() {}

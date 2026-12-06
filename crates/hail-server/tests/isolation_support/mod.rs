@@ -12,7 +12,7 @@ pub const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 pub const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 pub const FOREIGN_NETWORK_KEY: [u8; 32] = [15; 32];
 
-pub const OWNED_TABLES: [&str; 23] = [
+pub const OWNED_TABLES: [&str; 25] = [
     "app_user",
     "app_group",
     "group_member",
@@ -36,6 +36,8 @@ pub const OWNED_TABLES: [&str; 23] = [
     "signin_failure",
     "signin_key",
     "known_network",
+    "event_stream",
+    "event",
 ];
 
 pub struct Foreign {
@@ -186,6 +188,15 @@ pub async fn foreign_organisation(pool: &PgPool) -> Foreign {
             "insert into known_network (org_id, network_key, user_id, last_success_at) \
              values ($1, decode(repeat('0f', 32), 'hex'), $2, now() - interval '400 days')",
             vec![f.org, f.user],
+        ),
+        (
+            "insert into event_stream (org_id, user_id, last_id) values ($1, $2, 1)",
+            vec![f.org, f.user],
+        ),
+        (
+            "insert into event (org_id, user_id, id, kind, session_id, device_id, created_at) \
+             values ($1, $2, 1, 'session_revoked', $3, $4, now() - interval '400 days')",
+            vec![f.org, f.user, f.session, f.device],
         ),
     ];
     for (sql, ids) in statements {

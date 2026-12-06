@@ -21,6 +21,7 @@ use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
 use crate::discovery::{DevMode, DiscoveryState, PgMethodSource, PluginRegistry};
+use crate::events::{self, EventSettings, Events, Listener};
 use crate::http::{self, AppState, PeerAddr, Readiness};
 use crate::metrics::Metrics;
 use crate::oauth::{OAuthLimits, OAuthState};
@@ -91,6 +92,7 @@ pub(crate) async fn migrate_on(config: &Config, signals: &mut Signals) -> Result
 pub struct Routers {
     pub main: Router,
     pub metrics: Option<Router>,
+    pub events: Events,
 }
 
 pub fn routers(
@@ -108,12 +110,27 @@ pub fn routers(
         oauth = oauth.with_signin(signin, config.signin.failed_attempts_per_minute);
     }
     let credentials = CredentialsApi::new(&config.credentials);
+    let events = Events::new(
+        tokens.clone(),
+        &state.discovery.config.issuer,
+        EventSettings::default(),
+    );
     let separate = config.server.metrics_listen.is_some();
-    let main = http::app_router_with(state.clone(), oauth, credentials.clone(), !separate)
-        .layer(Extension(secrets));
+    let main = http::app_router_with_events(
+        state.clone(),
+        oauth,
+        credentials.clone(),
+        events.clone(),
+        !separate,
+    )
+    .layer(Extension(secrets));
     let metrics = separate
         .then(|| http::app_metrics_router_with(state, tokens.metrics(), credentials.metrics()));
-    Routers { main, metrics }
+    Routers {
+        main,
+        metrics,
+        events,
+    }
 }
 
 pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
@@ -176,6 +193,7 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
         shared_secrets,
         Some(signin.clone()),
     );
+    let events = routers.events.clone();
     servers.spawn(
         main_listener,
         http::closed_until_serving(routers.main, readiness.clone()),
@@ -214,6 +232,7 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
         }
         other => other,
     };
+    let mut listener = None;
     let (stop, drain) = match startup {
         Ok(Migration::Done) => {
             let started = Started {
@@ -235,9 +254,10 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
             match checked {
                 Some(stop) => (stop, Duration::ZERO),
                 None => {
+                    listener = Some(Listener::start(&events, &pool));
                     readiness.set_serving();
                     tracing::info!("migrations are up to date, serving");
-                    let background = Background::start(&tokens, &signin);
+                    let background = Background::start(&tokens, &signin, &events);
                     let stop = tokio::select! {
                         () = signals.recv() => Stop::Signal,
                         error = servers.stopped_unexpectedly() => Stop::Failed(error),
@@ -263,6 +283,8 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
     let shutdown = Shutdown {
         readiness: &readiness,
         pool: &pool,
+        events: &events,
+        listener,
         drain,
         timeout: config.server.shutdown_timeout,
     };
@@ -472,10 +494,11 @@ struct Background {
 }
 
 impl Background {
-    fn start(tokens: &TokenService, signin: &SigninService) -> Background {
+    fn start(tokens: &TokenService, signin: &SigninService, events: &Events) -> Background {
         let maintained = tokens.clone();
         let cleaned = tokens.clone();
         let signin = signin.clone();
+        let events = events.clone();
         Background {
             tasks: vec![
                 tokio::spawn(every(KEY_MAINTENANCE_INTERVAL, move || {
@@ -499,6 +522,14 @@ impl Background {
                     async move {
                         if let Err(error) = signin.clean_up().await {
                             tracing::warn!(%error, "sign-in session cleanup failed");
+                        }
+                    }
+                })),
+                tokio::spawn(every(events::CLEANUP_INTERVAL, move || {
+                    let events = events.clone();
+                    async move {
+                        if let Err(error) = events.clean_up().await {
+                            tracing::warn!(%error, "event cleanup failed");
                         }
                     }
                 })),
@@ -576,6 +607,8 @@ fn report_key_usage(store: &PgSecretStore, usage: &[KekUsage]) {
 struct Shutdown<'a> {
     readiness: &'a Readiness,
     pool: &'a PgPool,
+    events: &'a Events,
+    listener: Option<Listener>,
     drain: Duration,
     timeout: Duration,
 }
@@ -598,8 +631,16 @@ impl Shutdown<'_> {
             "closing listeners and waiting for open requests"
         );
         tokio::select! {
-            _ = servers.shut_down(self.timeout) => {}
+            _ = async {
+                tokio::join!(servers.shut_down(self.timeout), self.events.shut_down(self.timeout))
+            } => {}
             () = signals.recv() => return Err(ForcedShutdown),
+        }
+        if let Some(listener) = self.listener {
+            tokio::select! {
+                () = listener.stop() => {}
+                () = signals.recv() => return Err(ForcedShutdown),
+            }
         }
         tokio::select! {
             () = self.pool.close() => {}

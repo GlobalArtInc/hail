@@ -6,6 +6,7 @@ pub mod authorization_codes;
 pub mod console_sessions;
 pub mod devices;
 mod error;
+pub mod events;
 pub mod groups;
 pub mod identity_links;
 pub mod known_networks;

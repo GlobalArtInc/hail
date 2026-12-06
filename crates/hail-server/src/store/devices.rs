@@ -3,7 +3,7 @@ use sqlx::{Acquire, PgExecutor, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{OrgScope, StoreError, column, found, parsed, sessions};
+use super::{OrgScope, StoreError, column, events, found, parsed, sessions};
 
 macro_rules! columns {
     () => {
@@ -236,11 +236,15 @@ pub async fn revoke<'c>(
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let device = match row {
-        Some(row) => Device::from_row(&row)?,
-        None => found(find(&mut *tx, scope, id).await?)?,
+    let (device, newly_revoked) = match row {
+        Some(row) => (Device::from_row(&row)?, true),
+        None => (found(find(&mut *tx, scope, id).await?)?, false),
     };
-    sessions::revoke_device_sessions(&mut tx, scope, id).await?;
+    let sessions = sessions::revoke_device_sessions(&mut tx, scope, id).await?;
+    if newly_revoked {
+        events::device_revoked(&mut tx, scope, device.user_id, device.id).await?;
+    }
+    events::sessions_revoked(&mut tx, scope, &sessions).await?;
     tx.commit().await?;
     Ok(device)
 }
