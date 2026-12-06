@@ -69,12 +69,13 @@ CI cannot reach the real OS secret stores, so these checks are run by hand (ADR-
 
 Ignored tests in `hail-core`:
 
-- Linux, Secret Service: needs `dbus-run-session` and `gnome-keyring`. Without an unlocked default
-  collection the test fails with `NoDefaultCollection`.
+- Linux, Secret Service: needs `dbus-run-session` and `gnome-keyring`. The keyring password must not
+  be empty: with an empty one no login keyring is created and the test fails with
+  `NoDefaultCollection`. A temporary `XDG_DATA_HOME` keeps the test away from your own keyrings.
 
   ```
-  mkdir -p ~/.local/share/keyrings
-  dbus-run-session -- sh -c 'printf "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null && HAIL_TEST_SECRET_SERVICE=1 cargo test -p hail-core --lib -- --ignored a_running_secret_service_keeps_the_contract'
+  export XDG_DATA_HOME="$(mktemp -d)" && mkdir -p "$XDG_DATA_HOME/keyrings"
+  dbus-run-session -- sh -c 'printf hail-test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && HAIL_TEST_SECRET_SERVICE=1 cargo test -p hail-core --lib -- --ignored a_running_secret_service_keeps_the_contract'
   ```
 
 - macOS, data protection keychain: the test binary must be signed with a `keychain-access-groups`
