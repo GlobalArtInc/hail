@@ -25,7 +25,7 @@ impl Actor {
             Request::AccountsRetry => {
                 let manual = Arc::clone(&self.manual);
                 let provisioning = self.provisioning.clone();
-                self.spawn_answer(reply, async move {
+                self.spawn_bound(reply, async move {
                     manual.sync_now().await.map_err(manual_error)?;
                     if let Some(provisioning) = provisioning {
                         provisioning
@@ -38,7 +38,7 @@ impl Actor {
             }
             Request::ManualCreate(input) => {
                 let manual = Arc::clone(&self.manual);
-                self.spawn_answer(reply, async move {
+                self.spawn_bound(reply, async move {
                     let id = manual
                         .create(input.into_core())
                         .await
@@ -48,7 +48,7 @@ impl Actor {
             }
             Request::ManualUpdate(args) => {
                 let manual = Arc::clone(&self.manual);
-                self.spawn_answer(reply, async move {
+                self.spawn_bound(reply, async move {
                     manual
                         .update(&args.id, args.input.into_core())
                         .await
@@ -58,7 +58,7 @@ impl Actor {
             }
             Request::ManualDelete(args) => {
                 let manual = Arc::clone(&self.manual);
-                self.spawn_answer(reply, async move {
+                self.spawn_bound(reply, async move {
                     manual.delete(&args.id).await.map_err(manual_error)?;
                     Ok(Value::Null)
                 });
@@ -102,12 +102,16 @@ impl Actor {
         let _ = reply.send(outcome);
     }
 
-    fn spawn_answer(
+    fn spawn_bound(
         &mut self,
         reply: Reply,
         work: impl Future<Output = Result<Value, ErrorCode>> + Send + 'static,
     ) {
-        let handle = self.work.spawn(async move { Work::Answer(work.await) });
+        let mut bindings = self.bindings.subscribe();
+        let handle = self.work.spawn(async move {
+            let _ = bindings.wait_for(|running| *running == 0).await;
+            Work::Answer(work.await)
+        });
         self.pending.insert(handle.id(), reply);
     }
 

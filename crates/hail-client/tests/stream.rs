@@ -10,7 +10,7 @@ use hail_core::auth::MemorySecretStore;
 use hail_core::secrets::Backend;
 use serde_json::json;
 
-use support::{Rig, TempDir, WAIT, manual_create, next, quiet, request, until};
+use support::{Rig, TempDir, WAIT, manual_create, next, quiet, request, settled, until};
 
 fn select(device: &str) -> hail_client::Request {
     request(json!({ "cmd": "audio_select", "args": { "role": "capture", "device": device } }))
@@ -20,7 +20,7 @@ async fn ready(rig: &Rig) -> (hail_client::Client, hail_client::Subscription, Mi
     let client = rig.start().await;
     let mut stream = client.subscribe().await.unwrap();
     let mut mirror = Mirror::new();
-    until(&mut stream, &mut mirror, |state| state.audio.available).await;
+    settled(&mut stream, &mut mirror).await;
     (client, stream, mirror)
 }
 

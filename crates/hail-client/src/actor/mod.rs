@@ -3,6 +3,7 @@ mod dispatch;
 mod publish;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
 use hail_core::accounts::ManualAccounts;
@@ -32,6 +33,14 @@ use crate::wire::{
 use publish::Publisher;
 
 pub(crate) type Reply = oneshot::Sender<Result<Value, ErrorCode>>;
+
+struct Binding(watch::Sender<usize>);
+
+impl Drop for Binding {
+    fn drop(&mut self) {
+        self.0.send_modify(|running| *running -= 1);
+    }
+}
 
 pub(crate) enum Input {
     Execute {
@@ -94,6 +103,7 @@ pub(crate) struct Actor {
     work: JoinSet<Work>,
     pending: HashMap<Id, Reply>,
     restore: Option<Id>,
+    bindings: watch::Sender<usize>,
     core_open: bool,
     engine_open: bool,
 }
@@ -120,6 +130,7 @@ impl Actor {
             work: JoinSet::new(),
             pending: HashMap::new(),
             restore: None,
+            bindings: watch::Sender::new(0),
             core_open: true,
             engine_open: !parts.engine_failed,
         }
@@ -163,10 +174,19 @@ impl Actor {
     fn standalone(&mut self) {
         self.session = SessionState::None;
         let manual = Arc::clone(&self.manual);
-        self.work.spawn(async move {
+        self.bind(async move {
             if let Err(error) = manual.standalone().await {
                 tracing::warn!(%error, "manual accounts could not be enabled without a session");
             }
+        });
+    }
+
+    fn bind(&mut self, binding: impl Future<Output = ()> + Send + 'static) {
+        self.bindings.send_modify(|running| *running += 1);
+        let done = Binding(self.bindings.clone());
+        self.work.spawn(async move {
+            binding.await;
+            drop(done);
             Work::Bound
         });
     }
@@ -284,11 +304,10 @@ impl Actor {
                         let provisioning = Arc::new(provisioning);
                         let manual = Arc::clone(&self.manual);
                         let followed = Arc::clone(&provisioning);
-                        self.work.spawn(async move {
+                        self.bind(async move {
                             if let Err(error) = manual.follow(&followed).await {
                                 tracing::warn!(%error, "manual accounts could not follow the session");
                             }
-                            Work::Bound
                         });
                         self.provisioning = Some(provisioning);
                         self.session = SessionState::Restored(wire);

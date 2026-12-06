@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hail_client::wire::{Applied, Message, Mirror, WireState};
+use hail_client::wire::{Applied, ManualPolicyWire, Message, Mirror, WireState};
 use hail_client::{Client, ClientConfig, ClientDeps, Request, Subscription};
 use hail_core::audio::{
     AudioBackend, AudioDeviceId, AudioError, DeviceInfo, DeviceList, DeviceWatch, HotPlug,
@@ -193,6 +193,21 @@ pub async fn until(
     })
     .await
     .expect("the state did not reach the expected shape")
+}
+
+pub async fn settled(subscription: &mut Subscription, mirror: &mut Mirror) -> WireState {
+    until(subscription, mirror, |state| {
+        state.manual_policy == ManualPolicyWire::Allow
+            && state.audio.available
+            && state.audio.capture.active.is_some()
+            && state.audio.playback.active.is_some()
+            && state.audio.ring.active.is_some()
+    })
+    .await;
+    while let Some(message) = quiet(subscription).await {
+        assert_eq!(mirror.apply(message), Applied::Updated);
+    }
+    mirror.state().unwrap().clone()
 }
 
 pub fn request(value: Value) -> Request {
