@@ -1,10 +1,13 @@
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { errorMessageKey } from '../api/errorText';
+import { isApiError } from '../api/errors';
 import { Avatar, Badge, DevBanner } from '../components/Display';
 import { BrandMark, Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
 import { MenuButton } from '../components/MenuButton';
 import type { MenuItem } from '../components/MenuButton';
+import { useToast } from '../components/Toast';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
 import type { Locale } from '../i18n';
@@ -84,7 +87,8 @@ const OTHER_LOCALE: Record<Locale, Locale> = { en: 'ru', ru: 'en' };
 
 function UserMenu() {
   const session = useSession();
-  const { signOut } = useSessionContext();
+  const { signOut, expire } = useSessionContext();
+  const toast = useToast();
   const { theme, cycle } = useTheme();
   const { locale, choose } = useLocale();
   const navigate = useNavigate();
@@ -109,9 +113,20 @@ function UserMenu() {
       icon: 'sign-out',
       separatorBefore: true,
       onSelect: () => {
-        void signOut().then(() => {
-          void navigate('/login');
-        });
+        void signOut().then(
+          () => {
+            void navigate('/login');
+          },
+          (error: unknown) => {
+            if (isApiError(error) && error.status === 401) {
+              expire();
+              return;
+            }
+            toast.show(
+              t('console.user_menu.sign_out_failed', { reason: t(errorMessageKey(error)) }),
+            );
+          },
+        );
       },
     },
   ];

@@ -632,6 +632,7 @@
   "console.user_menu.label": "Меню учётной записи",
   "console.user_menu.language": "Язык: русский",
   "console.user_menu.sign_out": "Выйти",
+  "console.user_menu.sign_out_failed": "Выйти не удалось, вы всё ещё в системе. {reason}",
   "console.user_menu.signed_in_as": "Вы вошли как {email}",
   "console.users.add": "Добавить пользователя",
   "console.users.col.accounts": "SIP-аккаунты",

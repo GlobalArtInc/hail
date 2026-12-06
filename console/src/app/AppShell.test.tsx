@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderRoute } from '../test/render';
+import { problem } from '../api/errors';
+import { createApi, renderRoute } from '../test/render';
 
 describe('app shell', () => {
   it('groups the navigation like the mockups and marks the current page', async () => {
@@ -71,6 +72,34 @@ describe('app shell', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
     expect(
       await screen.findByRole('heading', { name: 'Sign in to Example Corp' }),
+    ).toBeInTheDocument();
+  });
+
+  it('stays signed in and says so when the sign-out request fails', async () => {
+    const prepared = createApi();
+    prepared.api.signOut = () => Promise.reject(problem(0, 'network_error'));
+    const { user } = renderRoute('/users', { prepared });
+    await user.click(await screen.findByRole('button', { name: 'Rui Costa · Account menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(
+      await screen.findByText(
+        /^Sign-out failed, you are still signed in\. The server can't be reached/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
+  });
+
+  it('treats a sign-out answered with 401 as an ended session', async () => {
+    const prepared = createApi();
+    prepared.api.signOut = () => Promise.reject(problem(401, 'unauthenticated'));
+    const { user } = renderRoute('/users', { prepared });
+    await user.click(await screen.findByRole('button', { name: 'Rui Costa · Account menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in to Example Corp' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Your session has ended. Sign in again to continue.'),
     ).toBeInTheDocument();
   });
 

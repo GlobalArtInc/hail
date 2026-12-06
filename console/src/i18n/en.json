@@ -632,6 +632,7 @@
   "console.user_menu.label": "Account menu",
   "console.user_menu.language": "Language: English",
   "console.user_menu.sign_out": "Sign out",
+  "console.user_menu.sign_out_failed": "Sign-out failed, you are still signed in. {reason}",
   "console.user_menu.signed_in_as": "Signed in as {email}",
   "console.users.add": "Add user",
   "console.users.col.accounts": "SIP accounts",
