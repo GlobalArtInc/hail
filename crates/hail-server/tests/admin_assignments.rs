@@ -108,6 +108,20 @@ async fn assignments_follow_the_account_etag_and_their_own() {
         field_errors(&reply),
         [("assignee".to_owned(), "invalid".to_owned())]
     );
+    let far = json!({"assignee": {"type": "group", "id": sales}, "position": 1_000_001});
+    let reply = a
+        .call(
+            Method::POST,
+            &url,
+            Some(&far),
+            account["etag"].as_str(),
+            None,
+        )
+        .await;
+    assert_eq!(
+        field_errors(&reply),
+        [("position".to_owned(), "out_of_range".to_owned())]
+    );
 
     let other = format!("{}/assignments", path(ACCOUNTS, &second));
     let reply = a
@@ -163,19 +177,21 @@ async fn assignments_follow_the_account_etag_and_their_own() {
         StatusCode::PRECONDITION_FAILED,
         "precondition_failed",
     );
-    let reply = a
-        .call(
-            Method::PATCH,
-            &item,
-            Some(&json!({"position": 0})),
-            direct["etag"].as_str(),
-            None,
-        )
-        .await;
-    assert_eq!(
-        field_errors(&reply),
-        [("position".to_owned(), "out_of_range".to_owned())]
-    );
+    for position in [0, 1_000_001] {
+        let reply = a
+            .call(
+                Method::PATCH,
+                &item,
+                Some(&json!({"position": position})),
+                direct["etag"].as_str(),
+                None,
+            )
+            .await;
+        assert_eq!(
+            field_errors(&reply),
+            [("position".to_owned(), "out_of_range".to_owned())]
+        );
+    }
     let moved = a
         .call(
             Method::PATCH,
@@ -225,6 +241,16 @@ async fn assignments_follow_the_account_etag_and_their_own() {
         )
         .await;
     assert_eq!(next.body["position"], 8, "{}", next.summary());
+    let last = a
+        .call(
+            Method::PATCH,
+            &path(ASSIGNMENTS, &next.body),
+            Some(&json!({"position": 1_000_000})),
+            next.body["etag"].as_str(),
+            None,
+        )
+        .await;
+    assert_eq!(last.body["position"], 1_000_000, "{}", last.summary());
 
     let audit = a.audit().await;
     for action in [
