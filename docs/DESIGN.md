@@ -234,11 +234,59 @@ first call.
 **Decision.** Non-secret state (profile cache, history, contacts cache, settings) in SQLite through
 `rusqlite` with the bundled build. Secrets (refresh token, device key, SIP passwords) only in the OS
 store: macOS/iOS Keychain (stages 1–2); Windows Credential Manager, Linux Secret Service and Android
-Keystore-wrapped storage (stage 3). On Linux without a Secret Service the app refuses to persist
-secrets and asks the user to sign in on each start rather than writing a plaintext file.
-In stage 1 the client core treats a missing or failing store as an error: sign-in fails with that
-error, the refresh token issued a moment earlier is revoked on a best-effort basis, and no session is
-kept in memory only.
+Keystore-wrapped storage (stage 3). Every backend implements one trait, `auth::SecretStore` (`load`,
+`save`, `delete`; values are `Secret`), and lives in `hail_core::secrets`.
+`open_secret_store(choice)` returns the store together with the `Backend` it picked and logs that
+backend at start; callers show it (`hail-cli` in its JSON, the desktop app as a banner for
+`Ephemeral` and `LoginKeychain`).
+
+- **`Auto` (default).** macOS: only the data protection keychain (`kSecUseDataProtectionKeychain`),
+  generic-password items under the service `dev.globalart.hail`, never synchronisable, with
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: background token refresh and provisioning sync
+  read secrets while the screen is locked, and `ThisDeviceOnly` keeps them out of backups and device
+  migration. The data protection keychain only accepts a binary signed with a `keychain-access-groups`
+  entitlement backed by a provisioning profile, which is the signed app built in D8; D8 also pins the
+  access group in every query (`kSecAttrAccessGroup`). Linux: the default collection of the Secret
+  Service on the session bus. When the store is not there (missing entitlement, which is every unsigned
+  or ad-hoc signed build such as `cargo test`, `tauri dev` and `hail-cli`; no keychain; no session bus;
+  no Secret Service; no default collection) `Auto` returns `Backend::Ephemeral { reason }`: secrets
+  stay in memory and the user signs in after every start. `Auto` never returns the login keychain and
+  never writes a file. A store that is there but answers its probe with another error (locked, denied,
+  an unknown status) stays in use, and its errors reach the caller on each call.
+- **`LoginKeychain` (development, macOS).** Only an explicit choice by the user:
+  `hail-cli --secret-store login-keychain` or `HAIL_SECRET_STORE=login-keychain`; the desktop app reads
+  the variable only in debug builds (`cfg(debug_assertions)`) and release builds ignore it. The choice
+  is taken from the user's input only, never in answer to an error. Items go to the file-based login
+  keychain under a separate service, `dev.globalart.hail.dev`, so development items never mix with
+  release ones and `security delete-generic-password -s dev.globalart.hail.dev`, repeated until it finds
+  nothing, removes them. macOS asks for access again after each rebuild, because the item's access list
+  names the signature of the binary that created it. Elsewhere this choice gives `Ephemeral`
+  (`UnsupportedPlatform`).
+- **`Memory`.** An explicit choice for tests and scripts.
+
+**Store failures.** A store in use that fails is an error: sign-in fails with that error, the refresh
+token issued a moment earlier is revoked on a best-effort basis, and the session is not kept in memory
+only. Errors tell apart `Unavailable(reason)`, `Locked`, `Denied`, `Status(code)` and `Failed`; their
+text never carries a secret, a key or an address.
+
+**Opaque keys.** A `SecretKey` (kind, issuer, optional subject such as the SIP account id) is stored
+under the account `"{kind}.{h}"`, where `h` is the first 32 hex digits of SHA-256 over
+`"hail.secret-key.v1" 0x00 issuer`, followed by `0x00 subject` when there is a subject. The keychain
+`account` attribute and Secret Service attributes can be read without unlocking, so this keeps the
+server address and account ids away from a casual look at the keychain; it does not hide them from
+anyone who hashes a list of known server addresses. Each backend refuses an account that is not a
+known kind followed by 32 lower-case hex digits before calling the OS. A test pins the format, since
+changing it orphans every stored secret.
+
+**Memory.** The backends are blocking; async callers run them through `spawn_blocking`. Bytes read
+from a store go into a `Zeroizing<Vec<u8>>` and become the `Secret`'s string without a copy; bytes that
+are not UTF-8 are an error and are wiped. Copies held inside Security.framework or the Secret Service
+client, including the buffer a keychain lookup returns, are outside Hail's control.
+
+**Rejected.** Falling back to the login keychain when the data protection keychain refuses: every
+unsigned build, and a release build with a broken entitlement, would quietly keep long-lived tokens in
+a file keychain whose access list follows the user's clicks. A plaintext or self-encrypted file on any
+platform.
 
 ## 3. Client security
 
