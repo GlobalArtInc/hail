@@ -140,6 +140,7 @@ pub struct SessionAuthorization {
     pub session: Session,
     pub user_active: bool,
     pub device_active: Option<bool>,
+    pub lifetime_ends_at: Option<OffsetDateTime>,
 }
 
 pub async fn authorization<'c>(
@@ -149,7 +150,8 @@ pub async fn authorization<'c>(
 ) -> Result<Option<SessionAuthorization>, StoreError> {
     let row = sqlx::query(
         "select s.id, s.user_id, s.device_id, s.client_id, s.created_at, s.expires_at, \
-         s.revoked_at, u.status as user_status, d.status as device_status from session s \
+         s.revoked_at, s.lifetime_ends_at, u.status as user_status, d.status as device_status \
+         from session s \
          join app_user u on u.org_id = s.org_id and u.id = s.user_id \
          left join device d on d.org_id = s.org_id and d.id = s.device_id \
          where s.org_id = $1 and s.id = $2",
@@ -168,6 +170,7 @@ pub async fn authorization<'c>(
         user_active: UserStatus::parse(&user_status) == Some(UserStatus::Active),
         device_active: device_status
             .map(|status| DeviceStatus::parse(&status) == Some(DeviceStatus::Active)),
+        lifetime_ends_at: column(&row, "lifetime_ends_at")?,
     }))
 }
 
@@ -337,18 +340,4 @@ pub async fn end_lifetime_at<'c>(
     .execute(db)
     .await?;
     one_affected(result)
-}
-
-pub async fn lifetime_end<'c>(
-    db: impl PgExecutor<'c>,
-    scope: &OrgScope,
-    id: Uuid,
-) -> Result<Option<OffsetDateTime>, StoreError> {
-    let ends_at: Option<Option<OffsetDateTime>> =
-        sqlx::query_scalar("select lifetime_ends_at from session where org_id = $1 and id = $2")
-            .bind(scope.org_id())
-            .bind(id)
-            .fetch_optional(db)
-            .await?;
-    found(ends_at)
 }

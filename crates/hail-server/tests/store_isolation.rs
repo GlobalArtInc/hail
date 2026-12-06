@@ -244,7 +244,6 @@ async fn every_store_function_ignores_another_organisation() {
     let later = OffsetDateTime::now_utc() + Duration::days(9);
     not_found!(sessions::extend(p, s, f.session, later).await);
     not_found!(sessions::end_lifetime_at(p, s, f.session, later).await);
-    not_found!(sessions::lifetime_end(p, s, f.session).await);
     let details = devices::DeviceDetails::default();
     not_found!(devices::update_details(p, s, f.device, f.user, &details).await);
 

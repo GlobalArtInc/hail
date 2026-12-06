@@ -18,6 +18,7 @@ use super::clock::Clock;
 use super::codes::{self, CodeError, CodeGrant, CodeParams, CodeRejection, ExchangeError};
 use super::jwt::{self, AUDIENCE, AccessClaims, EncodeError, Rejection, VerifiedAccess};
 use super::keys::{KeyError, KeyRing, Purge, Rotation, Signer};
+use super::lifetime;
 use super::metrics::{GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN, TokenMetrics};
 use super::opaque::{self, RandomError};
 use crate::profile;
@@ -433,8 +434,7 @@ impl TokenService {
     }
 
     fn lifetime(&self, policy_lifetime: Option<Duration>) -> Duration {
-        let configured = self.inner.settings.session_lifetime;
-        policy_lifetime.map_or(configured, |lifetime| lifetime.min(configured))
+        lifetime::capped(policy_lifetime, self.inner.settings.session_lifetime)
     }
 
     fn sliding_expiry(
@@ -443,8 +443,11 @@ impl TokenService {
         lifetime_end: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> OffsetDateTime {
-        let configured = created_at + self.inner.settings.session_lifetime;
-        let deadline = lifetime_end.map_or(configured, |end| end.min(configured));
+        let deadline = lifetime::deadline(
+            created_at,
+            self.inner.settings.session_lifetime,
+            lifetime_end,
+        );
         (now + self.inner.settings.refresh_ttl).min(deadline)
     }
 
@@ -676,8 +679,7 @@ impl TokenService {
         if !found.user_active || found.device_active == Some(false) {
             return Err(GrantError::Rejected("refresh_inactive"));
         }
-        let lifetime_end = sessions::lifetime_end(&mut *tx, &scope, session.id).await?;
-        let until = self.sliding_expiry(found.session.created_at, lifetime_end, now);
+        let until = self.sliding_expiry(found.session.created_at, found.lifetime_ends_at, now);
         sessions::extend(&mut *tx, &scope, session.id, until).await?;
         let details = json!({
             "grant": GRANT_REFRESH_TOKEN,
