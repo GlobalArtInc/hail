@@ -128,9 +128,12 @@ impl Actor {
         let keys: Vec<String> = self.applied.keys().cloned().collect();
         self.remove_lines(keys).await;
         complete &= kept.is_empty() && self.applied.is_empty();
-        if let Err(error) = self.cache.wipe(kept).await {
-            complete = false;
-            self.problem(format!("the profile cache cannot be cleared: {error}"));
+        match self.cache.wipe(kept).await {
+            Ok(()) => self.shared.history_purged(),
+            Err(error) => {
+                complete = false;
+                self.problem(format!("the profile cache cannot be cleared: {error}"));
+            }
         }
         self.loaded = None;
         self.entries.clear();
