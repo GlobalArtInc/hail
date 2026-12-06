@@ -1,5 +1,6 @@
 import copy
 import datetime
+import hashlib
 import sys
 import unittest
 from pathlib import Path
@@ -72,11 +73,16 @@ class RenderTest(unittest.TestCase):
         )
 
     def test_release_fills_in_the_team(self):
-        rendered = entitlements.render(template(), "release", TEAM)
-        self.assertEqual(rendered["keychain-access-groups"], [f"{TEAM}.dev.globalart.hail"])
-        self.assertEqual(rendered["com.apple.application-identifier"], f"{TEAM}.dev.globalart.hail")
-        self.assertEqual(rendered["com.apple.developer.team-identifier"], TEAM)
-        self.assertNotIn("$(", repr(rendered))
+        self.assertEqual(
+            entitlements.render(template(), "release", TEAM),
+            {
+                "com.apple.application-identifier": f"{TEAM}.dev.globalart.hail",
+                "com.apple.developer.team-identifier": TEAM,
+                "com.apple.security.device.audio-input": True,
+                "com.apple.security.network.client": True,
+                "keychain-access-groups": [f"{TEAM}.dev.globalart.hail"],
+            },
+        )
 
     def test_bad_input_is_refused(self):
         with self.assertRaises(ReleaseError):
@@ -118,6 +124,20 @@ class ProfileTest(unittest.TestCase):
         for data in broken:
             with self.assertRaises(ReleaseError):
                 entitlements.profile_team(data, NOW)
+
+
+class ProfileCertificateTest(unittest.TestCase):
+    def test_the_signing_certificate_must_be_in_the_profile(self):
+        data = {"DeveloperCertificates": [b"old certificate", b"signing certificate"]}
+        entitlements.check_profile_certificate(data, hashlib.sha1(b"signing certificate").hexdigest().upper())
+        for broken, sha1 in (
+            (data, hashlib.sha1(b"renewed certificate").hexdigest().upper()),
+            (data, hashlib.sha1(b"signing certificate").hexdigest()),
+            ({}, hashlib.sha1(b"signing certificate").hexdigest().upper()),
+            ({"DeveloperCertificates": ["signing certificate"]}, hashlib.sha1(b"signing certificate").hexdigest().upper()),
+        ):
+            with self.assertRaises(ReleaseError):
+                entitlements.check_profile_certificate(broken, sha1)
 
 
 if __name__ == "__main__":

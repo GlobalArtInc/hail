@@ -41,15 +41,18 @@ security list-keychains -d user -s "${searched[@]}"
 identity() {
   local policy="$1" kind="$2" found
   found="$(security find-identity -v -p "$policy" "$keychain" \
-    | sed -n "s/^ *[0-9]*) [0-9A-F]\{40\} \"\($kind: .* ($team_id)\)\"$/\1/p")"
+    | sed -n "s/^ *[0-9]*) \([0-9A-F]\{40\}\) \"\($kind: .* ($team_id)\)\"$/\1 \2/p")"
   if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
     echo "signing-setup: expected one \"$kind\" identity of team $team_id in the certificates" >&2
     exit 1
   fi
   printf '%s\n' "$found"
 }
-app_identity="$(identity codesigning "Developer ID Application")"
-installer_identity="$(identity basic "Developer ID Installer")"
+app="$(identity codesigning "Developer ID Application")"
+installer="$(identity basic "Developer ID Installer")"
+python3 "$here/release_tool.py" profile-certificate "$dir/profile.plist" "${app%% *}"
+app_identity="${app#* }"
+installer_identity="${installer#* }"
 
 {
   echo "HAIL_KEYCHAIN=$keychain"

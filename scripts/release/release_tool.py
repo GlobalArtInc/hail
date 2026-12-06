@@ -40,6 +40,10 @@ def command_profile(args) -> None:
     print(entitlements.profile_team(profile, now))
 
 
+def command_profile_certificate(args) -> None:
+    entitlements.check_profile_certificate(entitlements.load(Path(args.plist)), args.sha1)
+
+
 def command_same_plist(args) -> None:
     if entitlements.load(Path(args.expected)) != entitlements.load(Path(args.actual)):
         raise ReleaseError(f"{args.actual} differs from {args.expected}")
@@ -97,6 +101,11 @@ def parser() -> argparse.ArgumentParser:
     sub = commands.add_parser("profile")
     sub.add_argument("plist")
     sub.set_defaults(run=command_profile)
+
+    sub = commands.add_parser("profile-certificate")
+    sub.add_argument("plist")
+    sub.add_argument("sha1")
+    sub.set_defaults(run=command_profile_certificate)
 
     sub = commands.add_parser("same-plist")
     sub.add_argument("expected")

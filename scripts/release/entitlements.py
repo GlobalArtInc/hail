@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import plistlib
 import re
 from pathlib import Path
@@ -22,6 +23,7 @@ EXPECTED = {
 }
 RESTRICTED = (APP_ID_KEY, TEAM_KEY, GROUPS_KEY)
 TEAM_ID = re.compile(r"[A-Z0-9]{10}")
+SHA1 = re.compile(r"[0-9A-F]{40}")
 MODES = ("dry-run", "release")
 
 
@@ -58,12 +60,18 @@ def render(data: dict, mode: str, team_id: str | None) -> dict:
     if mode == "dry-run":
         if team_id is not None:
             raise ReleaseError("a dry run takes no team id")
-        return {key: value for key, value in data.items() if key not in RESTRICTED}
-    if mode != "release":
+        rendered = {key: value for key, value in data.items() if key not in RESTRICTED}
+        expected = {key: value for key, value in EXPECTED.items() if key not in RESTRICTED}
+    elif mode == "release":
+        if team_id is None or not TEAM_ID.fullmatch(team_id):
+            raise ReleaseError("a release needs a team id of ten upper-case letters or digits")
+        rendered = _substitute(data, team_id)
+        expected = _substitute(EXPECTED, team_id)
+    else:
         raise ReleaseError(f"unknown mode {mode!r}")
-    if team_id is None or not TEAM_ID.fullmatch(team_id):
-        raise ReleaseError("a release needs a team id of ten upper-case letters or digits")
-    return _substitute(data, team_id)
+    if rendered != expected:
+        raise ReleaseError(f"the {mode} entitlements differ from the reviewed set")
+    return rendered
 
 
 def _substitute(value, team_id: str):
@@ -116,3 +124,18 @@ def _group_matches(pattern, group: str) -> bool:
     if pattern.endswith(".*"):
         return group.startswith(pattern[:-1])
     return pattern == group
+
+
+def check_profile_certificate(profile: dict, sha1: str) -> None:
+    if not SHA1.fullmatch(sha1):
+        raise ReleaseError("the identity hash must be 40 upper-case hex digits")
+    certificates = profile.get("DeveloperCertificates")
+    if not isinstance(certificates, list) or not certificates:
+        raise ReleaseError("profile: DeveloperCertificates is missing")
+    if not all(isinstance(certificate, bytes) for certificate in certificates):
+        raise ReleaseError("profile: DeveloperCertificates holds something other than certificates")
+    if sha1 not in {hashlib.sha1(certificate).hexdigest().upper() for certificate in certificates}:
+        raise ReleaseError(
+            "profile: the Developer ID Application certificate is not in the profile; "
+            "regenerate the profile with this certificate and update MACOS_PROVISIONING_PROFILE"
+        )
