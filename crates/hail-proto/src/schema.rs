@@ -17,6 +17,7 @@ use crate::auth::{
 use crate::capabilities::Capability;
 use crate::credentials::CredentialsResponse;
 use crate::device::{Device, DeviceStatus, DeviceUpdate, HpkeSuite, Platform, PushRegistration};
+use crate::directory::{DirectoryEntry, DirectoryPage, DirectoryQuery};
 use crate::discovery::{
     AuthMethod, Branding, DiscoveryDocument, Endpoint, Endpoints, Flow, Issuer, MethodType,
 };
@@ -123,6 +124,7 @@ impl Modify for BearerScheme {
         crate::operations::device,
         crate::operations::update_device,
         crate::operations::events,
+        crate::operations::directory,
     ),
     components(schemas(
         Secret,
@@ -194,6 +196,9 @@ impl Modify for BearerScheme {
         EventEnvelope,
         EventType,
         EventsQuery,
+        DirectoryQuery,
+        DirectoryEntry,
+        DirectoryPage,
     ))
 )]
 struct ApiDocument;
@@ -256,6 +261,8 @@ pub fn generated_files() -> Vec<(String, String)> {
         ("device-update", pretty(&schema_for!(DeviceUpdate))),
         ("event-envelope", pretty(&schema_for!(EventEnvelope))),
         ("events-query", pretty(&schema_for!(EventsQuery))),
+        ("directory-query", pretty(&schema_for!(DirectoryQuery))),
+        ("directory-page", pretty(&schema_for!(DirectoryPage))),
     ];
     let mut files: Vec<(String, String)> = named
         .into_iter()

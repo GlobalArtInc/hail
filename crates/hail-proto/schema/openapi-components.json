@@ -597,6 +597,77 @@
       ],
       "type": "object"
     },
+    "DirectoryEntry": {
+      "properties": {
+        "department": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "DirectoryPage": {
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/components/schemas/DirectoryEntry"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "type": "object"
+    },
+    "DirectoryQuery": {
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "format": "int32",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "q": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "DirectorySettings": {
       "properties": {
         "enabled": {

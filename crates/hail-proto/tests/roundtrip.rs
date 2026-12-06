@@ -6,6 +6,7 @@ use hail_proto::auth::{
 };
 use hail_proto::credentials::CredentialsResponse;
 use hail_proto::device::{Device, DeviceUpdate};
+use hail_proto::directory::{DirectoryPage, DirectoryQuery};
 use hail_proto::discovery::DiscoveryDocument;
 use hail_proto::events::{EventEnvelope, EventsQuery};
 use hail_proto::problem::Problem;
@@ -88,6 +89,7 @@ json_cases! {
     device: "device" => Device,
     device_update: "device-update" => DeviceUpdate,
     event_envelope: "event-envelope" => EventEnvelope,
+    directory_page: "directory-page" => DirectoryPage,
 }
 
 #[test]
@@ -113,6 +115,16 @@ fn revoke_request_form() {
 #[test]
 fn events_query_form() {
     form_roundtrip::<EventsQuery>("events-query");
+}
+
+#[test]
+fn directory_query_form() {
+    form_roundtrip::<DirectoryQuery>("directory-query");
+    form_ignores_unknown_params::<DirectoryQuery>("directory-query");
+    let empty = DirectoryQuery::from_form("q=&limit=&cursor=").unwrap();
+    assert_eq!(empty, DirectoryQuery::default());
+    assert!(DirectoryQuery::from_form("q=a&q=b").is_err());
+    assert!(DirectoryQuery::from_form("limit=-1").is_err());
 }
 
 #[test]

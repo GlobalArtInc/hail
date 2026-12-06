@@ -5,6 +5,7 @@ use std::fs;
 
 use hail_proto::auth::{ChallengeRequest, TokenResponse};
 use hail_proto::credentials::CredentialsResponse;
+use hail_proto::directory;
 use hail_proto::discovery::DiscoveryDocument;
 use hail_proto::profile::Profile;
 use hail_proto::schema::{self, canonicalize};
@@ -110,6 +111,7 @@ fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
         ("/api/v1/me/device", "get"),
         ("/api/v1/me/device", "put"),
         ("/api/v1/events", "get"),
+        ("/api/v1/directory", "get"),
     ] {
         let operation = &document["paths"][path][method];
         assert_eq!(operation["security"], json!([{ "bearer": [] }]), "{path}");
@@ -151,6 +153,38 @@ fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
             "{status}"
         );
     }
+}
+
+#[test]
+fn openapi_states_the_directory_limits_and_refusals() {
+    let document = generated(schema::OPENAPI_FILE);
+    let operation = &document["paths"]["/api/v1/directory"]["get"];
+    for status in ["200", "400", "401", "429", "500", "503"] {
+        assert!(operation["responses"].get(status).is_some(), "{status}");
+    }
+    for status in ["429", "503"] {
+        let headers = &operation["responses"][status]["headers"];
+        assert!(headers.get("Retry-After").is_some(), "{status}");
+    }
+    let parameter = |name: &str| {
+        operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+    assert_eq!(
+        parameter("q")["schema"]["maxLength"],
+        json!(directory::MAX_QUERY_CHARS)
+    );
+    assert_eq!(
+        parameter("limit")["schema"]["maximum"],
+        json!(directory::MAX_LIMIT)
+    );
+    assert_eq!(parameter("limit")["schema"]["minimum"], json!(1));
+    assert_eq!(parameter("cursor")["in"], "query");
 }
 
 #[test]

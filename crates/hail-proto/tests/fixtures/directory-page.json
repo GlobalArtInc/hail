@@ -1,0 +1,18 @@
+{
+  "entries": [
+    {
+      "id": "0193a1b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b",
+      "name": "Priya Nair",
+      "email": "priya.nair@example.com",
+      "department": "Sales",
+      "extensions": ["2002", "2010"]
+    },
+    {
+      "id": "0193a1b2-7c4d-7e8f-9a0b-1c2d3e4f5a6c",
+      "name": "Ольга Смирнова",
+      "email": "olga@example.com",
+      "extensions": []
+    }
+  ],
+  "next_cursor": "AQBZXJ2"
+}
