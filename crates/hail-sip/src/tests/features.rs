@@ -1,4 +1,5 @@
 mod audio;
+mod audio_probe;
 mod audio_start;
 mod audio_support;
 mod dtmf;

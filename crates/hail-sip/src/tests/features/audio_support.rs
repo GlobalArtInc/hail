@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use super::support::{Bench, barrier, bench};
 use crate::runtime::configured;
 use crate::tests::Scratch;
-use crate::tests::peer::Peer;
+use crate::tests::peer::{Message, Peer};
+use crate::tests::until;
 use crate::*;
 
 const TONE: i16 = 8_000;
@@ -159,4 +160,48 @@ pub(crate) async fn failures(bench: &mut Bench) -> Vec<EngineEvent> {
         }
     }
     found
+}
+
+pub(crate) fn device_failures(seen: &[EngineEvent]) -> Vec<EngineEvent> {
+    seen.iter()
+        .filter(|event| matches!(event, EngineEvent::AudioDeviceFailed { .. }))
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn failed(call: CallId, role: AudioRole) -> EngineEvent {
+    EngineEvent::AudioDeviceFailed {
+        call,
+        role,
+        using_default: true,
+    }
+}
+
+pub(crate) fn reoffer(peer: &mut Peer, invite: &Message, direction: &str) {
+    let offer = peer.sdp(invite, direction, false);
+    let cseq = peer.request("INVITE", None, "", Some(("application/sdp", &offer)));
+    peer.next(|message| message.answers("INVITE") && message.status() == Some(200));
+    peer.request("ACK", Some(cseq), "", None);
+}
+
+pub(crate) async fn answered(
+    bench: &mut Bench,
+    peer: &mut Peer,
+    direction: &str,
+) -> (CallId, Message, Vec<EngineEvent>) {
+    let call = bench
+        .engine
+        .call(bench.account, &peer.uri())
+        .expect("queued")
+        .await
+        .expect("calling");
+    let invite = peer.next(|message| message.is("INVITE"));
+    peer.answer(&invite, direction, false);
+    peer.next(|message| message.is("ACK"));
+    let seen = until(&mut bench.events, |event| {
+        matches!(event, EngineEvent::CallState { call: id, state }
+            if *id == call && !matches!(state, CallState::Calling | CallState::Ringing | CallState::EarlyMedia))
+    })
+    .await;
+    (call, invite, seen)
 }

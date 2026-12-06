@@ -1,25 +1,12 @@
+use super::audio_support::answered;
 use super::audio_support::{
-    Heard, audio_bench, established, failures, files, hears, named, switch,
+    Files, Heard, audio_bench, device_failures, established, failed, failures, files, hears, named,
+    reoffer, switch,
 };
-use super::support::engine_contact;
+use super::support::{Bench, engine_contact};
 use crate::tests::peer::{Message, Peer};
 use crate::tests::{block_on, exclusive, until};
 use crate::*;
-
-fn device_failures(seen: &[EngineEvent]) -> Vec<EngineEvent> {
-    seen.iter()
-        .filter(|event| matches!(event, EngineEvent::AudioDeviceFailed { .. }))
-        .cloned()
-        .collect()
-}
-
-fn failed(call: CallId, role: AudioRole) -> EngineEvent {
-    EngineEvent::AudioDeviceFailed {
-        call,
-        role,
-        using_default: true,
-    }
-}
 
 #[test]
 fn a_new_call_whose_devices_cannot_open_starts_on_the_defaults() {
@@ -82,6 +69,10 @@ fn an_answered_call_whose_source_cannot_open_starts_on_the_default() {
         let Some(EngineEvent::IncomingCall { call, .. }) = seen.last().cloned() else {
             panic!("{seen:?}");
         };
+        assert!(
+            failures(&mut bench).await.is_empty(),
+            "nothing is opened while the call rings"
+        );
 
         bench
             .engine
@@ -101,13 +92,6 @@ fn an_answered_call_whose_source_cannot_open_starts_on_the_default() {
     });
 }
 
-fn reoffer(peer: &mut Peer, invite: &Message, direction: &str) {
-    let offer = peer.sdp(invite, direction, false);
-    let cseq = peer.request("INVITE", None, "", Some(("application/sdp", &offer)));
-    peer.next(|message| message.answers("INVITE") && message.status() == Some(200));
-    peer.request("ACK", Some(cseq), "", None);
-}
-
 #[test]
 fn a_source_chosen_while_held_keeps_the_player_on_its_own_device() {
     let _guard = exclusive();
@@ -122,28 +106,57 @@ fn a_source_chosen_while_held_keeps_the_player_on_its_own_device() {
             failures(&mut bench).await,
             vec![failed(call, AudioRole::Playback)]
         );
-
-        reoffer(&mut peer, &invite, "sendonly");
-        until(&mut bench.events, |event| {
-            matches!(event, EngineEvent::CallState { call: id, state: CallState::Held { .. } } if *id == call)
-        })
-        .await;
-        switch(&bench.engine, AudioRole::Capture, named(&files.tone)).await;
-        std::fs::remove_file(&files.sink).expect("the default sink was open");
-
-        reoffer(&mut peer, &invite, "inactive");
-        reoffer(&mut peer, &invite, "sendrecv");
-        until(&mut bench.events, |event| {
-            matches!(event, EngineEvent::CallState { call: id, state } if *id == call && !matches!(state, CallState::Held { .. }))
-        })
-        .await;
-        assert!(
-            files.sink.is_file(),
-            "the player came back on the default sink"
-        );
-        assert!(hears(&peer, Heard::Tone), "the chosen source is sent");
-        assert!(failures(&mut bench).await.is_empty());
-        assert!(established(&bench, call).await);
-        bench.engine.shutdown().await;
+        choose_source_while_held(&mut bench, &mut peer, &files, call, &invite).await;
     });
+}
+
+#[test]
+fn a_source_chosen_while_held_keeps_the_player_on_the_default_it_started_on() {
+    let _guard = exclusive();
+    let files = files();
+    let mut bench = audio_bench(&files);
+    let mut peer = Peer::new("2002");
+    let unwritable = files.scratch.0.join("absent").join("sink.wav");
+    block_on(async {
+        switch(&bench.engine, AudioRole::Playback, named(&unwritable)).await;
+        let (call, invite, seen) = answered(&mut bench, &mut peer, "sendrecv").await;
+        assert_eq!(
+            device_failures(&seen),
+            vec![failed(call, AudioRole::Playback)],
+            "{seen:?}"
+        );
+        choose_source_while_held(&mut bench, &mut peer, &files, call, &invite).await;
+    });
+}
+
+async fn choose_source_while_held(
+    bench: &mut Bench,
+    peer: &mut Peer,
+    files: &Files,
+    call: CallId,
+    invite: &Message,
+) {
+    reoffer(peer, invite, "sendonly");
+    until(&mut bench.events, |event| {
+        matches!(event, EngineEvent::CallState { call: id, state: CallState::Held { .. } } if *id == call)
+    })
+    .await;
+    switch(&bench.engine, AudioRole::Capture, named(&files.tone)).await;
+    std::fs::remove_file(&files.sink).expect("the default sink was open");
+
+    reoffer(peer, invite, "inactive");
+    reoffer(peer, invite, "sendrecv");
+    let resumed = until(&mut bench.events, |event| {
+        matches!(event, EngineEvent::CallState { call: id, state } if *id == call && !matches!(state, CallState::Held { .. }))
+    })
+    .await;
+    assert!(device_failures(&resumed).is_empty(), "{resumed:?}");
+    assert!(
+        files.sink.is_file(),
+        "the player came back on the default sink"
+    );
+    assert!(hears(peer, Heard::Tone), "the chosen source is sent");
+    assert!(failures(bench).await.is_empty());
+    assert!(established(bench, call).await);
+    bench.engine.shutdown().await;
 }
