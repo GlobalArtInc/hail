@@ -6,7 +6,7 @@ const BY_CODE: Readonly<Record<string, MessageKey>> = {
   last_admin: 'console.common.last_admin',
   precondition_failed: 'console.common.conflict',
   precondition_required: 'console.common.conflict',
-  conflict: 'console.common.conflict',
+  conflict: 'console.common.state_conflict',
   forbidden: 'console.common.forbidden',
   csrf_invalid: 'console.common.csrf_invalid',
   unauthenticated: 'console.common.session_expired',
@@ -18,6 +18,10 @@ const BY_CODE: Readonly<Record<string, MessageKey>> = {
   email_taken: 'console.common.email_taken',
   group_name_taken: 'console.common.group_name_taken',
   last_auth_method: 'console.methods.last_error',
+  sip_server_in_use: 'console.common.sip_server_in_use',
+  assignment_exists: 'console.common.assignment_exists',
+  bad_request: 'console.common.bad_request',
+  validation_failed: 'console.common.validation_failed',
 };
 
 const STALE_CODES: readonly string[] = ['precondition_failed', 'precondition_required'];
