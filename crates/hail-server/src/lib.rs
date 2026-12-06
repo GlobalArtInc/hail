@@ -10,6 +10,7 @@ pub mod events;
 pub mod healthcheck;
 pub mod http;
 pub mod i18n;
+pub mod landing;
 pub mod logging;
 pub mod metrics;
 pub mod oauth;

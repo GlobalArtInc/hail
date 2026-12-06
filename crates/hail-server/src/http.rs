@@ -17,6 +17,7 @@ use crate::admin::{Console, ConsoleSettings};
 use crate::api::{self, CredentialsApi, CredentialsMetrics};
 use crate::discovery::{self, DiscoveryState};
 use crate::events::{self, Events};
+use crate::landing;
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
 use crate::tokens::TokenMetrics;
@@ -131,6 +132,7 @@ impl FromRef<AppState> for DiscoveryState {
 
 fn base_routes(serve_metrics: bool) -> Router<AppState> {
     let router = Router::new()
+        .route(landing::LANDING_PATH, get(landing::landing))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route(discovery::DISCOVERY_PATH, get(discovery::discovery));
