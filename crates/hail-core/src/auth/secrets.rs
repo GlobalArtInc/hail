@@ -4,7 +4,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+const ACCOUNT_DOMAIN: &[u8] = b"hail.secret-key.v1";
+pub(crate) const ACCOUNT_HASH_LEN: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SecretKind {
@@ -60,9 +64,52 @@ impl SecretKey {
     }
 
     pub fn account(&self) -> String {
-        match &self.subject {
-            Some(subject) => format!("{} {} {}", self.kind.as_str(), self.issuer, subject),
-            None => format!("{} {}", self.kind.as_str(), self.issuer),
+        let mut hash = Sha256::new();
+        hash.update(ACCOUNT_DOMAIN);
+        hash.update([0]);
+        hash.update(self.issuer.as_bytes());
+        if let Some(subject) = &self.subject {
+            hash.update([0]);
+            hash.update(subject.as_bytes());
+        }
+        let mut account = String::with_capacity(self.kind.as_str().len() + 1 + ACCOUNT_HASH_LEN);
+        account.push_str(self.kind.as_str());
+        account.push('.');
+        for byte in &hash.finalize()[..ACCOUNT_HASH_LEN / 2] {
+            account.push(char::from(HEX[usize::from(byte >> 4)]));
+            account.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        account
+    }
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum StoreUnavailable {
+    #[error("the app is not entitled to use the keychain")]
+    MissingEntitlement,
+    #[error("no keychain is available")]
+    NoKeychain,
+    #[error("no session bus is reachable")]
+    NoSessionBus,
+    #[error("no secret service is running on the session bus")]
+    NoSecretService,
+    #[error("the secret service has no default collection")]
+    NoDefaultCollection,
+    #[error("this platform has no supported secret store")]
+    UnsupportedPlatform,
+}
+
+impl StoreUnavailable {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingEntitlement => "missing_entitlement",
+            Self::NoKeychain => "no_keychain",
+            Self::NoSessionBus => "no_session_bus",
+            Self::NoSecretService => "no_secret_service",
+            Self::NoDefaultCollection => "no_default_collection",
+            Self::UnsupportedPlatform => "unsupported_platform",
         }
     }
 }
@@ -70,9 +117,15 @@ impl SecretKey {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SecretStoreError {
     #[error("the secret store is unavailable: {0}")]
-    Unavailable(String),
+    Unavailable(StoreUnavailable),
+    #[error("the secret store is locked")]
+    Locked,
+    #[error("access to the secret store was denied")]
+    Denied,
+    #[error("the secret store failed with status {0}")]
+    Status(i32),
     #[error("the secret store failed: {0}")]
-    Failed(String),
+    Failed(&'static str),
 }
 
 pub trait SecretStore: Send + Sync {
@@ -131,7 +184,7 @@ where
     let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || work(store.as_ref()))
         .await
-        .map_err(|_| SecretStoreError::Failed("the secret store task stopped".to_owned()))?
+        .map_err(|_| SecretStoreError::Failed("the secret store task stopped"))?
 }
 
 pub(crate) async fn load(

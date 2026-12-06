@@ -62,3 +62,50 @@ Commit sign-off:
 ```
 .github/scripts/dco-check.sh origin/main..HEAD
 ```
+
+## Manual secret store tests
+
+CI cannot reach the real OS secret stores, so these checks are run by hand (ADR-6).
+
+Ignored tests in `hail-core`:
+
+- Linux, Secret Service: needs `dbus-run-session` and `gnome-keyring`. The keyring password must not
+  be empty: with an empty one no login keyring is created and the test fails with
+  `NoDefaultCollection`. A temporary `XDG_DATA_HOME` keeps the test away from your own keyrings.
+
+  ```
+  export XDG_DATA_HOME="$(mktemp -d)" && mkdir -p "$XDG_DATA_HOME/keyrings"
+  dbus-run-session -- sh -c 'printf hail-test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && HAIL_TEST_SECRET_SERVICE=1 cargo test -p hail-core --lib -- --ignored a_running_secret_service_keeps_the_contract'
+  ```
+
+- Linux, Secret Service that fails to start: needs `dbus-daemon` on `PATH`. The test starts its own
+  bus whose Secret Service activation runs `/bin/false` and expects `NoSecretService`.
+
+  ```
+  cargo test -p hail-core --lib -- --ignored a_secret_service_that_fails_to_start_is_unavailable
+  ```
+
+- macOS, data protection keychain: the test binary must be signed with a `keychain-access-groups`
+  entitlement backed by a provisioning profile, which means an app-like bundle with an embedded
+  profile. Unsigned and ad-hoc signed binaries get `MissingEntitlement`. Run the signed binary with
+  `HAIL_TEST_KEYCHAIN=1` and `--ignored the_data_protection_keychain_keeps_the_contract_on_a_signed_build`.
+
+- macOS, login keychain: in a desktop session with an unlocked login keychain run
+  `HAIL_TEST_LOGIN_KEYCHAIN=1 cargo test -p hail-core --lib -- --ignored the_login_keychain_keeps_the_contract`.
+  Afterwards `security find-generic-password -s dev.globalart.hail.test` finds nothing.
+
+End-to-end checks once the sign-in screens (D2), `hail-cli` (C12) and packaging (D8) use the store:
+
+1. `pnpm tauri dev` with no settings: sign-in works, the `Ephemeral` banner shows, after a restart the
+   app asks to sign in again, and Keychain Access has no item whose service starts with
+   `dev.globalart.hail`.
+2. `HAIL_SECRET_STORE=login-keychain pnpm tauri dev`: sign-in survives a restart; Keychain Access shows
+   an item under `dev.globalart.hail.dev` whose account is `{kind}.{32 hex digits}`; after a rebuild
+   macOS asks for access to it. Clean up with `security delete-generic-password -s dev.globalart.hail.dev`
+   until it finds nothing.
+3. `hail-cli` with and without `--secret-store login-keychain`: the JSON names the backend, and without
+   the flag it is `ephemeral` with the reason `missing_entitlement`.
+4. The D8 build on a clean Mac: the backend is the data protection keychain and sign-in survives a
+   restart.
+5. Before D8: an App ID with the keychain sharing capability and a Developer ID provisioning profile
+   carrying `keychain-access-groups` exist in Apple Developer.

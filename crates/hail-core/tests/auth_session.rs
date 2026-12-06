@@ -10,7 +10,7 @@ use auth_support::{
 };
 use hail_core::auth::{
     AuthClient, AuthError, ChallengeProgress, ManualClock, SecretKey, SecretKind, SecretStore,
-    SecretStoreError, Session, Transport,
+    SecretStoreError, Session, StoreUnavailable, Transport,
 };
 use hail_proto::Secret;
 use hail_proto::auth::OAuthErrorCode;
@@ -183,7 +183,7 @@ impl SecretStore for RefusingStore {
     }
 
     fn save(&self, _: &SecretKey, _: &Secret) -> Result<(), SecretStoreError> {
-        Err(SecretStoreError::Unavailable("no keychain".to_owned()))
+        Err(SecretStoreError::Unavailable(StoreUnavailable::NoKeychain))
     }
 
     fn delete(&self, _: &SecretKey) -> Result<(), SecretStoreError> {
@@ -218,7 +218,7 @@ async fn a_sign_in_that_cannot_store_its_refresh_token_fails() {
     assert_eq!(
         refused,
         Some(AuthError::SecretStore(SecretStoreError::Unavailable(
-            "no keychain".to_owned()
+            StoreUnavailable::NoKeychain
         )))
     );
     let revokes = lock(&harness.server.fake.revokes).clone();

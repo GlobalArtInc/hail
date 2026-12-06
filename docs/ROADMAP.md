@@ -92,7 +92,7 @@ Risk: **N** native/FFI, **C** concurrency/realtime, **S** security, **—** none
 | ID | Slice | Depends | Done when | Risk | Agent |
 |---|---|---|---|---|---|
 | C1 | Core skeleton: runtime ownership, event bus to UIs, SQLite store and migrations, settings | F2 | Event bus delivers in order; store migrates from empty | — | coder-pro |
-| C2 | Secret store wrapper over macOS Keychain (Linux Secret Service for CI); refuses to persist without a store | C1 | Works on macOS; headless Linux without the service → explicit error | S, N | coder-opus |
+| C2 | Secret store over the macOS data protection keychain and the Linux Secret Service behind `auth::SecretStore`; `open_secret_store` with `Auto`, `LoginKeychain` and `Memory` reports its backend; `Auto` without a store keeps secrets in memory (`Ephemeral`) and never writes a file (ADR-6) | C1 | Data protection keychain in the signed build (checked in D8); explicit `LoginKeychain` in unsigned builds; `Auto` never writes to a file keychain; headless Linux without the service → `Ephemeral` with the reason | S, N | coder-opus |
 | C3 | baresip + libre vendored build for macOS (arm64, x86_64) and Linux with the stage 1 module set; licence notices | F1 | Static library builds in CI; module list asserted at start; notices generated | N | coder-opus |
 | C4 | SIP engine wrapper: dedicated libre thread, command queue, bounded event channel; accounts, register, call, answer, hang up, hold, DTMF (3 modes), REFER blind and attended | C3, F3 | Against lab Asterisk with file audio: every operation; clean shutdown with live calls; no baresip pointer leaves the thread | N, C | coder-opus (xhigh) |
 | C5 | Call model reducer: lines, call waiting, hold rules, transfer orchestration, DND | C4 | Recorded event sequences replayed; no I/O in the module | — | coder-pro |
@@ -104,20 +104,20 @@ Risk: **N** native/FFI, **C** concurrency/realtime, **S** security, **—** none
 | C9 | macOS audio devices: enumeration, hot-plug, separate capture/playback/ring devices, switch mid-call | C4 | Unplugging the active device mid-call moves audio to the default device without dropping the call (manual check, recorded in the PR) | N | coder-opus |
 | C10 | Local call history; directory search client | C5, C7 | Answered, missed, outgoing entries; search hits lab server | — | coder-pro |
 | C11 | Diagnostics: tracing with redaction, SIP trace toggle with 24 h expiry, live call stats, export bundle | C4 | Redaction test with Authorization headers, `a=crypto`, tokens; bundle contains none | S | coder-opus |
-| C12 | `hail-cli` headless client (Linux and macOS): sign-in, list accounts, call, answer, DTMF, transfer; JSON output | C5, C7 | Scriptable call between two `hail-cli` instances through lab Asterisk | — | coder-pro |
+| C12 | `hail-cli` headless client (Linux and macOS): sign-in, list accounts, call, answer, DTMF, transfer; JSON output; `--secret-store auto\|login-keychain\|memory` (or `HAIL_SECRET_STORE`) and the secret store backend in the JSON | C5, C7 | Scriptable call between two `hail-cli` instances through lab Asterisk; the JSON names the backend, `Ephemeral` with its reason | — | coder-pro |
 
 ### macOS app
 
 | ID | Slice | Depends | Done when | Risk | Agent |
 |---|---|---|---|---|---|
 | D1 | Tauri shell: bridge to core, menu bar item, single instance, main and incoming-call windows, i18n scaffold | C1 | Second launch focuses the first | — | coder-pro |
-| D2 | First run and sign-in screens: address/e-mail, method picker, generic challenge form, browser waiting, dev-server banner, errors | D1, C6 | Both flows work against the lab server; server domain visible on every sign-in screen | — | coder-pro |
+| D2 | First run and sign-in screens: address/e-mail, method picker, generic challenge form, browser waiting, dev-server banner, secret store banner for `Ephemeral` and `LoginKeychain`, errors | D1, C6 | Both flows work against the lab server; server domain visible on every sign-in screen; an unsigned `tauri dev` build shows the `Ephemeral` banner and asks to sign in after a restart | — | coder-pro |
 | D3 | Dialer, active call with line cards, hold, mute, keypad, transfer flow, incoming-call window | D1, C5 | All stage 1 call operations from the UI against lab Asterisk | — | coder-pro |
 | D4 | Settings: accounts (provisioned locked, manual editable), audio devices with level meter and test tone, about | D1, C8, C9 | Device changes apply mid-call | — | coder-pro |
 | D5 | History, directory, favourites, MWI badge | D1, C10 | Call back from history works | — | coder |
 | D6 | URI handlers `tel:`, `sip:`, `sips:`, `callto:` on macOS; strict parser in core; pre-fill, never auto-dial | D3 | Fuzzed parser; malformed URIs rejected; a link in a browser pre-fills the dialer | S | coder-opus |
 | D7 | Diagnostics screen and export | C11, D1 | Live stats update every second during a call | — | coder-pro |
-| D8 | macOS packaging: notarised DMG and PKG, signed updater manifest, release workflow | D1 | Clean-machine install without Gatekeeper warnings; keys only in CI secrets | S | coder-opus |
+| D8 | macOS packaging: notarised DMG and PKG, signed updater manifest, release workflow; keychain: `keychain-access-groups` entitlement, Developer ID provisioning profile embedded in the app, `kSecAttrAccessGroup` in every keychain query (ADR-6) | D1 | Clean-machine install without Gatekeeper warnings; keys only in CI secrets; the release build opens the data protection keychain and sign-in survives a restart | S | coder-opus |
 
 ### Tests and spike
 
