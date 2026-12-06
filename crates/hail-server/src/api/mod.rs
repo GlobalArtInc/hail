@@ -1,5 +1,6 @@
 mod credentials;
 mod device;
+mod directory;
 mod profile;
 
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::profile::ProfileSettings;
 use crate::tokens::TokenService;
 
 pub use credentials::{CredentialsApi, CredentialsMetrics, STORE_TIMEOUT};
+pub use directory::{DIRECTORY_PATH, DirectoryApi, DirectorySettings, router as directory_router};
 
 pub const DEVICE_PATH: &str = "/api/v1/me/device";
 pub const PROFILE_PATH: &str = "/api/v1/me/profile";
@@ -91,6 +93,10 @@ where
         ))
         .layer(middleware::map_response(no_store_on_failure))
         .with_state(state);
+    let directory = directory::router(
+        tokens.clone(),
+        DirectoryApi::new(&DirectorySettings::default()),
+    );
     let delivery = Router::new()
         .route(
             CREDENTIALS_PATH,
@@ -106,5 +112,5 @@ where
             settings,
             api: credentials,
         });
-    device.merge(profile).merge(delivery)
+    device.merge(profile).merge(directory).merge(delivery)
 }

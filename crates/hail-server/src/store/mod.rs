@@ -5,6 +5,7 @@ pub mod auth_methods;
 pub mod authorization_codes;
 pub mod console_sessions;
 pub mod devices;
+pub mod directory;
 mod error;
 pub mod events;
 pub mod groups;
