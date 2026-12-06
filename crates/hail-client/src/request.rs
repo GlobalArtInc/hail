@@ -3,22 +3,31 @@ use std::collections::BTreeMap;
 use hail_core::accounts::ManualAccountInput;
 use hail_proto::profile::{Srtp, Transport};
 use serde::Deserialize;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use crate::secret_text::SecretText;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
 pub enum Request {
+    #[serde(deserialize_with = "no_args")]
     CoreStatus,
     SigninDiscover(SigninDiscover),
     SigninChooseMethod(SigninChooseMethod),
     SigninAnswer(SigninAnswer),
+    #[serde(deserialize_with = "no_args")]
     SigninBack,
+    #[serde(deserialize_with = "no_args")]
     SigninCancel,
+    #[serde(deserialize_with = "no_args")]
     SigninRestart,
+    #[serde(deserialize_with = "no_args")]
     SigninSkip,
+    #[serde(deserialize_with = "no_args")]
     SessionSignOut,
+    #[serde(deserialize_with = "no_args")]
     SessionAckRevoked,
+    #[serde(deserialize_with = "no_args")]
     AccountsRetry,
     ManualCreate(ManualInput),
     ManualUpdate(ManualUpdate),
@@ -40,12 +49,44 @@ pub enum Request {
     CallSetDnd(Toggle),
     AudioSelect(AudioSelect),
     DiagnosticsSetTrace(Toggle),
+    #[serde(deserialize_with = "no_args")]
     DiagnosticsExport,
     HistoryPage(HistoryPage),
     HistoryDelete(AccountRef),
+    #[serde(deserialize_with = "no_args")]
     HistoryClear,
+    #[serde(deserialize_with = "no_args")]
     HistoryMarkSeen,
     DirectorySearch(DirectorySearch),
+}
+
+struct NoArgs;
+
+impl<'de> Visitor<'de> for NoArgs {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("no arguments, null or an empty object")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        match map.next_key::<IgnoredAny>()? {
+            None => Ok(()),
+            Some(_) => Err(serde::de::Error::custom("this command takes no arguments")),
+        }
+    }
+}
+
+fn no_args<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    deserializer.deserialize_any(NoArgs)
 }
 
 #[derive(Debug, Deserialize)]
@@ -228,6 +269,20 @@ mod tests {
             "args": { "role": "ring", "device": "default", "volume": 3 }
         }));
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_command_without_arguments_takes_null_or_an_empty_object_only() {
+        for args in [json!(null), json!({})] {
+            let request: Request =
+                serde_json::from_value(json!({ "cmd": "signin_back", "args": args })).unwrap();
+            assert!(matches!(request, Request::SigninBack), "{args}");
+        }
+        for args in [json!({ "force": true }), json!([]), json!("x"), json!(0)] {
+            let refused =
+                serde_json::from_value::<Request>(json!({ "cmd": "accounts_retry", "args": args }));
+            assert!(refused.is_err(), "{args}");
+        }
     }
 
     #[test]
