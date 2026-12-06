@@ -16,6 +16,7 @@ mod session;
 mod sign_in;
 mod user_actions;
 mod user_create;
+mod user_update;
 mod users;
 mod validate;
 mod views;
@@ -121,7 +122,7 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::get(USERS_PATH, admin, users::list),
         AdminRoute::post(USERS_PATH, admin, user_create::create),
         AdminRoute::get(USER_PATH, admin, users::show),
-        AdminRoute::new(Method::PATCH, USER_PATH, admin, users::update),
+        AdminRoute::new(Method::PATCH, USER_PATH, admin, user_update::update),
         AdminRoute::post(USER_DISABLE_PATH, admin, user_actions::disable),
         AdminRoute::post(USER_ENABLE_PATH, admin, user_actions::enable),
         AdminRoute::post(USER_UNLOCK_PATH, admin, user_actions::unlock),
