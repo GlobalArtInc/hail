@@ -345,8 +345,13 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 | `POST /policies/org/preview`, `/policies/groups/{id}/preview`, `/policies/users/{id}/preview` | `PolicyLayerInput` | `PolicyLayer` (nothing saved) |
 
 - `settings` holds only the keys this layer sets; an absent key means "inherit". `locked_keys` lists the keys
-  this layer locks for the layers below it. `PUT` replaces both. A layer that was never saved reads as
-  empty with an ETag for version 0.
+  this layer locks for the layers below it. `PUT` replaces both for the keys of this section only:
+  profile keys and locks the API does not show (`recording`, `manual_account_domains`, other codec
+  contexts, a lock on all of `codecs`, and the like) are kept as stored, and `preview` merges them the
+  same way. A lock on all of `codecs` also reads as a lock on `codecs.desktop.audio` and stays until it is
+  removed outside this API. A `PUT` that changes nothing stored keeps the version and the ETag and writes
+  no audit event. A layer that was never saved reads as empty with an ETag for version 0. Errors come in
+  the order `428`, `400`, `404`, `412`, `422`.
 - `effective` is the merge as seen at this layer: organisation for `org`; organisation and this group for a
   group layer; organisation, the user's groups (sorted by name, then ID, byte by byte) and the user for a
   user layer. For every key it gives `value`, `source` (`default`, or the layer that set it) and `locked_by`

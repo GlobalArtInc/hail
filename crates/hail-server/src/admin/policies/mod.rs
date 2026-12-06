@@ -1,4 +1,5 @@
 mod input;
+mod stored;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -8,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use hail_proto::admin::{PolicyKey, PolicyLayer as LayerBody, PolicyScope};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -21,7 +22,8 @@ use super::request::{
 use crate::profile::{GroupLayer, LayerSource, PolicyLayer, PolicyLayers, layers_from};
 use crate::store::policies::{self, PolicyScope as StoredScope};
 use crate::store::{OrgScope, StoreError, audit, groups, users};
-use input::{LayerDraft, from_stored, parse_layer, to_stored, value_of};
+use input::{LayerDraft, from_stored, parse_layer, value_of};
+use stored::{combine, unchanged};
 use view::{Names, view};
 
 pub const ORG_PATH: &str = "/api/v1/admin/policies/org";
@@ -138,13 +140,18 @@ async fn upper_layers(
     }
 }
 
+fn lifetime_days(state: &AdminState) -> u32 {
+    u32::try_from(state.tokens.settings().session_lifetime.whole_days()).unwrap_or(u32::MAX)
+}
+
 fn layer_body(
     resolved: &Resolved,
     mut layers: PolicyLayers,
-    own: &LayerDraft,
     own_stored: PolicyLayer,
     version: i64,
+    lifetime_days: u32,
 ) -> LayerBody {
+    let own = from_stored(&own_stored.settings, &own_stored.locked_keys);
     let mut names = Names {
         groups: layers
             .groups
@@ -168,22 +175,14 @@ fn layer_body(
             layers.user = Some(own_stored);
         }
     }
-    let computed = view(&layers, &names, resolved.target.source());
+    let computed = view(&layers, &names, resolved.target.source(), lifetime_days);
     LayerBody {
         scope: resolved.scope(),
-        settings: own.settings.clone(),
         locked_keys: own.locked_keys(),
+        settings: own.settings,
         effective: computed.effective,
         ignored: computed.ignored,
         etag: resolved.target.etag(version),
-    }
-}
-
-fn draft_layer(draft: &LayerDraft) -> PolicyLayer {
-    let (settings, locked_keys) = to_stored(draft);
-    PolicyLayer {
-        settings,
-        locked_keys,
     }
 }
 
@@ -207,30 +206,35 @@ async fn read_layer(
     state: &AdminState,
     scope: &OrgScope,
     target: Target,
-    draft: Option<&LayerDraft>,
+    draft: Option<&Map<String, Value>>,
 ) -> Result<Outcome, StoreError> {
     let mut tx = state.tokens.pool().begin_with(SNAPSHOT).await?;
     let Some(resolved) = resolve(&mut tx, scope, target).await? else {
         return Ok(Outcome::Refused(Problem::not_found()));
     };
+    let draft = match draft.map(parse_layer).transpose() {
+        Ok(draft) => draft,
+        Err(errors) => return Ok(Outcome::Refused(Problem::validation(errors))),
+    };
     let stored = policies::find(&mut *tx, scope, target.stored()).await?;
     let layers = upper_layers(&mut tx, scope, target).await?;
     tx.commit().await?;
     let version = stored.as_ref().map_or(0, |policy| policy.version);
-    let body = match draft {
-        Some(draft) => layer_body(&resolved, layers, draft, draft_layer(draft), version),
-        None => {
-            let (settings, locked_keys) = stored
-                .map(|policy| (policy.settings, policy.locked_keys))
-                .unwrap_or_else(|| (json!({}), Vec::new()));
-            let own = from_stored(&settings, &locked_keys);
-            let own_stored = PolicyLayer {
-                settings,
-                locked_keys,
-            };
-            layer_body(&resolved, layers, &own, own_stored, version)
-        }
+    let current = stored.map_or_else(
+        || PolicyLayer {
+            settings: json!({}),
+            locked_keys: Vec::new(),
+        },
+        |policy| PolicyLayer {
+            settings: policy.settings,
+            locked_keys: policy.locked_keys,
+        },
+    );
+    let own_stored = match &draft {
+        Some(draft) => combine(&current, draft),
+        None => current,
     };
+    let body = layer_body(&resolved, layers, own_stored, version, lifetime_days(state));
     Ok(Outcome::Done(Box::new(body)))
 }
 
@@ -270,7 +274,7 @@ async fn write_layer(
     request_id: RequestId,
     target: Target,
     headers: &HeaderMap,
-    draft: &LayerDraft,
+    body: &Map<String, Value>,
 ) -> Result<Outcome, StoreError> {
     let scope = &context.scope;
     let mut tx = state.tokens.pool().begin().await?;
@@ -285,15 +289,39 @@ async fn write_layer(
     if let Err(problem) = if_match(headers, &target.etag(current.version)) {
         return Ok(Outcome::Refused(problem));
     }
-    let before = from_stored(&current.settings, &current.locked_keys);
-    let (settings, locked_keys) = to_stored(draft);
-    let saved = policies::replace(&mut tx, scope, current.id, &settings, &locked_keys).await?;
+    let draft = match parse_layer(body) {
+        Ok(draft) => draft,
+        Err(errors) => return Ok(Outcome::Refused(Problem::validation(errors))),
+    };
+    let before = PolicyLayer {
+        settings: current.settings,
+        locked_keys: current.locked_keys,
+    };
+    let next = combine(&before, &draft);
+    let days = lifetime_days(state);
+    if unchanged(&before, &next) {
+        let layers = upper_layers(&mut tx, scope, target).await?;
+        tx.rollback().await?;
+        let body = layer_body(&resolved, layers, before, current.version, days);
+        return Ok(Outcome::Done(Box::new(body)));
+    }
+    let saved = policies::replace(
+        &mut tx,
+        scope,
+        current.id,
+        &next.settings,
+        &next.locked_keys,
+    )
+    .await?;
     let event = admin_event(
         context,
         request_id,
         POLICY_UPDATED,
         format!("policy:{}", target.label()),
-        diff(&before, draft),
+        diff(
+            &from_stored(&before.settings, &before.locked_keys),
+            &from_stored(&saved.settings, &saved.locked_keys),
+        ),
         json!({}),
     );
     audit::append(&mut *tx, scope, &event).await?;
@@ -302,7 +330,7 @@ async fn write_layer(
         settings: saved.settings,
         locked_keys: saved.locked_keys,
     };
-    let body = layer_body(&resolved, layers, draft, own_stored, saved.version);
+    let body = layer_body(&resolved, layers, own_stored, saved.version, days);
     tx.commit().await?;
     Ok(Outcome::Done(Box::new(body)))
 }
@@ -323,12 +351,14 @@ async fn show(
     )
 }
 
-async fn draft_of(headers: &HeaderMap, body: Body) -> Result<LayerDraft, Problem<'static>> {
-    let value = json_body(headers, body).await?;
-    let Value::Object(map) = value else {
-        return Err(Problem::bad_request("The body must be a JSON object"));
-    };
-    parse_layer(&map).map_err(Problem::validation)
+async fn object_of(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Map<String, Value>, Problem<'static>> {
+    match json_body(headers, body).await? {
+        Value::Object(map) => Ok(map),
+        _ => Err(Problem::bad_request("The body must be a JSON object")),
+    }
 }
 
 async fn preview(
@@ -339,7 +369,7 @@ async fn preview(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
-    let draft = match draft_of(headers, body).await {
+    let draft = match object_of(headers, body).await {
         Ok(draft) => draft,
         Err(problem) => return problem.respond(request_id),
     };
@@ -364,7 +394,7 @@ async fn save(
     if let Err(problem) = require_if_match(headers) {
         return problem.respond(request_id);
     }
-    let draft = match draft_of(headers, body).await {
+    let draft = match object_of(headers, body).await {
         Ok(draft) => draft,
         Err(problem) => return problem.respond(request_id),
     };

@@ -280,6 +280,59 @@ fn cases() -> Vec<Case> {
             ignored: json!([{"key": "codecs.desktop.audio", "locked_by": org_scope()}]),
         },
         Case {
+            name: "a key locked by the organisation and a group names the organisation",
+            layers: only(
+                Some(layer(json!({"srtp_required": true}), &["srtp_required"])),
+                vec![group(
+                    SALES,
+                    "Sales",
+                    json!({"srtp_required": true}),
+                    &["srtp_required"],
+                )],
+                Some(layer(json!({"srtp_required": false}), &[])),
+            ),
+            target: LayerSource::User,
+            key: "srtp_required",
+            value: json!(true),
+            source: org_scope(),
+            locked_by: org_scope(),
+            ignored: json!([{"key": "srtp_required", "locked_by": org_scope()}]),
+        },
+        Case {
+            name: "a whole codecs lock above a group's desktop lock names the organisation",
+            layers: only(
+                Some(layer(json!({}), &["codecs"])),
+                vec![group(SALES, "Sales", json!({}), &["codecs.desktop"])],
+                Some(layer(
+                    json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                    &[],
+                )),
+            ),
+            target: LayerSource::User,
+            key: "codecs.desktop.audio",
+            value: json!(["opus", "pcmu", "pcma"]),
+            source: default_source(),
+            locked_by: org_scope(),
+            ignored: json!([{"key": "codecs.desktop.audio", "locked_by": org_scope()}]),
+        },
+        Case {
+            name: "a desktop lock above a group's whole codecs lock names the organisation",
+            layers: only(
+                Some(layer(json!({}), &["codecs.desktop"])),
+                vec![group(SALES, "Sales", json!({}), &["codecs"])],
+                Some(layer(
+                    json!({"codecs": {"desktop": {"audio": ["pcma"]}}}),
+                    &[],
+                )),
+            ),
+            target: LayerSource::User,
+            key: "codecs.desktop.audio",
+            value: json!(["opus", "pcmu", "pcma"]),
+            source: default_source(),
+            locked_by: org_scope(),
+            ignored: json!([{"key": "codecs.desktop.audio", "locked_by": org_scope()}]),
+        },
+        Case {
             name: "a stored value of the wrong shape shows the default",
             layers: only(
                 Some(layer(json!({"offline_grace_days": 900}), &[])),
@@ -299,7 +352,7 @@ fn cases() -> Vec<Case> {
 #[test]
 fn effective_policy_table() {
     for case in cases() {
-        let computed = view(&case.layers, &names(), case.target);
+        let computed = view(&case.layers, &names(), case.target, 180);
         let effective = serde_json::to_value(&computed.effective).unwrap();
         let entry = &effective[case.key];
         assert_eq!(entry["value"], case.value, "{}", case.name);
@@ -316,7 +369,7 @@ fn effective_policy_table() {
 
 #[test]
 fn every_key_has_its_contract_default() {
-    let computed = view(&PolicyLayers::default(), &names(), LayerSource::Org);
+    let computed = view(&PolicyLayers::default(), &names(), LayerSource::Org, 180);
     let effective = serde_json::to_value(&computed.effective).unwrap();
     for (key, value) in [
         ("manual_accounts", json!("deny")),
@@ -331,6 +384,17 @@ fn every_key_has_its_contract_default() {
         assert_eq!(effective[key]["value"], value, "{key}");
         assert_eq!(effective[key]["source"], default_source(), "{key}");
     }
+}
+
+#[test]
+fn the_session_lifetime_default_is_the_server_lifetime() {
+    let computed = view(&PolicyLayers::default(), &names(), LayerSource::Org, 90);
+    let effective = serde_json::to_value(&computed.effective).unwrap();
+    assert_eq!(effective["session_lifetime_days"]["value"], json!(90));
+    assert_eq!(
+        effective["session_lifetime_days"]["source"],
+        default_source()
+    );
 }
 
 #[test]

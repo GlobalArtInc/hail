@@ -89,7 +89,7 @@ fn entry<T: DeserializeOwned>(
     }
 }
 
-fn effective(merged: &MergedPolicy, names: &Names) -> EffectivePolicy {
+fn effective(merged: &MergedPolicy, names: &Names, lifetime_days: u32) -> EffectivePolicy {
     EffectivePolicy {
         manual_accounts: entry(
             merged,
@@ -108,7 +108,7 @@ fn effective(merged: &MergedPolicy, names: &Names) -> EffectivePolicy {
         max_accounts: entry(merged, names, PolicyKey::MaxAccounts, 0),
         auto_update: entry(merged, names, PolicyKey::AutoUpdate, AutoUpdate::Ask),
         allowed_versions: entry(merged, names, PolicyKey::AllowedVersions, String::new()),
-        session_lifetime_days: entry(merged, names, PolicyKey::SessionLifetimeDays, 180),
+        session_lifetime_days: entry(merged, names, PolicyKey::SessionLifetimeDays, lifetime_days),
     }
 }
 
@@ -143,10 +143,10 @@ fn ignored(merged: &MergedPolicy, names: &Names, target: LayerSource) -> Vec<Ign
     found
 }
 
-pub fn view(layers: &PolicyLayers, names: &Names, target: LayerSource) -> View {
+pub fn view(layers: &PolicyLayers, names: &Names, target: LayerSource, lifetime_days: u32) -> View {
     let merged = merge(layers);
     View {
-        effective: effective(&merged, names),
+        effective: effective(&merged, names, lifetime_days),
         ignored: ignored(&merged, names, target),
     }
 }

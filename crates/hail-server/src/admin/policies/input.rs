@@ -16,8 +16,8 @@ pub const MAX_CODECS: usize = 5;
 pub const MAX_VERSIONS_CHARS: usize = 200;
 pub const CODECS_KEY: &str = "codecs";
 pub const DESKTOP_CODECS_LOCK: &str = "codecs.desktop";
-const DESKTOP: &str = "desktop";
-const AUDIO: &str = "audio";
+pub const DESKTOP: &str = "desktop";
+pub const AUDIO: &str = "audio";
 const SETTINGS: &str = "settings";
 const LOCKED_KEYS: &str = "locked_keys";
 
