@@ -6,7 +6,9 @@ use serde_json::json;
 
 use super::AdminState;
 use super::audit_log::{self, Change};
-use super::common::{actor, failure_key, hash_failed, respond, signin_of, store_failed};
+use super::common::{
+    actor, failure_key, hash_failed, respond, set_password_policy, signin_of, store_failed,
+};
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use super::request::{self, Rejection, reject};
@@ -290,6 +292,7 @@ async fn reset_user_password(
     let scope = &context.scope;
     let failed = |error: StoreError| store_failed(&error, request_id);
     let key = failure_key(signin, scope, request_id).await?;
+    let policy = set_password_policy(state, signin, scope, request_id).await?;
     let input = body.value;
     let (password, generated) = match input.password {
         PasswordSpec::Generate => (
@@ -306,12 +309,11 @@ async fn reset_user_password(
             else {
                 return Err(reject(Problem::not_found(), request_id));
             };
-            validate::new_password(&signin.settings().policy, &value, &target.email)
+            validate::new_password(&policy, &value, &target.email)
                 .map_err(|error| reject(Problem::validation(vec![error]), request_id))?;
             (value, false)
         }
     };
-    let policy = signin.settings().policy;
     let context_details = actor.context();
     let reset = passwords::reset_password(
         state.tokens.pool(),

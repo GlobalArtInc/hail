@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use super::AdminState;
 use super::audit_log::{self, Change};
-use super::common::{actor, failure_key, hash_failed, respond, signin_of, store_failed};
+use super::common::{
+    actor, failure_key, hash_failed, respond, set_password_policy, signin_of, store_failed,
+};
 use super::groups::local;
 use super::guard::AdminContext;
 use super::idempotency::Idempotency;
@@ -18,8 +20,7 @@ use super::request::{self, Rejection, reject};
 use super::users::{EMAIL_KEY, representation};
 use super::validate::{self, Errors};
 use super::wire;
-use crate::passwords;
-use crate::signin::SigninService;
+use crate::passwords::{self, PasswordPolicy};
 use crate::store::users::{self, NewUser};
 use crate::store::{StoreError, admin_groups, user_passwords};
 
@@ -41,7 +42,7 @@ struct NewAccount {
 }
 
 fn new_account(
-    signin: &SigninService,
+    policy: &PasswordPolicy,
     input: CreateUserRequest,
     request_id: RequestId,
 ) -> Result<NewAccount, Rejection> {
@@ -54,11 +55,7 @@ fn new_account(
         PasswordSpec::Generate => None,
         PasswordSpec::Set { value } => {
             if let Some(email) = &email {
-                errors.take(validate::new_password(
-                    &signin.settings().policy,
-                    &value,
-                    email,
-                ));
+                errors.take(validate::new_password(policy, &value, email));
             }
             Some(value)
         }
@@ -91,8 +88,9 @@ async fn create_user(
     let body =
         request::read_json::<CreateUserRequest>(state, request_id, &parts.headers, body).await?;
     let actor = actor(state, context, &parts);
-    let account = new_account(signin, body.value, request_id)?;
     let scope = &context.scope;
+    let policy = set_password_policy(state, signin, scope, request_id).await?;
+    let account = new_account(&policy, body.value, request_id)?;
     let failure = failure_key(signin, scope, request_id).await?;
     let failed = |error: StoreError| store_failed(&error, request_id);
     let idempotency =

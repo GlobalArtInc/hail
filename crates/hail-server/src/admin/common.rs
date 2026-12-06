@@ -10,8 +10,9 @@ use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use super::request::{self, Rejection, reject};
 use crate::http::PeerAddr;
-use crate::passwords::HashError;
+use crate::passwords::{HashError, PasswordPolicy, method};
 use crate::signin::{FailureKey, SigninService};
+use crate::store::auth_methods::{self, DEFAULT_METHOD_ID};
 use crate::store::{OrgScope, StoreError};
 
 pub fn respond(result: Result<Response, Rejection>) -> Response {
@@ -44,6 +45,19 @@ pub async fn failure_key(
         };
         reject(problem, request_id)
     })
+}
+
+pub async fn set_password_policy(
+    state: &AdminState,
+    signin: &SigninService,
+    scope: &OrgScope,
+    request_id: RequestId,
+) -> Result<PasswordPolicy, Rejection> {
+    let base = signin.settings().policy;
+    let stored = auth_methods::find(state.tokens.pool(), scope, DEFAULT_METHOD_ID)
+        .await
+        .map_err(|error| store_failed(&error, request_id))?;
+    Ok(stored.map_or(base, |row| method::policy_for(base, &row.config)))
 }
 
 pub fn hash_failed(error: &HashError, request_id: RequestId) -> Rejection {
