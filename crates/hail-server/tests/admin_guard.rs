@@ -19,9 +19,13 @@ use tokens_support::{Harness, Reply, app_state, code_form, issued, send};
 use uuid::Uuid;
 
 async fn call(h: &Harness, permission: &Permission, headers: &[(&str, &str)]) -> Reply {
+    let path = permission
+        .path
+        .replace("{id}", &Uuid::now_v7().to_string())
+        .replace("{user_id}", &Uuid::now_v7().to_string());
     send(
         &h.router,
-        request(permission.method.clone(), permission.path, headers),
+        request(permission.method.clone(), &path, headers),
     )
     .await
 }
@@ -35,7 +39,7 @@ async fn every_admin_route_requires_an_admin_console_session() {
     let app = h.sign_in(ada, None).await.access;
     let bearer = format!("Bearer {app}");
     let routes = permissions();
-    assert!(routes.len() >= 3);
+    assert!(routes.len() >= 21);
     for permission in &routes {
         assert_eq!(permission.role, AdminRole::Admin, "{}", permission.path);
         let anonymous = call(&h, permission, &unsafe_headers("other=1", None)).await;
@@ -64,7 +68,12 @@ async fn every_admin_route_requires_an_admin_console_session() {
         )
         .await;
         assert!(
-            reply.status.is_success() || reply.status == StatusCode::NOT_IMPLEMENTED,
+            !matches!(
+                reply.status,
+                StatusCode::UNAUTHORIZED
+                    | StatusCode::FORBIDDEN
+                    | StatusCode::INTERNAL_SERVER_ERROR
+            ),
             "{} {}: {}",
             permission.method,
             permission.path,
@@ -109,6 +118,22 @@ async fn every_admin_route_requires_an_admin_console_session() {
 
 async fn answered() -> &'static str {
     "answered"
+}
+
+#[test]
+fn every_admin_route_is_described_in_openapi() {
+    let document = serde_json::to_value(hail_proto::schema::openapi_document()).unwrap();
+    for permission in permissions() {
+        let method = permission.method.as_str().to_lowercase();
+        let operation = &document["paths"][permission.path][&method];
+        assert!(operation.is_object(), "{method} {}", permission.path);
+        assert_eq!(
+            operation["security"],
+            serde_json::json!([{ "console": [] }]),
+            "{method} {}",
+            permission.path
+        );
+    }
 }
 
 #[tokio::test]

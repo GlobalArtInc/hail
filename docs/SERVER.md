@@ -262,7 +262,12 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `user_password` first; a code exchange does not touch `user_password`. Every new path, such as admin
   disable and unlock (ROADMAP S11b), must follow this order. `event_stream` rows are taken when an
   event is written: after every row the change itself locks, and in user id order when one transaction
-  writes events for several users.
+  writes events for several users. The admin API keeps it: a profile edit locks `user_password`, then
+  `app_user`; disable locks the `app_user` rows of every administrator in ID order, then the target
+  `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
+  counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
+  a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
+  membership change locks its `app_group` row first.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -795,6 +800,10 @@ account templates. Strings through OwnLate.
   audited. A tracked window is never dropped before it ends, so a crowded table never resets a user's
   count. `hail_credentials_delivered_total`, `hail_credentials_refused_total{reason}` and the unaudited
   counter are served with the other metrics.
+- **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
+  Every replica deletes older audit events once an hour, together with stored idempotent admin
+  responses older than 24 hours. The database itself refuses to update audit events and to delete one
+  younger than 30 days, whatever the setting.
 - **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
   encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
   `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the

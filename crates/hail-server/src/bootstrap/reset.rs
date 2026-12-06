@@ -80,6 +80,8 @@ async fn reset_on(
             must_change: true,
             policy: check,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         },
     )
     .await

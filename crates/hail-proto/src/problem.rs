@@ -2,6 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::admin::FieldError;
+
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
 pub const ABOUT_BLANK: &str = "about:blank";
@@ -21,6 +23,14 @@ pub struct Problem {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Vec<FieldError>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl Problem {
@@ -31,6 +41,10 @@ impl Problem {
             status,
             detail: None,
             code: Some(code.into()),
+            request_id: None,
+            errors: None,
+            sign_in_url: None,
+            retry_after_seconds: None,
         }
     }
 
