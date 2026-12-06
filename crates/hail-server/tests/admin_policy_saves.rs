@@ -5,7 +5,7 @@ mod tokens_support;
 use admin_support::{Console, admin, assert_problem, sign_in, unsafe_headers};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use hail_server::admin::{GROUP_PATH, GROUP_PREVIEW_PATH, ORG_PATH};
+use hail_server::admin::{GROUP_PATH, GROUP_PREVIEW_PATH, ORG_PATH, ORG_PREVIEW_PATH};
 use hail_server::store::groups::{self, GroupSource};
 use hail_server::store::policies::{self, PolicyScope};
 use serde_json::{Value, json};
@@ -80,7 +80,7 @@ async fn a_save_keeps_the_keys_and_locks_the_api_does_not_show() {
         "manual_account_domains": ["own.test"],
         "codecs": {"mobile_wifi": {"audio": ["pcmu"]}, "desktop": {"audio": ["opus"]}}
     });
-    let locks = ["recording".to_owned(), "codecs.mobile_wifi".to_owned()];
+    let locks = ["recording", "codecs.mobile_wifi", "codecs"].map(str::to_owned);
     policies::upsert(&h.pool, &h.scope, PolicyScope::Org, &operator, &locks)
         .await
         .unwrap();
@@ -89,6 +89,20 @@ async fn a_save_keeps_the_keys_and_locks_the_api_does_not_show() {
         "settings": {"manual_accounts": "allow_domains", "max_accounts": 4},
         "locked_keys": ["max_accounts"]
     });
+    let preview = call(
+        &h,
+        &console,
+        Method::POST,
+        ORG_PREVIEW_PATH,
+        None,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.summary());
+    assert_eq!(
+        preview.body["effective"]["codecs.desktop.audio"]["locked_by"],
+        json!({"type": "org"})
+    );
     let saved = put(&h, &console, body).await;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.summary());
     assert_eq!(
@@ -108,7 +122,11 @@ async fn a_save_keeps_the_keys_and_locks_the_api_does_not_show() {
     );
     assert_eq!(
         locked_keys,
-        ["recording", "codecs.mobile_wifi", "max_accounts"]
+        ["recording", "codecs.mobile_wifi", "codecs", "max_accounts"]
+    );
+    assert_eq!(
+        saved.body["locked_keys"],
+        json!(["codecs.desktop.audio", "max_accounts"])
     );
     let diff = &audited(&h).await[0];
     let fields: Vec<&str> = diff
