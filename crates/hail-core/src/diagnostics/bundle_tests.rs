@@ -1,0 +1,155 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::UNIX_EPOCH;
+
+use super::DiagnosticsError;
+use super::bundle::{self, BundleInputs, Entry, Limits};
+use super::redact::{NumberPolicy, Redactor};
+use super::sip_trace::SipTraceStatus;
+use super::tar::BLOCK;
+use super::writer::{LOG_FILE, MAX_LOG_FILE_BYTES};
+use super::{BundleInfo, ROTATED_LOG_FILE};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> TempDir {
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("hail-bundle-unit-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        TempDir(dir)
+    }
+
+    fn logs(&self) -> PathBuf {
+        self.0.join("logs")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn build(dir: &TempDir, limits: Limits) -> (Vec<u8>, bool) {
+    let redactor = Redactor::new(NumberPolicy::Keep);
+    let info = BundleInfo::new("0.1.0");
+    let logs = dir.logs();
+    let inputs = BundleInputs {
+        redactor: &redactor,
+        settings: Vec::new(),
+        sip_trace: SipTraceStatus::Off,
+        log_dir: &logs,
+        info: &info,
+        created: UNIX_EPOCH,
+        limits,
+    };
+    bundle::build(&inputs).unwrap()
+}
+
+fn entry(archive: &[u8], name: &str) -> Option<String> {
+    let mut at = 0;
+    while at + BLOCK <= archive.len() && archive[at] != 0 {
+        let header = &archive[at..at + BLOCK];
+        let size_text = std::str::from_utf8(&header[124..136]).unwrap();
+        let size = usize::from_str_radix(size_text.trim_end_matches(['\0', ' ']), 8).unwrap();
+        let content = &archive[at + BLOCK..at + BLOCK + size];
+        let entry_name = header.split(|byte| *byte == 0).next().unwrap();
+        if entry_name == name.as_bytes() {
+            return Some(String::from_utf8(content.to_vec()).unwrap());
+        }
+        at += BLOCK + size.div_ceil(BLOCK) * BLOCK;
+    }
+    None
+}
+
+fn manifest(archive: &[u8]) -> serde_json::Value {
+    serde_json::from_str(&entry(archive, "hail-diagnostics/manifest.json").unwrap()).unwrap()
+}
+
+#[test]
+fn oversized_logs_are_cut_to_the_bundle_limit_keeping_the_newest_lines() {
+    let dir = TempDir::new();
+    let mut log = String::from("first line\n");
+    for index in 0..2000 {
+        log.push_str(&format!("{index:06} {}\n", ".".repeat(120)));
+    }
+    log.push_str("newest line\n");
+    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+    let limits = Limits {
+        bundle: 64 * 1024,
+        log_read: 96 * 1024,
+    };
+
+    let (archive, truncated) = build(&dir, limits);
+
+    assert!(truncated);
+    assert!(archive.len() <= limits.bundle);
+    let kept = entry(&archive, "hail-diagnostics/logs/hail.log").unwrap();
+    assert!(kept.ends_with("newest line\n"));
+    assert!(!kept.contains("first line"));
+    for line in kept.lines().filter(|line| *line != "newest line") {
+        let whole = line.len() == 127 && line.as_bytes()[..6].iter().all(u8::is_ascii_digit);
+        assert!(whole, "partial line kept: {line:?}");
+    }
+    assert_eq!(manifest(&archive)["logs_truncated"], true);
+}
+
+#[test]
+fn default_limits_cap_the_bundle_at_eight_mebibytes() {
+    let limits = Limits::default();
+
+    assert_eq!(bundle::MAX_BUNDLE_BYTES, 8 * 1024 * 1024);
+    assert_eq!(limits.bundle, bundle::MAX_BUNDLE_BYTES);
+    assert_eq!(limits.log_read, 2 * MAX_LOG_FILE_BYTES);
+}
+
+#[cfg(unix)]
+#[test]
+fn log_that_is_a_symbolic_link_is_skipped_and_reported() {
+    let dir = TempDir::new();
+    let outside = dir.0.join("outside.txt");
+    std::fs::write(&outside, "outside-marker ordinary text\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.logs().join(LOG_FILE)).unwrap();
+    std::fs::write(dir.logs().join(ROTATED_LOG_FILE), "rotated-marker\n").unwrap();
+
+    let (archive, _) = build(&dir, Limits::default());
+
+    assert!(entry(&archive, "hail-diagnostics/logs/hail.log").is_none());
+    assert!(
+        !archive
+            .windows(14)
+            .any(|window| window == b"outside-marker")
+    );
+    let manifest = manifest(&archive);
+    assert_eq!(manifest["skipped_logs"], serde_json::json!([LOG_FILE]));
+    assert_eq!(
+        manifest["logs"],
+        serde_json::json!(["hail-diagnostics/logs/hail.log.1"])
+    );
+}
+
+#[test]
+fn entry_that_redaction_would_still_change_is_refused() {
+    let redactor = Redactor::new(NumberPolicy::Keep);
+    let entries = [
+        Entry {
+            name: "hail-diagnostics/settings.txt",
+            content: "ui.theme = \"dark\"\n".to_owned(),
+        },
+        Entry {
+            name: "hail-diagnostics/logs/hail.log",
+            content: "login password=hunter2-secret\n".to_owned(),
+        },
+    ];
+
+    let refused = bundle::pack(&redactor, &entries, 0).unwrap_err();
+
+    assert!(matches!(
+        refused,
+        DiagnosticsError::RedactionUnstable("hail-diagnostics/logs/hail.log")
+    ));
+}

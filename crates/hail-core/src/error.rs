@@ -49,4 +49,6 @@ pub enum CoreError {
     CorruptSetting { key: String },
     #[error("core is stopped")]
     Stopped,
+    #[error("the system clock is set before 1970")]
+    ClockBeforeEpoch,
 }

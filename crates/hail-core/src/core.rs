@@ -7,12 +7,15 @@ use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::oneshot;
 
+use crate::auth::SystemClock;
+use crate::diagnostics::Diagnostics;
 use crate::error::CoreError;
 use crate::events::{EventBus, EventSubscription};
 use crate::plain_settings::PlainSettings;
 use crate::store::Store;
 
 const DATABASE_FILE: &str = "hail.db";
+const LOG_DIR: &str = "logs";
 const RUNTIME_WORKERS: usize = 2;
 const RUNTIME_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_EVENT_BUFFER: usize = 65_536;
@@ -40,6 +43,7 @@ pub struct Core {
     store: Store,
     bus: EventBus,
     settings: PlainSettings,
+    diagnostics: Diagnostics,
 }
 
 impl Core {
@@ -71,12 +75,18 @@ impl Core {
         };
         let bus = EventBus::new(config.event_buffer);
         let settings = PlainSettings::new(store.clone(), bus.clone());
+        let diagnostics = Diagnostics::new(
+            config.data_dir.join(LOG_DIR),
+            settings.clone(),
+            Arc::new(SystemClock),
+        );
         Ok(Core {
             handle: runtime.handle().clone(),
             runtime: Some(runtime),
             store,
             bus,
             settings,
+            diagnostics,
         })
     }
 
@@ -86,6 +96,10 @@ impl Core {
 
     pub fn settings(&self) -> PlainSettings {
         self.settings.clone()
+    }
+
+    pub fn diagnostics(&self) -> Diagnostics {
+        self.diagnostics.clone()
     }
 
     pub fn runtime_handle(&self) -> &Handle {
