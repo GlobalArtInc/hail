@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::UNIX_EPOCH;
 
 use super::DiagnosticsError;
@@ -7,42 +6,29 @@ use super::bundle::{self, BundleInputs, Entry, Limits};
 use super::redact::{NumberPolicy, Redactor};
 use super::sip_trace::SipTraceStatus;
 use super::tar::BLOCK;
+use super::test_dir::TempDir;
 use super::writer::{LOG_FILE, MAX_LOG_FILE_BYTES};
 use super::{BundleInfo, ROTATED_LOG_FILE};
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> TempDir {
-        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("hail-bundle-unit-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(dir.join("logs")).unwrap();
-        TempDir(dir)
-    }
-
-    fn logs(&self) -> PathBuf {
-        self.0.join("logs")
-    }
+fn log_dir() -> TempDir {
+    let dir = TempDir::new("bundle-unit");
+    std::fs::create_dir_all(logs(&dir)).unwrap();
+    dir
 }
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn logs(dir: &TempDir) -> PathBuf {
+    dir.path().join("logs")
 }
 
 fn build(dir: &TempDir, limits: Limits) -> (Vec<u8>, bool) {
     let redactor = Redactor::new(NumberPolicy::Keep);
     let info = BundleInfo::new("0.1.0");
-    let logs = dir.logs();
+    let directory = logs(dir);
     let inputs = BundleInputs {
         redactor: &redactor,
         settings: Vec::new(),
         sip_trace: SipTraceStatus::Off,
-        log_dir: &logs,
+        log_dir: &directory,
         info: &info,
         created: UNIX_EPOCH,
         limits,
@@ -72,13 +58,13 @@ fn manifest(archive: &[u8]) -> serde_json::Value {
 
 #[test]
 fn oversized_logs_are_cut_to_the_bundle_limit_keeping_the_newest_lines() {
-    let dir = TempDir::new();
+    let dir = log_dir();
     let mut log = String::from("first line\n");
     for index in 0..2000 {
         log.push_str(&format!("{index:06} {}\n", ".".repeat(120)));
     }
     log.push_str("newest line\n");
-    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+    std::fs::write(logs(&dir).join(LOG_FILE), &log).unwrap();
     let limits = Limits {
         bundle: 64 * 1024,
         log_read: 96 * 1024,
@@ -110,11 +96,11 @@ fn default_limits_cap_the_bundle_at_eight_mebibytes() {
 #[cfg(unix)]
 #[test]
 fn log_that_is_a_symbolic_link_is_skipped_and_reported() {
-    let dir = TempDir::new();
-    let outside = dir.0.join("outside.txt");
+    let dir = log_dir();
+    let outside = dir.path().join("outside.txt");
     std::fs::write(&outside, "outside-marker ordinary text\n").unwrap();
-    std::os::unix::fs::symlink(&outside, dir.logs().join(LOG_FILE)).unwrap();
-    std::fs::write(dir.logs().join(ROTATED_LOG_FILE), "rotated-marker\n").unwrap();
+    std::os::unix::fs::symlink(&outside, logs(&dir).join(LOG_FILE)).unwrap();
+    std::fs::write(logs(&dir).join(ROTATED_LOG_FILE), "rotated-marker\n").unwrap();
 
     let (archive, _) = build(&dir, Limits::default());
 
@@ -161,7 +147,7 @@ fn filler(bytes: usize) -> String {
 
 #[test]
 fn private_key_cut_by_the_log_read_limit_does_not_leak_its_body() {
-    let dir = TempDir::new();
+    let dir = log_dir();
     let body: Vec<String> = (0..40)
         .map(|index| format!("PEMBODY{index:02}{}", "A".repeat(56)))
         .collect();
@@ -173,7 +159,7 @@ fn private_key_cut_by_the_log_read_limit_does_not_leak_its_body() {
         filler(300 * 1024),
         body.join("\n"),
     );
-    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+    std::fs::write(logs(&dir).join(LOG_FILE), &log).unwrap();
     let limits = Limits {
         bundle: bundle::MAX_BUNDLE_BYTES,
         log_read: u64::try_from("after the key\n".len() + tail.len() + 20 * 65).unwrap(),
@@ -190,10 +176,10 @@ fn private_key_cut_by_the_log_read_limit_does_not_leak_its_body() {
 
 #[test]
 fn cuts_inside_multibyte_characters_keep_only_whole_lines() {
-    let dir = TempDir::new();
+    let dir = log_dir();
     let line = |index: usize| format!("{index:05} {}\n", "ж😀".repeat(10));
     let log: String = (0..6000).map(line).collect();
-    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+    std::fs::write(logs(&dir).join(LOG_FILE), &log).unwrap();
 
     for shift in 0..8 {
         let limits = Limits {

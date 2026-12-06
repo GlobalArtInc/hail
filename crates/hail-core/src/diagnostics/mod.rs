@@ -15,6 +15,8 @@ mod cancel_tests;
 #[cfg(test)]
 mod sip_trace_tests;
 #[cfg(test)]
+mod test_dir;
+#[cfg(test)]
 mod writer_tests;
 
 use std::io;

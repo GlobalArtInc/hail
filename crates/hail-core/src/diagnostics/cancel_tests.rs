@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -8,6 +7,7 @@ use std::time::Duration;
 use super::DiagnosticsError;
 use super::bundle_file::{self, DurableWrite, WRITE_CHUNK};
 use super::cancel;
+use super::test_dir::TempDir;
 
 #[tokio::test]
 async fn dropping_the_export_future_tells_the_running_blocking_work_to_stop() {
@@ -44,9 +44,8 @@ async fn finished_work_is_returned_without_a_cancel_signal() {
 
 #[test]
 fn cancelled_write_leaves_no_bundle_file_behind() {
-    let dir = std::env::temp_dir().join(format!("hail-cancel-unit-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("bundle.tar");
+    let dir = TempDir::new("cancel-unit");
+    let path = dir.path().join("bundle.tar");
     let cancelled = AtomicBool::new(true);
 
     let mut opened = false;
@@ -61,7 +60,6 @@ fn cancelled_write_leaves_no_bundle_file_behind() {
     assert!(!path.exists());
     bundle_file::write_new(&path, &[0; 1024], &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read(&path).unwrap().len(), 1024);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 struct CancellingFile<'a> {
@@ -95,14 +93,9 @@ impl DurableWrite for CancellingFile<'_> {
     }
 }
 
-fn bundle_path(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hail-cancel-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("bundle.tar")
-}
-
 fn cancel_while_writing(test: &str, cancel_on_sync: bool) -> (Result<(), DiagnosticsError>, usize) {
-    let path = bundle_path(test);
+    let dir = TempDir::new(&format!("cancel-{test}"));
+    let path = dir.path().join("bundle.tar");
     let cancelled = AtomicBool::new(false);
     let written = AtomicUsize::new(0);
 
@@ -117,7 +110,6 @@ fn cancel_while_writing(test: &str, cancel_on_sync: bool) -> (Result<(), Diagnos
         });
 
     assert!(!path.exists(), "{test} left {}", path.display());
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     (result, written.load(Ordering::Relaxed))
 }
 
