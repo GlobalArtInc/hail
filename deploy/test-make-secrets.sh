@@ -15,9 +15,39 @@ mode_of() {
     ls -ld "$1" | cut -c1-10
 }
 
-grep -q '^umask 077$' "$here/make-secrets.sh" || fail "make-secrets.sh must set umask 077 before it writes a file"
+assert_silent() {
+    local output="$1" name
+    for name in postgres_password database_url kek admin_password; do
+        [ -f "$dir/$name" ] || continue
+        if printf '%s\n' "$output" | grep -qF -- "$(tr -d '\n' <"$dir/$name")"; then
+            fail "the output of make-secrets.sh contains the value of $name"
+        fi
+    done
+}
 
-"$here/make-secrets.sh" "$dir" 2>/dev/null
+shim="$work/shim"
+mkdir "$shim"
+cat >"$shim/chmod" <<SHIM
+#!/usr/bin/env bash
+for target in "\$@"; do
+    [ -e "\$target" ] && ls -ld "\$target" >>"$work/modes.log"
+done
+exec "$(command -v chmod)" "\$@"
+SHIM
+"$(command -v chmod)" +x "$shim/chmod"
+(umask 000 && PATH="$shim:$PATH" "$here/make-secrets.sh" "$work/loose" >/dev/null 2>&1)
+[ -s "$work/modes.log" ] || fail "the chmod shim saw nothing"
+if cut -c5-10 "$work/modes.log" | grep -qv '^------$'; then
+    fail "a secret file or directory was group or world accessible before chmod, under umask 000"
+fi
+
+output="$("$here/make-secrets.sh" "$dir" 2>&1)"
+assert_silent "$output"
+
+"$here/make-secrets.sh" "$work/second" >/dev/null 2>&1
+for name in postgres_password kek admin_password; do
+    cmp -s "$dir/$name" "$work/second/$name" && fail "$name is the same in two installations"
+done
 
 [ "$(mode_of "$dir")" = "drwx------" ] || fail "the directory is not 0700"
 for name in postgres_password database_url kek admin_password; do
@@ -37,7 +67,8 @@ after="$(cat "$dir"/postgres_password "$dir"/database_url "$dir"/kek "$dir"/admi
 [ "$before" = "$after" ] || fail "a second run changed an existing file"
 
 mv "$dir/kek" "$dir/kek_previous"
-"$here/make-secrets.sh" "$dir" kek 2>/dev/null
+output="$("$here/make-secrets.sh" "$dir" kek 2>&1)"
+assert_silent "$output"
 [ "$(mode_of "$dir/kek")" = "-r--------" ] || fail "the rotated kek is not 0400"
 cmp -s "$dir/kek" "$dir/kek_previous" && fail "the new kek equals the previous one"
 
