@@ -176,7 +176,10 @@ async fn a_snapshot_resets_only_the_lines_nothing_was_heard_from_since_it_was_as
     lines.reconcile(&view, mark);
     let registration = |key: &str| lines.view().get(key).unwrap().registration;
     assert_eq!(registration("line-1"), Some(LineRegistration::Registering));
-    assert_eq!(registration("line-2"), Some(LineRegistration::Unregistered));
+    assert_eq!(
+        registration("line-2"),
+        Some(LineRegistration::Failed(RegistrationFault::Other))
+    );
     lines.reconcile(&view, lines.mark());
     assert_eq!(registration("line-1"), Some(LineRegistration::Registered));
 }

@@ -8,7 +8,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 use super::mapping::{Refusal, account_config};
-use super::{EngineAccount, EngineView, LineRegistration, SipPort};
+use super::{EngineAccount, EngineView, LineRegistration, RegistrationFault, SipPort};
 
 const MAX_EARLY: usize = 16;
 const ADAPTER_STOPPED: &str = "the SIP engine adapter stopped";
@@ -89,7 +89,7 @@ impl Lines {
         for info in book.lines.values_mut().filter(|info| info.touched <= mark) {
             info.registration = match view.accounts.iter().find(|(id, _)| *id == info.account) {
                 Some((_, registration)) => *registration,
-                None => Some(LineRegistration::Unregistered),
+                None => Some(LineRegistration::Failed(RegistrationFault::Other)),
             };
         }
     }

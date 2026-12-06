@@ -109,13 +109,13 @@ pub(crate) fn status(
         AccountStatus::Line(LineState::Paused) => AccountStatusWire::WaitingNetwork,
         AccountStatus::Line(LineState::Active) => match registration {
             Some(LineRegistration::Registered) => AccountStatusWire::Registered,
-            Some(LineRegistration::Registering) | None => AccountStatusWire::Registering,
+            Some(LineRegistration::Registering | LineRegistration::Unregistered) | None => {
+                AccountStatusWire::Registering
+            }
             Some(LineRegistration::Failed(RegistrationFault::Network)) => {
                 AccountStatusWire::WaitingNetwork
             }
-            Some(LineRegistration::Unregistered | LineRegistration::Failed(_)) => {
-                AccountStatusWire::Failed
-            }
+            Some(LineRegistration::Failed(_)) => AccountStatusWire::Failed,
         },
         AccountStatus::Line(
             LineState::NeedsUpdate(_)
@@ -185,7 +185,16 @@ mod tests {
                 Some(LineRegistration::Failed(RegistrationFault::Rejected)),
                 Wire::Failed,
             ),
-            (active, Some(LineRegistration::Unregistered), Wire::Failed),
+            (
+                active.clone(),
+                Some(LineRegistration::Unregistered),
+                Wire::Registering,
+            ),
+            (
+                active,
+                Some(LineRegistration::Failed(RegistrationFault::Other)),
+                Wire::Failed,
+            ),
             (
                 AccountStatus::Line(LineState::Pending),
                 None,
