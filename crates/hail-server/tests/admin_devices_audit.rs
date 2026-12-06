@@ -243,7 +243,10 @@ async fn stored_actions_reach_the_console_as_contract_codes() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(reused[..2], ["authorization_code_reuse", "auth.token_reuse"]);
+    assert_eq!(
+        reused[..2],
+        ["authorization_code_reuse", "auth.token_reuse"]
+    );
     let delivered = crud.get("/audit?period=24h&category=credentials").await;
     assert_eq!(
         delivered.body["items"][0]["action"],
