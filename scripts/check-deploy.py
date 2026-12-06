@@ -11,6 +11,7 @@ SECRET_NAME = re.compile(r"(PASSWORD|KEK|DATABASE_URL|TOKEN|SECRET)", re.IGNOREC
 FILE_SETTING = re.compile(r"_FILES?$")
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 SERVER_UID = "65532"
+MIN_STOP_SECS = 40
 
 
 def secret_env_problems(where, names):
@@ -67,6 +68,9 @@ def check_compose(path):
             f"keep-id:uid={SERVER_UID}"
         ) and name != "postgres":
             problems.append(f"compose {name}: secret files need userns_mode keep-id:uid={SERVER_UID}")
+    grace = str(services["server"].get("stop_grace_period", "0s"))
+    if not grace.endswith("s") or int(grace[:-1]) < MIN_STOP_SECS:
+        problems.append(f"compose server: stop_grace_period must be at least {MIN_STOP_SECS}s")
     postgres = services["postgres"]
     if "ports" in postgres:
         problems.append("compose postgres: must not publish ports")
@@ -124,6 +128,10 @@ def check_container_unit(path):
     problems += secret_env_problems(
         name, [value.split("=", 1)[0] for value in container("Environment")]
     )
+    if name == "hail-server.container":
+        stop = container("StopTimeout")
+        if not stop or int(stop[0]) < MIN_STOP_SECS:
+            problems.append(f"{name}: StopTimeout must be at least {MIN_STOP_SECS}")
     for spec in container("PublishPort"):
         if not host_ip_bound(spec):
             problems.append(f"{name}: PublishPort={spec} must be bound to a loopback address")

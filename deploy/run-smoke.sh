@@ -39,7 +39,7 @@ compose up --detach server
 "$repo/deploy/check-runtime.sh" "$HAIL_SECRETS_DIR" "$project"
 "$repo/deploy/smoke.sh" "$HAIL_PUBLIC_URL" "$admin_email" "$HAIL_SECRETS_DIR/admin_password"
 
-compose stop --timeout 45 server postgres
+compose stop server postgres
 for service in server postgres; do
     id="$(podman ps --all --quiet \
         --filter "label=com.docker.compose.project=$project" \

@@ -38,6 +38,7 @@ services:
   server:
     image: ${HAIL_IMAGE:?set HAIL_IMAGE to the server image, for example in deploy/.env}
     restart: unless-stopped
+    stop_grace_period: 45s
     read_only: true
     cap_drop:
       - ALL

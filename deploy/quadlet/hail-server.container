@@ -23,6 +23,7 @@ HealthInterval=10s
 HealthTimeout=3s
 HealthRetries=3
 HealthStartPeriod=30s
+StopTimeout=45
 
 [Service]
 Restart=always
