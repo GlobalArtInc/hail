@@ -175,6 +175,32 @@ fn private_key_cut_by_the_log_read_limit_does_not_leak_its_body() {
 }
 
 #[test]
+fn cut_inside_a_multi_line_record_skips_its_indented_lines() {
+    let dir = log_dir();
+    let tail: String = (0..10)
+        .map(|index| format!("tail line {index}\n"))
+        .collect();
+    let first = "cred: Bearer(\n";
+    let rest = format!("    \"SEKRET9\",\n)\n{tail}");
+    let log = format!("{}{first}{rest}", filler(300 * 1024));
+    std::fs::write(logs(&dir).join(LOG_FILE), &log).unwrap();
+
+    for inside in 1..first.len() {
+        let limits = Limits {
+            bundle: bundle::MAX_BUNDLE_BYTES,
+            log_read: u64::try_from(rest.len() + inside).unwrap(),
+        };
+
+        let (archive, truncated) = build(&dir, limits);
+
+        assert!(truncated);
+        let kept = entry(&archive, "hail-diagnostics/logs/hail.log").unwrap();
+        assert!(!kept.contains("SEKRET9"), "cut {inside}: {kept:?}");
+        assert_eq!(kept, format!(")\n{tail}"), "cut {inside}");
+    }
+}
+
+#[test]
 fn cuts_inside_multibyte_characters_keep_only_whole_lines() {
     let dir = log_dir();
     let line = |index: usize| format!("{index:05} {}\n", "ж😀".repeat(10));
