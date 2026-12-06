@@ -318,7 +318,10 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 
 Stage 1 has one method (`password`, ID `local`). `settings` is `null` for a method type this console does
 not know how to configure. Enabling a method restores access after "none enabled". The server refuses to
-disable the last enabled method. Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
+disable the last enabled method. The console itself signs in only through `local`: disabling `local`
+while another method is still enabled is accepted and closes the console to every administrator until
+`local` is enabled again outside the API. In stage 1 another method can only be added outside the API.
+Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
 `lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
 (`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
 with 12 while it is unknown (decision 15). The password method applies `min_length` to the forced change
@@ -368,8 +371,10 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
   `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`, `pcmu`, `pcma`;
   at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
   `allowed_versions` (comma-separated version bounds such as `>=1.0.0, <2.0.0`), `session_lifetime_days`
-  (1 to 365). Defaults when no layer sets a key: `deny`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
-  `ask`, empty, 180.
+  (1 to 365). Defaults when no layer sets a key: `allow`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
+  `ask`, empty, the server's session lifetime (180 days). These are the values the profile delivers for
+  an unset key; a stored `manual_accounts` value the server does not know reads as `deny` from the layer
+  that set it, as the profile delivers it (SERVER C-10).
 - An absent key, or a key set to `null`, inherits. "No limit" on `max_accounts` is the explicit value `0`,
   so a lower layer can lift a limit an upper layer set unless that layer locked it (decision 5).
 - SERVER §6 and `hail-proto::Policy` use these key names (reconciled in S11b): `allowed_codecs` is gone,
@@ -377,7 +382,9 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
   profile through the same merge. `recording` stays a stage 3 profile key without an admin key. The
   types of this section are in `hail-proto::admin` and the OpenAPI document.
 - `session_lifetime_days` bounds the refresh family of every session that starts while it applies to the
-  user; sessions already running keep the end they started with (SERVER §4).
+  user; sessions already running keep the end they started with (SERVER §4). It only shortens: a session
+  never outlives the server's session lifetime, so a value above it acts as that lifetime. `effective`
+  shows the policy value as set, not the shorter of the two.
 - Overrides are counted per group in `GroupSummary.override_count` (the number of keys in its layer).
 
 ### 2.9 Devices
