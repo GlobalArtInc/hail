@@ -295,3 +295,29 @@ async fn retention_removes_only_events_older_than_the_setting() {
     assert_eq!(left, 2);
     crud.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn retention_counts_from_the_database_clock() {
+    let crud = Crud::new().await;
+    crud.h.clock.advance(Duration::days(2));
+    let now: OffsetDateTime = sqlx::query_scalar("select now()")
+        .fetch_one(&crud.h.pool)
+        .await
+        .unwrap();
+    for days in [31, 29] {
+        insert_event(
+            &crud,
+            now - Duration::days(days),
+            "system",
+            "dev_mode_enabled",
+            json!({}),
+        )
+        .await;
+    }
+    let done = admin::clean_up(&crud.h.tokens, StdDuration::from_secs(30 * 86_400))
+        .await
+        .unwrap();
+    assert_eq!(done.audit_events, 1);
+    crud.finish().await;
+}

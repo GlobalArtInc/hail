@@ -140,18 +140,18 @@ pub async fn page<'c>(
     rows.iter().map(AuditRow::from_row).collect()
 }
 
-pub async fn purge_before<'c>(
+pub async fn purge_older_than<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
-    before: OffsetDateTime,
+    retention: std::time::Duration,
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
         "delete from audit_event where org_id = $1 and id in \
-         (select id from audit_event where org_id = $1 and at < $2 \
-         order by at, id limit $3)",
+         (select id from audit_event where org_id = $1 \
+         and at < now() - make_interval(secs => $2) order by at, id limit $3)",
     )
     .bind(scope.org_id())
-    .bind(before)
+    .bind(retention.as_secs_f64())
     .bind(PURGE_BATCH)
     .execute(db)
     .await?;

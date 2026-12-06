@@ -44,13 +44,9 @@ pub async fn clean_up(
         Err(error) => return Err(error),
     };
     let now = tokens.now();
-    let retention = Duration::try_from(retention).unwrap_or(Duration::MAX);
-    let before = now
-        .checked_sub(retention)
-        .unwrap_or(OffsetDateTime::UNIX_EPOCH);
     let mut audit_events = 0;
     for _ in 0..MAX_PURGE_BATCHES {
-        let deleted = audit_query::purge_before(tokens.pool(), &scope, before).await?;
+        let deleted = audit_query::purge_older_than(tokens.pool(), &scope, retention).await?;
         audit_events += deleted;
         if deleted < PURGE_BATCH as u64 {
             break;

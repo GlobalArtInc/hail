@@ -191,7 +191,7 @@ async fn admin_store_functions_ignore_another_organisation() {
         .await
         .unwrap();
     assert!(events.iter().all(|event| event.action != "other.event"));
-    audit_query::purge_before(&pool, s, now - Duration::days(31))
+    audit_query::purge_older_than(&pool, s, std::time::Duration::from_secs(31 * 86_400))
         .await
         .unwrap();
 
