@@ -1,0 +1,153 @@
+# Releasing Hail for macOS
+
+This runbook covers the macOS packages: a notarised DMG, a notarised PKG, and a signed update manifest for the Tauri updater, all built by `.github/workflows/release.yml`. Signing keys exist only as GitHub Actions secrets of the `release` environment; nothing secret is in the repository, and `scripts/release/release_tool.py check` fails CI if a minisign secret key or an Apple signing file is committed.
+
+What was checked without the real keys: the workflow and the scripts pass `actionlint` and `shellcheck`, the static checks and their unit tests pass, and the dry run (section 5) was built locally for `aarch64-apple-darwin`. Signing with a Developer ID, notarisation, stapling, Gatekeeper on a clean Mac, the keychain entitlement in a signed build and the update signature against a real key have not been run; section 7 lists them as the owner's checks for the first release.
+
+## 1. Decisions
+
+| What | Decision |
+|---|---|
+| Minimum system | macOS 14.0. Hail needs WebKit 17, which macOS 14 ships. The one place to change it is `bundle.macOS.minimumSystemVersion` in `apps/desktop/src-tauri/tauri.conf.json`: Tauri writes it into `LSMinimumSystemVersion` and passes it to the compilers as `MACOSX_DEPLOYMENT_TARGET`; the release check fails if this page names another version. |
+| Architectures | One universal binary (`universal-apple-darwin`, Apple silicon and Intel): one DMG, one PKG, one update archive, and both `darwin-aarch64` and `darwin-x86_64` in `latest.json` point at it. Two builds would double the notarisation and the artifacts for no gain to the user. |
+| Bundle identifier | `dev.globalart.hail`, also the PKG identifier. |
+| Installers | `scripts/release/installers.sh` builds the DMG with `hdiutil` (the app and a link to `/Applications`) and the PKG with `pkgbuild` and `productbuild` (installs into `/Applications`, never relocated to another copy of Hail). Tauri's own DMG bundler is not used: it rebuilds the app bundle, while the app must be signed, notarised and stapled before it goes into the DMG, the PKG and the update archive. |
+| Signing | Tauri builds the bundle with `--no-sign`; `scripts/release/sign-app.sh` signs it with the hardened runtime, a secure timestamp and the entitlements below, then checks the signature, the runtime flag and that the signed entitlements equal the rendered file. |
+| Updates | `scripts/release/updater.sh` packs the stapled app as `Hail_<version>_universal.app.tar.gz`, signs it with `tauri signer sign` (minisign, Ed25519, bound to the version), checks the signature with `minisign` against `plugins.updater.pubkey` in `tauri.conf.json`, and writes `latest.json`. The draft release carries both; once published, `https://github.com/GlobalArtInc/hail/releases/latest/download/latest.json` is the stable manifest URL. |
+| Publishing | The workflow only creates a **draft** GitHub release. A person publishes it after the checks in section 7. |
+
+## 2. Entitlements and the keychain
+
+`apps/desktop/src-tauri/macos/Hail.entitlements` is a template; the release check allows exactly these keys:
+
+| Key | Value | Why |
+|---|---|---|
+| `com.apple.security.device.audio-input` | `true` | The hardened runtime blocks the microphone without it. `Info.plist` carries `NSMicrophoneUsageDescription` for the permission prompt. |
+| `com.apple.security.network.client` | `true` | Outgoing connections (sign-in, provisioning, SIP). |
+| `keychain-access-groups` | `$(AppIdentifierPrefix)dev.globalart.hail` | The data protection keychain (ADR-6, C2) only serves a binary with this entitlement. |
+| `com.apple.application-identifier` | `$(AppIdentifierPrefix)dev.globalart.hail` | macOS accepts a restricted entitlement such as `keychain-access-groups` only when the signature also claims the app identifier of the embedded provisioning profile. |
+| `com.apple.developer.team-identifier` | `$(TeamIdentifier)` | Same reason. |
+
+There is no `com.apple.security.application-groups` and no weakening of the hardened runtime: no `allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`, `allow-dyld-environment-variables` or `get-task-allow`. The app has no JIT, loads no plug-ins, and the vendored baresip and libre are linked statically, so none of them is needed.
+
+Xcode would fill in `$(AppIdentifierPrefix)` and `$(TeamIdentifier)`; here `release_tool.py entitlements` does it at signing time from the provisioning profile: the team id comes from the profile, which must be a Developer ID profile for `dev.globalart.hail` that grants `keychain-access-groups` covering `<TEAM>.dev.globalart.hail` (Apple's profiles grant `<TEAM>.*`). `sign-app.sh` copies the profile into the bundle as `Contents/embedded.provisionprofile` before signing. Without the profile, a signature carrying these entitlements is refused at launch, so the dry run drops the three restricted keys and signs ad-hoc; a dry-run build therefore has no keychain and, by ADR-6, keeps secrets in memory only.
+
+The core still has to name the access group in every keychain query (`kSecAttrAccessGroup`); that change belongs to the C2 secret store, not to this packaging.
+
+## 3. One-time setup
+
+Create the environment first: GitHub, Settings, Environments, `release`. Under deployment branches and tags choose selected tags and add `v*`; optionally add required reviewers. The secrets below are environment secrets of `release`, so a pull request or a branch build cannot read them. Set each one from a file or a pipe with `gh secret set NAME --env release`, never as a command-line argument, then delete the local exports.
+
+| Secret | Content |
+|---|---|
+| `MACOS_CERTIFICATES_P12` | Base64 of one `.p12` holding both the Developer ID Application and the Developer ID Installer identity (certificate and private key). |
+| `MACOS_CERTIFICATES_P12_PASSWORD` | The password chosen when exporting that `.p12`. |
+| `MACOS_PROVISIONING_PROFILE` | Base64 of the Developer ID provisioning profile for `dev.globalart.hail`. |
+| `NOTARY_API_KEY_P8` | Base64 of the App Store Connect API key file `AuthKey_<id>.p8`. |
+| `NOTARY_API_KEY_ID` | The key id of that API key. |
+| `NOTARY_API_ISSUER_ID` | The issuer id shown above the keys list in App Store Connect. |
+| `TAURI_SIGNING_PRIVATE_KEY` | The content of the updater private key file written by `tauri signer generate`. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password of that key. |
+
+The workflow builds a release only when all eight are present, a dry run when none is, and fails when only some are.
+
+**Certificates.** As the Account Holder, in Certificates, Identifiers & Profiles create a *Developer ID Application* and a *Developer ID Installer* certificate (or in Xcode, Settings, Accounts, Manage Certificates). In Keychain Access select both identities under My Certificates, export them together as `hail-signing.p12` with a strong password, then:
+
+```sh
+base64 -i hail-signing.p12 | gh secret set MACOS_CERTIFICATES_P12 --env release
+gh secret set MACOS_CERTIFICATES_P12_PASSWORD --env release
+rm hail-signing.p12
+```
+
+The second command prompts for the value. GitHub's macOS runners carry Apple's intermediate certificates; if signing fails with an incomplete chain, export the `.p12` with the *Developer ID Certification Authority* certificate included.
+
+**App ID and provisioning profile.** In Identifiers register an explicit macOS App ID `dev.globalart.hail` (no extra capability is needed for the keychain group). In Profiles create a *Developer ID* profile for macOS with that App ID and the Developer ID Application certificate, download it, check it and store it:
+
+```sh
+security cms -D -i Hail_Developer_ID.provisionprofile | plutil -p - | grep -A3 -E 'keychain-access-groups|application-identifier|ExpirationDate'
+base64 -i Hail_Developer_ID.provisionprofile | gh secret set MACOS_PROVISIONING_PROFILE --env release
+```
+
+A profile lives for years but not forever, and it is tied to the certificate: renew it together with the certificate and update the secret.
+
+**Notarisation key.** In App Store Connect, Users and Access, Integrations, App Store Connect API, Team Keys, create a key with the *Developer* role. The `.p8` downloads only once.
+
+```sh
+base64 -i AuthKey_ABC123DEFG.p8 | gh secret set NOTARY_API_KEY_P8 --env release
+gh secret set NOTARY_API_KEY_ID --env release
+gh secret set NOTARY_API_ISSUER_ID --env release
+rm AuthKey_ABC123DEFG.p8
+```
+
+**Updater key.** Generate the minisign key pair once, with a password, on a trusted machine:
+
+```sh
+cd apps/desktop
+pnpm tauri signer generate -w ~/.tauri/hail-updater.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY --env release < ~/.tauri/hail-updater.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
+```
+
+Put the content of `~/.tauri/hail-updater.key.pub` into `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.conf.json` and commit it; the release refuses to start while that value is empty. Keep the private key and its password in an offline backup, then delete the local copy: installed apps accept updates only under this key, so losing it means users must reinstall by hand, and a leaked key lets whoever can also place a manifest at the update URL ship code to every installed app.
+
+## 4. Releasing a version
+
+1. Raise the version in `apps/desktop/src-tauri/Cargo.toml` (and `Cargo.lock`) and in `apps/desktop/package.json`; merge it to `main`.
+2. Tag the merge commit and push the tag: `git tag -s v0.2.0 -m "Hail 0.2.0" && git push origin v0.2.0`. The tag must equal the app version with a `v` in front (`v1.2.3` or `v1.2.3-rc.1`).
+3. The workflow runs: `mode` reads which secrets exist; `release` checks the tag and the updater key, builds the universal app before any secret reaches the runner, imports the certificates into a temporary keychain, signs, notarises and staples the app, builds and signs the DMG and the PKG, notarises and staples both, runs the Gatekeeper checks, signs the update archive and writes `latest.json`, and removes the keychain even when a step failed; `publish` uploads everything to a draft release.
+4. Do the checks in section 7 with the files from the draft.
+5. Publish the draft. From that moment `releases/latest/download/latest.json` serves the new version.
+
+## 5. Dry run
+
+Pull requests that touch the workflow, `scripts/release/` or `apps/desktop/src-tauri/`, a manual run (`workflow_dispatch`), and a tag pushed while the `release` environment has no secrets all run the `dry-run` job: the same build, an ad-hoc signature without the restricted entitlements, an unsigned DMG and PKG, the dry-run checks, and a `hail-dry-run` artifact kept for seven days. It never reads a secret, never notarises and never creates a release; the release check enforces this. The artifact is for looking at the bundle: macOS will refuse to open it from a download until the quarantine flag is removed.
+
+Locally, on a Mac with the toolchain:
+
+```sh
+HAIL_RELEASE_TARGET=aarch64-apple-darwin scripts/release/build-app.sh /tmp/hail-dry
+scripts/release/sign-app.sh dry-run /tmp/hail-dry/Hail.app
+scripts/release/installers.sh dry-run /tmp/hail-dry/Hail.app /tmp/hail-dry "$(python3 scripts/release/release_tool.py version)"
+scripts/release/verify.sh dry-run /tmp/hail-dry/Hail.app /tmp/hail-dry/*.dmg /tmp/hail-dry/*.pkg
+python3 scripts/release/release_tool.py check
+python3 -m unittest discover -s scripts/release/tests
+```
+
+`release_tool.py check` needs PyYAML.
+
+## 6. Pieces
+
+| File | Job |
+|---|---|
+| `scripts/release/build-app.sh` | `tauri build --no-sign --bundles app` for the target, copies `Hail.app` out. |
+| `scripts/release/signing-setup.sh` | Decodes the profile and checks it, creates a temporary keychain with a random masked password, imports the `.p12`, finds exactly one Application and one Installer identity of the profile's team. |
+| `scripts/release/sign-app.sh` | Renders the entitlements, embeds the profile, signs (Developer ID or ad-hoc), verifies. |
+| `scripts/release/notarize.sh` | `notarytool submit --wait` with the API key written to a temporary file, prints the log on failure, staples, validates. |
+| `scripts/release/installers.sh` | DMG and PKG, signed in a release. |
+| `scripts/release/verify.sh` | `codesign --verify --deep --strict`, `spctl --assess` for the app, the DMG and the PKG, `stapler validate`, `pkgutil --check-signature`, the PKG install location. |
+| `scripts/release/updater.sh` | Update archive, signature, check against the public key, `latest.json`. |
+| `scripts/release/signing-cleanup.sh` | Deletes the keychain and the decoded files. |
+| `scripts/release/release_tool.py` | Helpers for the scripts, and `check`, the static rules CI runs on every push. |
+
+The static rules: the entitlements are exactly the template above; `tauri.conf.json` keeps the identifier, the minimum system stated here, the hardened runtime, and a public (never secret) updater key; secrets appear only in a step's `env` under their own name, never in a `run` line, a job or workflow `env`, or an action input; no shell tracing; no script line prints a secret; the dry run reads no secret, uses no release script and signs only ad-hoc; the release job builds before the first secret, removes the keychain in an `always()` step after the last one, and only `publish` may write, only as a draft; only reviewed actions are used; no tracked file holds a minisign secret key or a `.p12`, `.p8` or provisioning profile.
+
+## 7. Checks on a clean Mac (owner, first release and after any change here)
+
+Use a Mac (or a fresh user account on a Mac) that never had Hail or its keys, on macOS 14, and one on the newest macOS; one of them with an Intel CPU if available. Download the files from the draft release with a browser so they carry the quarantine flag.
+
+1. `spctl --assess --type open --context context:primary-signature -vv Hail_<v>_universal.dmg` says `accepted` and `source=Notarized Developer ID`; `xcrun stapler validate` passes for the DMG and the PKG.
+2. Open the DMG, drag Hail to Applications, start it: no Gatekeeper warning beyond the usual "downloaded from the internet" confirmation. `spctl --assess -vv /Applications/Hail.app` says `Notarized Developer ID`.
+3. `codesign -d --entitlements - --xml /Applications/Hail.app` shows the five entitlements with the real team id; `codesign -dv /Applications/Hail.app` shows `flags=0x10000(runtime)`.
+4. Turn the network off and start Hail again: it still opens (the stapled ticket).
+5. Remove the app, install the PKG by double-click: no warning, Hail lands in `/Applications`. `pkgutil --check-signature` names the Developer ID Installer certificate.
+6. Sign in, quit, start again: the session survives, and the app does not report the in-memory secret store (ADR-6, once C2 is in). `security find-generic-password -s dev.globalart.hail` finds nothing, because the item lives in the data protection keychain, not in the login keychain. The system asks for the microphone on the first call.
+7. Check `latest.json` from the draft: the version, both platforms, the URL of the archive in this release; `minisign -V` with the public key from `tauri.conf.json` accepts the archive.
+8. Automatic update, once the app links the updater (not in this slice): install the previous version, publish the new one, and see the app offer and apply it.
+
+## 8. Rollback
+
+Before publishing: delete the draft release and the tag (`git push --delete origin v0.2.0`), fix, tag again.
+
+After publishing: the updater only moves forward, so a bad release is fixed by a new version with a higher number. To stop the bad one from spreading meanwhile, edit the release back to a draft (or delete its `latest.json` asset); `releases/latest/download/latest.json` then serves the previous published release again, and its version is not newer than what updated users run, so they stay where they are until the fix.
+
+A leaked key: for the Developer ID certificate, ask Apple Developer Support to revoke it and agree which existing builds stay valid, then create a new certificate and profile and update the secrets. For the updater key, generate a new pair and ship a release signed with the old key that carries the new public key; the next release is then signed with the new key. Rotate `NOTARY_API_KEY_*` by revoking the key in App Store Connect.

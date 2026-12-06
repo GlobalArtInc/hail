@@ -1,0 +1,216 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - apps/desktop/src-tauri/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  HAIL_RELEASE_TARGET: universal-apple-darwin
+
+jobs:
+  mode:
+    name: release or dry run
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - name: Choose release or dry run
+        id: mode
+        env:
+          HAS_MACOS_CERTIFICATES_P12: ${{ secrets.MACOS_CERTIFICATES_P12 != '' }}
+          HAS_MACOS_CERTIFICATES_P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_P12_PASSWORD != '' }}
+          HAS_MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE != '' }}
+          HAS_NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 != '' }}
+          HAS_NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID != '' }}
+          HAS_NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: |
+          present=()
+          missing=()
+          for name in MACOS_CERTIFICATES_P12 MACOS_CERTIFICATES_P12_PASSWORD MACOS_PROVISIONING_PROFILE \
+            NOTARY_API_KEY_P8 NOTARY_API_KEY_ID NOTARY_API_ISSUER_ID \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            flag="HAS_$name"
+            if [ "${!flag}" = true ]; then
+              present+=("$name")
+            else
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          elif [ "${#present[@]}" -eq 0 ]; then
+            echo "::warning::No signing secrets in the release environment: building an unsigned dry run, nothing is published. See docs/RELEASE.md."
+            echo "mode=dry-run" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Some signing secrets are missing: ${missing[*]}. See docs/RELEASE.md."
+            exit 1
+          fi
+
+  dry-run:
+    name: dry run (ad-hoc, unsigned)
+    needs: mode
+    if: ${{ !cancelled() && (needs.mode.result == 'skipped' || needs.mode.outputs.mode == 'dry-run') }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: Test the dry-run scripts
+        run: python3 -m unittest discover -s scripts/release/tests -p test_dry_run.py
+      - name: Build the app
+        run: scripts/release/build-app.sh "$RUNNER_TEMP/hail"
+      - name: Sign ad-hoc
+        run: scripts/release/sign-app.sh dry-run "$RUNNER_TEMP/hail/Hail.app"
+      - name: Build the DMG and the PKG
+        run: |
+          version="$(python3 scripts/release/release_tool.py version)"
+          mkdir -p "$RUNNER_TEMP/dist"
+          scripts/release/installers.sh dry-run "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$version"
+      - name: Verify
+        run: |
+          scripts/release/verify.sh dry-run "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP"/dist/*.dmg "$RUNNER_TEMP"/dist/*.pkg
+          echo "::notice::Dry run: the app is ad-hoc signed, the DMG and the PKG are unsigned, nothing was notarised or published."
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: hail-dry-run
+          path: ${{ runner.temp }}/dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: build, sign and notarise
+    needs: mode
+    if: needs.mode.outputs.mode == 'release'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          brew install minisign
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: Check the tag and the updater key
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(python3 scripts/release/release_tool.py preflight "$TAG")"
+          echo "HAIL_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build the app
+        run: scripts/release/build-app.sh "$RUNNER_TEMP/hail"
+      - name: Prepare the signing keychain
+        env:
+          MACOS_CERTIFICATES_P12: ${{ secrets.MACOS_CERTIFICATES_P12 }}
+          MACOS_CERTIFICATES_P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATES_P12_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        run: scripts/release/signing-setup.sh
+      - name: Sign the app
+        run: scripts/release/sign-app.sh release "$RUNNER_TEMP/hail/Hail.app"
+      - name: Notarise the app
+        env:
+          NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: scripts/release/notarize.sh "$RUNNER_TEMP/hail/Hail.app"
+      - name: Build and sign the DMG and the PKG
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          scripts/release/installers.sh release "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$HAIL_VERSION"
+      - name: Notarise the DMG and the PKG
+        env:
+          NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: |
+          scripts/release/notarize.sh "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_universal.dmg"
+          scripts/release/notarize.sh "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_universal.pkg"
+      - name: Verify
+        run: |
+          scripts/release/verify.sh release "$RUNNER_TEMP/hail/Hail.app" \
+            "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_universal.dmg" "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_universal.pkg"
+      - name: Sign the update and write latest.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          scripts/release/updater.sh "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$HAIL_VERSION" \
+            "https://github.com/$REPOSITORY/releases/download/$TAG"
+      - name: Remove the signing keychain
+        if: always()
+        run: scripts/release/signing-cleanup.sh
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: hail-release
+          path: ${{ runner.temp }}/dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: draft GitHub release
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: hail-release
+          path: dist
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$REPOSITORY" --draft --verify-tag \
+            --title "Hail ${TAG#v}" --notes "Draft built by the release workflow. Check it on a clean Mac (docs/RELEASE.md) before publishing."
