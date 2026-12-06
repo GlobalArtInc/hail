@@ -40,6 +40,9 @@ impl Cursor {
         }
         let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
         let wire: Wire = serde_json::from_slice(&bytes).ok()?;
+        if has_control(&wire.k) {
+            return None;
+        }
         Some(Cursor {
             key: wire.k,
             id: parse_id(&wire.i)?,
@@ -220,5 +223,15 @@ mod tests {
             Some(cursor)
         );
         assert_eq!(like_pattern("A_b%c\\"), "%a\\_b\\%c\\\\%");
+        for key in ["a\u{0}b", "a\u{7}b"] {
+            let forged = Cursor {
+                key: key.to_owned(),
+                id: Uuid::now_v7(),
+            };
+            assert_eq!(
+                codes(&format!("cursor={}", forged.encode()), Filters::None),
+                vec![("cursor".to_owned(), FieldCode::Invalid)]
+            );
+        }
     }
 }

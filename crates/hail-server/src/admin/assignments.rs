@@ -8,14 +8,14 @@ use uuid::Uuid;
 
 use super::AdminState;
 use super::call::{Call, Doing, Outcome, Refusal, params};
+use super::fields::Fields;
 use super::guard::AdminContext;
 use super::idempotency::Idempotency;
 use super::problem::{FieldCode, FieldError, Problem, RequestId};
 use super::sip_account_views::{ASSIGNMENT_KIND, account_etag, assignment_view};
 use super::sip_rules::MAX_POSITION;
 use super::wire::{
-    Fields, Precondition, etag, idempotency_key, json_response, matches, parse_id, path_id,
-    read_json,
+    Precondition, etag, idempotency_key, json_response, matches, parse_id, path_id, read_json,
 };
 use crate::store::assignments::AssignmentTarget;
 use crate::store::{StoreError, audit, sip_admin_accounts, sip_admin_assignments};

@@ -7,12 +7,13 @@ use hail_proto::profile::{CredentialMode, Nat, NatMode, SipServer};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::fields::{Fields, Item};
 use super::problem::{FieldCode, Problem};
 use super::sip_rules::{
-    MAX_CA_PINS, MAX_HOST_CHARS, MAX_NAME_CHARS, MAX_STUN_URLS, MAX_URI_CHARS, MAX_VOICEMAIL_CHARS,
-    is_host_name, is_sip_uri, is_stun_url, is_voicemail_number,
+    MAX_CA_PINS, MAX_HOST_CHARS, MAX_NAME_CHARS, MAX_PIN_CHARS, MAX_STUN_URLS, MAX_URI_CHARS,
+    MAX_VOICEMAIL_CHARS, is_host_name, is_sip_uri, is_stun_url, is_voicemail_number,
 };
-use super::wire::{Fields, etag};
+use super::wire::etag;
 use crate::store::StoreError;
 use crate::store::sip_admin_servers::AdminServerRow;
 
@@ -45,44 +46,64 @@ fn optional<T>(
     }
 }
 
+fn stun_urls(nat: &mut Fields, items: Vec<Item>) -> Option<Vec<String>> {
+    let mut urls = Vec::with_capacity(items.len());
+    let mut failure = None;
+    for item in items {
+        let checked = item.text.and_then(|url| {
+            if is_stun_url(&url) {
+                Ok(url)
+            } else {
+                Err(FieldCode::Invalid)
+            }
+        });
+        match checked {
+            Ok(url) => urls.push(url),
+            Err(code) => {
+                failure.get_or_insert(code);
+            }
+        }
+    }
+    match failure {
+        Some(code) => {
+            nat.fail("urls", code);
+            None
+        }
+        None => Some(urls),
+    }
+}
+
 fn nat(fields: &mut Fields) -> Option<AdminNat> {
     let mut nat = fields.object("nat")?;
     let mode = nat.choice::<AdminNatMode>("mode");
-    let urls = nat.texts("urls", MAX_STUN_URLS);
-    let mut checked = Vec::new();
-    if let Some(urls) = urls.as_ref() {
-        for (field, url) in urls {
-            if is_stun_url(url) {
-                checked.push(url.clone());
-            } else {
-                nat.fail(field.as_str(), FieldCode::Invalid);
-            }
-        }
-        if mode == Some(AdminNatMode::Stun) && urls.is_empty() {
-            nat.fail("urls", FieldCode::Required);
-        }
+    let urls = nat
+        .texts("urls", MAX_STUN_URLS, MAX_URI_CHARS)
+        .and_then(|items| stun_urls(&mut nat, items));
+    if mode == Some(AdminNatMode::Stun) && urls.as_ref().is_some_and(Vec::is_empty) {
+        nat.fail("urls", FieldCode::Required);
     }
-    let ok = urls.is_some_and(|urls| urls.len() == checked.len());
     fields.absorb(nat);
     let mode = mode?;
-    if !ok {
-        return None;
-    }
+    let urls = urls?;
     let urls = match mode {
         AdminNatMode::None => Vec::new(),
-        AdminNatMode::Stun => checked,
+        AdminNatMode::Stun if urls.is_empty() => return None,
+        AdminNatMode::Stun => urls,
     };
     Some(AdminNat { mode, urls })
 }
 
 fn ca_pins(fields: &mut Fields) -> Option<Vec<CaPin>> {
-    let texts = fields.texts("ca_pins", MAX_CA_PINS)?;
-    let total = texts.len();
-    let mut pins = Vec::with_capacity(texts.len());
-    for (field, text) in texts {
-        match text.parse::<CaPin>() {
+    let items = fields.texts("ca_pins", MAX_CA_PINS, MAX_PIN_CHARS)?;
+    let total = items.len();
+    let mut pins = Vec::with_capacity(total);
+    for item in items {
+        let pin = item
+            .text
+            .and_then(|text| text.parse::<CaPin>().map_err(|_| FieldCode::Invalid));
+        match pin {
             Ok(pin) => pins.push(pin),
-            Err(_) => fields.fail(&field, FieldCode::Invalid),
+            Err(code) => fields.fail(&item.field, code),
         }
     }
     (pins.len() == total).then_some(pins)

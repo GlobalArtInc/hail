@@ -87,7 +87,27 @@ async fn field_limits_and_the_stage_one_credential_mode_are_enforced() {
         json!({"port": 1, "register_expires": 60, "keepalive": 300}),
     );
     a.create(SERVERS, &accepted).await;
+    let longest = format!("stun:{}", "a".repeat(507));
+    let accepted = with(
+        base.clone(),
+        json!({"nat": {"mode": "stun", "urls": [longest]}}),
+    );
+    a.create(SERVERS, &accepted).await;
+    let stun = |urls: Value| json!({"nat": {"mode": "stun", "urls": urls}});
     let cases = [
+        (stun(json!(["stun:a\u{0}b"])), "nat.urls", "invalid"),
+        (
+            stun(json!(["stun:ok.test", "stun:a\u{7}b"])),
+            "nat.urls",
+            "invalid",
+        ),
+        (stun(json!([format!("{longest}a")])), "nat.urls", "too_long"),
+        (stun(json!(["stun:ok.test", 1])), "nat.urls", "invalid"),
+        (
+            json!({"ca_pins": [format!("sha256:{}", "A".repeat(58))]}),
+            "ca_pins.0",
+            "too_long",
+        ),
         (json!({"port": 65536}), "port", "out_of_range"),
         (json!({"port": 0}), "port", "out_of_range"),
         (
@@ -178,7 +198,7 @@ async fn field_limits_and_the_stage_one_credential_mode_are_enforced() {
     let reply = a.call(Method::POST, SERVERS, None, None, None).await;
     assert_problem(&reply, StatusCode::BAD_REQUEST, "bad_request");
     let servers = a.count("select count(*) from sip_server").await;
-    assert_eq!(servers, 2);
+    assert_eq!(servers, 3);
     a.finish().await;
 }
 

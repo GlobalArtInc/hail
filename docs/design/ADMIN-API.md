@@ -1065,14 +1065,14 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 | keep-alive | Empty (transport default) or 5 to 300 seconds |
 | outbound proxy | `sip:` or `sips:` URI without a path |
 | `ca_pins` | Each `sha256:` plus 44 standard base64 characters (SERVER C-7) |
-| STUN URLs | At least one when NAT is `stun`; each starts with `stun:` or `stuns:` |
+| STUN URLs | At least one when NAT is `stun`; each starts with `stun:` or `stuns:`; a bad URL is reported on `nat.urls` |
 | voicemail number | Digits, `*` and `#` |
 | account user part | Letters, digits and `. _ + -`, 1 to 64 characters; unique per SIP server |
 | account auth user | Required |
 | credential mode | `static` in stage 1, on the SIP server and on the account |
 | `max_accounts` | `0` (no limit) or 1 to 100 |
 | label, display name, account name, auth user, call display | At most 128 characters; no control characters |
-| outbound proxy | At most 512 characters |
+| outbound proxy, each STUN URL | At most 512 characters; no control characters |
 | `ca_pins`, STUN URLs | At most 16 pins and 8 URLs |
 | SIP password | 1 to 1024 bytes, no control characters; never trimmed |
 | assignment `position` | 1 to 1000000 |

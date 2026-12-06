@@ -11,12 +11,13 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::AdminState;
+use super::fields::Fields;
 use super::guard::AdminContext;
 use super::page::{self, Cursor, Filters, like_pattern};
 use super::problem::{FieldCode, Problem, RequestId};
 use super::sip_rules::{MAX_NAME_CHARS, MAX_PASSWORD_BYTES, MAX_USER_CHARS, is_user_part, user_of};
 use super::sip_server_fields::stage_one_mode;
-use super::wire::{Fields, etag, json_response, parse_id, path_id};
+use super::wire::{etag, json_response, parse_id, path_id};
 use crate::store::sip_admin_accounts::{self, AccountFilter, AdminAccountRow};
 use crate::store::sip_admin_assignments::{self, AssigneeView, AssignmentView};
 use crate::store::{OrgScope, StoreError};

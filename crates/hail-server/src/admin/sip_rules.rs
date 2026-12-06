@@ -5,6 +5,7 @@ pub const MAX_VOICEMAIL_CHARS: usize = 32;
 pub const MAX_USER_CHARS: usize = 64;
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 pub const MAX_CA_PINS: usize = 16;
+pub const MAX_PIN_CHARS: usize = 64;
 pub const MAX_STUN_URLS: usize = 8;
 pub const MAX_POSITION: i64 = 1_000_000;
 

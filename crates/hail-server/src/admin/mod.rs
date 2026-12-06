@@ -3,6 +3,7 @@ mod assignments;
 mod call;
 mod cookie;
 mod csrf;
+mod fields;
 mod guard;
 mod idempotency;
 mod page;
