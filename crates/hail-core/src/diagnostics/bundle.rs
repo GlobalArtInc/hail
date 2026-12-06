@@ -1,7 +1,6 @@
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
@@ -20,7 +19,6 @@ const MAX_SETTING_VALUE: usize = 4096;
 const MANIFEST_RESERVE: usize = 16 * 1024;
 const MAX_LOG_READ: u64 = 2 * MAX_LOG_FILE_BYTES;
 const MAX_APP_VERSION: usize = 64;
-const WRITE_CHUNK: usize = 256 * 1024;
 const FORMAT_VERSION: u32 = 1;
 const BUNDLE_EXTENSION: &str = "tar";
 const MANIFEST_ENTRY: &str = "hail-diagnostics/manifest.json";
@@ -134,10 +132,7 @@ fn tail_within(text: String, limit: usize) -> (String, bool) {
     if text.len() <= limit {
         return (text, false);
     }
-    let mut cut = text.len() - limit;
-    while !text.is_char_boundary(cut) {
-        cut += 1;
-    }
+    let cut = text.len() - limit;
     (text[record_start(&text, cut)..].to_owned(), true)
 }
 
@@ -277,63 +272,6 @@ pub(super) fn validate_destination(path: &Path) -> Result<(), DiagnosticsError> 
         return Err(DiagnosticsError::InvalidDestination(
             "the parent is not a directory",
         ));
-    }
-    Ok(())
-}
-
-fn cancelled_error() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "the export was cancelled")
-}
-
-fn write_unless_cancelled(
-    file: &mut fs::File,
-    bytes: &[u8],
-    cancelled: &AtomicBool,
-) -> io::Result<()> {
-    for chunk in bytes.chunks(WRITE_CHUNK) {
-        if cancelled.load(Ordering::Acquire) {
-            return Err(cancelled_error());
-        }
-        file.write_all(chunk)?;
-    }
-    file.sync_all()?;
-    if cancelled.load(Ordering::Acquire) {
-        return Err(cancelled_error());
-    }
-    Ok(())
-}
-
-pub(super) fn write_new(
-    path: &Path,
-    bytes: &[u8],
-    cancelled: &AtomicBool,
-) -> Result<(), DiagnosticsError> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(io_error("write the bundle file")(cancelled_error()));
-    }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(io_error("create the bundle file"))?;
-    let written = write_unless_cancelled(&mut file, bytes, cancelled);
-    drop(file);
-    if let Err(source) = written {
-        return match fs::remove_file(path) {
-            Ok(()) => Err(DiagnosticsError::Io {
-                action: "write the bundle file",
-                source,
-            }),
-            Err(cleanup) => Err(DiagnosticsError::PartialBundle {
-                path: path.to_owned(),
-                source: cleanup,
-            }),
-        };
     }
     Ok(())
 }

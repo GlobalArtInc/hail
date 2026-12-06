@@ -1,4 +1,5 @@
 mod bundle;
+mod bundle_file;
 mod cancel;
 mod log_read;
 mod redact;
@@ -147,7 +148,7 @@ impl Diagnostics {
                 limits: bundle::Limits::default(),
             };
             let (archive, logs_truncated) = bundle::build(&inputs)?;
-            bundle::write_new(&destination, &archive, cancelled)?;
+            bundle_file::write_new(&destination, &archive, cancelled)?;
             Ok(BundleSummary {
                 path: destination,
                 bytes: archive.len() as u64,

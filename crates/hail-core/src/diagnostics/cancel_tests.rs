@@ -1,8 +1,12 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::bundle;
+use super::DiagnosticsError;
+use super::bundle_file::{self, DurableWrite, WRITE_CHUNK};
 use super::cancel;
 
 #[tokio::test]
@@ -45,11 +49,90 @@ fn cancelled_write_leaves_no_bundle_file_behind() {
     let path = dir.join("bundle.tar");
     let cancelled = AtomicBool::new(true);
 
-    let refused = bundle::write_new(&path, &[0; 1024], &cancelled);
+    let refused = bundle_file::write_new(&path, &[0; 1024], &cancelled);
 
     assert!(refused.is_err());
     assert!(!path.exists());
-    bundle::write_new(&path, &[0; 1024], &AtomicBool::new(false)).unwrap();
+    bundle_file::write_new(&path, &[0; 1024], &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read(&path).unwrap().len(), 1024);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+struct CancellingFile<'a> {
+    file: File,
+    cancelled: &'a AtomicBool,
+    written: &'a AtomicUsize,
+    cancel_on_sync: bool,
+}
+
+impl Write for CancellingFile<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.file.write(buf)?;
+        self.written.fetch_add(written, Ordering::Relaxed);
+        if !self.cancel_on_sync {
+            self.cancelled.store(true, Ordering::Release);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl DurableWrite for CancellingFile<'_> {
+    fn sync(&mut self) -> io::Result<()> {
+        if self.cancel_on_sync {
+            self.cancelled.store(true, Ordering::Release);
+        }
+        self.file.sync_all()
+    }
+}
+
+fn bundle_path(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hail-cancel-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("bundle.tar")
+}
+
+fn cancel_while_writing(test: &str, cancel_on_sync: bool) -> (Result<(), DiagnosticsError>, usize) {
+    let path = bundle_path(test);
+    let cancelled = AtomicBool::new(false);
+    let written = AtomicUsize::new(0);
+
+    let result =
+        bundle_file::write_new_through(&path, &vec![7; 3 * WRITE_CHUNK], &cancelled, |file| {
+            CancellingFile {
+                file,
+                cancelled: &cancelled,
+                written: &written,
+                cancel_on_sync,
+            }
+        });
+
+    assert!(!path.exists(), "{test} left {}", path.display());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    (result, written.load(Ordering::Relaxed))
+}
+
+#[test]
+fn cancel_between_chunks_stops_writing_and_removes_the_partial_file() {
+    let (result, written) = cancel_while_writing("chunks", false);
+
+    let Err(DiagnosticsError::Io { source, .. }) = result else {
+        panic!("expected a cancelled write, got {result:?}");
+    };
+    assert_eq!(source.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(written, WRITE_CHUNK);
+}
+
+#[test]
+fn cancel_during_the_final_sync_removes_the_complete_file() {
+    let (result, written) = cancel_while_writing("sync", true);
+
+    let Err(DiagnosticsError::Io { source, .. }) = result else {
+        panic!("expected a cancelled write, got {result:?}");
+    };
+    assert_eq!(source.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(written, 3 * WRITE_CHUNK);
 }
