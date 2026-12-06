@@ -49,9 +49,15 @@ fn cancelled_write_leaves_no_bundle_file_behind() {
     let path = dir.join("bundle.tar");
     let cancelled = AtomicBool::new(true);
 
-    let refused = bundle_file::write_new(&path, &[0; 1024], &cancelled);
+    let mut opened = false;
+
+    let refused = bundle_file::write_new_through(&path, &[0; 1024], &cancelled, |file| {
+        opened = true;
+        file
+    });
 
     assert!(refused.is_err());
+    assert!(!opened);
     assert!(!path.exists());
     bundle_file::write_new(&path, &[0; 1024], &AtomicBool::new(false)).unwrap();
     assert_eq!(std::fs::read(&path).unwrap().len(), 1024);
