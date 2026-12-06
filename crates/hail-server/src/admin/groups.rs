@@ -54,7 +54,7 @@ async fn detail(
     }))
 }
 
-fn local(group: &LockedGroup, request_id: RequestId) -> Result<(), Rejection> {
+pub(super) fn local(group: &LockedGroup, request_id: RequestId) -> Result<(), Rejection> {
     if group.source == GroupSource::Local {
         Ok(())
     } else {
@@ -101,9 +101,10 @@ async fn list_groups(
     let total = admin_groups::count(pool, scope, q.as_deref())
         .await
         .map_err(failed)?;
-    let next_cursor = rows.last().filter(|_| more).and_then(|last| {
-        cursor::name_cursor(CursorKind::Groups, &last.name.to_lowercase(), last.id)
-    });
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .and_then(|last| cursor::name_cursor(CursorKind::Groups, &last.sort_key, last.id));
     let page = GroupPage {
         items: rows.iter().map(views::group_summary).collect(),
         next_cursor,
@@ -414,16 +415,15 @@ async fn list_members(
     let total = admin_groups::count_members(pool, scope, id, q.as_deref())
         .await
         .map_err(failed)?;
-    let next_cursor = rows.last().filter(|_| more).and_then(|last| {
-        let key = last
-            .display_name
-            .as_deref()
-            .unwrap_or(&last.email)
-            .to_lowercase();
-        cursor::name_cursor(CursorKind::Members, &key, last.id)
-    });
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .and_then(|last| cursor::name_cursor(CursorKind::Members, &last.sort_key, last.person.id));
     let page = MemberPage {
-        items: rows.iter().map(views::person).collect(),
+        items: rows
+            .iter()
+            .map(|member| views::person(&member.person))
+            .collect(),
         next_cursor,
         total: u64::try_from(total).ok(),
     };

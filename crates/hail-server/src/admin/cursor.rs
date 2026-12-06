@@ -10,7 +10,7 @@ use super::request::{Query, Rejection, reject};
 use crate::store::admin_users::NameCursor;
 use crate::store::audit::AuditCursor;
 
-const MAX_CURSOR_CHARS: usize = 1024;
+const MAX_CURSOR_CHARS: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorKind {
@@ -166,7 +166,15 @@ mod tests {
             read_time_cursor(&query(&audit), CursorKind::Audit, request_id).unwrap(),
             Some(AuditCursor { at, id })
         );
-        for garbage in ["%%%", "bm90LWpzb24", &"a".repeat(2000)] {
+        let longest = "\u{1F600}".repeat(crate::admin::validate::MAX_NAME_CHARS);
+        let long = name_cursor(CursorKind::Users, &longest, id).unwrap();
+        assert_eq!(
+            read_name_cursor(&query(&long), CursorKind::Users, request_id)
+                .unwrap()
+                .map(|cursor| cursor.key),
+            Some(longest)
+        );
+        for garbage in ["%%%", "bm90LWpzb24", &"a".repeat(MAX_CURSOR_CHARS + 1)] {
             let rejection =
                 read_name_cursor(&query(garbage), CursorKind::Users, request_id).unwrap_err();
             assert_eq!(

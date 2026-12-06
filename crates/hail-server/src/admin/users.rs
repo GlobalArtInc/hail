@@ -201,7 +201,7 @@ async fn list_users(
     let next_cursor = rows
         .last()
         .filter(|_| more)
-        .and_then(|last| cursor::name_cursor(CursorKind::Users, &last.sort_key(), last.id));
+        .and_then(|last| cursor::name_cursor(CursorKind::Users, &last.sort_key, last.id));
     let page = UserPage {
         items: rows
             .iter()

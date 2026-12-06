@@ -12,6 +12,7 @@ macro_rules! summary {
     () => {
         "select u.id, u.email, u.display_name, u.status, u.attributes, u.must_change_password, \
          u.created_at, u.version, p.changed_at as password_changed_at, \
+         lower(coalesce(u.display_name, u.email)) as sort_key, \
          (select max(s.created_at) from session s where s.org_id = u.org_id and s.user_id = u.id) \
          as last_sign_in, \
          (select count(*) from device d where d.org_id = u.org_id and d.user_id = u.id \
@@ -49,15 +50,12 @@ pub struct AdminUser {
     pub last_sign_in: Option<OffsetDateTime>,
     pub device_count: i64,
     pub account_count: i64,
+    pub sort_key: String,
 }
 
 impl AdminUser {
     pub fn name(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.email)
-    }
-
-    pub fn sort_key(&self) -> String {
-        self.name().to_lowercase()
     }
 
     fn from_row(row: &PgRow) -> Result<AdminUser, StoreError> {
@@ -74,6 +72,7 @@ impl AdminUser {
             last_sign_in: column(row, "last_sign_in")?,
             device_count: column(row, "device_count")?,
             account_count: column(row, "account_count")?,
+            sort_key: column(row, "sort_key")?,
         })
     }
 }

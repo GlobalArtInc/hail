@@ -9,7 +9,7 @@ use super::{OrgScope, StoreError, column, parsed};
 
 macro_rules! group_summary {
     () => {
-        "select g.id, g.name, g.source, g.version, \
+        "select g.id, g.name, g.source, g.version, lower(g.name) as sort_key, \
          (select count(*) from group_member m where m.org_id = g.org_id and m.group_id = g.id) \
          as member_count, \
          (select count(distinct a.account_id) from assignment a where a.org_id = g.org_id \
@@ -29,6 +29,7 @@ pub struct GroupSummary {
     pub member_count: i64,
     pub line_count: i64,
     pub override_count: i64,
+    pub sort_key: String,
 }
 
 impl GroupSummary {
@@ -41,6 +42,7 @@ impl GroupSummary {
             member_count: column(row, "member_count")?,
             line_count: column(row, "line_count")?,
             override_count: column(row, "override_count")?,
+            sort_key: column(row, "sort_key")?,
         })
     }
 }
@@ -157,6 +159,12 @@ pub async fn lock(
     .transpose()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub person: Person,
+    pub sort_key: String,
+}
+
 pub async fn members<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
@@ -164,9 +172,10 @@ pub async fn members<'c>(
     q: Option<&str>,
     after: Option<&NameCursor>,
     limit: i64,
-) -> Result<Vec<Person>, StoreError> {
-    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "select u.id, u.email, u.display_name from app_user u join group_member m \
+) -> Result<Vec<Member>, StoreError> {
+    let rows: Vec<(Uuid, String, Option<String>, String)> = sqlx::query_as(
+        "select u.id, u.email, u.display_name, lower(coalesce(u.display_name, u.email)) \
+         from app_user u join group_member m \
          on m.org_id = u.org_id and m.user_id = u.id \
          where u.org_id = $1 and m.group_id = $2 \
          and ($3::text is null or strpos(lower(coalesce(u.display_name, '')), lower($3)) > 0 \
@@ -184,10 +193,13 @@ pub async fn members<'c>(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, email, display_name)| Person {
-            id,
-            email,
-            display_name,
+        .map(|(id, email, display_name, sort_key)| Member {
+            person: Person {
+                id,
+                email,
+                display_name,
+            },
+            sort_key,
         })
         .collect())
 }
