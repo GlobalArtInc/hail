@@ -347,6 +347,9 @@ async fn delete_group(
     wire::if_match(&parts.headers, &wire::etag("group", id, current.version))
         .map_err(|problem| reject(problem, request_id))?;
     local(&current, request_id)?;
+    admin_groups::lock_assignments(&mut tx, scope, id)
+        .await
+        .map_err(failed)?;
     groups::delete(&mut *tx, scope, id).await.map_err(failed)?;
     audit_log::record(
         &mut tx,
