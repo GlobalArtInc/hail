@@ -65,7 +65,7 @@ struct Running {
 
 enum Slot {
     Idle,
-    Running(Running),
+    Running(Box<Running>),
     Closed,
 }
 
@@ -172,7 +172,7 @@ impl Bridge {
             }
         };
         let forwarder = tokio::spawn(forward(subscription, Arc::clone(&self.sink)));
-        *slot = Slot::Running(Running { core, forwarder });
+        *slot = Slot::Running(Box::new(Running { core, forwarder }));
         self.publish(CoreStatus::Running, ready);
         Ok(self.status())
     }
@@ -205,9 +205,10 @@ impl Bridge {
         } else {
             Slot::Idle
         };
-        let Slot::Running(Running { core, forwarder }) = std::mem::replace(&mut *slot, next) else {
+        let Slot::Running(running) = std::mem::replace(&mut *slot, next) else {
             return StopOutcome::NotRunning;
         };
+        let Running { core, forwarder } = *running;
         let outcome = match timeout_at(deadline, tokio::spawn(core.shutdown())).await {
             Ok(Ok(Ok(()))) => StopOutcome::Clean,
             Ok(Ok(Err(error))) => {
