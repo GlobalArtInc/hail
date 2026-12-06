@@ -240,8 +240,11 @@ kept in memory only.
   tokens and passwords before anything reaches a file or an export bundle. Redaction repeats until
   the text stops changing; text that does not settle within a fixed number of passes is replaced
   whole rather than written half-redacted. A log longer than the export limit is cut where no
-  detected secret spans the cut. An export that is cancelled before it finishes leaves no file.
-  SIP traces are off by default and auto-expire after 24 hours.
+  detected secret spans the cut. Dropping the export future before the write finishes removes the
+  file; a crash mid-write may leave a truncated `.tar` whose content is already redacted. Known
+  gaps: a `Negotiate` token in a Debug-printed header struct, XML-escaped elements such as
+  `&lt;password&gt;`, and a secret element whose value sits in a nested child element are not
+  hidden. SIP traces are off by default and auto-expire after 24 hours.
 - **Updates.** macOS: Tauri updater with Ed25519-signed manifests, plus Apple notarisation; Windows
   Authenticode, signed deb/rpm repositories and Flatpak in stage 3. Releases carry SBOMs and Sigstore
   provenance. Server policy can pin a version range, pause auto-update, or point at a mirror.
