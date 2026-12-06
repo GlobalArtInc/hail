@@ -125,6 +125,20 @@ fn key_value_fields_hide_values_even_on_the_next_line() {
 }
 
 #[test]
+fn quoted_values_are_hidden_up_to_their_closing_quote_across_lines() {
+    let secret = format!("first\nsecond {TOKEN}");
+    let debug = format!("password={secret:?} user=bob");
+    let json = serde_json::json!({ "password": secret, "user": "bob" }).to_string();
+    let nested = format!("{:?}", json);
+    let raw = format!("password=\"{secret}\" user=bob");
+
+    for input in [debug, json, nested, raw] {
+        let output = redactor().redact(&input);
+        assert_hidden(&output, &[TOKEN]);
+    }
+}
+
+#[test]
 fn terminal_colours_do_not_split_a_field_from_its_value() {
     let input = format!("\u{1b}[3mpassword\u{1b}[0m\u{1b}[2m=\u{1b}[0m{TOKEN} done");
 
@@ -166,4 +180,16 @@ fn number_policy_masks_phone_numbers_only_when_asked() {
     assert!(masked.contains("<sip:+*********67@pbx>"));
     assert!(masked.contains("sip:101@pbx"));
     assert!(masked.contains("sip:10.0.0.1"));
+}
+
+#[test]
+fn sdes_attribute_hides_keys_of_any_key_method() {
+    let input = format!(
+        "m=audio 4000 RTP/SAVP 0\r\na=crypto:2 AES_256_CM_HMAC_SHA1_32 future:{SDES_KEY}\r\n"
+    );
+
+    let output = redactor().redact(&input);
+
+    assert_hidden(&output, &[SDES_KEY]);
+    assert!(output.starts_with("m=audio 4000 RTP/SAVP 0\r\na=crypto:"));
 }

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use super::DiagnosticsError;
-use super::redact::{REDACTED, Redactor, is_sensitive_name};
+use super::redact::Redactor;
 use super::sip_trace::SipTraceStatus;
 use super::tar;
 use super::writer::{LOG_FILE, MAX_LOG_FILE_BYTES, ROTATED_LOG_FILE};
@@ -82,14 +82,13 @@ fn app_version(raw: &str) -> &str {
     if valid { raw } else { "invalid" }
 }
 
-fn setting_line(redactor: &Redactor, key: &str, value: Option<&SettingValue>) -> String {
+fn setting_line(key: &str, value: Option<&SettingValue>) -> String {
     let rendered = match value {
-        _ if is_sensitive_name(key) => REDACTED.to_owned(),
         None => "<corrupt>".to_owned(),
         Some(SettingValue::Text(text)) if text.len() > MAX_SETTING_VALUE => {
             format!("<{} bytes omitted>", text.len())
         }
-        Some(SettingValue::Text(text)) => redactor.redact(&format!("{text:?}")),
+        Some(SettingValue::Text(text)) => format!("{text:?}"),
         Some(SettingValue::Int(number)) => number.to_string(),
         Some(SettingValue::Float(number)) => number.to_string(),
         Some(SettingValue::Bool(flag)) => flag.to_string(),
@@ -103,7 +102,7 @@ fn settings_text(
 ) -> Result<String, DiagnosticsError> {
     let text: String = settings
         .iter()
-        .map(|(key, value)| setting_line(redactor, key, value.as_ref()))
+        .map(|(key, value)| setting_line(key, value.as_ref()))
         .collect();
     let text = redactor.redact(&text);
     if text.len() > MAX_SETTINGS_BYTES {

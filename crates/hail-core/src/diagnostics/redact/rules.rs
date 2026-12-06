@@ -59,14 +59,6 @@ fn normalized(name: &[u8], buffer: &mut String) {
     );
 }
 
-pub(crate) fn is_sensitive_name(name: &str) -> bool {
-    let mut buffer = String::new();
-    normalized(name.as_bytes(), &mut buffer);
-    SENSITIVE_NAME_PARTS
-        .iter()
-        .any(|part| buffer.contains(part))
-}
-
 fn name_end(b: &[u8], start: usize) -> usize {
     let mut end = start;
     while end < b.len() && is_name_byte(b[end]) {
@@ -96,6 +88,24 @@ fn separator_end(b: &[u8], name_end: usize) -> Option<usize> {
     }
 }
 
+fn quoted_end(b: &[u8], value: usize) -> Option<usize> {
+    let open = backslash_run_end(b, value);
+    let quote = *b.get(open).filter(|byte| matches!(byte, b'"' | b'\''))?;
+    let depth = open - value;
+    let mut i = open + 1;
+    while i < b.len() {
+        let run = backslash_run_end(b, i);
+        if b.get(run) != Some(&quote) {
+            i = run.max(i + 1);
+        } else if run - i <= depth {
+            return Some(run + 1);
+        } else {
+            i = run + 1;
+        }
+    }
+    Some(b.len())
+}
+
 pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
     let mut buffer = String::new();
     let mut i = 0;
@@ -119,7 +129,7 @@ pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
             continue;
         }
         let value = skip_blanks(b, separator);
-        let end = value_end(b, value);
+        let end = value_end(b, value).max(quoted_end(b, value).unwrap_or(0));
         out.push(value..end);
         i = end.max(i);
     }

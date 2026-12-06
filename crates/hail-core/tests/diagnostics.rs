@@ -160,14 +160,18 @@ async fn bundle_is_written_only_to_a_new_tar_file_at_a_plain_absolute_path() {
         Path::new("relative.tar").to_owned(),
         dir.path().join("sub").join("..").join("up.tar"),
         dir.path().join("bundle.zip"),
-        dir.path().join("missing-dir").join("bundle.tar"),
     ] {
         assert!(matches!(
             rejected(&core, &path).await,
-            DiagnosticsError::InvalidDestination(_) | DiagnosticsError::Io { .. }
+            DiagnosticsError::InvalidDestination(_)
         ));
         assert!(!path.exists());
     }
+    let missing = dir.path().join("missing-dir").join("bundle.tar");
+    assert!(matches!(
+        rejected(&core, &missing).await,
+        DiagnosticsError::Io { .. }
+    ));
     assert!(matches!(
         rejected(&core, &existing).await,
         DiagnosticsError::Io { .. }

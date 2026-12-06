@@ -10,8 +10,6 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(crate) use rules::is_sensitive_name;
-
 pub const REDACTED: &str = "[REDACTED]";
 const MAX_DEPTH: u8 = 3;
 const NUMBER_MASK: char = '*';
