@@ -4,6 +4,7 @@ use crate::auth::{
 };
 use crate::credentials::CredentialsResponse;
 use crate::device::{Device, DeviceUpdate};
+use crate::directory::{DirectoryPage, DirectoryQuery};
 use crate::discovery::DiscoveryDocument;
 use crate::events::EventsQuery;
 use crate::problem::Problem;
@@ -224,3 +225,29 @@ pub fn update_device() {}
     )
 )]
 pub fn events() {}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/directory",
+    params(
+        DirectoryQuery,
+        ("Hail-Client" = Option<String>, Header, description = "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs")
+    ),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, body = DirectoryPage, content_type = "application/json"),
+        (status = 400, body = Problem, content_type = "application/problem+json",
+            description = "invalid_request: a repeated or malformed parameter, search text over 64 characters or with control characters, a limit outside 1 to 50 or an invalid Hail-Client header; invalid_cursor: the cursor was not issued by this server"),
+        (status = 401, body = Problem, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer error=\"invalid_token\""))),
+        (status = 429, body = Problem, content_type = "application/problem+json",
+            description = "rate_limited: too many directory searches by the user on this replica",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry"))),
+        (status = 500, body = Problem, content_type = "application/problem+json",
+            description = "internal: the server failed to process the request"),
+        (status = 503, body = Problem, content_type = "application/problem+json",
+            description = "unavailable: the directory is temporarily unavailable",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
+    )
+)]
+pub fn directory() {}

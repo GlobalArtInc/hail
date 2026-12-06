@@ -6,6 +6,7 @@ pub mod capabilities;
 pub mod client;
 pub mod credentials;
 pub mod device;
+pub mod directory;
 pub mod discovery;
 pub mod error;
 pub mod events;

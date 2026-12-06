@@ -5,9 +5,9 @@ use common::TestDb;
 use hail_proto::profile::CredentialMode;
 use hail_server::store::{
     StoreError, admin_roles, assignments, audit, auth_methods, authorization_codes, devices,
-    events, groups, identity_links, known_networks, organisations, policies, refresh_families,
-    sessions, signin_failures, signin_keys, signin_sessions, signing_keys, sip_accounts,
-    sip_servers, user_passwords, users,
+    directory, events, groups, identity_links, known_networks, organisations, policies,
+    refresh_families, sessions, signin_failures, signin_keys, signin_sessions, signing_keys,
+    sip_accounts, sip_servers, user_passwords, users,
 };
 use isolation_support::{
     FOREIGN_CODE_HASH, FOREIGN_FAILURE_KEY, FOREIGN_HASH, FOREIGN_NETWORK_KEY, FOREIGN_SIGNIN_HASH,
@@ -241,6 +241,20 @@ async fn every_store_function_ignores_another_organisation() {
             .unwrap(),
         0
     );
+
+    for matching in [
+        directory::Matching::Everyone,
+        directory::Matching::Prefix("9".to_owned()),
+        directory::Matching::Fuzzy("bob@other".to_owned()),
+    ] {
+        let search = directory::Search {
+            matching,
+            after: None,
+            limit: 50,
+        };
+        let page = directory::search(p, s, &search).await.unwrap();
+        assert!(page.entries.iter().all(|e| e.id == own_user.id), "{page:?}");
+    }
 
     let now = OffsetDateTime::now_utc();
     nothing!(signing_keys::active(p, s).await);
