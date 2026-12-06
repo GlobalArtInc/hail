@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 use hail_proto::tolerant::UpdateReason;
 use tokio::sync::{Notify, watch};
 
+use crate::accounts::ManualAccess;
 use crate::events::{CoreEvent, EventBus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,7 @@ pub(crate) struct Shared {
     pub(crate) changed: Notify,
     pub(crate) connected: watch::Sender<bool>,
     pub(crate) revoked: watch::Sender<Option<Cause>>,
+    pub(crate) access: watch::Sender<ManualAccess>,
     snapshot: Mutex<ProvisioningSnapshot>,
     bus: EventBus,
 }
@@ -64,6 +66,7 @@ impl Shared {
             changed: Notify::new(),
             connected: watch::Sender::new(false),
             revoked: watch::Sender::new(None),
+            access: watch::Sender::new(ManualAccess::Pending),
             snapshot: Mutex::new(ProvisioningSnapshot {
                 status: ProvisioningStatus::Starting,
                 accounts: Vec::new(),
@@ -80,6 +83,16 @@ impl Shared {
                 return false;
             }
             *current = Some(cause);
+            true
+        });
+    }
+
+    pub(crate) fn set_access(&self, access: ManualAccess) {
+        self.access.send_if_modified(|current| {
+            if *current == access {
+                return false;
+            }
+            *current = access;
             true
         });
     }
@@ -116,5 +129,17 @@ impl Shared {
         if changed {
             self.bus.publish(CoreEvent::ProvisioningChanged);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_access_starts_pending_until_the_actor_announces_a_profile() {
+        let shared = Shared::new(EventBus::new(4));
+        assert_eq!(*shared.access.borrow(), ManualAccess::Pending);
+        assert!(!shared.access.borrow().permits("pbx.example"));
     }
 }

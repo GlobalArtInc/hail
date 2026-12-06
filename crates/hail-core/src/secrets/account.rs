@@ -98,15 +98,19 @@ mod tests {
         assert_ne!(suffix(&accounts[2]), suffix(&accounts[3]));
     }
 
-    fn every_kind() -> [SecretKind; 3] {
+    fn every_kind() -> [SecretKind; 4] {
         let kinds = [
             SecretKind::RefreshToken,
             SecretKind::DeviceId,
             SecretKind::SipPassword,
+            SecretKind::ManualPassword,
         ];
         for kind in kinds {
             match kind {
-                SecretKind::RefreshToken | SecretKind::DeviceId | SecretKind::SipPassword => {}
+                SecretKind::RefreshToken
+                | SecretKind::DeviceId
+                | SecretKind::SipPassword
+                | SecretKind::ManualPassword => {}
             }
         }
         kinds

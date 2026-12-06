@@ -29,9 +29,7 @@ impl SecretStore for GuardedStore {
 
     fn save(&self, key: &SecretKey, value: &Secret) -> Result<(), SecretStoreError> {
         if lock(&self.unsavable).contains(key) {
-            return Err(SecretStoreError::Unavailable(
-                "the keychain is locked".to_owned(),
-            ));
+            return Err(SecretStoreError::Locked);
         }
         self.inner.save(key, value)
     }

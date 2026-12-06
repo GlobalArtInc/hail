@@ -451,6 +451,8 @@ unscoped query compiles) until stage 4 adds real tenants.
   audited event.
 - Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
   always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- `manual_account_domains` is a list of exact SIP domains. The client compares them case-insensitively,
+  IP literals in canonical form, with no wildcards and no suffix matching.
 - Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group
   name and then id (compared byte by byte, so `Zulu` comes before `alpha`, and renaming a group can
   change the result), then the user. A lower layer replaces a key set above it. `null` at a lower layer
