@@ -18,5 +18,7 @@
       </array>
     </dict>
   </array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hail uses the microphone during calls.</string>
 </dict>
 </plist>

@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import re
+
+ENV_DUMP = re.compile(
+    r"\bprintenv\b|\benv\b|\bdeclare\b|\btypeset\b|\bcompgen\b|\bps\b|\benviron\b|getenv|process\.env|\bENV\b"
+    r"|\bexport\s*(?:-p\b|$|[;&|)])|(?:^|[;&|(]|\bthen|\bdo|\belse)\s*set\s*(?:$|[;&|)])"
+)
+DECODE = re.compile(r"release_tool\.py\"?\s+decode-secret\s+([A-Z0-9_]+)\s+(\S+)")
+DECODED_PLACE = re.compile(r"\$(?:work|dir)/[A-Za-z0-9_.-]+")
+CONTENT_READER = re.compile(
+    r"\b(?:cat|tee|base64|xxd|od|hexdump|openssl|strings|head|tail|less|more|dd|grep|sed|awk|cut|tr"
+    r"|cp|mv|ditto|ln|tar|zip|curl|scp|rsync|python3?|perl|ruby|node)\b|<"
+)
+REQUIRED = {
+    "verify.sh": (
+        None,
+        (
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            'hdiutil verify "$dmg"',
+            'pkgutil --expand "$pkg" "$work/expanded"',
+        ),
+    ),
+    "verify.sh release": (
+        "release",
+        (
+            '    spctl --assess --type execute --verbose=4 "$app"',
+            '    xcrun stapler validate "$app"',
+            '    codesign --verify --strict --verbose=2 "$dmg"',
+            '    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"',
+            '    xcrun stapler validate "$dmg"',
+            '    pkgutil --check-signature "$pkg"',
+            '    spctl --assess --type install --verbose=4 "$pkg"',
+            '    xcrun stapler validate "$pkg"',
+        ),
+    ),
+    "sign-app.sh release": (
+        "release",
+        (
+            '    codesign --force --options runtime --timestamp --entitlements "$work/entitlements.plist" \\',
+        ),
+    ),
+    "sign-app.sh": (
+        None,
+        (
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            'python3 "$here/release_tool.py" same-plist "$work/entitlements.plist" "$work/signed.plist"',
+            "if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\\([a-z,-]*runtime' \"$work/details.txt\"; then",
+            '  || ! cmp -s "$HAIL_PROFILE" "$app/Contents/embedded.provisionprofile"; then',
+        ),
+    ),
+    "notarize.sh": (
+        None,
+        (
+            'xcrun stapler staple "$file"',
+            'xcrun stapler validate "$file"',
+        ),
+    ),
+    "updater.sh": (
+        None,
+        (
+            '(cd "$root/apps/desktop" && pnpm tauri signer sign --app-version "$version" "$archive" > /dev/null)',
+            'python3 "$here/release_tool.py" minisign-files "$archive.sig" "$work"',
+            'minisign -V -q -p "$work/updater.pub" -x "$work/updater.minisig" -m "$archive"',
+            'python3 "$here/release_tool.py" manifest --version "$version" --signature "$archive.sig" \\',
+        ),
+    ),
+    "signing-cleanup.sh": (
+        None,
+        (
+            'if [ -e "$keychain" ]; then',
+            '  security delete-keychain "$keychain"',
+            'rm -rf "$dir"',
+            'if security list-keychains -d user | grep -qF "$keychain"; then',
+        ),
+    ),
+}
+
+
+def env_dump_problems(where: str, lines: list[tuple[int, str]]) -> list[str]:
+    found = []
+    for number, line in lines:
+        if number == 1 and line.startswith("#!"):
+            continue
+        if ENV_DUMP.search(line):
+            found.append(f"{where}:{number}: reads the whole environment, which holds the secrets")
+    return found
+
+
+def _normal(text: str) -> str:
+    return re.sub(r"\$\{(\w+)\}", r"$\1", text.replace('"', "").replace("'", ""))
+
+
+def decoded_file_problems(where: str, lines: list[tuple[int, str]]) -> list[str]:
+    found = []
+    decoded = []
+    for number, line in lines:
+        for _, out in DECODE.findall(line):
+            place = _normal(out)
+            if not DECODED_PLACE.fullmatch(place):
+                found.append(f"{where}:{number}: a secret is decoded only into a file under $work or $dir")
+            decoded.append(place)
+    for number, line in lines:
+        normal = _normal(line)
+        if DECODE.search(line):
+            continue
+        for place in decoded:
+            if place in normal and CONTENT_READER.search(normal):
+                found.append(f"{where}:{number}: {place} holds a decoded secret and must not be read or copied")
+    return found
+
+
+def _branch(body: str, label: str) -> list[str]:
+    lines = body.splitlines()
+    try:
+        start = lines.index(f"  {label})")
+    except ValueError:
+        return []
+    branch = []
+    for line in lines[start + 1 :]:
+        if line == "    ;;":
+            break
+        branch.append(line)
+    return branch
+
+
+def required_line_problems(scripts: dict[str, str]) -> list[str]:
+    found = []
+    for key, (label, required) in REQUIRED.items():
+        name = key.split()[0]
+        body = scripts.get(name, "")
+        lines = _branch(body, label) if label else body.splitlines()
+        position = 0
+        for line in required:
+            try:
+                position = lines.index(line, position) + 1
+            except ValueError:
+                where = f"the {label} branch of " if label else ""
+                found.append(f"scripts/release/{name}: {where}must keep, in this order: {line.strip()}")
+    return found
