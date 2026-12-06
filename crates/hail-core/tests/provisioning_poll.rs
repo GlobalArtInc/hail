@@ -55,3 +55,21 @@ async fn a_dropped_stream_brings_the_next_poll_forward_to_the_fallback_interval(
     .await;
     polled_after(&lab, FALLBACK_POLL).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_poll_while_the_stream_stays_closed_schedules_the_next_one_at_the_fallback_interval() {
+    let lab = streaming(POLL * 2).await;
+    lab.server.fake.events_status.store(503, Ordering::SeqCst);
+    lab.server.push(Push::Drop);
+    eventually("the fallback poll", || {
+        lab.timer.pending().contains(&FALLBACK_POLL).then_some(())
+    })
+    .await;
+    polled_after(&lab, FALLBACK_POLL).await;
+    eventually("the next fallback poll", || {
+        lab.timer.pending().contains(&FALLBACK_POLL).then_some(())
+    })
+    .await;
+    assert!(!lab.timer.pending().contains(&POLL));
+    polled_after(&lab, FALLBACK_POLL).await;
+}
