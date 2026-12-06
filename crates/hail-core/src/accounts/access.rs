@@ -1,6 +1,9 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use hail_proto::profile::{ManualAccounts as Mode, Policy};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ManualAccess {
     Unresolved,
     Standalone,
@@ -44,6 +47,12 @@ impl ManualAccess {
 
 fn normalized(entry: &str) -> Option<String> {
     let domain = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+    if let Ok(address) = domain.parse::<Ipv4Addr>() {
+        return Some(address.to_string());
+    }
+    if let Ok(address) = domain.parse::<Ipv6Addr>() {
+        return Some(address.to_string());
+    }
     (!domain.is_empty()).then_some(domain)
 }
 
@@ -88,6 +97,17 @@ mod tests {
         assert!(list.permits("PBX.EXAMPLE"));
         assert!(!list.permits("evil.pbx.example"));
         assert!(!list.permits("example"));
+    }
+
+    #[test]
+    fn ip_literals_in_the_list_match_the_canonical_form_of_an_account_domain() {
+        let list = access(json!({
+            "manual_accounts": "allow_domains",
+            "manual_account_domains": ["2001:DB8:0:0::1", "192.0.2.7"]
+        }));
+        assert!(list.permits("2001:db8::1"));
+        assert!(list.permits("192.0.2.7"));
+        assert!(!list.permits("2001:db8::2"));
     }
 
     #[test]
