@@ -2,6 +2,6 @@ export {};
 
 declare global {
   interface ImportMetaEnv {
-    readonly VITE_API?: string;
+    readonly VITE_HAIL_API?: string;
   }
 }

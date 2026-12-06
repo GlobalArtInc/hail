@@ -7,10 +7,10 @@ export function resolveApiMode(value: string | undefined, dev: boolean): ApiMode
   if (value === 'mock' || value === 'http') {
     return value;
   }
-  throw new Error(`VITE_API must be "mock" or "http", got "${value}"`);
+  throw new Error(`VITE_HAIL_API must be "mock" or "http", got "${value}"`);
 }
 
-export const apiMode: ApiMode = resolveApiMode(import.meta.env.VITE_API, import.meta.env.DEV);
+export const apiMode: ApiMode = resolveApiMode(import.meta.env.VITE_HAIL_API, import.meta.env.DEV);
 
 export const devPanelEnabled: boolean = import.meta.env.DEV && apiMode === 'mock';
 

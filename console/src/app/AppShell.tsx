@@ -7,6 +7,8 @@ import { MenuButton } from '../components/MenuButton';
 import type { MenuItem } from '../components/MenuButton';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
+import type { Locale } from '../i18n';
+import { useLocale } from './LocaleProvider';
 import { useSession, useSessionContext } from './SessionProvider';
 import { useTheme } from './ThemeProvider';
 import { brandName, devPanelEnabled } from './config';
@@ -78,10 +80,13 @@ const APPEARANCE_ICON: Record<'system' | 'light' | 'dark', IconName> = {
   dark: 'moon',
 };
 
+const OTHER_LOCALE: Record<Locale, Locale> = { en: 'ru', ru: 'en' };
+
 function UserMenu() {
   const session = useSession();
   const { signOut } = useSessionContext();
   const { theme, cycle } = useTheme();
+  const { locale, choose } = useLocale();
   const navigate = useNavigate();
   const items: MenuItem[] = [
     {
@@ -90,7 +95,14 @@ function UserMenu() {
       icon: APPEARANCE_ICON[theme],
       onSelect: cycle,
     },
-    { id: 'language', label: t('console.user_menu.language'), icon: 'globe', disabled: true },
+    {
+      id: 'language',
+      label: t('console.user_menu.language'),
+      icon: 'globe',
+      onSelect: () => {
+        choose(OTHER_LOCALE[locale]);
+      },
+    },
     {
       id: 'sign-out',
       label: t('console.user_menu.sign_out'),

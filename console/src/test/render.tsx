@@ -9,6 +9,7 @@ import type { AdminApi } from '../api/adminApi';
 import { MockAdminApi } from '../api/mock/MockAdminApi';
 import type { Scenario } from '../api/mock/MockAdminApi';
 import { ApiProvider } from '../app/ApiProvider';
+import { LocaleProvider } from '../app/LocaleProvider';
 import { SessionProvider } from '../app/SessionProvider';
 import { ThemeProvider } from '../app/ThemeProvider';
 import { ToastProvider } from '../components/Toast';
@@ -57,7 +58,9 @@ export function renderApp(path: string, api: AdminApi) {
       <ThemeProvider>
         <ToastProvider>
           <SessionProvider>
-            <RouterProvider router={router} />
+            <LocaleProvider>
+              <RouterProvider router={router} />
+            </LocaleProvider>
           </SessionProvider>
         </ToastProvider>
       </ThemeProvider>

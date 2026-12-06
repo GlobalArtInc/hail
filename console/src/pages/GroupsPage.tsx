@@ -43,6 +43,7 @@ interface NameDialogProps {
   error: FieldError[];
   busy: boolean;
   failure: ApiError | null;
+  onReload?: (() => void) | undefined;
 }
 
 function NameDialog({
@@ -54,6 +55,7 @@ function NameDialog({
   error,
   busy,
   failure,
+  onReload,
 }: NameDialogProps) {
   const [name, setName] = useState(initial);
   const [local, setLocal] = useState<FieldError[]>([]);
@@ -90,7 +92,7 @@ function NameDialog({
         data-autofocus
       />
       {failure !== null && error.length === 0 ? (
-        <ErrorBanner error={failure} title={title} />
+        <ErrorBanner error={failure} title={title} onReload={onReload} />
       ) : null}
     </Dialog>
   );
@@ -333,6 +335,10 @@ function GroupPanel({ summary, onChanged, onDeleted }: GroupPanelProps) {
           error={rename.error?.fieldErrors ?? []}
           busy={rename.busy}
           failure={rename.error}
+          onReload={() => {
+            closeDialog();
+            onChanged();
+          }}
           onSubmit={async (name) => {
             const result = await rename.run(detail.id, { name }, detail.etag);
             if (result !== undefined) {
@@ -380,7 +386,14 @@ function GroupPanel({ summary, onChanged, onDeleted }: GroupPanelProps) {
             })}
           </p>
           {remove.error === null ? null : (
-            <ErrorBanner error={remove.error} title={t('console.groups.delete.submit')} />
+            <ErrorBanner
+              error={remove.error}
+              title={t('console.groups.delete.submit')}
+              onReload={() => {
+                closeDialog();
+                onChanged();
+              }}
+            />
           )}
         </Dialog>
       ) : null}

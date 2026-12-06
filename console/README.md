@@ -18,7 +18,7 @@ the console runs on a mock of that API.
 
 ## Mock or HTTP
 
-`VITE_API=mock|http` selects the implementation of `AdminApi`. Without it, `dev` uses the mock and a
+`VITE_HAIL_API=mock|http` selects the implementation of `AdminApi`. Without it, `dev` uses the mock and a
 production build uses HTTP.
 
 - `mock` (`src/api/mock`): deterministic example organisation (12 users, 5 groups, 3 SIP servers, 14

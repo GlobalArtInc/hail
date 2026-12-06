@@ -1,33 +1,54 @@
-const LOCALE = 'en-GB';
+import { getLocale } from './i18n/locale';
+import type { Locale } from './i18n/locale';
 
-const dateTime = new Intl.DateTimeFormat(LOCALE, {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
+const DATE_LOCALES: Record<Locale, string> = { en: 'en-GB', ru: 'ru-RU' };
 
-const dateTimeSeconds = new Intl.DateTimeFormat(LOCALE, {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-});
+interface Formats {
+  dateTime: Intl.DateTimeFormat;
+  dateTimeSeconds: Intl.DateTimeFormat;
+  dayMonth: Intl.DateTimeFormat;
+  timeOnly: Intl.DateTimeFormat;
+  list: Intl.ListFormat;
+}
 
-const dayMonth = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short' });
+const cache = new Map<Locale, Formats>();
 
-const timeOnly = new Intl.DateTimeFormat(LOCALE, {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
-const list = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+function formats(): Formats {
+  const locale = getLocale();
+  const cached = cache.get(locale);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const tag = DATE_LOCALES[locale];
+  const created: Formats = {
+    dateTime: new Intl.DateTimeFormat(tag, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }),
+    dateTimeSeconds: new Intl.DateTimeFormat(tag, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }),
+    dayMonth: new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short' }),
+    timeOnly: new Intl.DateTimeFormat(tag, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }),
+    list: new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }),
+  };
+  cache.set(locale, created);
+  return created;
+}
 
 export const NO_VALUE = '—';
 
@@ -42,23 +63,23 @@ function formatWith(format: Intl.DateTimeFormat, iso: string): string {
 }
 
 export function formatDateTime(iso: string): string {
-  return formatWith(dateTime, iso);
+  return formatWith(formats().dateTime, iso);
 }
 
 export function formatDateTimeSeconds(iso: string): string {
-  return formatWith(dateTimeSeconds, iso);
+  return formatWith(formats().dateTimeSeconds, iso);
 }
 
 export function formatDayMonth(iso: string): string {
-  return formatWith(dayMonth, iso);
+  return formatWith(formats().dayMonth, iso);
 }
 
 export function formatTime(iso: string): string {
-  return formatWith(timeOnly, iso);
+  return formatWith(formats().timeOnly, iso);
 }
 
 export function formatList(items: readonly string[]): string {
-  return list.format(items.map(String));
+  return formats().list.format(items.map(String));
 }
 
 export function timeZoneLabel(date: Date = new Date()): string {

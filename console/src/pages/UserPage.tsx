@@ -131,7 +131,7 @@ function EditProfileDialog({ user, onClose, onSaved }: EditProfileDialogProps) {
         }}
       />
       {save.error !== null && save.error.fieldErrors.length === 0 ? (
-        <ErrorBanner error={save.error} title={t('console.users.edit.title')} />
+        <ErrorBanner error={save.error} title={t('console.users.edit.title')} onReload={onSaved} />
       ) : null}
     </Dialog>
   );

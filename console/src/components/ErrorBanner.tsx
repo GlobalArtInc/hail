@@ -1,32 +1,32 @@
-import { isApiError } from '../api/errors';
+import { errorMessageKey, isStale } from '../api/errorText';
 import { t } from '../i18n';
-import { Banner } from './Display';
-import { errorSummary } from './Display';
+import { Button } from './Button';
+import { Banner, errorSummary } from './Display';
 
 export interface ErrorBannerProps {
   error: unknown;
   title: string;
   className?: string;
+  onReload?: (() => void) | undefined;
 }
 
-export function ErrorBanner({ error, title, className }: ErrorBannerProps) {
+export function ErrorBanner({ error, title, className, onReload }: ErrorBannerProps) {
   const summary = errorSummary(error);
-  const code = isApiError(error) ? error.code : '';
-  const conflict = code === 'precondition_failed' || code === 'conflict';
-  const forbidden = code === 'forbidden' || code === 'csrf_invalid';
-  const message =
-    code === 'cannot_disable_self'
-      ? t('console.common.cannot_disable_self')
-      : code === 'last_admin'
-        ? t('console.common.last_admin')
-        : conflict
-          ? t('console.common.conflict')
-          : forbidden
-            ? t('console.common.forbidden')
-            : t('console.common.error.body');
   return (
-    <Banner tone="danger" role="alert" title={title} className={className}>
-      <span>{message}</span>
+    <Banner
+      tone="danger"
+      role="alert"
+      title={title}
+      className={className}
+      actions={
+        onReload !== undefined && isStale(error) ? (
+          <Button size="sm" icon="refresh" onClick={onReload}>
+            {t('console.common.reload')}
+          </Button>
+        ) : undefined
+      }
+    >
+      <span>{t(errorMessageKey(error))}</span>
       <span className="problem">
         {t('console.common.error.code', { code: summary.code, request: summary.request })}
       </span>
