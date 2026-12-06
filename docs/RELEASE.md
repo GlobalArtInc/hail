@@ -119,6 +119,7 @@ python3 -m unittest discover -s scripts/release/tests
 
 | File | Job |
 |---|---|
+| `scripts/release/mode.sh` | Release when all eight secrets are present, dry run when none is, failure otherwise. |
 | `scripts/release/build-app.sh` | `tauri build --no-sign --bundles app` for the target, copies `Hail.app` out. |
 | `scripts/release/signing-setup.sh` | Decodes the profile and checks it, creates a temporary keychain with a random masked password, imports the `.p12`, finds exactly one Application and one Installer identity of the profile's team. |
 | `scripts/release/sign-app.sh` | Renders the entitlements, embeds the profile, signs (Developer ID or ad-hoc), verifies. |

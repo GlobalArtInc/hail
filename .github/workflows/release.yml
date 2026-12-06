@@ -32,6 +32,9 @@ jobs:
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Choose release or dry run
         id: mode
         env:
@@ -43,28 +46,7 @@ jobs:
           HAS_NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID != '' }}
           HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
-        run: |
-          present=()
-          missing=()
-          for name in MACOS_CERTIFICATES_P12 MACOS_CERTIFICATES_P12_PASSWORD MACOS_PROVISIONING_PROFILE \
-            NOTARY_API_KEY_P8 NOTARY_API_KEY_ID NOTARY_API_ISSUER_ID \
-            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-            flag="HAS_$name"
-            if [ "${!flag}" = true ]; then
-              present+=("$name")
-            else
-              missing+=("$name")
-            fi
-          done
-          if [ "${#missing[@]}" -eq 0 ]; then
-            echo "mode=release" >> "$GITHUB_OUTPUT"
-          elif [ "${#present[@]}" -eq 0 ]; then
-            echo "::warning::No signing secrets in the release environment: building an unsigned dry run, nothing is published. See docs/RELEASE.md."
-            echo "mode=dry-run" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Some signing secrets are missing: ${missing[*]}. See docs/RELEASE.md."
-            exit 1
-          fi
+        run: scripts/release/mode.sh
 
   dry-run:
     name: dry run (ad-hoc, unsigned)

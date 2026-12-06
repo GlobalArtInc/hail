@@ -34,6 +34,8 @@ JOBS = {"mode", "dry-run", "release", "publish"}
 DRY_RUN_IF = "!cancelled() && (needs.mode.result == 'skipped' || needs.mode.outputs.mode == 'dry-run')"
 RELEASE_IF = "needs.mode.outputs.mode == 'release'"
 SCRIPT_HEADER = "#!/usr/bin/env bash\nset -euo pipefail\n"
+MODE_LOOP = re.compile(r"for name in ([A-Z0-9_\s\\]+); do")
+MODE_NAMES = re.compile(r"[A-Z][A-Z0-9_]+")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 SECRETS_WORD = re.compile(r"\bsecrets\b")
 
@@ -55,7 +57,10 @@ def problems(text: str, scripts: dict[str, str]) -> list[str]:
             if forbidden in line:
                 found.append(f"release.yml: forbidden {forbidden!r}")
     secret_names = set()
-    found.extend(_secret_placement(data, (), secret_names))
+    presence_names = set()
+    found.extend(_secret_placement(data, (), secret_names, presence_names))
+    if not secret_names or not secret_names == presence_names == _mode_names(scripts):
+        found.append("release.yml: the secrets used, the secrets checked by mode and mode.sh must be the same set")
     found.extend(_trigger_problems(data))
     if data.get("permissions") != {"contents": "read"}:
         found.append("release.yml: the default permissions must be contents: read")
@@ -74,14 +79,14 @@ def problems(text: str, scripts: dict[str, str]) -> list[str]:
     return found
 
 
-def _secret_placement(node, path, secret_names) -> list[str]:
+def _secret_placement(node, path, secret_names, presence_names) -> list[str]:
     found = []
     if isinstance(node, dict):
         for key, value in node.items():
-            found.extend(_secret_placement(value, path + (key,), secret_names))
+            found.extend(_secret_placement(value, path + (key,), secret_names, presence_names))
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found.extend(_secret_placement(value, path + (index,), secret_names))
+            found.extend(_secret_placement(value, path + (index,), secret_names, presence_names))
     elif isinstance(node, str) and mentions_secrets(node):
         where = ".".join(str(part) for part in path)
         in_step_env = len(path) == 6 and path[0] == "jobs" and path[2] == "steps" and path[4] == "env"
@@ -90,10 +95,15 @@ def _secret_placement(node, path, secret_names) -> list[str]:
         if in_step_env and secret and secret.group(1) == path[5]:
             secret_names.add(path[5])
         elif in_step_env and presence and path[5] == "HAS_" + presence.group(1):
-            pass
+            presence_names.add(presence.group(1))
         else:
             found.append(f"release.yml: {where}: secrets only go into a step env under their own name")
     return found
+
+
+def _mode_names(scripts: dict[str, str]) -> set[str]:
+    loop = MODE_LOOP.search(scripts.get("mode.sh", ""))
+    return set(MODE_NAMES.findall(loop.group(1))) if loop else set()
 
 
 def _trigger_problems(data) -> list[str]:
@@ -164,9 +174,11 @@ def _mode_job(job) -> list[str]:
         found.append("release.yml: mode runs only for pushed v* tags")
     if job.get("environment") != "release":
         found.append("release.yml: mode reads the release environment")
-    for step in _steps(job):
-        if _step_secrets(step):
-            found.append("release.yml: mode only checks that secrets are present")
+    steps = _steps(job)
+    if any(_step_secrets(step) for step in steps):
+        found.append("release.yml: mode only checks that secrets are present")
+    if not any(step.get("id") == "mode" and step.get("run") == "scripts/release/mode.sh" for step in steps):
+        found.append("release.yml: mode decides through scripts/release/mode.sh")
     return found
 
 
