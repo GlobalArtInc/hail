@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Main window: core bridge, core events, tray state, window dragging and the incoming-call panel",
+  "description": "Main window: core bridge, core events, tray state, window dragging, the incoming-call panel and dial links",
   "local": true,
   "windows": ["main"],
   "permissions": [
@@ -12,6 +12,7 @@
     "allow-core-status",
     "allow-tray-set-state",
     "allow-window-show-incoming",
-    "allow-window-hide-incoming"
+    "allow-window-hide-incoming",
+    "allow-dialer-take-prefill"
   ]
 }

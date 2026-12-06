@@ -102,3 +102,35 @@ fn the_core_event_name_matches_the_frontend_contract() {
         "contract.ts must declare {declaration}"
     );
 }
+
+#[test]
+fn the_dialer_prefill_event_name_matches_the_frontend_contract() {
+    let path = root().join("../src/backend/tauri/contract.ts");
+    let contract = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    let declaration = format!(
+        "export const DIALER_PREFILL_EVENT_NAME = '{}';",
+        hail_desktop::DIALER_PREFILL_EVENT
+    );
+    assert!(
+        contract.lines().any(|line| line.trim() == declaration),
+        "contract.ts must declare {declaration}"
+    );
+}
+
+#[test]
+fn the_bundle_claims_exactly_the_schemes_the_parser_accepts() {
+    let plist = fs::read_to_string(root().join("Info.plist")).expect("Info.plist");
+    let schemes = plist
+        .split_once("<key>CFBundleURLSchemes</key>")
+        .and_then(|(_, rest)| rest.split_once("</array>"))
+        .map(|(list, _)| list)
+        .expect("CFBundleURLSchemes array");
+    let claimed: Vec<&str> = schemes
+        .split("<string>")
+        .skip(1)
+        .filter_map(|item| item.split_once("</string>").map(|(scheme, _)| scheme))
+        .collect();
+    assert_eq!(claimed, hail_core::uri::SCHEMES);
+    assert_eq!(plist.matches("<key>CFBundleURLSchemes</key>").count(), 1);
+    assert_eq!(plist.matches("<key>CFBundleURLTypes</key>").count(), 1);
+}

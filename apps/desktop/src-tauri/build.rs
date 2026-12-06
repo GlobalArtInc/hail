@@ -4,6 +4,7 @@ const APP_COMMANDS: &[&str] = &[
     "tray_set_state",
     "window_show_incoming",
     "window_hide_incoming",
+    "dialer_take_prefill",
 ];
 
 fn main() {

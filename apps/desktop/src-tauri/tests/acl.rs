@@ -42,6 +42,7 @@ const MAIN_PERMISSIONS: &[&str] = &[
     "allow-tray-set-state",
     "allow-window-show-incoming",
     "allow-window-hide-incoming",
+    "allow-dialer-take-prefill",
 ];
 
 const INCOMING_PERMISSIONS: &[&str] = &["allow-window-hide-incoming"];

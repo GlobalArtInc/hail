@@ -2,11 +2,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use tauri::Url;
 use tauri::{AppHandle, ExitRequestApi, Manager, RunEvent, Runtime, Window, WindowEvent};
 
 use crate::bridge::StopOutcome;
 use crate::commands::SharedBridge;
 use crate::error::report;
+#[cfg(target_os = "macos")]
+use crate::links;
 use crate::windows::{self, MAIN};
 
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -128,6 +132,8 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
         RunEvent::Exit => on_exit(app),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => windows::show_main(app),
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => links::open(app, urls.iter().map(Url::as_str)),
         _ => {}
     }
 }
