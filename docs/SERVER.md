@@ -457,8 +457,9 @@ unscoped query compiles) until stage 4 adds real tenants.
   counter in `event_stream`; the event id is the next value of that counter, taken under the row lock,
   so ids of one user are committed in order and without gaps. An insert into `event` sends
   `NOTIFY hail_events` with the user id as the only payload. Events are kept for 24 hours
-  (`created_at` is the clock time of the insert); one replica at a time deletes older ones every 10
-  minutes. `data` is a JSON object of at most 4 KiB and never carries secrets.
+  (`created_at` is the database clock at the insert, and the age is measured by the same clock); one
+  replica at a time deletes older ones every 10 minutes. `data` is a JSON object of at most 4 KiB and
+  never carries secrets.
 - **Who writes what.** Revoking a session (sign-out, refresh token reuse, code reuse, a new session on
   the same device, password reset or forced change, disabling the user) writes `session_revoked` for
   that session. Revoking a device writes `device_revoked` for that device, then `session_revoked` for
@@ -467,25 +468,32 @@ unscoped query compiles) until stage 4 adds real tenants.
 - **Audience.** Every event belongs to one user. `session_revoked` is delivered only to streams of
   that session and `device_revoked` only to streams of that device; other events go to every stream of
   the user. Console sessions get no device events.
-- **Delivery.** Each replica keeps one connection with `LISTEN hail_events`. A notification wakes the
+- **Delivery.** Each replica keeps one connection with `LISTEN hail_events`. This connection is opened
+  outside the pool, so a replica uses `database.max_connections` plus one, and it needs a session-level
+  connection: directly to Postgres or through a pooler in session mode, never transaction mode, where
+  notifications silently stop and only the periodic check below delivers. A notification wakes the
   streams of that user on the replica, and each stream reads its next events from the journal (at most
-  64 per read). After the listener reconnects, every stream rereads. Every 30 s a stream also checks
-  that its session, device and user are live and rereads the journal, so a missed notification or a
-  revocation made outside the server ends the stream within 30 s.
+  64 per read). After the listener reconnects and listens again, every stream rereads. Every 30 s a
+  stream also checks that its session, device and user are live and rereads the journal, so a missed
+  notification or a revocation made outside the server ends the stream within 30 s. A stream that the
+  check closes first reads the journal, so `session_revoked` still comes before 4003 when it was
+  written.
 - **Handshake.** `Authorization: Bearer` only; a query with `access_token` is 400 `invalid_request`.
   The same checks as every `/api/v1` request apply before the upgrade (401, 400 for the `Hail-Client`
   header). A request with an `Origin` header other than the issuer's origin is 403 `forbidden_origin`;
-  native clients send none. A request that is not a WebSocket upgrade is 400 or 426
-  `websocket_required`, a repeated query parameter 400 `invalid_request`. An unknown, malformed or
-  expired `last_event_id` gets `resync` (with `data.reason` `unknown_last_event_id` or
-  `expired_last_event_id` and the current last id) before the stream continues.
+  native clients send none. A request that is not a WebSocket upgrade is 400 `websocket_required`, 405
+  for a method other than GET, 426 with `Upgrade: websocket` when the connection cannot be upgraded; a
+  repeated query parameter is 400 `invalid_request`. An unknown, malformed or expired `last_event_id`
+  gets `resync` (with `data.reason` `unknown_last_event_id` or `expired_last_event_id` and the current
+  last id) before the stream continues.
 - **Limits per replica.** 2 streams per session, 10 per user (429 `too_many_connections` with
   `Retry-After: 5`), 10 000 in total and none while shutting down (503 `unavailable`). Clients send no
   data messages; frames and messages from the client are limited to 4 KiB.
-- **Liveness and slow clients.** The server pings every 30 s and closes a stream that has sent nothing
-  for 70 s. A frame that the client does not take within 10 s ends the stream: the server holds at most
-  one read of the journal and 64 KiB of outgoing frames per stream, never a growing queue. The client
-  reconnects with its last event id and loses nothing that is still kept.
+- **Liveness and slow clients.** The server pings every 30 s and closes a stream 70 s after the last
+  frame it received from the client. Until then a dropped stream keeps its place in the limits. A frame
+  that the client does not take within 10 s ends the stream: the server holds at most one read of the
+  journal and 64 KiB of outgoing frames per stream, never a growing queue. The client reconnects with
+  its last event id and loses nothing that is still kept.
 - **Close codes.** 4001 when the access token expires (at its `exp` plus the 30 s clock leeway the API
   accepts), 4003 after `session_revoked` or when the periodic check finds the session, device or user
   no longer live, 1001 on server shutdown and idle timeout, 1003 for a data message from the client,
@@ -986,7 +994,13 @@ Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
   the client refetches profile, directory and history. Unknown event types are ignored. `data` never
   carries secrets.
 - Close codes: 4001 access token expired (refresh, reconnect with `last_event_id`); 4003 session
-  revoked (sent after the `session_revoked` event).
+  revoked (sent after the `session_revoked` event when one was written; a revocation made outside the
+  server closes with 4003 alone); 1001 server shutdown or no frame from the client for 70 s (reconnect
+  with `last_event_id`); 1003 the client sent a data message; 1008 the client does not take frames in
+  time (reconnect with `last_event_id`); 1009 a client frame over 4 KiB; 1011 the server cannot read
+  events (reconnect with `last_event_id` after a delay).
+- Refusals before the upgrade are `application/problem+json`: 400, 401, 403, 405, 426 (with
+  `Upgrade: websocket`), 429 and 503 (with `Retry-After`), as in the OpenAPI document.
 
 ### C-10. Tolerant parsing of the profile and discovery
 
