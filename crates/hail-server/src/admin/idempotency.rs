@@ -27,6 +27,20 @@ pub enum Earlier {
     Conflict,
 }
 
+fn fingerprint(secret: &[u8], method: &Method, path: &str, body: &[u8]) -> [u8; 32] {
+    let signing = hmac::Key::new(hmac::HMAC_SHA256, secret);
+    let mut state = hmac::Context::with_key(&signing);
+    state.update(LABEL);
+    state.update(method.as_str().as_bytes());
+    state.update(b"\n");
+    state.update(path.as_bytes());
+    state.update(b"\n");
+    state.update(body);
+    let mut fingerprint = [0u8; 32];
+    fingerprint.copy_from_slice(state.sign().as_ref());
+    fingerprint
+}
+
 impl Idempotency {
     pub fn new(
         context: &AdminContext,
@@ -35,22 +49,12 @@ impl Idempotency {
         path: &str,
         body: &[u8],
     ) -> Idempotency {
-        let signing = hmac::Key::new(hmac::HMAC_SHA256, context.csrf_token.expose().as_bytes());
-        let mut state = hmac::Context::with_key(&signing);
-        state.update(LABEL);
-        state.update(method.as_str().as_bytes());
-        state.update(b"\n");
-        state.update(path.as_bytes());
-        state.update(b"\n");
-        state.update(body);
-        let mut fingerprint = [0u8; 32];
-        fingerprint.copy_from_slice(state.sign().as_ref());
         Idempotency {
             key: IdempotencyKey {
                 session_id: context.session_id,
                 key,
             },
-            fingerprint,
+            fingerprint: fingerprint(context.csrf_token.expose().as_bytes(), method, path, body),
         }
     }
 
@@ -123,6 +127,32 @@ impl Earlier {
                 "The Idempotency-Key was already used with another request",
             )
             .respond(request_id),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fingerprint_binds_the_session_secret_method_path_and_body() {
+        let path = "/api/v1/admin/sip-accounts/a/assignments";
+        let body = br#"{"assignee":{"type":"user","id":"u"}}"#;
+        let base = fingerprint(b"session-a", &Method::POST, path, body);
+        assert_eq!(base, fingerprint(b"session-a", &Method::POST, path, body));
+        for other in [
+            fingerprint(b"session-b", &Method::POST, path, body),
+            fingerprint(b"session-a", &Method::PUT, path, body),
+            fingerprint(
+                b"session-a",
+                &Method::POST,
+                "/api/v1/admin/sip-accounts/b/assignments",
+                body,
+            ),
+            fingerprint(b"session-a", &Method::POST, path, b"{}"),
+        ] {
+            assert_ne!(base, other);
         }
     }
 }
