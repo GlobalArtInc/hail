@@ -8,6 +8,7 @@ use hail_client::engine::{EngineAccount, EngineSignal, LineRegistration};
 use hail_client::wire::{AccountStatusWire, Applied, Message, Mirror, Slice};
 use hail_core::auth::MemorySecretStore;
 use hail_core::secrets::Backend;
+use hail_sip::{AudioDevice, AudioRole};
 use serde_json::json;
 
 use support::{Rig, TempDir, WAIT, manual_create, next, quiet, request, settled, until};
@@ -22,6 +23,16 @@ async fn ready(rig: &Rig) -> (hail_client::Client, hail_client::Subscription, Mi
     let mut mirror = Mirror::new();
     settled(&mut stream, &mut mirror).await;
     (client, stream, mirror)
+}
+
+async fn routed(rig: &Rig, route: (AudioRole, AudioDevice)) {
+    tokio::time::timeout(WAIT, async {
+        while !rig.port.routes.lock().unwrap().contains(&route) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{route:?} did not reach the engine"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -51,6 +62,27 @@ async fn a_change_is_sent_as_the_next_rev_before_its_request_resolves() {
         client.execute(select("gone-device")).await,
         Err(hail_client::ErrorCode::NotFound)
     );
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selected_device_is_routed_to_the_engine_by_its_name() {
+    let dir = TempDir::new();
+    let rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    let (client, _stream, _mirror) = ready(&rig).await;
+    for role in [AudioRole::Capture, AudioRole::Playback, AudioRole::Ring] {
+        routed(&rig, (role, AudioDevice::Default)).await;
+    }
+    client.execute(select("headset")).await.unwrap();
+    routed(
+        &rig,
+        (AudioRole::Capture, AudioDevice::Named("Headset".to_owned())),
+    )
+    .await;
     client.shutdown().await;
 }
 

@@ -36,3 +36,7 @@ impl AudioRouteSink for EngineAudioSink {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod tests;

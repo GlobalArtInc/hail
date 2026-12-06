@@ -1,8 +1,10 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use hail_client::engine::EngineSignal;
 use hail_client::wire::{
     AccountStatusWire, CoreStatus, Message, Mirror, SecretBackendWire, SessionKind,
 };
@@ -67,7 +69,9 @@ async fn a_restarted_client_finds_its_manual_account_and_starts_a_new_stream() {
     let client = rig.start().await;
     let created = client.execute(manual_create("pass-1111")).await.unwrap();
     assert!(created["id"].is_string());
+    assert!(!rig.port.stopped.load(Ordering::SeqCst));
     client.shutdown().await;
+    assert!(rig.port.stopped.load(Ordering::SeqCst));
     assert_eq!(
         client
             .execute(request(json!({ "cmd": "core_status" })))
@@ -165,9 +169,38 @@ async fn a_failing_actor_stops_the_client_with_a_runtime_failure() {
     );
     let ended = tokio::time::timeout(WAIT, async { while stream.recv().await.is_some() {} }).await;
     assert!(ended.is_ok(), "the stream stayed open after the failure");
+    assert!(!rig.port.stopped.load(Ordering::SeqCst));
     tokio::time::timeout(WAIT, client.shutdown())
         .await
         .expect("the client did not stop");
+    assert!(rig.port.stopped.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_stops_on_its_own_marks_the_core_failed() {
+    let dir = TempDir::new();
+    let rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    let client = rig.start().await;
+    let mut stream = client.subscribe().await.unwrap();
+    let mut mirror = Mirror::new();
+    rig.port.signal(EngineSignal::Stopped { requested: true });
+    rig.port.signal(EngineSignal::Stopped { requested: false });
+    let state = until(&mut stream, &mut mirror, |state| {
+        state.core.status == CoreStatus::Failed
+    })
+    .await;
+    assert_eq!(state.session.kind, SessionKind::None);
+    assert_eq!(*client.health().borrow(), Health::Degraded);
+    let status = client
+        .execute(request(json!({ "cmd": "core_status" })))
+        .await
+        .unwrap();
+    assert_eq!(status, json!({ "status": "failed", "dataDirReady": true }));
+    client.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
