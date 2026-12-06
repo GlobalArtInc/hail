@@ -120,7 +120,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `signin_back`, `signin_cancel`, `signin_restart` | — | null | M | cancel ends challenge or browser wait and resolves a pending request with `cancelled` |
 | `signin_skip` | — | null | M | personal-only mode |
 | `session_sign_out`, `session_ack_revoked` | — | null | M | |
-| `accounts_retry` | — | null | M | provisioning and manual `sync_now` |
+| `accounts_retry` | — | null | M | provisioning and manual `sync_now`; while the stored session is restoring or unrestored it restarts the restore instead (see below) |
 | `manual_create` | `ManualInput` | `{ id }` | M | password required |
 | `manual_update` | `{ id, input: ManualInput }` | null | M | password optional (kept when absent) |
 | `manual_delete` | `{ id }` | null | M | |
@@ -144,6 +144,23 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `dialer_take_prefill` | — | prefill or null | M | D6, unchanged |
 | `incoming_subscribe` | channel | null | I | `incoming` messages only |
 | `window_hide_incoming` | — | null | M, I | existing |
+
+Implementation notes (C14):
+
+- `Request` covers the rows above except `core_start` (that is `Client::start`), `state_subscribe` (that is
+  `Client::subscribe`), `incoming_subscribe` (comes with C16 and D3), `dialer_take_prefill` and
+  `window_hide_incoming` (desktop shell commands that never reach the client).
+- A command without args accepts a missing `args`, `null` or `{}`; any other value does not parse as a
+  `Request`.
+- The stored session is the plain setting `session.issuer` (text: the issuer URL). At start the client reads it
+  and restores the refresh token stored for that issuer; C15 writes it after a sign-in and deletes it on
+  sign-out. A restore that cannot reach the server leaves `session` signed in with `server: null` and
+  `reachable: false`; there is no automatic retry yet. `accounts_retry` reads the setting again and restarts the
+  restore; it resolves after the restore and the manual access binding it starts, with `failed` while the server
+  stays unreachable. A retry during a restore waits for that restore.
+- Manual requests (`manual_*`) and `accounts_retry` run one at a time in the order the actor received them, after
+  any manual access binding in flight (`standalone` or `follow`). While a stored session is still being restored
+  manual access is unresolved, so `manualPolicy` is `deny` and a manual request is refused with `refused`.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
