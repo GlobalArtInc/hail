@@ -699,8 +699,6 @@ export class MockAdminApi implements AdminApi {
 
   setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail> {
     return this.write((data) => {
-      const user = findUser(data, id);
-      requireMatch(etagOf('user', user.id, user.version), etag);
       const requested = new Set<Id>();
       throwIfInvalid(
         request.assignment_ids.flatMap((assignmentId, index) => {
@@ -711,6 +709,8 @@ export class MockAdminApi implements AdminApi {
           return [];
         }),
       );
+      const user = findUser(data, id);
+      requireMatch(etagOf('user', user.id, user.version), etag);
       const entries = accountEntries(data, id);
       const before = entries.map((entry) => entry.assignment_id);
       if (

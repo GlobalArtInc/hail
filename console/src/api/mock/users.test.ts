@@ -94,6 +94,17 @@ describe('mock users', () => {
       (await rejection(api.setUserAccountOrder('usr_ana', { assignment_ids: ids }, detail.etag)))
         .status,
     ).toBe(412);
+    expect(
+      (
+        await rejection(
+          api.setUserAccountOrder(
+            'usr_ana',
+            { assignment_ids: [...ids, ids[0] ?? ''] },
+            detail.etag,
+          ),
+        )
+      ).status,
+    ).toBe(422);
   });
 
   it('never returns an admin-set user password anywhere', async () => {
