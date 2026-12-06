@@ -84,6 +84,33 @@ describe('owner rules for the console sources', () => {
     expect(offenders.map((path) => path.slice(ROOT.length + 1))).toEqual([]);
   });
 
+  it('stays inside a strict CSP: no eval, no string timers, no raw HTML, no inline script or style', () => {
+    const forbidden =
+      /\beval\s*\(|new\s+Function\b|dangerouslySetInnerHTML|\.innerHTML\b|insertAdjacentHTML|document\.write|javascript:|set(Timeout|Interval)\(\s*['"`]|style=\{/;
+    const offenders = SOURCES.filter(
+      (path) => path.startsWith(join(ROOT, 'src')) && !/\.test\.tsx?$/.test(path),
+    ).filter((path) => forbidden.test(readFileSync(path, 'utf8')));
+    expect(offenders.map((path) => path.slice(ROOT.length + 1))).toEqual([]);
+    const page = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    expect(page).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+    expect(page).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=/);
+  });
+
+  it('writes only the theme and the language to browser storage', () => {
+    const writers = SOURCES.filter(
+      (path) =>
+        path.startsWith(join(ROOT, 'src')) &&
+        !/\.test\.tsx?$/.test(path) &&
+        !path.includes('/test/') &&
+        !path.includes('/mock/') &&
+        !path.endsWith('mockControls.ts'),
+    )
+      .filter((path) => /(local|session)Storage\s*\.\s*setItem/.test(readFileSync(path, 'utf8')))
+      .map((path) => path.slice(ROOT.length + 1))
+      .sort();
+    expect(writers).toEqual(['src/app/LocaleProvider.tsx', 'src/app/ThemeProvider.tsx']);
+  });
+
   it('declares only system fonts', () => {
     const tokens = readFileSync(join(ROOT, 'src/design/tokens.css'), 'utf8');
     expect(tokens).not.toMatch(/@font-face/);

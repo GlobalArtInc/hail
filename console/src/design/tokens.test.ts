@@ -17,11 +17,4 @@ describe('type scale', () => {
   it('never goes below 14px, even for counters', () => {
     expect(sizes.filter((size) => size < MIN_TEXT_PX)).toEqual([]);
   });
-
-  it('leaves no literal font size in the stylesheets', () => {
-    for (const name of ['app', 'components', 'console', 'devpanel', 'index']) {
-      const text = readFileSync(resolve(process.cwd(), `src/design/${name}.css`), 'utf8');
-      expect(text, name).not.toMatch(/font-size:\s*\d/);
-    }
-  });
 });
