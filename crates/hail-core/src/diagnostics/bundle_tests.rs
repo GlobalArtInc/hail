@@ -153,3 +153,62 @@ fn entry_that_redaction_would_still_change_is_refused() {
         DiagnosticsError::RedactionUnstable("hail-diagnostics/logs/hail.log")
     ));
 }
+
+fn filler(bytes: usize) -> String {
+    let line = "older ordinary diagnostics line\n";
+    line.repeat(bytes / line.len())
+}
+
+#[test]
+fn private_key_cut_by_the_log_read_limit_does_not_leak_its_body() {
+    let dir = TempDir::new();
+    let body: Vec<String> = (0..40)
+        .map(|index| format!("PEMBODY{index:02}{}", "A".repeat(56)))
+        .collect();
+    let tail: String = (0..10)
+        .map(|index| format!("tail line {index}\n"))
+        .collect();
+    let log = format!(
+        "{}key follows\n-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\nafter the key\n{tail}",
+        filler(300 * 1024),
+        body.join("\n"),
+    );
+    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+    let limits = Limits {
+        bundle: bundle::MAX_BUNDLE_BYTES,
+        log_read: u64::try_from("after the key\n".len() + tail.len() + 20 * 65).unwrap(),
+    };
+
+    let (archive, truncated) = build(&dir, limits);
+
+    assert!(truncated);
+    let kept = entry(&archive, "hail-diagnostics/logs/hail.log").unwrap();
+    assert!(!kept.contains("PEMBODY"), "key body leaked: {kept:?}");
+    assert!(kept.starts_with("after the key\n"), "{kept:?}");
+    assert!(kept.ends_with("tail line 9\n"));
+}
+
+#[test]
+fn cuts_inside_multibyte_characters_keep_only_whole_lines() {
+    let dir = TempDir::new();
+    let line = |index: usize| format!("{index:05} {}\n", "ж😀".repeat(10));
+    let log: String = (0..6000).map(line).collect();
+    std::fs::write(dir.logs().join(LOG_FILE), &log).unwrap();
+
+    for shift in 0..8 {
+        let limits = Limits {
+            bundle: 64 * 1024 + shift,
+            log_read: 48 * 1024 + u64::try_from(shift).unwrap(),
+        };
+
+        let (archive, truncated) = build(&dir, limits);
+
+        assert!(truncated);
+        let kept = entry(&archive, "hail-diagnostics/logs/hail.log").unwrap();
+        assert!(kept.ends_with(&line(5999)));
+        for kept_line in kept.lines() {
+            let index: usize = kept_line[..5].parse().unwrap();
+            assert_eq!(format!("{kept_line}\n"), line(index), "shift {shift}");
+        }
+    }
+}

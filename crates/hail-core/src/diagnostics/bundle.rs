@@ -1,11 +1,13 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
 use super::DiagnosticsError;
+use super::log_read::{read_log, record_start};
 use super::redact::Redactor;
 use super::sip_trace::SipTraceStatus;
 use super::tar;
@@ -18,6 +20,7 @@ const MAX_SETTING_VALUE: usize = 4096;
 const MANIFEST_RESERVE: usize = 16 * 1024;
 const MAX_LOG_READ: u64 = 2 * MAX_LOG_FILE_BYTES;
 const MAX_APP_VERSION: usize = 64;
+const WRITE_CHUNK: usize = 256 * 1024;
 const FORMAT_VERSION: u32 = 1;
 const BUNDLE_EXTENSION: &str = "tar";
 const MANIFEST_ENTRY: &str = "hail-diagnostics/manifest.json";
@@ -127,86 +130,6 @@ fn settings_text(
     Ok(text)
 }
 
-struct LogRead {
-    text: Option<String>,
-    skipped: bool,
-    truncated: bool,
-}
-
-fn is_same_file(link: &fs::Metadata, opened: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        link.dev() == opened.dev() && link.ino() == opened.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        link.len() == opened.len()
-    }
-}
-
-fn after_partial_line(text: &str) -> &str {
-    let mut rest = match text.find('\n') {
-        Some(newline) => &text[newline + 1..],
-        None => "",
-    };
-    while rest.starts_with([' ', '\t']) {
-        rest = match rest.find('\n') {
-            Some(newline) => &rest[newline + 1..],
-            None => "",
-        };
-    }
-    rest
-}
-
-fn read_log(redactor: &Redactor, path: &Path, limit: u64) -> Result<LogRead, DiagnosticsError> {
-    let link = match fs::symlink_metadata(path) {
-        Ok(link) => link,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(LogRead {
-                text: None,
-                skipped: false,
-                truncated: false,
-            });
-        }
-        Err(error) => return Err(io_error("inspect a log file")(error)),
-    };
-    let skipped = LogRead {
-        text: None,
-        skipped: true,
-        truncated: false,
-    };
-    if !link.file_type().is_file() {
-        return Ok(skipped);
-    }
-    let mut file = File::open(path).map_err(io_error("open a log file"))?;
-    let opened = file.metadata().map_err(io_error("inspect a log file"))?;
-    if !opened.is_file() || !is_same_file(&link, &opened) {
-        return Ok(skipped);
-    }
-    let truncated = opened.len() > limit;
-    if truncated {
-        file.seek(SeekFrom::Start(opened.len() - limit))
-            .map_err(io_error("read a log file"))?;
-    }
-    let mut raw = Vec::new();
-    file.take(limit)
-        .read_to_end(&mut raw)
-        .map_err(io_error("read a log file"))?;
-    let lossy = String::from_utf8_lossy(&raw);
-    let whole = if truncated {
-        after_partial_line(&lossy)
-    } else {
-        &lossy
-    };
-    let text = redactor.redact(whole);
-    Ok(LogRead {
-        text: Some(text),
-        skipped: false,
-        truncated,
-    })
-}
-
 fn tail_within(text: String, limit: usize) -> (String, bool) {
     if text.len() <= limit {
         return (text, false);
@@ -215,7 +138,7 @@ fn tail_within(text: String, limit: usize) -> (String, bool) {
     while !text.is_char_boundary(cut) {
         cut += 1;
     }
-    (after_partial_line(&text[cut..]).to_owned(), true)
+    (text[record_start(&text, cut)..].to_owned(), true)
 }
 
 fn manifest(inputs: &BundleInputs<'_>, logs: &[&str], skipped: &[&str], truncated: bool) -> String {
@@ -358,7 +281,36 @@ pub(super) fn validate_destination(path: &Path) -> Result<(), DiagnosticsError> 
     Ok(())
 }
 
-pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), DiagnosticsError> {
+fn cancelled_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "the export was cancelled")
+}
+
+fn write_unless_cancelled(
+    file: &mut fs::File,
+    bytes: &[u8],
+    cancelled: &AtomicBool,
+) -> io::Result<()> {
+    for chunk in bytes.chunks(WRITE_CHUNK) {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(cancelled_error());
+        }
+        file.write_all(chunk)?;
+    }
+    file.sync_all()?;
+    if cancelled.load(Ordering::Acquire) {
+        return Err(cancelled_error());
+    }
+    Ok(())
+}
+
+pub(super) fn write_new(
+    path: &Path,
+    bytes: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<(), DiagnosticsError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(io_error("write the bundle file")(cancelled_error()));
+    }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -369,7 +321,7 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), DiagnosticsErro
     let mut file = options
         .open(path)
         .map_err(io_error("create the bundle file"))?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = write_unless_cancelled(&mut file, bytes, cancelled);
     drop(file);
     if let Err(source) = written {
         return match fs::remove_file(path) {

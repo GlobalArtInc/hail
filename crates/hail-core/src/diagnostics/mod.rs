@@ -1,4 +1,6 @@
 mod bundle;
+mod cancel;
+mod log_read;
 mod redact;
 mod sip_trace;
 mod stats;
@@ -7,6 +9,8 @@ mod writer;
 
 #[cfg(test)]
 mod bundle_tests;
+#[cfg(test)]
+mod cancel_tests;
 #[cfg(test)]
 mod sip_trace_tests;
 #[cfg(test)]
@@ -125,14 +129,14 @@ impl Diagnostics {
         info: &BundleInfo,
         destination: &Path,
     ) -> Result<BundleSummary, DiagnosticsError> {
-        bundle::validate_destination(destination)?;
         let settings = self.inner.settings.snapshot().await?;
         let sip_trace = self.inner.sip_trace.status();
         let created = self.inner.clock.wall();
         let inner = Arc::clone(&self.inner);
         let info = info.clone();
         let destination = destination.to_owned();
-        tokio::task::spawn_blocking(move || {
+        cancel::run_blocking(move |cancelled| {
+            bundle::validate_destination(&destination)?;
             let inputs = bundle::BundleInputs {
                 redactor: &inner.redactor,
                 settings,
@@ -143,7 +147,7 @@ impl Diagnostics {
                 limits: bundle::Limits::default(),
             };
             let (archive, logs_truncated) = bundle::build(&inputs)?;
-            bundle::write_new(&destination, &archive)?;
+            bundle::write_new(&destination, &archive, cancelled)?;
             Ok(BundleSummary {
                 path: destination,
                 bytes: archive.len() as u64,
@@ -151,9 +155,5 @@ impl Diagnostics {
             })
         })
         .await
-        .map_err(|_| DiagnosticsError::Io {
-            action: "build the bundle",
-            source: io::Error::other("the export task stopped"),
-        })?
     }
 }
