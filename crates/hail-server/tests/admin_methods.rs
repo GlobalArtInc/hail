@@ -12,14 +12,17 @@ use tokens_support::{Harness, Reply, send};
 
 const SECRET: &str = "corp-client-secret-value";
 
-async fn call(
-    h: &Harness,
+const METHOD_WAITERS: &str = "select count(*) from pg_stat_activity \
+     where datname = current_database() and wait_event_type = 'Lock' \
+     and query like '%auth_method%'";
+
+fn build(
     console: &Console,
     method: Method,
     path: &str,
     etag: Option<&str>,
     body: Value,
-) -> Reply {
+) -> Request<Body> {
     let mut headers = unsafe_headers(&console.cookie, Some(&console.csrf));
     if let Some(etag) = etag {
         headers.push(("if-match", etag));
@@ -31,11 +34,18 @@ async fn call(
     for (name, value) in headers {
         builder = builder.header(name, value);
     }
-    send(
-        &h.router,
-        builder.body(Body::from(body.to_string())).unwrap(),
-    )
-    .await
+    builder.body(Body::from(body.to_string())).unwrap()
+}
+
+async fn call(
+    h: &Harness,
+    console: &Console,
+    method: Method,
+    path: &str,
+    etag: Option<&str>,
+    body: Value,
+) -> Reply {
+    send(&h.router, build(console, method, path, etag, body)).await
 }
 
 async fn list(h: &Harness, console: &Console) -> Reply {
@@ -163,6 +173,72 @@ async fn the_last_enabled_method_cannot_be_disabled() {
         audit[2]["diff"],
         json!([{"field": "enabled", "before": true, "after": false}])
     );
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn parallel_disables_of_the_last_two_methods_let_exactly_one_through() {
+    let h = Harness::new(8).await;
+    let console = setup(&h, true).await;
+    let listed = list(&h, &console).await;
+    let mut holder = h.database.connection().await;
+    sqlx::query("begin").execute(&mut holder).await.unwrap();
+    sqlx::query("select id from auth_method where org_id = $1 for update")
+        .bind(h.scope.org_id())
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let mut tasks = tokio::task::JoinSet::new();
+    for id in ["local", "corp"] {
+        let etag = item(&listed, id)["etag"].as_str().unwrap();
+        let path = format!("{METHODS_PATH}/{id}");
+        let request = build(
+            &console,
+            Method::PATCH,
+            &path,
+            Some(etag),
+            json!({"enabled": false}),
+        );
+        let router = h.router.clone();
+        tasks.spawn(async move { send(&router, request).await });
+    }
+    let mut waiting: i64 = 0;
+    for _ in 0..1000 {
+        waiting = sqlx::query_scalar(METHOD_WAITERS)
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+        if waiting >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(waiting, 2, "both updates must wait for the held rows");
+    sqlx::query("commit").execute(&mut holder).await.unwrap();
+    let replies = tasks.join_all().await;
+    let saved = replies
+        .iter()
+        .filter(|reply| reply.status == StatusCode::OK)
+        .count();
+    let refused: Vec<&Reply> = replies
+        .iter()
+        .filter(|reply| reply.status == StatusCode::CONFLICT)
+        .collect();
+    assert_eq!(
+        (saved, refused.len()),
+        (1, 1),
+        "{:?}",
+        replies.iter().map(Reply::summary).collect::<Vec<_>>()
+    );
+    assert_problem(refused[0], StatusCode::CONFLICT, "last_auth_method");
+    let still_enabled: i64 =
+        sqlx::query_scalar("select count(*) from auth_method where org_id = $1 and enabled")
+            .bind(h.scope.org_id())
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+    assert_eq!(still_enabled, 1);
     h.finish().await;
 }
 
