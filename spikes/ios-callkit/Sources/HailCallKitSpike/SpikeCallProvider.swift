@@ -29,8 +29,16 @@ public final class SpikeCallProvider: NSObject {
         super.init()
         coordinator.reporter = self
         engine.onEvent = { [weak self] event in
-            self?.coordinator.handle(event)
-            self?.logFailure()
+            guard let self else {
+                return
+            }
+            coordinator.handle(event)
+            switch event {
+            case .registrationFailed, .commandFailed:
+                logFailure()
+            default:
+                break
+            }
         }
         provider.setDelegate(self, queue: nil)
     }
