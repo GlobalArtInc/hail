@@ -69,6 +69,7 @@ pub struct AuditFilter {
     pub category: Option<ActionSet>,
     pub result: Option<ActionSet>,
     pub actor: Option<String>,
+    pub aliases: &'static [(&'static str, &'static str)],
 }
 
 pub async fn page<'c>(
@@ -85,7 +86,9 @@ pub async fn page<'c>(
         "where e.org_id = $1 ",
         "and ($2::timestamptz is null or e.at >= $2) ",
         "and ($3::timestamptz is null or e.at <= $3) ",
-        "and ($4::text is null or strpos(lower(e.action), lower($4)) > 0 ",
+        "and ($4::text is null or strpos(lower(coalesce((select c.shown from \
+         unnest($15::text[], $16::text[]) as c(stored, shown) where c.stored = e.action), \
+         e.action)), lower($4)) > 0 ",
         "or strpos(lower(coalesce(e.target, '')), lower($4)) > 0 ",
         "or strpos(lower(coalesce(u.display_name, u.email, '')), lower($4)) > 0) ",
         "and ($5::text[] is null or ((e.action = any($5) ",
@@ -118,6 +121,20 @@ pub async fn page<'c>(
     .bind(before.map(|cursor| cursor.at))
     .bind(before.map(|cursor| cursor.id))
     .bind(limit)
+    .bind(
+        filter
+            .aliases
+            .iter()
+            .map(|(stored, _)| *stored)
+            .collect::<Vec<_>>(),
+    )
+    .bind(
+        filter
+            .aliases
+            .iter()
+            .map(|(_, shown)| *shown)
+            .collect::<Vec<_>>(),
+    )
     .fetch_all(db)
     .await?;
     rows.iter().map(AuditRow::from_row).collect()

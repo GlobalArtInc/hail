@@ -143,6 +143,7 @@ async fn list_audit(
         category: category.map(views::category),
         result: result.map(views::result),
         actor: None,
+        aliases: views::CONTRACT_CODES,
     };
     let limit = query.limit(DEFAULT_AUDIT_LIMIT, request_id)?;
     let before = cursor::read_time_cursor(&query, CursorKind::Audit, request_id)?;

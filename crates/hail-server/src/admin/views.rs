@@ -45,6 +45,13 @@ const SIGN_IN_ACTIONS: &[&str] = &[
     "authorization_code_abuse",
 ];
 const DEVICE_ACTIONS: &[&str] = &["device_updated"];
+pub const CONTRACT_CODES: &[(&str, &str)] = &[
+    (crate::signin::SIGN_IN_SUCCEEDED, "auth.sign_in"),
+    (crate::signin::SIGN_IN_FAILED, "auth.sign_in_failed"),
+    ("refresh_reuse_detected", "auth.token_reuse"),
+    (crate::signin::PASSWORD_CHANGED, "auth.password_changed"),
+    ("credentials_delivered", "credentials.delivered"),
+];
 const CREDENTIAL_ACTIONS: &[&str] = &["credentials_delivered", "credentials_denied"];
 const SERVER_ACTIONS: &[&str] = &[
     "server.started",
@@ -83,6 +90,13 @@ pub fn category(category: admin::AuditCategory) -> ActionSet {
             true,
         ),
     }
+}
+
+pub fn contract_code(action: &str) -> &str {
+    CONTRACT_CODES
+        .iter()
+        .find(|(stored, _)| *stored == action)
+        .map_or(action, |(_, shown)| shown)
 }
 
 pub fn result(result: AuditResult) -> ActionSet {
@@ -276,7 +290,7 @@ pub fn audit_entry(row: &AuditRow) -> AuditEntry {
         id: row.id.to_string(),
         time: timestamp(row.at),
         actor: actor(row),
-        action: row.action.clone(),
+        action: contract_code(&row.action).to_owned(),
         target: row.target.clone(),
         source_ip: text(&row.details, "client_address"),
         result: if FAILURE_ACTIONS.contains(&row.action.as_str()) {

@@ -141,7 +141,7 @@ async fn the_audit_log_pages_newest_first_and_filters_without_secrets() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["dev_mode_enabled", "sign_in_failed"]);
+    assert_eq!(actions, ["dev_mode_enabled", "auth.sign_in_failed"]);
 
     assert_eq!(
         created["actor"],
@@ -183,6 +183,71 @@ async fn the_audit_log_pages_newest_first_and_filters_without_secrets() {
         &window,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation_failed",
+    );
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn stored_actions_reach_the_console_as_contract_codes() {
+    let crud = Crud::new().await;
+    let now = OffsetDateTime::now_utc();
+    for (offset, action) in [
+        (5, "sign_in_succeeded"),
+        (4, "refresh_reuse_detected"),
+        (3, "password_changed"),
+        (2, "credentials_delivered"),
+        (1, "authorization_code_reuse"),
+    ] {
+        insert_event(
+            &crud,
+            now + Duration::minutes(10 - offset),
+            "system",
+            action,
+            json!({}),
+        )
+        .await;
+    }
+    let listed = crud.get("/audit?period=24h&limit=5").await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.summary());
+    let actions: Vec<&str> = listed.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "authorization_code_reuse",
+            "credentials.delivered",
+            "auth.password_changed",
+            "auth.token_reuse",
+            "auth.sign_in",
+        ]
+    );
+    let found = crud.get("/audit?period=24h&q=AUTH.SIGN_IN").await;
+    let found = found.body["items"].as_array().unwrap();
+    assert_eq!(found[0]["action"], "auth.sign_in");
+    assert!(
+        found
+            .iter()
+            .all(|e| e["action"].as_str().unwrap().starts_with("auth.sign_in"))
+    );
+    let reused = crud
+        .get("/audit?period=24h&category=sign_in&result=fail")
+        .await;
+    let reused: Vec<&str> = reused.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(reused[..2], ["authorization_code_reuse", "auth.token_reuse"]);
+    let delivered = crud.get("/audit?period=24h&category=credentials").await;
+    assert_eq!(
+        delivered.body["items"][0]["action"],
+        "credentials.delivered"
     );
     crud.finish().await;
 }
