@@ -49,7 +49,8 @@ src/validation  rules shared by the forms and the mock server
 English and Russian. The first visit follows the browser language; the choice in the account menu is kept
 in `localStorage` (`hail-console-locale`) next to the theme, and nothing else is stored in the browser. Both
 catalogues have the same keys and placeholders (a test checks it); Russian plurals use `one`, `few`, `many`
-and `other`.
+and `other`. Switching the language remounts every screen: unsaved form input and open dialogs (including
+a one-time password still on screen) are dropped and the data is fetched again.
 
 Rules: no comments, no inline types, every user-facing string is an i18n key, no external fonts or CDNs;
 tests in `src/**/*.test.ts(x)` enforce the mechanical ones.
