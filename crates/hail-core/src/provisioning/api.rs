@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::auth::http::Reply;
 use crate::auth::{AuthError, Session};
-use crate::provisioning::rejection::Rejections;
+use crate::provisioning::rejection::{Channel, Rejections};
 
 pub(crate) const EVENTS_PATH: &str = "/api/v1/events";
 const PROFILE_PATH: &str = "/api/v1/me/profile";
@@ -93,8 +93,10 @@ fn usable_etag(reply: &Reply) -> Option<String> {
         .cloned()
 }
 
-fn answered(status: StatusCode) -> bool {
-    status.is_success() || status == StatusCode::NOT_MODIFIED
+fn authenticated(reply: &Reply) -> bool {
+    reply.status.is_success()
+        || reply.status == StatusCode::NOT_MODIFIED
+        || matches!(reply_failure(reply), ApiFailure::Refused { .. })
 }
 
 fn delivered(account_id: &str, response: &CredentialsResponse) -> bool {
@@ -124,7 +126,7 @@ impl Api {
         let http = self.session.client().http();
         let url = &self.profile_url;
         let reply = self
-            .authorized(|token| async move {
+            .authorized(Channel::Profile, |token| async move {
                 http.get_api(url, PROFILE, &token, etag, MAX_PROFILE_BYTES)
                     .await
             })
@@ -154,7 +156,7 @@ impl Api {
         let http = self.session.client().http();
         let url = &url;
         let reply = self
-            .authorized(|token| async move {
+            .authorized(Channel::Credentials, |token| async move {
                 http.post_api(
                     url,
                     CREDENTIALS,
@@ -177,7 +179,11 @@ impl Api {
         }
     }
 
-    async fn authorized<'a, F, Fut>(&'a self, send: F) -> Result<Reply, ApiFailure>
+    async fn authorized<'a, F, Fut>(
+        &'a self,
+        channel: Channel,
+        send: F,
+    ) -> Result<Reply, ApiFailure>
     where
         F: Fn(Secret) -> Fut,
         Fut: Future<Output = Result<Reply, AuthError>> + 'a,
@@ -185,9 +191,10 @@ impl Api {
         let token = self.session.access_token().await.map_err(session_failure)?;
         let reply = send(token.clone()).await.map_err(|_| UNREACHABLE)?;
         if reply.status != StatusCode::UNAUTHORIZED {
-            return Ok(self.accepted(reply));
+            return Ok(self.answered(channel, reply));
         }
         if !self.rejections.may_refresh() {
+            self.rejections.rejected(channel);
             return Err(UNREACHABLE);
         }
         let token = self
@@ -195,17 +202,17 @@ impl Api {
             .refresh_after_rejection(&token)
             .await
             .map_err(session_failure)?;
-        self.rejections.refreshed();
+        self.rejections.rejected(channel);
         let reply = send(token).await.map_err(|_| UNREACHABLE)?;
         if reply.status == StatusCode::UNAUTHORIZED {
             return Err(UNREACHABLE);
         }
-        Ok(self.accepted(reply))
+        Ok(self.answered(channel, reply))
     }
 
-    fn accepted(&self, reply: Reply) -> Reply {
-        if answered(reply.status) {
-            self.rejections.accepted();
+    fn answered(&self, channel: Channel, reply: Reply) -> Reply {
+        if authenticated(&reply) {
+            self.rejections.accepted(channel);
         }
         reply
     }
@@ -249,6 +256,30 @@ mod tests {
             (413, None),
         ] {
             assert_eq!(classify(status, code), ApiFailure::Rejected { status });
+        }
+    }
+
+    fn reply(status: u16, code: &str) -> Reply {
+        Reply {
+            status: StatusCode::from_u16(status).unwrap(),
+            location: None,
+            retry_after: None,
+            etag: None,
+            body: zeroize::Zeroizing::new(
+                json!({ "type": "about:blank", "status": status, "code": code })
+                    .to_string()
+                    .into_bytes(),
+            ),
+        }
+    }
+
+    #[test]
+    fn answers_and_documented_refusals_show_the_token_was_accepted() {
+        for (status, code) in [(200, ""), (304, ""), (404, "account_not_found")] {
+            assert!(authenticated(&reply(status, code)), "{status}");
+        }
+        for (status, code) in [(403, "forbidden"), (404, ""), (429, ""), (502, "")] {
+            assert!(!authenticated(&reply(status, code)), "{status}");
         }
     }
 

@@ -25,7 +25,7 @@ use crate::auth::http::bearer;
 use crate::auth::{AuthError, Session};
 use crate::provisioning::api::EVENTS_PATH;
 use crate::provisioning::backoff::Backoff;
-use crate::provisioning::rejection::Rejections;
+use crate::provisioning::rejection::{Channel, Rejections};
 use crate::provisioning::state::{Cause, Shared};
 use crate::provisioning::timer::Timer;
 
@@ -167,11 +167,12 @@ impl Listener {
             Ok(socket) => socket,
             Err(Handshake::Unauthorized) => {
                 if !self.rejections.may_refresh() {
+                    self.rejections.rejected(Channel::Stream);
                     return Round::retry();
                 }
                 return match self.session.refresh_after_rejection(&token).await {
                     Ok(_) => {
-                        self.rejections.refreshed();
+                        self.rejections.rejected(Channel::Stream);
                         Round::retry()
                     }
                     Err(error) => session_error(&error),
@@ -185,7 +186,7 @@ impl Listener {
             }
             Err(Handshake::Failed) => return Round::retry(),
         };
-        self.rejections.accepted();
+        self.rejections.accepted(Channel::Stream);
         self.shared.set_connected(true);
         if self.last_id.is_none() {
             self.shared.changed.notify_one();
