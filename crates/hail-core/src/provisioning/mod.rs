@@ -8,6 +8,7 @@ mod identity;
 mod lines;
 mod plan;
 mod registry;
+mod rejection;
 mod state;
 mod stream;
 mod timer;
@@ -26,6 +27,7 @@ use crate::core::Core;
 use crate::provisioning::actor::{Actor, Command, Intervals, Parts};
 use crate::provisioning::api::Api;
 use crate::provisioning::cache::Cache;
+use crate::provisioning::rejection::Rejections;
 use crate::provisioning::state::{Cause, Shared};
 use crate::provisioning::stream::{Listener, StreamSettings};
 
@@ -145,6 +147,7 @@ impl Provisioning {
     ) -> Result<Provisioning, ProvisioningError> {
         config.validate()?;
         let shared = Arc::new(Shared::new(core.bus().clone()));
+        let rejections = Arc::new(Rejections::default());
         let listener = Listener::new(
             session.clone(),
             Arc::clone(&config.timer),
@@ -155,10 +158,11 @@ impl Provisioning {
                 retry_max: config.retry_max,
             },
             Arc::clone(&shared),
+            Arc::clone(&rejections),
         )?;
         let claim = core.provisioning().claim(session.issuer().as_str());
         let actor = Actor::new(Parts {
-            api: Api::new(session.clone())?,
+            api: Api::new(session.clone(), rejections)?,
             cache: Cache::new(core.store().clone(), session.issuer().as_str()),
             session,
             engine,

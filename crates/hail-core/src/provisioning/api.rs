@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use hail_proto::Secret;
@@ -10,6 +11,7 @@ use url::Url;
 
 use crate::auth::http::Reply;
 use crate::auth::{AuthError, Session};
+use crate::provisioning::rejection::Rejections;
 
 pub(crate) const EVENTS_PATH: &str = "/api/v1/events";
 const PROFILE_PATH: &str = "/api/v1/me/profile";
@@ -47,6 +49,7 @@ const UNREACHABLE: ApiFailure = ApiFailure::Unreachable { retry_after: None };
 
 pub(crate) struct Api {
     session: Session,
+    rejections: Arc<Rejections>,
     profile_url: Url,
     accounts_url: Url,
 }
@@ -90,6 +93,10 @@ fn usable_etag(reply: &Reply) -> Option<String> {
         .cloned()
 }
 
+fn answered(status: StatusCode) -> bool {
+    status.is_success() || status == StatusCode::NOT_MODIFIED
+}
+
 fn delivered(account_id: &str, response: &CredentialsResponse) -> bool {
     response.account_id == account_id
         && response.mode == CredentialMode::Static
@@ -98,7 +105,7 @@ fn delivered(account_id: &str, response: &CredentialsResponse) -> bool {
 }
 
 impl Api {
-    pub(crate) fn new(session: Session) -> Result<Api, AuthError> {
+    pub(crate) fn new(session: Session, rejections: Arc<Rejections>) -> Result<Api, AuthError> {
         let base = session.issuer().url();
         let join = |path: &str| {
             base.join(path).map_err(|_| {
@@ -109,6 +116,7 @@ impl Api {
             profile_url: join(PROFILE_PATH)?,
             accounts_url: join(ACCOUNTS_PATH)?,
             session,
+            rejections,
         })
     }
 
@@ -177,18 +185,29 @@ impl Api {
         let token = self.session.access_token().await.map_err(session_failure)?;
         let reply = send(token.clone()).await.map_err(|_| UNREACHABLE)?;
         if reply.status != StatusCode::UNAUTHORIZED {
-            return Ok(reply);
+            return Ok(self.accepted(reply));
+        }
+        if !self.rejections.may_refresh() {
+            return Err(UNREACHABLE);
         }
         let token = self
             .session
             .refresh_after_rejection(&token)
             .await
             .map_err(session_failure)?;
+        self.rejections.refreshed();
         let reply = send(token).await.map_err(|_| UNREACHABLE)?;
         if reply.status == StatusCode::UNAUTHORIZED {
             return Err(UNREACHABLE);
         }
-        Ok(reply)
+        Ok(self.accepted(reply))
+    }
+
+    fn accepted(&self, reply: Reply) -> Reply {
+        if answered(reply.status) {
+            self.rejections.accepted();
+        }
+        reply
     }
 }
 

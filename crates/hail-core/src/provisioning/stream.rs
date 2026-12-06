@@ -25,6 +25,7 @@ use crate::auth::http::bearer;
 use crate::auth::{AuthError, Session};
 use crate::provisioning::api::EVENTS_PATH;
 use crate::provisioning::backoff::Backoff;
+use crate::provisioning::rejection::Rejections;
 use crate::provisioning::state::{Cause, Shared};
 use crate::provisioning::timer::Timer;
 
@@ -85,7 +86,7 @@ pub(crate) struct Listener {
     settings: StreamSettings,
     shared: Arc<Shared>,
     last_id: Option<String>,
-    refreshed: bool,
+    rejections: Arc<Rejections>,
 }
 
 fn session_error(error: &AuthError) -> Round {
@@ -110,6 +111,7 @@ impl Listener {
         timer: Arc<dyn Timer>,
         settings: StreamSettings,
         shared: Arc<Shared>,
+        rejections: Arc<Rejections>,
     ) -> Result<Listener, AuthError> {
         let http = session.client().http();
         let mut url =
@@ -130,7 +132,7 @@ impl Listener {
             settings,
             shared,
             last_id: None,
-            refreshed: false,
+            rejections,
         })
     }
 
@@ -164,12 +166,12 @@ impl Listener {
         let socket = match self.connect(&token).await {
             Ok(socket) => socket,
             Err(Handshake::Unauthorized) => {
-                if self.refreshed {
+                if !self.rejections.may_refresh() {
                     return Round::retry();
                 }
                 return match self.session.refresh_after_rejection(&token).await {
                     Ok(_) => {
-                        self.refreshed = true;
+                        self.rejections.refreshed();
                         Round::retry()
                     }
                     Err(error) => session_error(&error),
@@ -183,7 +185,7 @@ impl Listener {
             }
             Err(Handshake::Failed) => return Round::retry(),
         };
-        self.refreshed = false;
+        self.rejections.accepted();
         self.shared.set_connected(true);
         if self.last_id.is_none() {
             self.shared.changed.notify_one();
