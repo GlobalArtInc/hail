@@ -10,6 +10,7 @@ use thiserror::Error;
 pub enum SecretKind {
     RefreshToken,
     DeviceId,
+    SipPassword,
 }
 
 impl SecretKind {
@@ -17,6 +18,7 @@ impl SecretKind {
         match self {
             Self::RefreshToken => "refresh_token",
             Self::DeviceId => "device_id",
+            Self::SipPassword => "sip_password",
         }
     }
 }
@@ -25,6 +27,7 @@ impl SecretKind {
 pub struct SecretKey {
     kind: SecretKind,
     issuer: String,
+    subject: Option<String>,
 }
 
 impl SecretKey {
@@ -32,6 +35,15 @@ impl SecretKey {
         SecretKey {
             kind,
             issuer: issuer.as_str().to_owned(),
+            subject: None,
+        }
+    }
+
+    pub fn sip_password(issuer: &Issuer, account_id: &str) -> SecretKey {
+        SecretKey {
+            kind: SecretKind::SipPassword,
+            issuer: issuer.as_str().to_owned(),
+            subject: Some(account_id.to_owned()),
         }
     }
 
@@ -43,8 +55,15 @@ impl SecretKey {
         &self.issuer
     }
 
+    pub fn subject(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
     pub fn account(&self) -> String {
-        format!("{} {}", self.kind.as_str(), self.issuer)
+        match &self.subject {
+            Some(subject) => format!("{} {} {}", self.kind.as_str(), self.issuer, subject),
+            None => format!("{} {}", self.kind.as_str(), self.issuer),
+        }
     }
 }
 

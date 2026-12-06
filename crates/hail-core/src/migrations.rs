@@ -2,7 +2,10 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::StoreError;
 
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_provisioning.sql"),
+];
 
 pub(crate) fn apply(conn: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {
     let supported = u32::try_from(migrations.len()).unwrap_or(u32::MAX);

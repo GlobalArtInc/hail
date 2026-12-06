@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod migrations;
 mod plain_settings;
+pub mod provisioning;
 mod store;
 
 pub use crate::core::{Core, CoreConfig};

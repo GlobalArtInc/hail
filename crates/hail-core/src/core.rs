@@ -12,6 +12,7 @@ use crate::diagnostics::Diagnostics;
 use crate::error::CoreError;
 use crate::events::{EventBus, EventSubscription};
 use crate::plain_settings::PlainSettings;
+use crate::provisioning::Registry;
 use crate::store::Store;
 
 const DATABASE_FILE: &str = "hail.db";
@@ -44,6 +45,7 @@ pub struct Core {
     bus: EventBus,
     settings: PlainSettings,
     diagnostics: Diagnostics,
+    provisioning: Registry,
 }
 
 impl Core {
@@ -87,6 +89,7 @@ impl Core {
             bus,
             settings,
             diagnostics,
+            provisioning: Registry::default(),
         })
     }
 
@@ -104,6 +107,18 @@ impl Core {
 
     pub fn runtime_handle(&self) -> &Handle {
         &self.handle
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(crate) fn provisioning(&self) -> &Registry {
+        &self.provisioning
+    }
+
+    pub(crate) fn bus(&self) -> &EventBus {
+        &self.bus
     }
 
     pub async fn shutdown(mut self) -> Result<(), CoreError> {
