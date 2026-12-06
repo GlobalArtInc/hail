@@ -6,7 +6,10 @@ pub(crate) struct Account(String);
 
 impl Account {
     pub(crate) fn of(key: &SecretKey) -> Result<Account, SecretStoreError> {
-        let account = key.account();
+        Account::checked(key.account())
+    }
+
+    fn checked(account: String) -> Result<Account, SecretStoreError> {
         if is_opaque(&account) {
             Ok(Account(account))
         } else {
@@ -99,7 +102,8 @@ mod tests {
     fn only_a_known_kind_and_a_hash_pass_the_backend_guard() {
         let hash = "0123456789abcdef0123456789abcdef";
         for kind in SecretKind::ALL {
-            assert!(is_opaque(&format!("{}.{hash}", kind.as_str())));
+            let account = format!("{}.{hash}", kind.as_str());
+            assert_eq!(Account::checked(account.clone()).unwrap().as_str(), account);
         }
         for account in [
             String::new(),
@@ -114,7 +118,13 @@ mod tests {
             "refresh_token:hail.example.com/0123456789abcdef".to_owned(),
             format!("refresh_token.{}/{}", &hash[..16], &hash[17..]),
         ] {
-            assert!(!is_opaque(&account), "{account}");
+            assert_eq!(
+                Account::checked(account.clone()),
+                Err(SecretStoreError::Failed(
+                    "the secret key does not map to an opaque account"
+                )),
+                "{account}"
+            );
         }
     }
 }
