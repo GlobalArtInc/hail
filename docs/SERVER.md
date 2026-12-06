@@ -676,7 +676,35 @@ calls on iOS stop for every installation using the store app.
 ## 7. Directory and contacts
 
 - Stage 1: internal directory built from the organisation's users and their account extensions;
-  `GET /api/v1/directory?q=` with prefix and trigram search.
+  `GET /api/v1/directory?q=&limit=&cursor=` with prefix and trigram search, behind the same bearer
+  token and `Hail-Client` checks as `/api/v1/me/*`.
+- **Entries.** One per active user: `id` (the user id), `name` (display name, else e-mail),
+  `email`, `department` (the user attribute `department` when it is a string) and `extensions` (the
+  user part of every `sip:` or `sips:` AOR assigned to the user directly, in assignment order).
+  Disabled users never appear; lines assigned through a group are not listed. Nothing else leaves the
+  server: no AOR domain, authorisation user, status, roles or other attributes.
+- **Matching.** `q` is normalised to NFC, trimmed, and inner whitespace collapses to one space; it
+  may have at most 64 characters and no control characters. An empty `q` lists everyone. One or two
+  characters match the start of a word of the name, e-mail or department, or the start of an
+  extension. From three characters the name, e-mail and department also match by `pg_trgm` word
+  similarity (operator `<%`, threshold `pg_trgm.word_similarity_threshold`, default 0.6); extensions
+  match only by prefix. Case is folded by the database's `lower()`; `%`, `_` and `\` are plain text.
+- **Order and pages.** Rank first (0 for a prefix match, otherwise 100 minus the word similarity in
+  percent), then the lower-cased name (its first 64 characters), then the id. `limit` is 1 to 50,
+  default 20. `next_cursor` is opaque and present while more entries follow; a page continues after
+  the last entry of the previous one, so entries added between pages never shift the others (an entry
+  renamed meanwhile may show twice or not at all). Refusals are `application/problem+json`: 400 `invalid_request` (repeated or malformed
+  parameter, `q` too long or with control characters, `limit` out of range), 400 `invalid_cursor`,
+  429 `rate_limited`, 503 `unavailable`. Responses carry `Cache-Control: no-store`.
+- **Limits per replica.** 120 searches per user per minute in fixed one-minute windows kept in the
+  memory of each replica, for at most 10 000 users at a time; with N replicas a user spread over them
+  gets up to N times the limit, and a restart starts the windows afresh. Over the limit, and for a user
+  not tracked yet while the table is full, the answer is 429 with `Retry-After` until the window (or
+  the oldest window) ends; a tracked window is never dropped before it ends. Not configurable yet.
+- **Privacy.** `q` is a bound parameter: it reaches neither the logs nor the metrics, which label
+  requests by route.
+- **Events.** `directory_changed` is not written yet: no server path changes directory data apart from
+  creating the first administrator. The admin API (S11b) is to write it.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent
@@ -795,6 +823,11 @@ account templates. Strings through OwnLate.
   audited. A tracked window is never dropped before it ends, so a crowded table never resets a user's
   count. `hail_credentials_delivered_total`, `hail_credentials_refused_total{reason}` and the unaudited
   counter are served with the other metrics.
+- **Database extension.** The migrations create `pg_trgm` for the directory search. It is a trusted
+  extension, so the role that runs the migrations needs only `CREATE` on the database (the owner has
+  it); otherwise a superuser runs `create extension pg_trgm` in that database before the first start.
+  The search uses GIN trigram indexes; GIN keeps recent inserts in a pending list that autovacuum
+  merges, so a bulk import is searched fastest after `vacuum analyze`.
 - **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
   encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
   `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the
