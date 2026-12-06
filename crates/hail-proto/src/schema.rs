@@ -272,8 +272,6 @@ impl Modify for ConsoleScheme {
         EventEnvelope,
         EventType,
         EventsQuery,
-        FieldError,
-        FieldErrorCode,
         GroupRef,
         UserRef,
         AccountRef,
