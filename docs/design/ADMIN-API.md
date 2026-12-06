@@ -21,10 +21,15 @@ console), §12 C-1 (encodings and problem details), C-5 (devices), C-7 (time and
   carry `Pragma: no-cache`.
 - Unknown request members are rejected with `422 validation_failed`; unknown response members must be
   ignored by the console.
-- The built console is served under `/console/`, with every unknown path below it answered by
-  `index.html` for client-side routes. Its responses carry a strict CSP (`default-src 'self'`,
-  `frame-ancestors 'none'`) and `X-Content-Type-Options: nosniff`; the build has no inline script or
-  style and loads no external resource (decision 20).
+- The built console is served under `/console/`. A path below it is answered by `index.html` for
+  client-side routes when it is visible ASCII without space, `%` or `\`, has no empty or dot-leading
+  segment and at most one trailing slash, its last segment has no `.`, and its first segment is not
+  `assets` or a reserved name (`sign-in`, `callback`, `sign-out`, `session`, `api`). A last segment with a
+  `.` and no trailing slash names a built file; every other path, and a missing file, is `404`.
+  Client-side routes therefore must not put a `.` into the last segment or a percent-encoded character
+  into any segment; a route that needs one changes this rule first. Its responses carry a strict CSP
+  (`default-src 'self'`, `frame-ancestors 'none'`) and `X-Content-Type-Options: nosniff`; the build has no
+  inline script or style and loads no external resource (decision 20).
 
 ### 1.2 Session, role and CSRF
 
@@ -1174,5 +1179,6 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
 18. **Order of sign-in methods.** Fixed in stage 1 (§2.7).
 19. **Rate limits.** Separate limits for sign-in and for `reset-password`, answered with `429` and
     `Retry-After` (§1.4). S11b adds them; S11a has no admin rate limit.
-20. **Serving the console.** Under `/console/` with a fallback to `index.html`, a strict CSP with
+20. **Serving the console.** Under `/console/` with a fallback to `index.html` for paths whose last
+    segment has no `.` and that carry no `%` (§1.1), a strict CSP with
     `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` (§1.1).
