@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -13,7 +14,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 use super::lock;
 
@@ -51,6 +52,8 @@ pub struct Fake {
     pub stream_tokens: Mutex<Vec<String>>,
     pub pushes: broadcast::Sender<Push>,
     pub generation: AtomicUsize,
+    pub revoke_hold: AtomicBool,
+    pub revoke_release: Notify,
 }
 
 fn problem_after(status: StatusCode, code: &str, retry_after: Option<u64>) -> Response {
@@ -163,7 +166,13 @@ async fn token(State(fake): State<Arc<Fake>>) -> Response {
     .into_response()
 }
 
-async fn revoke() -> StatusCode {
+const REVOKE_HOLD_LIMIT: Duration = Duration::from_secs(1);
+
+async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
+    if fake.revoke_hold.load(Ordering::SeqCst) {
+        let _released =
+            tokio::time::timeout(REVOKE_HOLD_LIMIT, fake.revoke_release.notified()).await;
+    }
     StatusCode::OK
 }
 
@@ -327,6 +336,8 @@ impl FakeServer {
             stream_tokens: Mutex::new(Vec::new()),
             pushes,
             generation: AtomicUsize::new(0),
+            revoke_hold: AtomicBool::new(false),
+            revoke_release: Notify::new(),
         });
         let router = Router::new()
             .route("/.well-known/hail", get(discovery))

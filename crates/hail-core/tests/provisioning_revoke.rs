@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use hail_core::auth::{AuthError, SecretKey, SecretKind, SecretStore};
 use hail_core::provisioning::{ENGINE_REMOVE_TIMEOUT, ProvisioningError, ProvisioningStatus};
+use hail_proto::Secret;
 use provisioning_support::{Lab, Push, RETRY_MAX, account, eventually, lock, profile};
 use serde_json::json;
 
@@ -120,6 +121,32 @@ async fn signing_out_wipes_and_ends_the_session() {
     assert_eq!(lab.password("first"), None);
     assert_eq!(lab.cached_rows(), 0);
     assert_eq!(lab.session.access_token().await, Err(AuthError::SignedOut));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_right_after_the_revocation_keeps_its_refresh_token() {
+    let mut lab = provisioned().await;
+    lab.server.fake.revoke_hold.store(true, Ordering::SeqCst);
+    lab.server.push(Push::Event(json!({
+        "id": "9",
+        "type": "device_revoked",
+        "time": "2026-12-05T10:00:00Z"
+    })));
+    eventually("the revocation", || {
+        matches!(lab.status(), ProvisioningStatus::Revoked { .. }).then_some(())
+    })
+    .await;
+    let refresh = SecretKey::new(SecretKind::RefreshToken, lab.session.issuer());
+    lab.store
+        .save(&refresh, &Secret::new("refresh-of-the-next-session"))
+        .unwrap();
+    lab.server.fake.revoke_release.notify_one();
+    lab.take().sign_out().await.unwrap();
+    let kept = lab.store.load(&refresh).unwrap();
+    assert_eq!(
+        kept.as_ref().map(Secret::expose),
+        Some("refresh-of-the-next-session")
+    );
 }
 
 fn refresh_token_kept(lab: &Lab) -> bool {
