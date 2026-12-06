@@ -1065,7 +1065,7 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 | keep-alive | Empty (transport default) or 5 to 300 seconds |
 | outbound proxy | `sip:` or `sips:` URI without a path |
 | `ca_pins` | Each `sha256:` plus 44 standard base64 characters (SERVER C-7) |
-| STUN URLs | At least one when NAT is `stun`; each starts with `stun:` or `stuns:`; a bad URL is reported on `nat.urls` |
+| STUN URLs | At least one when NAT is `stun` and none when it is `none` (`422 invalid` on `nat.urls`); each starts with `stun:` or `stuns:`; a bad URL is reported on `nat.urls` |
 | voicemail number | Digits, `*` and `#` |
 | account user part | Letters, digits and `. _ + -`, 1 to 64 characters; unique per SIP server |
 | account auth user | Required |

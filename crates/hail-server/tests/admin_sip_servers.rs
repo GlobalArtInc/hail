@@ -138,6 +138,11 @@ async fn field_limits_and_the_stage_one_credential_mode_are_enforced() {
             "required",
         ),
         (
+            json!({"nat": {"mode": "none", "urls": ["stun:ok.test"]}}),
+            "nat.urls",
+            "invalid",
+        ),
+        (
             json!({"nat": {"mode": "turn", "urls": []}}),
             "nat.mode",
             "invalid",

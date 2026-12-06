@@ -79,18 +79,18 @@ fn nat(fields: &mut Fields) -> Option<AdminNat> {
     let urls = nat
         .texts("urls", MAX_STUN_URLS, MAX_URI_CHARS)
         .and_then(|items| stun_urls(&mut nat, items));
-    if mode == Some(AdminNatMode::Stun) && urls.as_ref().is_some_and(Vec::is_empty) {
-        nat.fail("urls", FieldCode::Required);
+    match (mode, urls.as_ref().map(Vec::is_empty)) {
+        (Some(AdminNatMode::Stun), Some(true)) => nat.fail("urls", FieldCode::Required),
+        (Some(AdminNatMode::None), Some(false)) => nat.fail("urls", FieldCode::Invalid),
+        _ => {}
     }
     fields.absorb(nat);
     let mode = mode?;
     let urls = urls?;
-    let urls = match mode {
-        AdminNatMode::None => Vec::new(),
-        AdminNatMode::Stun if urls.is_empty() => return None,
-        AdminNatMode::Stun => urls,
-    };
-    Some(AdminNat { mode, urls })
+    match (mode, urls.is_empty()) {
+        (AdminNatMode::Stun, true) | (AdminNatMode::None, false) => None,
+        _ => Some(AdminNat { mode, urls }),
+    }
 }
 
 fn ca_pins(fields: &mut Fields) -> Option<Vec<CaPin>> {
