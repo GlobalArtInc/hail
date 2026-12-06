@@ -107,20 +107,20 @@ pub fn search_query(scope: &OrgScope, search: &Search) -> Query<'static, Postgre
     let after = search.after.as_ref();
     sqlx::query(
         "with hits (id, rank) as ( \
-             select u.id, 0 from app_user u where u.org_id = $1 and $9 \
+             select listed.id, 0 from app_user listed where listed.org_id = $1 and $9 \
              union all \
-             select u.id, 0 from app_user u where u.org_id = $1 \
-             and lower(' ' || coalesce(u.display_name, '') || ' ' || u.email || ' ' || coalesce(case when jsonb_typeof(u.attributes -> 'department') = 'string' then u.attributes ->> 'department' end, '')) \
+             select named.id, 0 from app_user named where named.org_id = $1 \
+             and lower(' ' || coalesce(named.display_name, '') || ' ' || named.email || ' ' || coalesce(case when jsonb_typeof(named.attributes -> 'department') = 'string' then named.attributes ->> 'department' end, '')) \
              like lower($6) escape '\\' \
              union all \
-             select a.user_id, 0 from assignment a \
-             join sip_account c on c.org_id = a.org_id and c.id = a.account_id \
-             where a.org_id = $1 and a.user_id is not null \
-             and lower(substring(c.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$')) like lower($7) escape '\\' \
+             select assigned.user_id, 0 from assignment assigned \
+             join sip_account account on account.org_id = assigned.org_id and account.id = assigned.account_id \
+             where assigned.org_id = $1 and assigned.user_id is not null \
+             and lower(substring(account.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$')) like lower($7) escape '\\' \
              union all \
-             select u.id, 100 - (word_similarity(lower($8), lower(' ' || coalesce(u.display_name, '') || ' ' || u.email || ' ' || coalesce(case when jsonb_typeof(u.attributes -> 'department') = 'string' then u.attributes ->> 'department' end, ''))) * 100)::int \
-             from app_user u where u.org_id = $1 \
-             and lower($8) <% lower(' ' || coalesce(u.display_name, '') || ' ' || u.email || ' ' || coalesce(case when jsonb_typeof(u.attributes -> 'department') = 'string' then u.attributes ->> 'department' end, '')) \
+             select fuzzy.id, 100 - (word_similarity(lower($8), lower(' ' || coalesce(fuzzy.display_name, '') || ' ' || fuzzy.email || ' ' || coalesce(case when jsonb_typeof(fuzzy.attributes -> 'department') = 'string' then fuzzy.attributes ->> 'department' end, ''))) * 100)::int \
+             from app_user fuzzy where fuzzy.org_id = $1 \
+             and lower($8) <% lower(' ' || coalesce(fuzzy.display_name, '') || ' ' || fuzzy.email || ' ' || coalesce(case when jsonb_typeof(fuzzy.attributes -> 'department') = 'string' then fuzzy.attributes ->> 'department' end, '')) \
          ), \
          best as (select id, min(rank) as rank from hits group by id), \
          page as ( \
@@ -136,11 +136,12 @@ pub fn search_query(scope: &OrgScope, search: &Search) -> Query<'static, Postgre
          ) \
          select page.id, page.rank, page.sort_key, page.name, page.email, page.department, \
          array( \
-             select e.extension from ( \
-                 select substring(c.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$') as extension, min(a.position) as position \
-                 from assignment a join sip_account c on c.org_id = a.org_id and c.id = a.account_id \
-                 where a.org_id = $1 and a.user_id = page.id group by 1 \
-             ) e where e.extension is not null order by e.position, e.extension \
+             select ext.extension from ( \
+                 select substring(own_account.aor from '^[sS][iI][pP][sS]?:(.+)@[^@]*$') as extension, min(own_line.position) as position \
+                 from assignment own_line join sip_account own_account \
+                 on own_account.org_id = own_line.org_id and own_account.id = own_line.account_id \
+                 where own_line.org_id = $1 and own_line.user_id = page.id group by 1 \
+             ) ext where ext.extension is not null order by ext.position, ext.extension \
          ) as extensions \
          from page order by page.rank, page.sort_key, page.id",
     )
