@@ -60,7 +60,7 @@ run_tests() {
     NAME="${HAIL_TEST_DB_CONTAINER:-hail-test-db-$$}"
     db_start
     echo "test database ready: HAIL_TEST_DATABASE_URL=$DB_URL" >&2
-    HAIL_TEST_DATABASE_URL="$DB_URL" cargo test -p hail-server -- --include-ignored
+    HAIL_TEST_DATABASE_URL="$DB_URL" cargo test -p hail-server --no-fail-fast -- --include-ignored
 }
 
 case "${1:-}" in
