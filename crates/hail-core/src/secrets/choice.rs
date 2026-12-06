@@ -32,7 +32,7 @@ impl SecretStoreChoice {
     }
 
     pub fn from_env_in_debug_builds() -> Result<SecretStoreChoice, UnknownSecretStore> {
-        from_value(env::var_os(SECRET_STORE_ENV), app_build_reads_env())
+        from_value(env::var_os(SECRET_STORE_ENV), cfg!(debug_assertions))
     }
 }
 
@@ -45,10 +45,6 @@ impl FromStr for SecretStoreChoice {
             .find(|choice| choice.as_str() == text)
             .ok_or_else(|| UnknownSecretStore(text.to_owned()))
     }
-}
-
-fn app_build_reads_env() -> bool {
-    cfg!(debug_assertions)
 }
 
 fn from_value(
@@ -66,6 +62,8 @@ fn from_value(
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     fn value(text: &str) -> Option<OsString> {
@@ -114,8 +112,37 @@ mod tests {
         );
     }
 
+    const CHILD_ENV: &str = "HAIL_TEST_SECRET_STORE_CHILD";
+
+    #[cfg(debug_assertions)]
+    const APP_BUILD_CHOICE: SecretStoreChoice = SecretStoreChoice::LoginKeychain;
+
+    #[cfg(not(debug_assertions))]
+    const APP_BUILD_CHOICE: SecretStoreChoice = SecretStoreChoice::Auto;
+
     #[test]
     fn only_a_debug_app_build_reads_the_variable() {
-        assert_eq!(app_build_reads_env(), cfg!(debug_assertions));
+        if env::var_os(CHILD_ENV).is_some() {
+            assert_eq!(
+                SecretStoreChoice::from_env_in_debug_builds(),
+                Ok(APP_BUILD_CHOICE)
+            );
+            assert_eq!(
+                SecretStoreChoice::from_env(),
+                Ok(SecretStoreChoice::LoginKeychain)
+            );
+            return;
+        }
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::only_a_debug_app_build_reads_the_variable");
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", name.as_str(), "--test-threads=1"])
+            .env(CHILD_ENV, "1")
+            .env(SECRET_STORE_ENV, "login-keychain")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }

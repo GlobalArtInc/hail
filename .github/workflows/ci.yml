@@ -56,6 +56,9 @@ jobs:
       - name: test
         if: steps.crates.outputs.present == 'true'
         run: cargo test --workspace
+      - name: release secret store choice
+        if: steps.crates.outputs.present == 'true'
+        run: cargo test --release -p hail-core --lib secrets::choice
       - name: deny
         if: steps.crates.outputs.present == 'true'
         run: cargo deny check
