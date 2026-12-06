@@ -8,6 +8,7 @@ mod guard;
 mod idempotency;
 mod page;
 mod problem;
+mod secret_calls;
 mod session;
 mod sign_in;
 mod sip_account_update;

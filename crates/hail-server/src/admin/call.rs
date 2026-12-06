@@ -10,7 +10,7 @@ use super::idempotency::Earlier;
 use super::problem::{Problem, RequestId};
 use crate::http::PeerAddr;
 use crate::oauth::rate_limit;
-use crate::store::audit::NewAuditEvent;
+use crate::store::audit::{AuditActor, NewAuditEvent};
 use crate::store::{OrgScope, StoreError};
 
 pub const CHANGED: &str = "changed";
@@ -89,7 +89,7 @@ impl Call {
         details.insert("diff".to_owned(), Value::Array(diff));
         details.insert("params".to_owned(), Value::Object(params));
         NewAuditEvent {
-            actor: format!("user:{}", self.context.user_id),
+            actor: AuditActor::User(self.context.user_id).to_string(),
             action: action.to_owned(),
             target: Some(target),
             details: Value::Object(details),

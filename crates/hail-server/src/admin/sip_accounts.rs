@@ -13,12 +13,13 @@ use super::call::{Call, Doing, Refusal, params};
 use super::guard::AdminContext;
 use super::idempotency::Idempotency;
 use super::problem::{FieldCode, FieldError, Problem, RequestId};
+use super::secret_calls::{SecretTrouble, bounded};
 use super::sip_account_views::{AccountInput, account_etag, load, parse_account, target};
 use super::sip_rules::aor;
 use super::wire::{
     Precondition, idempotency_key, json_response, matches, path_id, read_json, wipe,
 };
-use crate::secrets::{PURPOSE_SIP_ACCOUNT, SecretError, SecretRef, SecretStore};
+use crate::secrets::{PURPOSE_SIP_ACCOUNT, SecretRef, SecretStore};
 use crate::store::sip_admin_accounts::{self, AccountChange};
 use crate::store::{StoreError, audit, sip_admin_servers};
 
@@ -38,12 +39,13 @@ pub(super) fn unknown_server() -> Refusal {
     )]))
 }
 
-pub(super) fn secret_failure(call: &Call, error: &SecretError, doing: &'static str) -> Response {
+pub(super) fn secret_failure(call: &Call, error: &SecretTrouble, doing: &'static str) -> Response {
     let request_id = call.request_id;
     tracing::error!(%error, %request_id, doing, "the secret store failed during an admin change");
-    match error {
-        SecretError::Database(StoreError::Unavailable(_)) => Problem::unavailable(),
-        _ => Problem::internal(),
+    if error.is_unavailable() {
+        Problem::unavailable()
+    } else {
+        Problem::internal()
     }
     .respond(request_id)
 }
@@ -59,9 +61,7 @@ pub(super) async fn discard(
     reference: &SecretRef,
     why: &'static str,
 ) {
-    if let Err(error) = secrets
-        .delete(call.scope(), PURPOSE_SIP_ACCOUNT, reference)
-        .await
+    if let Err(error) = bounded(secrets.delete(call.scope(), PURPOSE_SIP_ACCOUNT, reference)).await
     {
         let request_id = call.request_id;
         tracing::error!(%error, %request_id, why, "a stored SIP password could not be deleted and is left without an account");
@@ -146,9 +146,8 @@ async fn create_in(
             FieldCode::Required,
         )]));
     };
-    let stored = secrets
-        .put(scope, PURPOSE_SIP_ACCOUNT, password.expose().as_bytes())
-        .await;
+    let stored =
+        bounded(secrets.put(scope, PURPOSE_SIP_ACCOUNT, password.expose().as_bytes())).await;
     drop(password);
     let reference = match stored {
         Ok(reference) => reference,

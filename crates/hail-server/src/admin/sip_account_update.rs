@@ -12,6 +12,7 @@ use super::AdminState;
 use super::call::{Call, Doing, Refusal, diff, params, secret_changed};
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
+use super::secret_calls::bounded;
 use super::sip_account_views::{
     AccountInput, account_etag, audit_view, load, parse_account, target,
 };
@@ -72,9 +73,8 @@ async fn replace_in(
     let scope = call.scope();
     let mut fresh = None;
     if let (Some(password), Some(secrets)) = (input.password.take(), secrets.as_ref()) {
-        let stored = secrets
-            .put(scope, PURPOSE_SIP_ACCOUNT, password.expose().as_bytes())
-            .await;
+        let stored =
+            bounded(secrets.put(scope, PURPOSE_SIP_ACCOUNT, password.expose().as_bytes())).await;
         drop(password);
         match stored {
             Ok(reference) => fresh = Some(reference),
