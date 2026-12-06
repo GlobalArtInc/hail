@@ -2,12 +2,12 @@ use serde_json::json;
 use subtle::ConstantTimeEq;
 
 use super::{CHANGE_PASSWORD, Reason, ticket};
-use crate::passwords::{HashError, PolicyViolation, Replacement, normalize_password};
+use crate::passwords::{HashError, PolicyViolation, Replacement, method, normalize_password};
 use crate::signin::{
     PASSWORD_CHANGED, SIGN_IN_FAILED, SigninError, StepAttempt, StepFailure, StepResult,
 };
 use crate::store::users::UserStatus;
-use crate::store::{authorization_codes, sessions, user_passwords, users};
+use crate::store::{auth_methods, authorization_codes, sessions, user_passwords, users};
 
 async fn end(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninError> {
     match attempt.lock().await? {
@@ -29,8 +29,11 @@ async fn refuse(
 pub(super) async fn change_password(attempt: &StepAttempt<'_>) -> Result<StepResult, SigninError> {
     let service = attempt.service();
     let scope = attempt.scope();
-    let policy = service.settings().policy;
     let session = attempt.session();
+    let policy = match auth_methods::find(service.pool(), scope, &session.method_id).await? {
+        Some(method) => method::policy_for(service.settings().policy, &method.config),
+        None => service.settings().policy,
+    };
     let (Some(user_id), Some(verified_at)) = (session.user_id, session.credential_changed_at)
     else {
         return end(attempt).await;

@@ -1,3 +1,4 @@
+mod audit;
 mod signin;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use tracing::level_filters::LevelFilter;
 use url::Url;
 use zeroize::Zeroizing;
 
+pub use audit::AuditConfig;
 pub use signin::SigninConfig;
 
 pub const ENV_PREFIX: &str = "HAIL_";
@@ -96,6 +98,7 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SIGNIN_FAILURE_WINDOW_SECS",
     "HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS",
     "HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER",
+    "HAIL_AUDIT_RETENTION_DAYS",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -167,6 +170,7 @@ pub struct Config {
     pub tokens: TokenConfig,
     pub credentials: CredentialsConfig,
     pub signin: SigninConfig,
+    pub audit: AuditConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,6 +345,7 @@ struct RawConfig {
     tokens: RawTokens,
     credentials: RawCredentials,
     signin: signin::RawSignin,
+    audit: audit::RawAudit,
 }
 
 #[derive(Deserialize, Default)]
@@ -529,6 +534,7 @@ impl RawConfig {
                     .or(self.credentials.audited_denials_per_minute),
             },
             signin: self.signin.overlay(top.signin),
+            audit: self.audit.overlay(top.audit),
         }
     }
 
@@ -673,6 +679,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
             )?,
         },
         signin: signin::from_env(env)?,
+        audit: audit::from_env(env)?,
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
     layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
@@ -1141,6 +1148,7 @@ impl Config {
         let tokens = parse_tokens(&raw.tokens)?;
         let credentials = parse_credentials(&raw.credentials)?;
         let signin = signin::parse(&raw.signin)?;
+        let audit = audit::parse(&raw.audit)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1163,6 +1171,7 @@ impl Config {
             tokens,
             credentials,
             signin,
+            audit,
         })
     }
 }

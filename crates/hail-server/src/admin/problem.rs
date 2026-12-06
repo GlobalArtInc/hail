@@ -2,7 +2,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hail_proto::problem::{ABOUT_BLANK, PROBLEM_JSON};
+use hail_proto::problem::{ABOUT_BLANK, FieldError, FieldErrorCode, PROBLEM_JSON};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -54,17 +54,24 @@ struct Body<'a> {
     title: &'static str,
     status: u16,
     code: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<&'static str>,
     request_id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<FieldError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
 }
 
+#[derive(Debug)]
 pub struct Problem<'a> {
     status: StatusCode,
     code: &'static str,
     title: &'static str,
+    detail: Option<&'static str>,
+    errors: Vec<FieldError>,
     sign_in_url: Option<&'a str>,
     retry_after: Option<u64>,
 }
@@ -75,9 +82,93 @@ impl<'a> Problem<'a> {
             status,
             code,
             title,
+            detail: None,
+            errors: Vec::new(),
             sign_in_url: None,
             retry_after: None,
         }
+    }
+
+    pub fn with_detail(self, detail: &'static str) -> Problem<'a> {
+        Problem {
+            detail: Some(detail),
+            ..self
+        }
+    }
+
+    #[cfg(test)]
+    pub fn field_errors(&self) -> &[FieldError] {
+        &self.errors
+    }
+
+    pub fn bad_request(detail: &'static str) -> Problem<'a> {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "The request is malformed",
+        )
+        .with_detail(detail)
+    }
+
+    pub fn validation(errors: Vec<FieldError>) -> Problem<'a> {
+        Problem {
+            errors,
+            ..Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_failed",
+                "The request failed validation",
+            )
+        }
+    }
+
+    pub fn invalid_field(field: impl Into<String>, code: FieldErrorCode) -> Problem<'a> {
+        Problem::validation(vec![FieldError::new(field, code)])
+    }
+
+    pub fn conflict(errors: Vec<FieldError>) -> Problem<'a> {
+        Problem {
+            errors,
+            ..Problem::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "The request conflicts with the current state",
+            )
+        }
+    }
+
+    pub fn coded_conflict(code: &'static str, title: &'static str) -> Problem<'a> {
+        Problem::new(StatusCode::CONFLICT, code, title)
+    }
+
+    pub fn taken(code: &'static str, field: &str, title: &'static str) -> Problem<'a> {
+        Problem {
+            errors: vec![FieldError::new(field, FieldErrorCode::Taken)],
+            ..Problem::coded_conflict(code, title)
+        }
+    }
+
+    pub fn precondition_required() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PRECONDITION_REQUIRED,
+            "precondition_required",
+            "The request must carry If-Match with the current ETag",
+        )
+    }
+
+    pub fn precondition_failed() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PRECONDITION_FAILED,
+            "precondition_failed",
+            "The resource changed since it was read; nothing was changed",
+        )
+    }
+
+    pub fn last_auth_method() -> Problem<'a> {
+        Problem::new(
+            StatusCode::CONFLICT,
+            "last_auth_method",
+            "The last enabled sign-in method cannot be disabled",
+        )
     }
 
     pub fn unauthenticated(sign_in_url: Option<&'a str>) -> Problem<'a> {
@@ -112,14 +203,6 @@ impl<'a> Problem<'a> {
             StatusCode::NOT_FOUND,
             "not_found",
             "The resource does not exist",
-        )
-    }
-
-    pub fn not_implemented() -> Problem<'a> {
-        Problem::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "not_implemented",
-            "This route is not available yet",
         )
     }
 
@@ -172,7 +255,9 @@ impl<'a> Problem<'a> {
             title: self.title,
             status: self.status.as_u16(),
             code: self.code,
+            detail: self.detail,
             request_id: request_id.to_string(),
+            errors: self.errors,
             sign_in_url: self.sign_in_url,
             retry_after_seconds: self.retry_after,
         };

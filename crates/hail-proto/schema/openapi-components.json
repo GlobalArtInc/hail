@@ -60,6 +60,668 @@
       ],
       "type": "object"
     },
+    "AccountRef": {
+      "properties": {
+        "aor": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "aor"
+      ],
+      "type": "object"
+    },
+    "AdminAuthMethod": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "position": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "settings": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PasswordSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "user_count": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "enabled",
+        "position",
+        "user_count",
+        "settings",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AdminAuthMethodList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AdminAuthMethod"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "AdminDevice": {
+      "properties": {
+        "app_version": {
+          "type": "string"
+        },
+        "core_version": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_seen": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform": {
+          "type": "string"
+        },
+        "push_registered": {
+          "type": "boolean"
+        },
+        "revoked_at": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revoked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/UserRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/components/schemas/DeviceStatus"
+        },
+        "user": {
+          "$ref": "#/components/schemas/UserRef"
+        }
+      },
+      "required": [
+        "id",
+        "user",
+        "platform",
+        "app_version",
+        "core_version",
+        "status",
+        "last_seen",
+        "push_registered",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AdminIdentity": {
+      "properties": {
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/components/schemas/AdminRole"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "display_name",
+        "roles"
+      ],
+      "type": "object"
+    },
+    "AdminNat": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/components/schemas/AdminNatMode"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "urls"
+      ],
+      "type": "object"
+    },
+    "AdminNatMode": {
+      "enum": [
+        "none",
+        "stun"
+      ],
+      "type": "string"
+    },
+    "AdminRole": {
+      "enum": [
+        "admin"
+      ],
+      "type": "string"
+    },
+    "AdminSession": {
+      "properties": {
+        "admin": {
+          "$ref": "#/components/schemas/AdminIdentity"
+        },
+        "csrf_token": {
+          "type": "string"
+        },
+        "dev_mode": {
+          "type": "boolean"
+        },
+        "organisation_name": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/components/schemas/ServerInfo"
+        }
+      },
+      "required": [
+        "admin",
+        "csrf_token",
+        "dev_mode",
+        "organisation_name",
+        "server"
+      ],
+      "type": "object"
+    },
+    "AdminSipAccount": {
+      "properties": {
+        "aor": {
+          "type": "string"
+        },
+        "assignments": {
+          "items": {
+            "$ref": "#/components/schemas/Assignment"
+          },
+          "type": "array"
+        },
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "password": {
+          "$ref": "#/components/schemas/PasswordState"
+        },
+        "sip_server": {
+          "$ref": "#/components/schemas/SipServerRef"
+        },
+        "updated_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sip_server",
+        "user",
+        "aor",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode",
+        "password",
+        "assignments",
+        "created_at",
+        "updated_at",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AdminSipServer": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/SipServerFields"
+        },
+        {
+          "properties": {
+            "account_count": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "created_at": {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            "etag": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "updated_at": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          },
+          "required": [
+            "id",
+            "account_count",
+            "created_at",
+            "updated_at",
+            "etag"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Assignee": {
+      "oneOf": [
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "member_count": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "member_count",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AssigneeKey": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/components/schemas/AssigneeType"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "AssigneeType": {
+      "enum": [
+        "user",
+        "group"
+      ],
+      "type": "string"
+    },
+    "Assignment": {
+      "properties": {
+        "assignee": {
+          "$ref": "#/components/schemas/Assignee"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "assignee",
+        "position",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AssignmentVia": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "group": {
+              "$ref": "#/components/schemas/GroupRef"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "group",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AudioCodec": {
+      "enum": [
+        "opus",
+        "g722",
+        "pcmu",
+        "pcma"
+      ],
+      "type": "string"
+    },
+    "AuditActor": {
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/components/schemas/AuditActorType"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "AuditActorType": {
+      "enum": [
+        "user",
+        "server",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "AuditCategory": {
+      "enum": [
+        "sign_in",
+        "devices",
+        "credentials",
+        "admin",
+        "server"
+      ],
+      "type": "string"
+    },
+    "AuditDetails": {
+      "properties": {
+        "diff": {
+          "items": {
+            "$ref": "#/components/schemas/AuditDiffRow"
+          },
+          "type": "array"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "diff",
+        "params"
+      ],
+      "type": "object"
+    },
+    "AuditDiffRow": {
+      "properties": {
+        "after": {},
+        "before": {},
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
+    "AuditEntry": {
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/components/schemas/AuditActor"
+        },
+        "details": {
+          "$ref": "#/components/schemas/AuditDetails"
+        },
+        "id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "$ref": "#/components/schemas/AuditResult"
+        },
+        "source_ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "$ref": "#/components/schemas/Timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "time",
+        "actor",
+        "action",
+        "result",
+        "details"
+      ],
+      "type": "object"
+    },
+    "AuditPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AuditEntry"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "AuditPeriod": {
+      "enum": [
+        "24h",
+        "7d",
+        "30d"
+      ],
+      "type": "string"
+    },
+    "AuditResult": {
+      "enum": [
+        "ok",
+        "fail"
+      ],
+      "type": "string"
+    },
     "AuthMethod": {
       "properties": {
         "flow": {
@@ -86,6 +748,21 @@
         "type",
         "label",
         "flow"
+      ],
+      "type": "object"
+    },
+    "AuthMethodOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "method_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "method_ids"
       ],
       "type": "object"
     },
@@ -159,6 +836,14 @@
         "code_challenge_method"
       ],
       "type": "object"
+    },
+    "AutoUpdate": {
+      "enum": [
+        "auto",
+        "ask",
+        "paused"
+      ],
+      "type": "string"
     },
     "Branding": {
       "properties": {
@@ -449,6 +1134,141 @@
       },
       "type": "object"
     },
+    "CreateAssignmentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "$ref": "#/components/schemas/AssigneeKey"
+        },
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "assignee"
+      ],
+      "type": "object"
+    },
+    "CreateGroupRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "CreateSipAccountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "password": {
+          "format": "password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sip_server_id": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sip_server_id",
+        "user",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode",
+        "password"
+      ],
+      "type": "object"
+    },
+    "CreateUserRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/UserAttributes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "group_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "password": {
+          "$ref": "#/components/schemas/PasswordSpec"
+        }
+      },
+      "required": [
+        "email",
+        "display_name",
+        "group_ids",
+        "password"
+      ],
+      "type": "object"
+    },
+    "CreateUserResponse": {
+      "properties": {
+        "one_time_password": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "password_unavailable": {
+          "type": "boolean"
+        },
+        "user": {
+          "$ref": "#/components/schemas/User"
+        }
+      },
+      "required": [
+        "user",
+        "password_unavailable"
+      ],
+      "type": "object"
+    },
     "CredentialMode": {
       "enum": [
         "static",
@@ -539,6 +1359,34 @@
         "core_version",
         "status",
         "last_seen"
+      ],
+      "type": "object"
+    },
+    "DevicePage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AdminDevice"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
       ],
       "type": "object"
     },
@@ -759,6 +1607,222 @@
       ],
       "type": "object"
     },
+    "EffectiveEntry_AutoUpdate": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "enum": [
+            "auto",
+            "ask",
+            "paused"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_ManualAccounts": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "enum": [
+            "allow",
+            "deny",
+            "allow_domains"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_String": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_Vec_AudioCodec": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "items": {
+            "enum": [
+              "opus",
+              "g722",
+              "pcmu",
+              "pcma"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_bool": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectiveEntry_u32": {
+      "properties": {
+        "locked_by": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PolicyScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "$ref": "#/components/schemas/PolicySource"
+        },
+        "value": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "locked_by"
+      ],
+      "type": "object"
+    },
+    "EffectivePolicy": {
+      "properties": {
+        "allowed_versions": {
+          "$ref": "#/components/schemas/EffectiveEntry_String"
+        },
+        "auto_update": {
+          "$ref": "#/components/schemas/EffectiveEntry_AutoUpdate"
+        },
+        "codecs.desktop.audio": {
+          "$ref": "#/components/schemas/EffectiveEntry_Vec_AudioCodec"
+        },
+        "manual_accounts": {
+          "$ref": "#/components/schemas/EffectiveEntry_ManualAccounts"
+        },
+        "max_accounts": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "offline_grace_days": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "session_lifetime_days": {
+          "$ref": "#/components/schemas/EffectiveEntry_u32"
+        },
+        "srtp_required": {
+          "$ref": "#/components/schemas/EffectiveEntry_bool"
+        }
+      },
+      "required": [
+        "manual_accounts",
+        "srtp_required",
+        "offline_grace_days",
+        "codecs.desktop.audio",
+        "max_accounts",
+        "auto_update",
+        "allowed_versions",
+        "session_lifetime_days"
+      ],
+      "type": "object"
+    },
     "Endpoint": {
       "pattern": "^/([!-\"$-.0->@-\\[\\]-~][!-\"$->@-\\[\\]-~]*)?$",
       "type": "string"
@@ -826,6 +1890,39 @@
       },
       "type": "object"
     },
+    "FieldError": {
+      "properties": {
+        "code": {
+          "$ref": "#/components/schemas/FieldErrorCode"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "code"
+      ],
+      "type": "object"
+    },
+    "FieldErrorCode": {
+      "examples": [
+        "required",
+        "invalid",
+        "too_short",
+        "too_long",
+        "out_of_range",
+        "taken",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "FieldKind": {
       "examples": [
         "text",
@@ -844,6 +1941,119 @@
       ],
       "type": "string"
     },
+    "Group": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/GroupSummary"
+        },
+        {
+          "properties": {
+            "lines": {
+              "items": {
+                "$ref": "#/components/schemas/AccountRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "lines"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GroupPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/GroupSummary"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "GroupRef": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "GroupSource": {
+      "enum": [
+        "local",
+        "claim",
+        "ldap"
+      ],
+      "type": "string"
+    },
+    "GroupSummary": {
+      "properties": {
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line_count": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "member_count": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "override_count": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/components/schemas/GroupSource"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source",
+        "member_count",
+        "line_count",
+        "override_count",
+        "etag"
+      ],
+      "type": "object"
+    },
     "HpkePublicKey": {
       "pattern": "^[A-Za-z0-9_-]{43}$",
       "type": "string"
@@ -853,6 +2063,21 @@
         "x25519-sha256-chacha20poly1305"
       ],
       "type": "string"
+    },
+    "IgnoredChange": {
+      "properties": {
+        "key": {
+          "$ref": "#/components/schemas/PolicyKey"
+        },
+        "locked_by": {
+          "$ref": "#/components/schemas/PolicyScope"
+        }
+      },
+      "required": [
+        "key",
+        "locked_by"
+      ],
+      "type": "object"
     },
     "Issuer": {
       "format": "uri",
@@ -866,6 +2091,34 @@
         "allow_domains"
       ],
       "type": "string"
+    },
+    "MemberPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
     },
     "MethodType": {
       "examples": [
@@ -959,6 +2212,90 @@
       ],
       "type": "object"
     },
+    "PasswordSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "lockout_after": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lockout_minutes": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_length": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_length",
+        "lockout_after",
+        "lockout_minutes"
+      ],
+      "type": "object"
+    },
+    "PasswordSpec": {
+      "oneOf": [
+        {
+          "properties": {
+            "mode": {
+              "enum": [
+                "generate"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "mode": {
+              "enum": [
+                "set"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/components/schemas/Secret"
+            }
+          },
+          "required": [
+            "value",
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PasswordState": {
+      "properties": {
+        "changed_at": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "set",
+        "changed_at"
+      ],
+      "type": "object"
+    },
     "Platform": {
       "examples": [
         "macos",
@@ -971,16 +2308,20 @@
     },
     "Policy": {
       "properties": {
-        "allowed_codecs": {
-          "items": {
-            "$ref": "#/components/schemas/Codec"
-          },
-          "type": "array"
+        "allowed_versions": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "auto_update": {
-          "type": [
-            "boolean",
-            "null"
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AutoUpdate"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "codecs": {
@@ -1057,6 +2398,14 @@
             }
           ]
         },
+        "session_lifetime_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "show_sip_domains": {
           "type": [
             "boolean",
@@ -1071,6 +2420,284 @@
         }
       },
       "type": "object"
+    },
+    "PolicyKey": {
+      "enum": [
+        "manual_accounts",
+        "srtp_required",
+        "offline_grace_days",
+        "codecs.desktop.audio",
+        "max_accounts",
+        "auto_update",
+        "allowed_versions",
+        "session_lifetime_days"
+      ],
+      "type": "string"
+    },
+    "PolicyLayer": {
+      "properties": {
+        "effective": {
+          "$ref": "#/components/schemas/EffectivePolicy"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "ignored": {
+          "items": {
+            "$ref": "#/components/schemas/IgnoredChange"
+          },
+          "type": "array"
+        },
+        "locked_keys": {
+          "items": {
+            "$ref": "#/components/schemas/PolicyKey"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/components/schemas/PolicyScope"
+        },
+        "settings": {
+          "$ref": "#/components/schemas/PolicySettings"
+        }
+      },
+      "required": [
+        "scope",
+        "settings",
+        "locked_keys",
+        "effective",
+        "ignored",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "PolicyLayerInput": {
+      "additionalProperties": false,
+      "properties": {
+        "locked_keys": {
+          "items": {
+            "$ref": "#/components/schemas/PolicyKey"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/components/schemas/PolicySettings"
+        }
+      },
+      "required": [
+        "settings",
+        "locked_keys"
+      ],
+      "type": "object"
+    },
+    "PolicyScope": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "org"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PolicySettings": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_versions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auto_update": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/AutoUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "codecs.desktop.audio": {
+          "items": {
+            "$ref": "#/components/schemas/AudioCodec"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "manual_accounts": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/ManualAccounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_accounts": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offline_grace_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_lifetime_days": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "srtp_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PolicySource": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "default"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "org"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PortRange": {
       "properties": {
@@ -1135,6 +2762,32 @@
           ]
         },
         "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/components/schemas/FieldError"
+          },
+          "type": "array"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retry_after_seconds": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sign_in_url": {
           "type": [
             "string",
             "null"
@@ -1287,6 +2940,47 @@
       ],
       "type": "object"
     },
+    "ResetPasswordRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "must_change": {
+          "type": "boolean"
+        },
+        "password": {
+          "$ref": "#/components/schemas/PasswordSpec"
+        },
+        "sign_out_devices": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "password",
+        "must_change",
+        "sign_out_devices"
+      ],
+      "type": "object"
+    },
+    "ResetPasswordResponse": {
+      "properties": {
+        "one_time_password": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user": {
+          "$ref": "#/components/schemas/User"
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "type": "object"
+    },
     "ResponseType": {
       "enum": [
         "code"
@@ -1314,6 +3008,51 @@
     "Secret": {
       "format": "password",
       "type": "string"
+    },
+    "ServerInfo": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "address"
+      ],
+      "type": "object"
+    },
+    "SipAccountPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AdminSipAccount"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "total"
+      ],
+      "type": "object"
     },
     "SipServer": {
       "properties": {
@@ -1427,6 +3166,213 @@
       "required": [
         "id",
         "domain"
+      ],
+      "type": "object"
+    },
+    "SipServerFields": {
+      "properties": {
+        "allow_self_signed": {
+          "type": "boolean"
+        },
+        "ca_pins": {
+          "items": {
+            "$ref": "#/components/schemas/CaPin"
+          },
+          "type": "array"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "dtmf": {
+          "$ref": "#/components/schemas/Dtmf"
+        },
+        "keepalive": {
+          "format": "int32",
+          "maximum": 300,
+          "minimum": 5,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "nat": {
+          "$ref": "#/components/schemas/AdminNat"
+        },
+        "outbound_proxy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "format": "int32",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register": {
+          "type": "boolean"
+        },
+        "register_expires": {
+          "format": "int32",
+          "maximum": 86400,
+          "minimum": 60,
+          "type": "integer"
+        },
+        "registrar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rport": {
+          "type": "boolean"
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "transport": {
+          "$ref": "#/components/schemas/Transport"
+        },
+        "voicemail_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "domain",
+        "port",
+        "registrar",
+        "outbound_proxy",
+        "register",
+        "register_expires",
+        "transport",
+        "srtp",
+        "allow_self_signed",
+        "ca_pins",
+        "rport",
+        "keepalive",
+        "nat",
+        "dtmf",
+        "voicemail_number",
+        "credential_mode"
+      ],
+      "type": "object"
+    },
+    "SipServerPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/SipServerSummary"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "total"
+      ],
+      "type": "object"
+    },
+    "SipServerRef": {
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "domain"
+      ],
+      "type": "object"
+    },
+    "SipServerSummary": {
+      "properties": {
+        "account_count": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "port": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register_expires": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "transport": {
+          "$ref": "#/components/schemas/Transport"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "domain",
+        "port",
+        "transport",
+        "srtp",
+        "register_expires",
+        "credential_mode",
+        "account_count",
+        "etag"
       ],
       "type": "object"
     },
@@ -1578,6 +3524,60 @@
       ],
       "type": "string"
     },
+    "UpdateAssignmentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
+    },
+    "UpdateAuthMethodRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/PasswordSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "UpdateGroupRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "UpdateSettings": {
       "properties": {
         "channel": {
@@ -1601,6 +3601,302 @@
       ],
       "type": "object"
     },
+    "UpdateSipAccountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "password": {
+          "format": "password",
+          "type": [
+            "string",
+            "null"
+          ],
+          "writeOnly": true
+        },
+        "sip_server_id": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sip_server_id",
+        "user",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode"
+      ],
+      "type": "object"
+    },
+    "UpdateUserRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/UserAttributes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "must_change_password": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "User": {
+      "properties": {
+        "account_count": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attributes": {
+          "$ref": "#/components/schemas/UserAttributes"
+        },
+        "created_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "device_count": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "failed_attempts": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_sign_in": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked_until": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "must_change_password": {
+          "type": "boolean"
+        },
+        "password_changed_at": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/components/schemas/UserStatus"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "display_name",
+        "status",
+        "must_change_password",
+        "groups",
+        "account_count",
+        "device_count",
+        "etag",
+        "attributes",
+        "created_at",
+        "failed_attempts"
+      ],
+      "type": "object"
+    },
+    "UserAccountEntry": {
+      "properties": {
+        "account": {
+          "$ref": "#/components/schemas/AccountRef"
+        },
+        "assignment_id": {
+          "type": "string"
+        },
+        "position": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "via": {
+          "$ref": "#/components/schemas/AssignmentVia"
+        }
+      },
+      "required": [
+        "assignment_id",
+        "position",
+        "account",
+        "via"
+      ],
+      "type": "object"
+    },
+    "UserAttributes": {
+      "additionalProperties": false,
+      "properties": {
+        "extension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "UserDetail": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/User"
+        },
+        {
+          "properties": {
+            "accounts": {
+              "items": {
+                "$ref": "#/components/schemas/UserAccountEntry"
+              },
+              "type": "array"
+            },
+            "activity": {
+              "items": {
+                "$ref": "#/components/schemas/AuditEntry"
+              },
+              "type": "array"
+            },
+            "devices": {
+              "items": {
+                "$ref": "#/components/schemas/AdminDevice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "accounts",
+            "devices",
+            "activity"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "UserPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/User"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "UserRef": {
+      "properties": {
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "display_name",
+        "email"
+      ],
+      "type": "object"
+    },
+    "UserStatus": {
+      "enum": [
+        "active",
+        "disabled"
+      ],
+      "type": "string"
+    },
     "VoicemailSettings": {
       "properties": {
         "enabled": {
@@ -1617,6 +3913,11 @@
     "bearer": {
       "scheme": "bearer",
       "type": "http"
+    },
+    "console": {
+      "in": "cookie",
+      "name": "__Host-hail-console",
+      "type": "apiKey"
     }
   }
 }

@@ -31,7 +31,7 @@ export interface MergeResult {
 function defaults(): EffectivePolicy {
   const source = { type: 'default' } as const;
   return {
-    manual_accounts: { value: 'deny', source, locked_by: null },
+    manual_accounts: { value: 'allow', source, locked_by: null },
     srtp_required: { value: false, source, locked_by: null },
     offline_grace_days: { value: 7, source, locked_by: null },
     'codecs.desktop.audio': { value: ['opus', 'pcmu', 'pcma'], source, locked_by: null },

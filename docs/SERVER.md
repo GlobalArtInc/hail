@@ -204,7 +204,9 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   sign-in (below) is in effect switched off.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
-  180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+  180 days. The policy `session_lifetime_days` (1 to 365, merged for the user as in §6) shortens the
+  absolute lifetime of sessions that start while it is in effect: the end is fixed when the code is
+  exchanged and kept with the session, so a later policy change does not move it. Sign-out revokes it through `/oauth/revoke` (RFC 7009).
   The client forgets the refresh token on sign-out even when revocation fails (no network); that
   failure is reported and means the session stays live on the server until it expires or the device is
   revoked from the admin console.
@@ -262,7 +264,31 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `user_password` first; a code exchange does not touch `user_password`. Every new path, such as admin
   disable and unlock (ROADMAP S11b), must follow this order. `event_stream` rows are taken when an
   event is written: after every row the change itself locks, and in user id order when one transaction
-  writes events for several users.
+  writes events for several users. The admin API keeps it: a profile edit locks `user_password`, then
+  `app_user`; disable locks the `app_user` rows of every administrator in ID order, then the target
+  `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
+  counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
+  a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
+  membership change locks its `app_group` row first. Admin writes outside sign-in: saving a policy
+  layer takes the group or user row (key share, through the policy row's foreign key) before the
+  `policy` row; changing or reordering sign-in methods locks every `auth_method` row of the
+  organisation in ID order. No sign-in path locks either table.
+- **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
+  row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
+  create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
+  an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
+  SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
+- **Lock order, admin API as a whole.** An idempotent creation (`POST` with `Idempotency-Key`) claims
+  its `admin_idempotency` row before any other row; the row belongs to one console session and key,
+  so only retries of that key wait on it. Admin revocations (device revocation, disable) write
+  `device_revoked` and `session_revoked` after the `device`, `session` and `refresh_family` rows, as
+  the `event_stream` rule above requires. Deleting a group locks its `app_group` row and then deletes
+  its memberships, assignments and policy layer through the cascade, waiting for any of those rows
+  another transaction holds. The SIP and policy writes reach `app_group` and `app_user` only through
+  the key-share lock a foreign key takes while a new row is inserted, never after they lock an existing
+  assignment or policy row of that group, so the two never wait in a cycle.
+  Every update of `app_user`, `app_group`, `device`, `sip_server`, `sip_account`, `assignment`,
+  `policy` and `auth_method` moves the row's `version` by one through a trigger; no path sets it.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -449,8 +475,12 @@ unscoped query compiles) until stage 4 adds real tenants.
 - Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials` (response shape: §12
   C-8). That keeps the profile safe to cache and log, and makes every secret delivery a distinct
   audited event.
-- Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
-  always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- Policies of note (the names the admin API uses, ADMIN-API §2.8): `manual_accounts` (allow / deny /
+  allow_domains), `offline_grace_days`, `srtp_required`, `codecs.desktop.audio` (in the profile the list
+  `codecs.desktop.audio` inside `codecs`), `max_accounts` (`0` is an explicit "no limit"), `auto_update`
+  (auto / ask / paused), `allowed_versions` (version bounds such as `>=1.0.0, <2.0.0`) and
+  `session_lifetime_days` (§4 "Tokens and sessions"). `recording` (off / on demand / always) is a stage 3
+  key the admin API does not offer yet.
 - `manual_account_domains` is a list of exact SIP domains. The client compares them case-insensitively,
   IP literals in canonical form, with no wildcards and no suffix matching.
 - Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group
@@ -577,6 +607,16 @@ re-wraps. Admins can write but never read SIP passwords. On the device, secrets 
 store (DESIGN ADR-6). Recommendation in the admin guide: `edge` for mobile and for any PBX that only
 supports static passwords. In stage 1 only `static` exists, so the macOS app holds PBX passwords in the
 Keychain; the admin guide says this plainly.
+
+**Writing a SIP password (S11b).** The secret store and the account rows are separate statements, so a
+change runs in this order: the new password is stored as a new secret, then one transaction points the
+account at it (and writes the audit event), and only after that transaction commits is the replaced
+secret deleted. When the transaction fails, the new secret is deleted in the same request; when the
+commit outcome is unknown, both secrets are kept. Deleting an account deletes its secret after the
+account row is gone. The work runs in its own task, so a client that disconnects does not stop it
+halfway. A failure of one of these deletions, or a crash between the steps, leaves a secret that no
+account points to; it is logged without its reference and holds nothing a reader of the database can
+use without the key encryption key.
 
 ### S-ADR-5. Mobile push: Hail edge + push relay run by the app publisher
 
@@ -841,6 +881,11 @@ account templates. Strings through OwnLate.
   it); otherwise a superuser runs `create extension pg_trgm` in that database before the first start.
   The search uses GIN trigram indexes; GIN keeps recent inserts in a pending list that autovacuum
   merges, so a bulk import is searched fastest after `vacuum analyze`.
+- **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
+  Every replica deletes older audit events once an hour. Stored idempotent admin responses live for
+  24 hours; each idempotent creation deletes up to 100 expired ones before it stores its own. The
+  database itself refuses to update audit events and to delete one younger than 30 days, whatever the
+  setting.
 - **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
   encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
   `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the
@@ -1092,7 +1137,7 @@ Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
   client does not support, or contains an unknown enum value is kept as "needs update" (with its `id`
   and label when readable) and never registered; the rest of the profile applies. Discovery
   `auth_methods` are parsed the same way.
-- Unknown policy values fall back per key: `manual_accounts` → deny, `recording` → off; unknown codec
+- Unknown policy values fall back per key: `manual_accounts` → deny, `recording` → off, `auto_update` → ask; unknown codec
   names are dropped from lists, and an empty list means the client's defaults. The settings screen then
   shows "some settings need an app update".
 - Server rule: any field or enum value added after schema version 1 that a client must understand to use

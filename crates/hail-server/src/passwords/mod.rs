@@ -1,8 +1,9 @@
 mod hasher;
+pub mod method;
 mod policy;
 
 use hail_proto::Secret;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use sqlx::{Acquire, PgExecutor, PgPool, Postgres};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -39,6 +40,8 @@ pub struct Reset<'a> {
     pub must_change: bool,
     pub policy: PolicyCheck<'a>,
     pub actor: AuditActor,
+    pub end_sessions: bool,
+    pub context: Option<&'a Map<String, Value>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +115,8 @@ pub async fn reset_password(
         must_change,
         policy,
         actor,
+        end_sessions,
+        context,
     } = reset;
     let user = users::find_by_id(db, scope, user_id)
         .await?
@@ -129,9 +134,24 @@ pub async fn reset_password(
     let deleted_codes =
         authorization_codes::delete_unused_for_user(&mut *tx, scope, user_id).await?;
     users::set_must_change_password(&mut *tx, scope, user_id, must_change).await?;
-    let revoked_sessions = sessions::revoke_for_user(&mut *tx, scope, user_id).await?;
+    let revoked_sessions = if end_sessions {
+        sessions::revoke_for_user(&mut *tx, scope, user_id).await?
+    } else {
+        0
+    };
     signin_failures::clear(&mut *tx, scope, &name_key).await?;
     let forgotten_networks = known_networks::delete_for_user(&mut *tx, scope, user_id).await?;
+    let mut details = context.cloned().unwrap_or_default();
+    details.extend([
+        ("must_change".to_owned(), json!(must_change)),
+        (
+            "policy_checked".to_owned(),
+            json!(matches!(policy, PolicyCheck::Enforce(_))),
+        ),
+        ("revoked_sessions".to_owned(), json!(revoked_sessions)),
+        ("deleted_codes".to_owned(), json!(deleted_codes)),
+        ("forgotten_networks".to_owned(), json!(forgotten_networks)),
+    ]);
     audit::append(
         &mut *tx,
         scope,
@@ -139,13 +159,7 @@ pub async fn reset_password(
             actor: actor.to_string(),
             action: PASSWORD_RESET.to_owned(),
             target: Some(format!("user:{user_id}")),
-            details: json!({
-                "must_change": must_change,
-                "policy_checked": matches!(policy, PolicyCheck::Enforce(_)),
-                "revoked_sessions": revoked_sessions,
-                "deleted_codes": deleted_codes,
-                "forgotten_networks": forgotten_networks,
-            }),
+            details: Value::Object(details),
         },
     )
     .await?;

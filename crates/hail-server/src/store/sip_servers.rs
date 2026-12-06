@@ -19,7 +19,7 @@ pub struct SipServerRow {
 }
 
 impl SipServerRow {
-    fn from_row(row: &PgRow) -> Result<SipServerRow, StoreError> {
+    pub(super) fn from_row(row: &PgRow) -> Result<SipServerRow, StoreError> {
         let id: Uuid = column(row, "id")?;
         let domain: String = column(row, "domain")?;
         let label: Option<String> = column(row, "label")?;
@@ -49,7 +49,7 @@ impl SipServerRow {
     }
 }
 
-fn settings_of(server: &SipServer) -> Result<Map<String, Value>, StoreError> {
+pub(super) fn settings_of(server: &SipServer) -> Result<Map<String, Value>, StoreError> {
     let Ok(Value::Object(mut fields)) = serde_json::to_value(server) else {
         return Err(StoreError::Invalid {
             constraint: SETTINGS.to_owned(),

@@ -296,3 +296,59 @@ fn the_crate_has_no_untagged_enums() {
         }
     }
 }
+
+#[test]
+fn admin_responses_carry_no_secret_and_requests_mark_the_password_write_only() {
+    let components = generated(schema::OPENAPI_COMPONENTS_FILE);
+    let schemas = &components["schemas"];
+    for name in [
+        "AdminSipServer",
+        "SipServerFields",
+        "SipServerSummary",
+        "SipServerPage",
+        "SipServerRef",
+        "Assignment",
+        "Assignee",
+        "SipAccountPage",
+        "PasswordState",
+    ] {
+        assert!(!leaks_secret(&schemas[name]), "{name}");
+    }
+    let mut account = schemas["AdminSipAccount"].clone();
+    assert_eq!(
+        account["properties"]["password"],
+        json!({ "$ref": "#/components/schemas/PasswordState" })
+    );
+    let state: Vec<&String> = schemas["PasswordState"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(state, ["changed_at", "set"]);
+    account["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("password");
+    assert!(!leaks_secret(&account));
+    for name in ["CreateSipAccountRequest", "UpdateSipAccountRequest"] {
+        let password = &schemas[name]["properties"]["password"];
+        assert_eq!(password["format"], "password", "{name}");
+        assert_eq!(password["writeOnly"], true, "{name}");
+    }
+    let document = generated(schema::OPENAPI_FILE);
+    let mut admin = 0;
+    for (path, item) in document["paths"].as_object().unwrap() {
+        if !path.starts_with("/api/v1/admin/") {
+            continue;
+        }
+        for (method, operation) in item.as_object().unwrap() {
+            admin += 1;
+            assert_eq!(
+                operation["security"],
+                json!([{ "console": [] }]),
+                "{method} {path}"
+            );
+        }
+    }
+    assert!(admin >= 13);
+}

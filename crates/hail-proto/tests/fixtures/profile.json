@@ -7,8 +7,9 @@
     "recording": "on_demand",
     "offline_grace_days": 7,
     "srtp_required": true,
-    "allowed_codecs": ["opus", "pcmu", "pcma"],
-    "auto_update": true,
+    "auto_update": "ask",
+    "allowed_versions": ">=1.0.0, <2.0.0",
+    "session_lifetime_days": 30,
     "show_sip_domains": false,
     "codecs": {
       "desktop": { "audio": ["opus", "pcmu"], "video": ["h264"] },

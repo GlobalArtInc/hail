@@ -69,6 +69,8 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
             must_change: true,
             policy: PolicyCheck::Enforce(&policy),
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await;
     assert!(matches!(
@@ -84,6 +86,8 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
             must_change: true,
             policy: PolicyCheck::Enforce(&policy),
             actor: AuditActor::User(admin),
+            end_sessions: true,
+            context: None,
         })
         .await
         .unwrap();
@@ -107,6 +111,8 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await;
     assert!(skipped.is_ok());
@@ -124,6 +130,8 @@ async fn a_reset_checks_the_policy_and_signs_the_user_out_everywhere() {
             must_change: false,
             policy: PolicyCheck::Skip,
             actor: AuditActor::System,
+            end_sessions: true,
+            context: None,
         })
         .await;
     assert!(matches!(missing, Err(PasswordError::UnknownUser)));
@@ -175,6 +183,8 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
                 must_change: true,
                 policy: PolicyCheck::Skip,
                 actor: AuditActor::System,
+                end_sessions: true,
+                context: None,
             })
             .await
             .unwrap();
@@ -207,6 +217,8 @@ async fn an_admin_reset_and_a_forced_change_never_deadlock() {
                 must_change: true,
                 policy: PolicyCheck::Skip,
                 actor: AuditActor::System,
+                end_sessions: true,
+                context: None,
             }),
         )
         .await

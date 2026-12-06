@@ -147,6 +147,10 @@ fields named per resource. There is no `sort` parameter in stage 1.
   validator, quoted) and the same value in the body member `etag` (decision 3).
 - `PATCH`, `PUT` and `DELETE` of a single resource require `If-Match: <etag>`. Missing:
   `428 precondition_required`. Different: `412 precondition_failed`, and nothing is changed.
+- `If-Match` follows RFC 9110: a comma-separated list of entity tags, possibly over several header
+  fields, matches when one tag equals the current ETag byte for byte or is `*`. Weak tags (`W/"…"`)
+  never match. A header that is present but matches nothing (empty, unreadable, weak or stale tags) is
+  `412`; only a request without any `If-Match` is `428`. ETags are opaque to the console.
 - Two routes change a list that belongs to another resource and take that resource's ETag:
   `PUT /users/{id}/account-order` takes the user's ETag and `POST /sip-accounts/{id}/assignments` takes the
   account's ETag. The user's ETag changes when its account order changes; the account's ETag changes when
@@ -168,8 +172,15 @@ fields named per resource. There is no `sort` parameter in stage 1.
   (with `Idempotency-Replayed: true`); the same key with another body is `409 idempotency_conflict`.
   Without the key a retried `POST` creates twice (the second usually fails on uniqueness).
 - A stored response never holds a one-time password. A replay of `POST /users` returns the stored response
-  with `one_time_password: null` and `password_unavailable: true`; the console then says the password can
-  no longer be shown and offers a password reset. A first answer has `password_unavailable: false`.
+  with `one_time_password: null`. When the server generated the password, the replay has
+  `password_unavailable: true`; the console then says the password can no longer be shown and offers a
+  password reset. When the administrator set the password there is nothing to show, and the replay has
+  `password_unavailable: false`. A first answer has `password_unavailable: false`.
+- The key is kept per console session together with an HMAC of the method, the path and the raw body,
+  keyed by a secret of that session, so the stored fingerprint reveals nothing about a password in the
+  body. Two requests with the same key that arrive together create one resource: the second waits for
+  the first and then replays its answer. A key is not tied to a route: the same key on another route
+  differs in the fingerprint and is `409 idempotency_conflict`.
 - The console makes one key per logical submission (one form or action) and keeps it while the outcome is
   unknown: after a network error, `408`, `429` or `5xx` a retry sends the same key. It takes a new key after
   a success, after any other final answer (for example `409` or `422`) and when the form is reset or
@@ -210,7 +221,7 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | Method and path | Request | Response | Errors |
 |---|---|---|---|
 | `GET /users` | `UserListQuery` (`q` over display name and e-mail; `status`; `group_id`) | `Page<User>`, by display name | |
-| `POST /users` | `CreateUserRequest` | `201 CreateUserResponse` | `409 email_taken`, `422` |
+| `POST /users` | `CreateUserRequest` | `201 CreateUserResponse` | `409 email_taken`, `409 conflict`, `422` |
 | `GET /users/{id}` | | `UserDetail` + `ETag` | `404` |
 | `PATCH /users/{id}` | `UpdateUserRequest` + `If-Match` | `User` | `404`, `409 email_taken`, `412`, `422`, `428` |
 | `POST /users/{id}/disable` | | `User` | `404`, `409 cannot_disable_self`, `409 last_admin` |
@@ -241,6 +252,8 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
   user's ETag. A line that reaches the user through a group has one `position` for every member, so moving
   it on one user's card moves it for the whole group; the console warns about this. A per-user order is a
   stage 3 item (decision 7).
+- `group_ids` in `POST /users` may name local groups only; a group from another source is `409 conflict`
+  and nothing is created (§2.4). An unknown group is `422` on `group_ids.<index>`.
 - Users are not deleted in stage 1, only disabled (decision 10).
 
 ### 2.4 Groups
@@ -257,7 +270,8 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | `DELETE /groups/{id}/members/{userId}` | | `204` | `404` (unknown group) |
 
 Deleting a group removes its memberships, its assignments and its policy layer. `source` is `local` in
-stage 1; groups from other sources are read-only (`ldap`, `claim`; stage 3).
+stage 1; groups from other sources are read-only (`ldap`, `claim`; stage 3): adding or removing a member
+is `409 conflict`.
 
 ### 2.5 SIP servers
 
@@ -318,10 +332,18 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 
 Stage 1 has one method (`password`, ID `local`). `settings` is `null` for a method type this console does
 not know how to configure. Enabling a method restores access after "none enabled". The server refuses to
-disable the last enabled method. Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
+disable the last enabled method. The console itself signs in only through `local`: disabling `local`
+while another method is still enabled is accepted and closes the console to every administrator until
+`local` is enabled again outside the API. In stage 1 another method can only be added outside the API.
+Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
 `lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
 (`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
-with 12 while it is unknown (decision 15).
+with 12 while it is unknown (decision 15). The password method applies `min_length` to the forced change
+step of sign-in too; until an administrator saves settings, the route shows the server's `[signin]`
+values (`min_password_chars`, `lockout_threshold` and `lockout_max_secs` in minutes, each held to the
+ranges above). In stage 1 the sign-in limiter keeps counting with the `[signin]` settings:
+`lockout_after` and `lockout_minutes` are stored and shown but not applied. `user_count` of the password
+method is the number of active users. Method settings other than these three are never returned.
 
 The order is what apps list (discovery `auth_methods`). It is fixed in stage 1: the console offers no way
 to change it (decision 18). `PUT /auth-methods/order` exists for later stages and is audited as
@@ -340,8 +362,13 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 | `POST /policies/org/preview`, `/policies/groups/{id}/preview`, `/policies/users/{id}/preview` | `PolicyLayerInput` | `PolicyLayer` (nothing saved) |
 
 - `settings` holds only the keys this layer sets; an absent key means "inherit". `locked_keys` lists the keys
-  this layer locks for the layers below it. `PUT` replaces both. A layer that was never saved reads as
-  empty with an ETag for version 0.
+  this layer locks for the layers below it. `PUT` replaces both for the keys of this section only:
+  profile keys and locks the API does not show (`recording`, `manual_account_domains`, other codec
+  contexts, a lock on all of `codecs`, and the like) are kept as stored, and `preview` merges them the
+  same way. A lock on all of `codecs` also reads as a lock on `codecs.desktop.audio` and stays until it is
+  removed outside this API. A `PUT` that changes nothing stored keeps the version and the ETag and writes
+  no audit event. A layer that was never saved reads as empty with an ETag for version 0. Errors come in
+  the order `428`, `400`, `404`, `412`, `422`.
 - `effective` is the merge as seen at this layer: organisation for `org`; organisation and this group for a
   group layer; organisation, the user's groups (sorted by name, then ID, byte by byte) and the user for a
   user layer. For every key it gives `value`, `source` (`default`, or the layer that set it) and `locked_by`
@@ -350,20 +377,28 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 - `preview` computes `effective` and `ignored` for a draft layer without saving it; the console calls it on
   every edit.
 - Keys are flat dotted names; this API uses `codecs.desktop.audio` where the profile nests
-  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list.
+  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list;
+  the server stores it as a lock on the profile context `codecs.desktop`.
   Locking `auto_update` is stored as locks on both `auto_update` and `allowed_versions` (the console sends
   both).
 - Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`), `srtp_required` (boolean),
   `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`, `pcmu`, `pcma`;
   at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
   `allowed_versions` (comma-separated version bounds such as `>=1.0.0, <2.0.0`), `session_lifetime_days`
-  (1 to 365). Defaults when no layer sets a key: `deny`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
-  `ask`, empty, 180.
+  (1 to 365). Defaults when no layer sets a key: `allow`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
+  `ask`, empty, the server's session lifetime (180 days). These are the values the profile delivers for
+  an unset key; a stored `manual_accounts` value the server does not know reads as `deny` from the layer
+  that set it, as the profile delivers it (SERVER C-10).
 - An absent key, or a key set to `null`, inherits. "No limit" on `max_accounts` is the explicit value `0`,
   so a lower layer can lift a limit an upper layer set unless that layer locked it (decision 5).
-- Policy key names are reconciled with SERVER §6 in S11a: SERVER §6 names `allowed_codecs` and
-  `recording` where this contract uses `codecs.desktop.audio` and has no recording key. The members this
-  contract adds to `hail-proto::Policy` reach `hail-proto` and the OpenAPI document in S11a (decision 4).
+- SERVER §6 and `hail-proto::Policy` use these key names (reconciled in S11b): `allowed_codecs` is gone,
+  `auto_update` has the three modes, and `allowed_versions` and `session_lifetime_days` reach the
+  profile through the same merge. `recording` stays a stage 3 profile key without an admin key. The
+  types of this section are in `hail-proto::admin` and the OpenAPI document.
+- `session_lifetime_days` bounds the refresh family of every session that starts while it applies to the
+  user; sessions already running keep the end they started with (SERVER §4). It only shortens: a session
+  never outlives the server's session lifetime, so a value above it acts as that lifetime. `effective`
+  shows the policy value as set, not the shorter of the two.
 - Overrides are counted per group in `GroupSummary.override_count` (the number of keys in its layer).
 
 ### 2.9 Devices
@@ -389,13 +424,13 @@ no secret, push handle or HPKE key.
   action codes: `sign_in` (`auth.*`), `devices` (`device.*`), `credentials` (`credentials.*`), `admin`
   (everything an administrator changes), `server` (`server.started`, `dev_mode_enabled`).
 - `action` is a stable code; the console turns known codes into text and shows other codes as "Other event".
-  Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `credentials.delivered`,
-  `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`, `user.updated`, `user.disabled`,
-  `user.enabled`, `user.unlocked`, `password_reset`, `account_order.updated`, `group.created`,
-  `group.updated`, `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`,
-  `sip_server.updated`, `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`,
-  `assignment.created`, `assignment.updated`, `assignment.deleted`, `method.updated`,
-  `auth_method_order.updated`, `policy.updated`.
+  Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `auth.password_changed`,
+  `credentials.delivered`, `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`,
+  `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `password_reset`,
+  `account_order.updated`, `group.created`, `group.updated`, `group.deleted`, `group.member_added`,
+  `group.member_removed`, `sip_server.created`, `sip_server.updated`, `sip_server.deleted`,
+  `account.created`, `account.updated`, `account.deleted`, `assignment.created`, `assignment.updated`,
+  `assignment.deleted`, `method.updated`, `auth_method_order.updated`, `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
   `user`, `value`).
@@ -1051,8 +1086,13 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 
 | Field | Rule |
 |---|---|
-| e-mail | Required; one `@`, a dot in the domain; unique among users, ignoring case |
+| e-mail | Required; one `@`, a dot in the domain; at most 254 bytes; unique among users, ignoring case (final) |
 | display name, label, group name, account name | Required after trimming |
+| user display name | At most 200 characters, no control characters (final) |
+| group name | At most 100 characters, no control characters; unique, ignoring case (final) |
+| user extension (`attributes.extension`) | Optional; at most 32 characters, no control characters (final) |
+| `group_ids` in `POST /users` | At most 100; a repeated ID counts once (final) |
+| `q` in list queries | At most 200 characters, no control characters (final) |
 | password (set by an administrator) | At least the password method's `min_length` (8 to 128; 12 while unknown) |
 | one-time password (generated) | At least 128 bits of entropy; the mock uses 28 characters from 32 in groups of four |
 | SIP domain, registrar | Host name: letters, digits, dots and hyphens; no scheme, no path |
@@ -1061,23 +1101,30 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 | keep-alive | Empty (transport default) or 5 to 300 seconds |
 | outbound proxy | `sip:` or `sips:` URI without a path |
 | `ca_pins` | Each `sha256:` plus 44 standard base64 characters (SERVER C-7) |
-| STUN URLs | At least one when NAT is `stun`; each starts with `stun:` or `stuns:` |
+| STUN URLs | At least one when NAT is `stun` and none when it is `none` (`422 invalid` on `nat.urls`); each starts with `stun:` or `stuns:`; a bad URL is reported on `nat.urls` |
 | voicemail number | Digits, `*` and `#` |
 | account user part | Letters, digits and `. _ + -`, 1 to 64 characters; unique per SIP server |
 | account auth user | Required |
 | credential mode | `static` in stage 1, on the SIP server and on the account |
 | `max_accounts` | `0` (no limit) or 1 to 100 |
+| label, display name, account name, auth user, call display | At most 128 characters; no control characters |
+| outbound proxy, each STUN URL | At most 512 characters; no control characters |
+| `ca_pins`, STUN URLs | At most 16 pins and 8 URLs |
+| SIP password | 1 to 1024 bytes, no control characters; never trimmed |
+| assignment `position` | 1 to 1000000 |
+| list `q` | At most 200 characters |
+
+The SIP rows above are final (S11b). Every text field is trimmed before it is checked and stored, except
+passwords. A query parameter the route does not know is `422 unknown`, and a repeated one is `400`.
 
 ## 5. Differences from SERVER.md and hail-proto
 
 - Problem details add `request_id`, `errors`, `sign_in_url` and `retry_after_seconds`; `code` is always
   present on this API.
-- The policy keys `auto_update` (three modes), `allowed_versions` and `session_lifetime_days` do not exist in
-  `hail-proto::Policy` (`auto_update` is a boolean there, the version range is `update.min_version` and
-  `update.max_version`, the session lifetime is a constant in stage 1).
+- The profile's `update.min_version` and `update.max_version` come from the server configuration; the
+  policy `allowed_versions` travels next to them in `policy` and does not replace them in stage 1.
 - Credential mode is stored on the account, as in SERVER §5; the SIP server holds the mode new accounts
   start with (decision 6).
-- Policy key names differ from SERVER §6 (`allowed_codecs`, `recording`) until S11a reconciles them.
 - `Device` is the C-5 representation plus `user`, `revoked_at` and `revoked_by`.
 
 ## 6. Decisions

@@ -61,6 +61,14 @@
       ],
       "type": "object"
     },
+    "AutoUpdate": {
+      "enum": [
+        "auto",
+        "ask",
+        "paused"
+      ],
+      "type": "string"
+    },
     "Branding": {
       "properties": {
         "accent": {
@@ -269,16 +277,20 @@
     },
     "Policy": {
       "properties": {
-        "allowed_codecs": {
-          "items": {
-            "$ref": "#/$defs/Codec"
-          },
-          "type": "array"
+        "allowed_versions": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "auto_update": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoUpdate"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "codecs": {
@@ -353,6 +365,14 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "session_lifetime_days": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "show_sip_domains": {

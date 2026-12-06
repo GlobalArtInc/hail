@@ -21,7 +21,7 @@ impl GroupSource {
         }
     }
 
-    fn parse(text: &str) -> Option<GroupSource> {
+    pub(super) fn parse(text: &str) -> Option<GroupSource> {
         match text {
             "local" => Some(GroupSource::Local),
             "claim" => Some(GroupSource::Claim),

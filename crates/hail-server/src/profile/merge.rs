@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hail_proto::profile::Policy;
 use serde::Deserialize;
@@ -30,6 +30,7 @@ pub struct PolicyLayers {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerSource {
+    Org,
     Group(Uuid),
     User,
 }
@@ -37,6 +38,7 @@ pub enum LayerSource {
 impl std::fmt::Display for LayerSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            LayerSource::Org => f.write_str("org"),
             LayerSource::Group(id) => write!(f, "group:{id}"),
             LayerSource::User => f.write_str("user"),
         }
@@ -49,31 +51,49 @@ pub struct OverrideAttempt {
     pub source: LayerSource,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockOrigin {
+    pub layer: usize,
+    pub source: LayerSource,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergedPolicy {
     pub policy: Policy,
     pub settings: Map<String, Value>,
     pub locked_keys: Vec<String>,
     pub overridden_attempts: Vec<OverrideAttempt>,
+    pub origins: BTreeMap<String, LayerSource>,
+    pub lock_origins: BTreeMap<String, LockOrigin>,
+}
+
+impl MergedPolicy {
+    pub fn first_lock(&self, keys: &[&str]) -> Option<LayerSource> {
+        keys.iter()
+            .filter_map(|key| self.lock_origins.get(*key))
+            .min_by_key(|origin| origin.layer)
+            .map(|origin| origin.source)
+    }
 }
 
 struct Accumulator {
     settings: Map<String, Value>,
     locked: BTreeSet<String>,
     attempts: Vec<OverrideAttempt>,
+    origins: BTreeMap<String, LayerSource>,
+    lock_origins: BTreeMap<String, LockOrigin>,
+    layer: usize,
 }
 
 impl Accumulator {
-    fn attempt(&mut self, key: &str, source: Option<LayerSource>) {
-        if let Some(source) = source {
-            self.attempts.push(OverrideAttempt {
-                key: key.to_owned(),
-                source,
-            });
-        }
+    fn attempt(&mut self, key: &str, source: LayerSource) {
+        self.attempts.push(OverrideAttempt {
+            key: key.to_owned(),
+            source,
+        });
     }
 
-    fn apply(&mut self, layer: &PolicyLayer, source: Option<LayerSource>) {
+    fn apply(&mut self, layer: &PolicyLayer, source: LayerSource) {
         if let Value::Object(entries) = &layer.settings {
             for (key, value) in entries {
                 if key == LOCKED_KEY {
@@ -91,12 +111,20 @@ impl Accumulator {
                     continue;
                 }
                 self.settings.insert(key.clone(), value.clone());
+                self.origins.insert(key.clone(), source);
             }
         }
+        for key in &layer.locked_keys {
+            self.lock_origins.entry(key.clone()).or_insert(LockOrigin {
+                layer: self.layer,
+                source,
+            });
+        }
         self.locked.extend(layer.locked_keys.iter().cloned());
+        self.layer += 1;
     }
 
-    fn apply_codecs(&mut self, value: &Value, source: Option<LayerSource>) {
+    fn apply_codecs(&mut self, value: &Value, source: LayerSource) {
         if self.locked.contains(CODECS_KEY) {
             self.attempt(CODECS_KEY, source);
             return;
@@ -106,7 +134,10 @@ impl Accumulator {
             Value::Object(contexts) => {
                 let mut merged = match self.settings.get(CODECS_KEY) {
                     Some(Value::Object(existing)) => existing.clone(),
-                    _ => Map::new(),
+                    _ => {
+                        self.origins.remove(CODECS_KEY);
+                        Map::new()
+                    }
                 };
                 for (context, entry) in contexts {
                     let key = format!("{CODECS_KEY}.{context}");
@@ -118,6 +149,7 @@ impl Accumulator {
                         continue;
                     }
                     merged.insert(context.clone(), entry.clone());
+                    self.origins.insert(key, source);
                 }
                 if !merged.is_empty() {
                     self.settings
@@ -134,6 +166,9 @@ impl Accumulator {
                     self.attempt(CODECS_KEY, source);
                 } else {
                     self.settings.insert(CODECS_KEY.to_owned(), other.clone());
+                    self.origins
+                        .retain(|key, _| !key.starts_with(&context_prefix));
+                    self.origins.insert(CODECS_KEY.to_owned(), source);
                 }
             }
         }
@@ -145,17 +180,20 @@ pub fn merge(layers: &PolicyLayers) -> MergedPolicy {
         settings: Map::new(),
         locked: BTreeSet::new(),
         attempts: Vec::new(),
+        origins: BTreeMap::new(),
+        lock_origins: BTreeMap::new(),
+        layer: 0,
     };
     if let Some(org) = &layers.org {
-        state.apply(org, None);
+        state.apply(org, LayerSource::Org);
     }
     let mut groups: Vec<&GroupLayer> = layers.groups.iter().collect();
     groups.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     for group in groups {
-        state.apply(&group.layer, Some(LayerSource::Group(group.id)));
+        state.apply(&group.layer, LayerSource::Group(group.id));
     }
     if let Some(user) = &layers.user {
-        state.apply(user, Some(LayerSource::User));
+        state.apply(user, LayerSource::User);
     }
     let locked_keys: Vec<String> = state.locked.into_iter().collect();
     let policy = typed(&state.settings, &locked_keys);
@@ -164,6 +202,8 @@ pub fn merge(layers: &PolicyLayers) -> MergedPolicy {
         settings: state.settings,
         locked_keys,
         overridden_attempts: state.attempts,
+        origins: state.origins,
+        lock_origins: state.lock_origins,
     }
 }
 
@@ -549,22 +589,25 @@ mod tests {
             Case {
                 name: "lists are replaced, not concatenated",
                 layers: layers(
-                    Some(layer(json!({"allowed_codecs": ["opus", "pcmu"]}), &[])),
+                    Some(layer(
+                        json!({"manual_account_domains": ["a.example", "b.example"]}),
+                        &[],
+                    )),
                     vec![],
-                    Some(layer(json!({"allowed_codecs": ["pcma"]}), &[])),
+                    Some(layer(json!({"manual_account_domains": ["c.example"]}), &[])),
                 ),
-                expect: vec![("allowed_codecs", Some(json!(["pcma"])))],
+                expect: vec![("manual_account_domains", Some(json!(["c.example"])))],
                 locked: vec![],
                 attempts: vec![],
             },
             Case {
                 name: "an empty list overrides a filled one",
                 layers: layers(
-                    Some(layer(json!({"allowed_codecs": ["opus"]}), &[])),
+                    Some(layer(json!({"manual_account_domains": ["a.example"]}), &[])),
                     vec![],
-                    Some(layer(json!({"allowed_codecs": []}), &[])),
+                    Some(layer(json!({"manual_account_domains": []}), &[])),
                 ),
-                expect: vec![("allowed_codecs", Some(json!([])))],
+                expect: vec![("manual_account_domains", Some(json!([])))],
                 locked: vec![],
                 attempts: vec![],
             },
@@ -926,7 +969,7 @@ mod tests {
                     "recording": "on_demand",
                     "offline_grace_days": 14,
                     "srtp_required": true,
-                    "allowed_codecs": ["opus", "pcmu"],
+                    "codecs": {"desktop": {"audio": ["opus", "pcmu"]}},
                 }),
                 &["srtp_required"],
             )),
@@ -942,7 +985,10 @@ mod tests {
         assert_eq!(policy.recording, Some(Recording::Always));
         assert_eq!(policy.offline_grace_days, Some(14));
         assert_eq!(policy.srtp_required, Some(true));
-        assert_eq!(policy.allowed_codecs, vec![Codec::Opus, Codec::Pcmu]);
+        assert_eq!(
+            policy.codecs.clone().unwrap().desktop.unwrap().audio,
+            vec![Codec::Opus, Codec::Pcmu]
+        );
         assert_eq!(policy.locked, vec!["srtp_required"]);
         assert!(!policy.needs_update());
     }
@@ -953,14 +999,12 @@ mod tests {
             "manual_accounts": "sometimes",
             "recording": 5,
             "offline_grace_days": "many",
-            "allowed_codecs": ["opus", "g729"],
             "codecs": "all",
         })));
         let policy = merged.policy;
         assert_eq!(policy.manual_accounts, Some(ManualAccounts::Deny));
         assert_eq!(policy.recording, Some(Recording::Off));
         assert_eq!(policy.offline_grace_days, None);
-        assert_eq!(policy.allowed_codecs, vec![Codec::Opus]);
         assert!(policy.codecs.is_none());
         assert!(policy.needs_update());
         let notes = &policy.notes;
@@ -972,7 +1016,7 @@ mod tests {
         ] {
             assert!(notes.fell_back_keys.iter().any(|k| k == key), "{key}");
         }
-        assert_eq!(notes.dropped_codecs, vec!["allowed_codecs"]);
+        assert!(notes.dropped_codecs.is_empty());
     }
 
     #[test]

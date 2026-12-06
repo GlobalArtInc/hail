@@ -2,12 +2,26 @@ use schemars::schema_for;
 use serde_json::{Map, Value, json};
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::schema::{AllOfBuilder, AnyOfBuilder, ObjectBuilder, Schema, Type};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{Components, Ref, RefOr};
 use utoipa::{Modify, OpenApi};
 
 use crate::Secret;
 use crate::Timestamp;
+use crate::admin::{
+    AccountRef, AdminAuthMethod, AdminAuthMethodList, AdminDevice, AdminIdentity, AdminNat,
+    AdminNatMode, AdminRole, AdminSession, AdminSipAccount, AdminSipServer, Assignee, AssigneeKey,
+    AssigneeType, Assignment, AssignmentVia, AudioCodec, AuditActor, AuditActorType, AuditCategory,
+    AuditDetails, AuditDiffRow, AuditEntry, AuditPage, AuditPeriod, AuditResult,
+    AuthMethodOrderRequest, CreateAssignmentRequest, CreateGroupRequest, CreateSipAccountRequest,
+    CreateUserRequest, CreateUserResponse, DevicePage, EffectivePolicy, Group, GroupPage, GroupRef,
+    GroupSource, GroupSummary, IgnoredChange, MemberPage, PasswordSettings, PasswordSpec,
+    PasswordState, PolicyKey, PolicyLayer, PolicyLayerInput, PolicyScope, PolicySettings,
+    PolicySource, ResetPasswordRequest, ResetPasswordResponse, ServerInfo, SipAccountPage,
+    SipServerFields, SipServerPage, SipServerRef, SipServerSummary, UpdateAssignmentRequest,
+    UpdateAuthMethodRequest, UpdateGroupRequest, UpdateSipAccountRequest, UpdateUserRequest, User,
+    UserAccountEntry, UserAttributes, UserDetail, UserPage, UserRef, UserStatus,
+};
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
     ChallengeRequest, ChallengeResponse, ChallengeStep, ClientId, CodeChallengeMethod, FieldKind,
@@ -23,16 +37,19 @@ use crate::discovery::{
 };
 use crate::events::{EventEnvelope, EventType, EventsQuery};
 use crate::keys::{CaPin, HpkePublicKey};
-use crate::problem::Problem;
+use crate::problem::{FieldError, FieldErrorCode, Problem};
 use crate::profile::{
-    Account, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule, DirectorySettings, Dtmf,
-    Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange, PortRanges, Profile,
-    PushSettings, Recording, SipServer, Srtp, Transport, UpdateSettings, VoicemailSettings,
+    Account, AutoUpdate, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule,
+    DirectorySettings, Dtmf, Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange,
+    PortRanges, Profile, PushSettings, Recording, SipServer, Srtp, Transport, UpdateSettings,
+    VoicemailSettings,
 };
 
 pub const OPENAPI_COMPONENTS_FILE: &str = "openapi-components.json";
 pub const OPENAPI_FILE: &str = "openapi.json";
 pub const BEARER_SCHEME: &str = "bearer";
+pub const CONSOLE_SCHEME: &str = "console";
+pub const CONSOLE_COOKIE: &str = "__Host-hail-console";
 const EXTENSIBLE_ENUM: &str = "x-extensible-enum";
 
 pub(crate) fn extensible_union_json(
@@ -108,10 +125,22 @@ impl Modify for BearerScheme {
     }
 }
 
+struct ConsoleScheme;
+
+impl Modify for ConsoleScheme {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let scheme = SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(CONSOLE_COOKIE)));
+        openapi
+            .components
+            .get_or_insert_with(Components::default)
+            .add_security_scheme(CONSOLE_SCHEME, scheme);
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Hail API", version = "1.0.0"),
-    modifiers(&BearerScheme),
+    modifiers(&BearerScheme, &ConsoleScheme),
     paths(
         crate::operations::discovery,
         crate::operations::authorize,
@@ -125,6 +154,52 @@ impl Modify for BearerScheme {
         crate::operations::update_device,
         crate::operations::events,
         crate::operations::directory,
+        crate::admin::operations::session,
+        crate::admin::operations::sign_out,
+        crate::admin::operations::list_users,
+        crate::admin::operations::create_user,
+        crate::admin::operations::get_user,
+        crate::admin::operations::update_user,
+        crate::admin::operations::disable_user,
+        crate::admin::operations::enable_user,
+        crate::admin::operations::unlock_user,
+        crate::admin::operations::reset_password,
+        crate::admin::operations::list_groups,
+        crate::admin::operations::create_group,
+        crate::admin::operations::get_group,
+        crate::admin::operations::update_group,
+        crate::admin::operations::delete_group,
+        crate::admin::operations::list_members,
+        crate::admin::operations::add_member,
+        crate::admin::operations::remove_member,
+        crate::admin::operations::list_devices,
+        crate::admin::operations::revoke_device,
+        crate::admin::operations::audit,
+        crate::admin::sip_operations::list_sip_servers,
+        crate::admin::sip_operations::create_sip_server,
+        crate::admin::sip_operations::get_sip_server,
+        crate::admin::sip_operations::update_sip_server,
+        crate::admin::sip_operations::delete_sip_server,
+        crate::admin::sip_operations::list_sip_accounts,
+        crate::admin::sip_operations::create_sip_account,
+        crate::admin::sip_operations::get_sip_account,
+        crate::admin::sip_operations::update_sip_account,
+        crate::admin::sip_operations::delete_sip_account,
+        crate::admin::sip_operations::create_assignment,
+        crate::admin::sip_operations::update_assignment,
+        crate::admin::sip_operations::delete_assignment,
+        crate::admin::policy_operations::get_org_policy,
+        crate::admin::policy_operations::get_group_policy,
+        crate::admin::policy_operations::get_user_policy,
+        crate::admin::policy_operations::put_org_policy,
+        crate::admin::policy_operations::put_group_policy,
+        crate::admin::policy_operations::put_user_policy,
+        crate::admin::policy_operations::preview_org_policy,
+        crate::admin::policy_operations::preview_group_policy,
+        crate::admin::policy_operations::preview_user_policy,
+        crate::admin::policy_operations::list_auth_methods,
+        crate::admin::policy_operations::update_auth_method,
+        crate::admin::policy_operations::order_auth_methods,
     ),
     components(schemas(
         Secret,
@@ -161,6 +236,8 @@ impl Modify for BearerScheme {
         OAuthErrorCode,
         FieldKind,
         Problem,
+        FieldError,
+        FieldErrorCode,
         Capability,
         Profile,
         Organisation,
@@ -172,6 +249,7 @@ impl Modify for BearerScheme {
         CodecPolicy,
         CodecList,
         Codec,
+        AutoUpdate,
         ManualAccounts,
         Recording,
         Account,
@@ -199,6 +277,76 @@ impl Modify for BearerScheme {
         DirectoryQuery,
         DirectoryEntry,
         DirectoryPage,
+        GroupRef,
+        UserRef,
+        AccountRef,
+        AdminRole,
+        AdminIdentity,
+        ServerInfo,
+        AdminSession,
+        UserStatus,
+        UserAttributes,
+        User,
+        AssignmentVia,
+        UserAccountEntry,
+        UserDetail,
+        PasswordSpec,
+        CreateUserRequest,
+        CreateUserResponse,
+        UpdateUserRequest,
+        ResetPasswordRequest,
+        ResetPasswordResponse,
+        UserPage,
+        GroupSource,
+        GroupSummary,
+        Group,
+        CreateGroupRequest,
+        UpdateGroupRequest,
+        GroupPage,
+        MemberPage,
+        AdminDevice,
+        DevicePage,
+        AuditResult,
+        AuditCategory,
+        AuditPeriod,
+        AuditActorType,
+        AuditActor,
+        AuditDiffRow,
+        AuditDetails,
+        AuditEntry,
+        AuditPage,
+        AdminNat,
+        AdminNatMode,
+        SipServerFields,
+        AdminSipServer,
+        SipServerSummary,
+        SipServerPage,
+        SipServerRef,
+        AssigneeType,
+        AssigneeKey,
+        Assignee,
+        Assignment,
+        PasswordState,
+        AdminSipAccount,
+        SipAccountPage,
+        CreateSipAccountRequest,
+        UpdateSipAccountRequest,
+        CreateAssignmentRequest,
+        UpdateAssignmentRequest,
+        PolicyKey,
+        AudioCodec,
+        PolicySettings,
+        PolicyLayerInput,
+        PolicyScope,
+        PolicySource,
+        EffectivePolicy,
+        IgnoredChange,
+        PolicyLayer,
+        PasswordSettings,
+        AdminAuthMethod,
+        AdminAuthMethodList,
+        UpdateAuthMethodRequest,
+        AuthMethodOrderRequest,
     ))
 )]
 struct ApiDocument;

@@ -12,7 +12,8 @@ pub const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 pub const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 pub const FOREIGN_NETWORK_KEY: [u8; 32] = [15; 32];
 
-pub const OWNED_TABLES: [&str; 25] = [
+pub const OWNED_TABLES: [&str; 26] = [
+    "admin_idempotency",
     "app_user",
     "app_group",
     "group_member",
@@ -197,6 +198,12 @@ pub async fn foreign_organisation(pool: &PgPool) -> Foreign {
             "insert into event (org_id, user_id, id, kind, session_id, device_id, created_at) \
              values ($1, $2, 1, 'session_revoked', $3, $4, now() - interval '400 days')",
             vec![f.org, f.user, f.session, f.device],
+        ),
+        (
+            "insert into admin_idempotency (org_id, session_id, key, fingerprint, created_at, \
+             expires_at) values ($1, $2, $2, decode(repeat('10', 32), 'hex'), \
+             now() - interval '2 days', now() - interval '1 day')",
+            vec![f.org, f.session],
         ),
     ];
     for (sql, ids) in statements {

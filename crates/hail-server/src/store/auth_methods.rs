@@ -1,8 +1,8 @@
 use std::fmt;
 
 use serde_json::Value;
-use sqlx::PgExecutor;
 use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgExecutor};
 
 use super::{OrgScope, StoreError, column, found, one_affected};
 
@@ -162,5 +162,88 @@ pub async fn delete<'c>(
         .bind(id)
         .execute(db)
         .await?;
+    one_affected(result)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VersionedMethod {
+    pub row: MethodRow,
+    pub version: i64,
+    pub user_count: i64,
+}
+
+impl VersionedMethod {
+    fn from_row(row: &PgRow) -> Result<VersionedMethod, StoreError> {
+        Ok(VersionedMethod {
+            row: MethodRow::from_row(row)?,
+            version: column(row, "version")?,
+            user_count: column(row, "user_count")?,
+        })
+    }
+}
+
+pub async fn list_versioned<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+) -> Result<Vec<VersionedMethod>, StoreError> {
+    let rows = sqlx::query(
+        "select m.id, m.kind, m.label, m.enabled, m.position, m.config, m.version, \
+         case when m.kind = 'password' \
+         then (select count(*) from app_user u where u.org_id = m.org_id and u.status = 'active') \
+         else (select count(*) from identity_link l where l.org_id = m.org_id and l.method_id = m.id) \
+         end as user_count \
+         from auth_method m where m.org_id = $1 order by m.position, m.id",
+    )
+    .bind(scope.org_id())
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(VersionedMethod::from_row).collect()
+}
+
+pub async fn lock_all(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+) -> Result<Vec<MethodRow>, StoreError> {
+    let rows = sqlx::query(
+        "select id, kind, label, enabled, position, config from auth_method \
+         where org_id = $1 order by id for update",
+    )
+    .bind(scope.org_id())
+    .fetch_all(&mut *connection)
+    .await?;
+    rows.iter().map(MethodRow::from_row).collect()
+}
+
+pub async fn version_of(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    id: &str,
+) -> Result<i64, StoreError> {
+    let version: Option<i64> =
+        sqlx::query_scalar("select version from auth_method where org_id = $1 and id = $2")
+            .bind(scope.org_id())
+            .bind(id)
+            .fetch_optional(&mut *connection)
+            .await?;
+    found(version)
+}
+
+pub async fn save(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    method: &MethodRow,
+) -> Result<(), StoreError> {
+    let result = sqlx::query(
+        "update auth_method set label = $3, enabled = $4, position = $5, config = $6, \
+         updated_at = now() where org_id = $1 and id = $2",
+    )
+    .bind(scope.org_id())
+    .bind(&method.id)
+    .bind(&method.label)
+    .bind(method.enabled)
+    .bind(method.position)
+    .bind(&method.config)
+    .execute(&mut *connection)
+    .await?;
     one_affected(result)
 }

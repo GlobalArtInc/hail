@@ -23,6 +23,18 @@ describe('mock policy merge', () => {
     expect((await api.getPolicy({ type: 'user', id: 'usr_ana' })).settings.max_accounts).toBe(3);
   });
 
+  it('shows the default the profile delivers when no layer sets manual accounts', async () => {
+    const { api } = createMock();
+    const org = await api.getPolicy({ type: 'org' });
+    const input: PolicyLayerInput = { settings: {}, locked_keys: [] };
+    const saved = await api.putPolicy({ type: 'org' }, input, org.etag);
+    expect(saved.effective.manual_accounts).toEqual({
+      value: 'allow',
+      source: { type: 'default' },
+      locked_by: null,
+    });
+  });
+
   it('reports a change to a locked key as ignored and keeps the locked value', async () => {
     const { api } = createMock();
     const layer = await api.getPolicy({ type: 'group', id: 'grp_support' });
