@@ -13,6 +13,7 @@ pub enum CoreEvent {
     EventsSkipped { count: u64 },
     ProvisioningChanged,
     AccountsChanged,
+    HistoryChanged,
     AudioDevicesChanged,
     AudioDevicesUnavailable,
     AudioRouteChanged { role: AudioRole },

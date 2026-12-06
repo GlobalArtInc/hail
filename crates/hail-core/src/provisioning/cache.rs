@@ -200,6 +200,7 @@ impl Cache {
                     "DELETE FROM provisioning_profile WHERE issuer = ?1",
                     [&issuer],
                 )?;
+                tx.execute("DELETE FROM call_history WHERE issuer = ?1", [&issuer])?;
                 let ids = {
                     let mut statement = tx.prepare(
                         "SELECT account_id FROM provisioning_credential WHERE issuer = ?1",

@@ -7,6 +7,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_provisioning.sql"),
     include_str!("../migrations/0003_provisioning_registrar.sql"),
     include_str!("../migrations/0004_manual_accounts.sql"),
+    include_str!("../migrations/0005_call_history.sql"),
 ];
 
 pub(crate) fn apply(conn: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {

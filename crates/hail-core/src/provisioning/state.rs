@@ -77,6 +77,10 @@ impl Shared {
         }
     }
 
+    pub(crate) fn history_purged(&self) {
+        self.bus.publish(CoreEvent::HistoryChanged);
+    }
+
     pub(crate) fn revoke(&self, cause: Cause) {
         self.revoked.send_if_modified(|current| {
             if current.is_some() {
