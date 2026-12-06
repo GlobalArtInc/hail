@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{HeaderMap, Request, StatusCode, header};
-use hail_server::admin::SIGN_IN_COOKIE_NAME;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use hail_server::admin::{SIGN_IN_COOKIE_NAME, SIGN_OUT_PATH};
 use hail_server::http;
 use hail_server::spa::CONTENT_SECURITY_POLICY;
 use hail_server::tokens::ManualClock;
@@ -27,13 +27,21 @@ fn app_router() -> Router {
     router(pool, tokens, limits(10, 10_000))
 }
 
-async fn get(router: &Router, path: &str) -> (StatusCode, HeaderMap, String) {
-    let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+async fn send(router: &Router, method: Method, path: &str) -> (StatusCode, HeaderMap, String) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     (status, headers, String::from_utf8_lossy(&body).into_owned())
+}
+
+async fn get(router: &Router, path: &str) -> (StatusCode, HeaderMap, String) {
+    send(router, Method::GET, path).await
 }
 
 fn is_index(body: &str) -> bool {
@@ -99,6 +107,21 @@ async fn the_sign_in_routes_win_over_the_console_files() {
             .unwrap()
             .starts_with(SIGN_IN_COOKIE_NAME)
     );
+    assert!(!headers.contains_key(header::CONTENT_SECURITY_POLICY));
+    assert!(!is_index(&body));
+}
+
+#[tokio::test]
+async fn sign_out_is_never_answered_by_the_console_files() {
+    let router = app_router();
+    for method in [Method::GET, Method::POST] {
+        let (status, _, body) = send(&router, method.clone(), "/console/sign-out").await;
+        assert!(status.is_client_error(), "{method} {status}");
+        assert!(!is_index(&body), "{method}");
+    }
+    let (status, headers, body) = send(&router, Method::POST, SIGN_OUT_PATH).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
     assert!(!headers.contains_key(header::CONTENT_SECURITY_POLICY));
     assert!(!is_index(&body));
 }
