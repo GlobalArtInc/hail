@@ -62,7 +62,7 @@ impl SecretServiceStore {
             Some(address) => Builder::address(address.as_str()).and_then(Builder::build),
         }
         .map_err(|_| SecretStoreError::Unavailable(StoreUnavailable::NoSessionBus))?;
-        SecretService::connect_with_existing(EncryptionType::Dh, connection).map_err(service_error)
+        SecretService::connect_with_existing(EncryptionType::Dh, connection).map_err(session_error)
     }
 
     fn with_collection<T>(
@@ -141,6 +141,15 @@ fn default_collection_error(error: ServiceError) -> SecretStoreError {
     }
 }
 
+fn session_error(error: ServiceError) -> SecretStoreError {
+    match error {
+        ServiceError::Unavailable | ServiceError::Zbus(_) | ServiceError::ZbusFdo(_) => {
+            SecretStoreError::Unavailable(StoreUnavailable::NoSecretService)
+        }
+        other => service_error(other),
+    }
+}
+
 fn service_error(error: ServiceError) -> SecretStoreError {
     match error {
         ServiceError::Unavailable => {
@@ -174,128 +183,5 @@ fn service_error(error: ServiceError) -> SecretStoreError {
 }
 
 #[cfg(test)]
-mod tests {
-    use hail_proto::discovery::Issuer;
-
-    use super::*;
-    use crate::auth::SecretKind;
-    use crate::secrets::testing::check_contract;
-
-    const TEST_SERVICE: &str = "dev.globalart.hail.test";
-    const NO_BUS: &str = "unix:path=/nonexistent/hail-test-session-bus";
-
-    fn key() -> SecretKey {
-        let issuer: Issuer = "https://hail.example.com".parse().unwrap();
-        SecretKey::new(SecretKind::RefreshToken, &issuer)
-    }
-
-    #[test]
-    fn an_unreachable_session_bus_is_an_explicit_error() {
-        let store = SecretServiceStore::new(TEST_SERVICE, Some(NO_BUS));
-        let unavailable = SecretStoreError::Unavailable(StoreUnavailable::NoSessionBus);
-        assert_eq!(store.probe(), Err(unavailable.clone()));
-        assert_eq!(
-            store.save(&key(), &Secret::new("secret")),
-            Err(unavailable.clone())
-        );
-        assert_eq!(store.load(&key()).err(), Some(unavailable.clone()));
-        assert_eq!(store.delete(&key()), Err(unavailable));
-    }
-
-    #[test]
-    fn a_missing_default_collection_is_unavailable() {
-        assert_eq!(
-            default_collection_error(ServiceError::NoResult),
-            SecretStoreError::Unavailable(StoreUnavailable::NoDefaultCollection)
-        );
-        assert_eq!(
-            default_collection_error(ServiceError::Unavailable),
-            SecretStoreError::Unavailable(StoreUnavailable::NoSecretService)
-        );
-    }
-
-    #[test]
-    fn service_errors_map_to_typed_errors() {
-        let unavailable = SecretStoreError::Unavailable(StoreUnavailable::NoSecretService);
-        assert_eq!(service_error(ServiceError::Unavailable), unavailable);
-        assert_eq!(
-            service_error(ServiceError::ZbusFdo(zbus::fdo::Error::ServiceUnknown(
-                String::new()
-            ))),
-            unavailable
-        );
-        assert_eq!(
-            service_error(ServiceError::ZbusFdo(zbus::fdo::Error::NameHasNoOwner(
-                String::new()
-            ))),
-            unavailable
-        );
-        assert_eq!(
-            service_error(ServiceError::Prompt),
-            SecretStoreError::Denied
-        );
-        assert_eq!(
-            service_error(ServiceError::Locked),
-            SecretStoreError::Locked
-        );
-        assert_eq!(
-            service_error(ServiceError::NoResult),
-            SecretStoreError::Failed("the secret service returned no result")
-        );
-    }
-
-    #[test]
-    fn the_system_store_uses_the_release_service_and_opaque_attributes() {
-        let store = session_store();
-        assert_eq!(store.address, None);
-        let account = Account::of(&key()).unwrap();
-        assert_eq!(
-            store.attributes(&account),
-            HashMap::from([
-                ("service", "dev.globalart.hail"),
-                ("account", account.as_str()),
-            ])
-        );
-    }
-
-    #[test]
-    #[ignore = "needs a running Secret Service on the session bus and HAIL_TEST_SECRET_SERVICE=1"]
-    fn a_running_secret_service_keeps_the_contract() {
-        assert_eq!(
-            std::env::var("HAIL_TEST_SECRET_SERVICE").as_deref(),
-            Ok("1"),
-            "set HAIL_TEST_SECRET_SERVICE=1 to run this test against the session keyring"
-        );
-        assert_eq!(session().probe, Ok(()));
-        let store = SecretServiceStore::new(TEST_SERVICE, None);
-        check_contract(&store, "manual");
-        let account = Account::of(&key()).unwrap();
-        store.save(&key(), &Secret::new("one")).unwrap();
-        store.save(&key(), &Secret::new("two")).unwrap();
-        let items = store
-            .with_collection(|collection| {
-                Ok(collection.search_items(store.attributes(&account))?.len())
-            })
-            .unwrap();
-        assert_eq!(items, 1);
-        store
-            .with_collection(|collection| {
-                collection
-                    .create_item(
-                        ITEM_LABEL,
-                        store.attributes(&account),
-                        &[b'a', 0xff, b'b'],
-                        true,
-                        CONTENT_TYPE,
-                    )
-                    .map(drop)
-            })
-            .unwrap();
-        assert_eq!(
-            store.load(&key()).err(),
-            Some(SecretStoreError::Failed("the stored secret is not UTF-8"))
-        );
-        store.delete(&key()).unwrap();
-        assert_eq!(store.load(&key()).err(), None);
-    }
-}
+#[path = "freedesktop_tests.rs"]
+mod tests;
