@@ -3,8 +3,7 @@ mod tests;
 
 use std::ops::RangeInclusive;
 
-use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use hail_proto::admin::{AdminAuthMethod, AdminAuthMethodList, PasswordSettings};
@@ -12,11 +11,10 @@ use hail_proto::problem::{FieldError, FieldErrorCode};
 use serde_json::{Map, Value, json};
 
 use super::AdminState;
+use super::call::Call;
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
-use super::wire::{
-    DiffRow, admin_event, etag, if_match, json_body, json_response, require_if_match, store_problem,
-};
+use super::wire::{etag, if_match, json_response, read_json, require_if_match, store_problem};
 use crate::passwords::method::{self, LOCKOUT_AFTER, LOCKOUT_MINUTES, MIN_LENGTH};
 use crate::store::auth_methods::{self, DEFAULT_METHOD_KIND, MethodRow, VersionedMethod};
 use crate::store::{OrgScope, StoreError, audit};
@@ -154,16 +152,12 @@ fn audited(row: &MethodRow, defaults: PasswordSettings) -> Vec<(&'static str, Va
     fields
 }
 
-fn diff(before: &MethodRow, after: &MethodRow, defaults: PasswordSettings) -> Vec<DiffRow> {
+fn diff(before: &MethodRow, after: &MethodRow, defaults: PasswordSettings) -> Vec<Value> {
     audited(before, defaults)
         .into_iter()
         .zip(audited(after, defaults))
         .filter(|(old, new)| old.1 != new.1)
-        .map(|(old, new)| DiffRow {
-            field: old.0.to_owned(),
-            before: old.1,
-            after: new.1,
-        })
+        .map(|(old, new)| json!({"field": old.0, "before": old.1, "after": new.1}))
         .collect()
 }
 
@@ -194,14 +188,13 @@ enum Updated {
 }
 
 async fn apply(
-    state: &AdminState,
-    context: &AdminContext,
-    request_id: RequestId,
+    call: &Call,
     id: &str,
     headers: &HeaderMap,
     change: &Change,
 ) -> Result<Updated, StoreError> {
-    let scope = &context.scope;
+    let state = &call.state;
+    let scope = call.scope();
     let defaults = state.password_defaults;
     let mut tx = state.tokens.pool().begin().await?;
     let rows = auth_methods::lock_all(&mut tx, scope).await?;
@@ -236,13 +229,11 @@ async fn apply(
     let rows_changed = diff(&current, &next, defaults);
     if !rows_changed.is_empty() {
         auth_methods::save(&mut tx, scope, &next).await?;
-        let event = admin_event(
-            context,
-            request_id,
+        let event = call.event(
             METHOD_UPDATED,
             format!("auth_method:{id}"),
             rows_changed,
-            json!({}),
+            Map::new(),
         );
         audit::append(&mut *tx, scope, &event).await?;
     }
@@ -260,24 +251,22 @@ pub async fn update(
     request_id: RequestId,
     context: AdminContext,
     Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
-    if let Err(problem) = require_if_match(&headers) {
-        return problem.respond(request_id);
+    let (parts, body) = request.into_parts();
+    let call = Call::new(state, request_id, context, &parts);
+    if let Err(problem) = require_if_match(&parts.headers) {
+        return call.refuse(problem);
     }
-    let value = match json_body(&headers, body).await {
-        Ok(value) => value,
-        Err(problem) => return problem.respond(request_id),
-    };
-    let Value::Object(map) = value else {
-        return Problem::bad_request("The body must be a JSON object").respond(request_id);
+    let map = match read_json(&call.state.services.readers, &parts.headers, body).await {
+        Ok(body) => body.fields,
+        Err(problem) => return call.refuse(problem),
     };
     let change = match parse_change(&map) {
         Ok(change) => change,
-        Err(errors) => return Problem::validation(errors).respond(request_id),
+        Err(errors) => return call.refuse(Problem::validation(errors)),
     };
-    match apply(&state, &context, request_id, &id, &headers, &change).await {
+    match apply(&call, &id, &parts.headers, &change).await {
         Ok(Updated::Done(method)) => {
             let etag = method.etag.clone();
             json_response(StatusCode::OK, &method, Some(&etag), request_id)
@@ -329,12 +318,11 @@ fn parse_order(body: &Map<String, Value>) -> Result<Vec<String>, Vec<FieldError>
 }
 
 async fn reorder(
-    state: &AdminState,
-    context: &AdminContext,
-    request_id: RequestId,
+    call: &Call,
     ids: &[String],
 ) -> Result<Result<AdminAuthMethodList, Problem<'static>>, StoreError> {
-    let scope = &context.scope;
+    let state = &call.state;
+    let scope = call.scope();
     let mut tx = state.tokens.pool().begin().await?;
     let rows = auth_methods::lock_all(&mut tx, scope).await?;
     let mut sorted_request: Vec<&String> = ids.iter().collect();
@@ -362,17 +350,11 @@ async fn reorder(
         }
     }
     if changed {
-        let event = admin_event(
-            context,
-            request_id,
+        let event = call.event(
             ORDER_UPDATED,
             "auth_methods".to_owned(),
-            vec![DiffRow {
-                field: "method_ids".to_owned(),
-                before: Value::Array(before),
-                after: json!(ids),
-            }],
-            json!({}),
+            vec![json!({"field": "method_ids", "before": before, "after": ids})],
+            Map::new(),
         );
         audit::append(&mut *tx, scope, &event).await?;
     }
@@ -390,21 +372,19 @@ pub async fn order(
     State(state): State<AdminState>,
     request_id: RequestId,
     context: AdminContext,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
-    let value = match json_body(&headers, body).await {
-        Ok(value) => value,
-        Err(problem) => return problem.respond(request_id),
-    };
-    let Value::Object(map) = value else {
-        return Problem::bad_request("The body must be a JSON object").respond(request_id);
+    let (parts, body) = request.into_parts();
+    let call = Call::new(state, request_id, context, &parts);
+    let map = match read_json(&call.state.services.readers, &parts.headers, body).await {
+        Ok(body) => body.fields,
+        Err(problem) => return call.refuse(problem),
     };
     let ids = match parse_order(&map) {
         Ok(ids) => ids,
-        Err(errors) => return Problem::validation(errors).respond(request_id),
+        Err(errors) => return call.refuse(Problem::validation(errors)),
     };
-    match reorder(&state, &context, request_id, &ids).await {
+    match reorder(&call, &ids).await {
         Ok(Ok(list)) => json_response(StatusCode::OK, &list, None, request_id),
         Ok(Err(problem)) => problem.respond(request_id),
         Err(error) => store_problem(request_id, &error, "order sign-in methods"),

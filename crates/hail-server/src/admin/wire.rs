@@ -1,19 +1,17 @@
-use axum::body::{Body, Bytes, to_bytes};
+use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 use zeroize::Zeroize;
 
-use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use crate::http::{self, BodyError};
 use crate::store::StoreError;
-use crate::store::audit::NewAuditEvent;
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
@@ -166,21 +164,6 @@ pub fn replayed(mut response: Response) -> Response {
     response
 }
 
-pub async fn json_body(headers: &HeaderMap, body: Body) -> Result<Value, Problem<'static>> {
-    if !is_json(headers) {
-        return Err(Problem::bad_request("The body must be application/json"));
-    }
-    let bytes = to_bytes(body, MAX_BODY_BYTES)
-        .await
-        .map_err(|_| Problem::bad_request("The body is too large or could not be read"))?;
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| Problem::bad_request("The body is not valid JSON"))?;
-    if !value.is_object() {
-        return Err(Problem::bad_request("The body must be a JSON object"));
-    }
-    Ok(value)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IfMatch(Vec<String>);
 
@@ -230,36 +213,6 @@ pub fn if_match<'a>(headers: &HeaderMap, current: &str) -> Result<(), Problem<'a
 pub fn store_problem(request_id: RequestId, error: &StoreError, what: &str) -> Response {
     tracing::error!(%request_id, %error, what, "an admin request failed in the store");
     Problem::store(error).respond(request_id)
-}
-
-pub struct DiffRow {
-    pub field: String,
-    pub before: Value,
-    pub after: Value,
-}
-
-pub fn admin_event(
-    context: &AdminContext,
-    request_id: RequestId,
-    action: &str,
-    target: String,
-    diff: Vec<DiffRow>,
-    params: Value,
-) -> NewAuditEvent {
-    let diff: Vec<Value> = diff
-        .into_iter()
-        .map(|row| json!({"field": row.field, "before": row.before, "after": row.after}))
-        .collect();
-    NewAuditEvent {
-        actor: format!("user:{}", context.user_id),
-        action: action.to_owned(),
-        target: Some(target),
-        details: json!({
-            "request_id": request_id.to_string(),
-            "diff": diff,
-            "params": params,
-        }),
-    }
 }
 
 #[cfg(test)]

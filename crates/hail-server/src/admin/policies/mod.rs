@@ -5,7 +5,7 @@ mod tests;
 mod view;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use hail_proto::admin::{PolicyKey, PolicyLayer as LayerBody, PolicyScope};
@@ -14,11 +14,10 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::AdminState;
+use super::call::Call;
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
-use super::wire::{
-    DiffRow, admin_event, etag, if_match, json_body, json_response, require_if_match, store_problem,
-};
+use super::wire::{etag, if_match, json_response, read_json, require_if_match, store_problem};
 use crate::profile::{GroupLayer, LayerSource, PolicyLayer, PolicyLayers, layers_from};
 use crate::store::policies::{self, PolicyScope as StoredScope};
 use crate::store::{OrgScope, StoreError, audit, groups, users};
@@ -247,17 +246,13 @@ async fn read_layer(
     Ok(Outcome::Done(Box::new(body)))
 }
 
-fn diff(before: &LayerDraft, after: &LayerDraft) -> Vec<DiffRow> {
-    let mut rows: Vec<DiffRow> = PolicyKey::ALL
+fn diff(before: &LayerDraft, after: &LayerDraft) -> Vec<Value> {
+    let mut rows: Vec<Value> = PolicyKey::ALL
         .into_iter()
         .filter_map(|key| {
             let old = value_of(&before.settings, key);
             let new = value_of(&after.settings, key);
-            (old != new).then(|| DiffRow {
-                field: key.as_str().to_owned(),
-                before: old,
-                after: new,
-            })
+            (old != new).then(|| json!({"field": key.as_str(), "before": old, "after": new}))
         })
         .collect();
     if before.locked != after.locked {
@@ -268,24 +263,23 @@ fn diff(before: &LayerDraft, after: &LayerDraft) -> Vec<DiffRow> {
                 .map(|key| Value::from(key.as_str()))
                 .collect()
         };
-        rows.push(DiffRow {
-            field: "locked_keys".to_owned(),
-            before: names(before),
-            after: names(after),
-        });
+        rows.push(json!({
+            "field": "locked_keys",
+            "before": names(before),
+            "after": names(after),
+        }));
     }
     rows
 }
 
 async fn write_layer(
-    state: &AdminState,
-    context: &AdminContext,
-    request_id: RequestId,
+    call: &Call,
     target: Target,
     headers: &HeaderMap,
     body: &Map<String, Value>,
 ) -> Result<Outcome, StoreError> {
-    let scope = &context.scope;
+    let state = &call.state;
+    let scope = call.scope();
     let mut tx = state.tokens.pool().begin().await?;
     let Some(resolved) = resolve(&mut tx, scope, target).await? else {
         return Ok(Outcome::Refused(Problem::not_found()));
@@ -322,16 +316,14 @@ async fn write_layer(
         &next.locked_keys,
     )
     .await?;
-    let event = admin_event(
-        context,
-        request_id,
+    let event = call.event(
         POLICY_UPDATED,
         format!("policy:{}", target.label()),
         diff(
             &from_stored(&before.settings, &before.locked_keys),
             &from_stored(&saved.settings, &saved.locked_keys),
         ),
-        json!({}),
+        Map::new(),
     );
     audit::append(&mut *tx, scope, &event).await?;
     let layers = upper_layers(&mut tx, scope, target).await?;
@@ -361,13 +353,13 @@ async fn show(
 }
 
 async fn object_of(
+    state: &AdminState,
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Map<String, Value>, Problem<'static>> {
-    match json_body(headers, body).await? {
-        Value::Object(map) => Ok(map),
-        _ => Err(Problem::bad_request("The body must be a JSON object")),
-    }
+    read_json(&state.services.readers, headers, body)
+        .await
+        .map(|body| body.fields)
 }
 
 async fn preview(
@@ -378,7 +370,7 @@ async fn preview(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
-    let draft = match object_of(headers, body).await {
+    let draft = match object_of(state, headers, body).await {
         Ok(draft) => draft,
         Err(problem) => return problem.respond(request_id),
     };
@@ -393,26 +385,27 @@ async fn preview(
 }
 
 async fn save(
-    state: &AdminState,
+    state: AdminState,
     request_id: RequestId,
-    context: &AdminContext,
+    context: AdminContext,
     target: Option<Target>,
-    headers: &HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
-    if let Err(problem) = require_if_match(headers) {
-        return problem.respond(request_id);
+    let (parts, body) = request.into_parts();
+    let call = Call::new(state, request_id, context, &parts);
+    if let Err(problem) = require_if_match(&parts.headers) {
+        return call.refuse(problem);
     }
-    let draft = match object_of(headers, body).await {
+    let draft = match object_of(&call.state, &parts.headers, body).await {
         Ok(draft) => draft,
-        Err(problem) => return problem.respond(request_id),
+        Err(problem) => return call.refuse(problem),
     };
     let Some(target) = target else {
-        return Problem::not_found().respond(request_id);
+        return call.refuse(Problem::not_found());
     };
     answer(
         request_id,
-        write_layer(state, context, request_id, target, headers, &draft).await,
+        write_layer(&call, target, &parts.headers, &draft).await,
         "save a policy layer",
     )
 }
@@ -447,18 +440,9 @@ pub async fn put_org(
     State(state): State<AdminState>,
     request_id: RequestId,
     context: AdminContext,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
-    save(
-        &state,
-        request_id,
-        &context,
-        Some(Target::Org),
-        &headers,
-        body,
-    )
-    .await
+    save(state, request_id, context, Some(Target::Org), request).await
 }
 
 pub async fn put_group(
@@ -466,11 +450,10 @@ pub async fn put_group(
     request_id: RequestId,
     context: AdminContext,
     Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
     let target = parse_id(&id, Target::Group);
-    save(&state, request_id, &context, target, &headers, body).await
+    save(state, request_id, context, target, request).await
 }
 
 pub async fn put_user(
@@ -478,11 +461,10 @@ pub async fn put_user(
     request_id: RequestId,
     context: AdminContext,
     Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> Response {
     let target = parse_id(&id, Target::User);
-    save(&state, request_id, &context, target, &headers, body).await
+    save(state, request_id, context, target, request).await
 }
 
 pub async fn preview_org(

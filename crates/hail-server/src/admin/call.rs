@@ -5,6 +5,7 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 
 use super::AdminState;
+use super::audit_log::Actor;
 use super::guard::AdminContext;
 use super::idempotency::Earlier;
 use super::problem::{Problem, RequestId};
@@ -74,6 +75,14 @@ impl Call {
         &self.context.scope
     }
 
+    pub fn actor(&self) -> Actor {
+        Actor {
+            user_id: self.context.user_id,
+            request_id: self.request_id,
+            address: self.client,
+        }
+    }
+
     pub fn event(
         &self,
         action: &str,
@@ -81,11 +90,7 @@ impl Call {
         diff: Vec<Value>,
         params: Map<String, Value>,
     ) -> NewAuditEvent {
-        let mut details = Map::new();
-        details.insert("request_id".to_owned(), json!(self.request_id.to_string()));
-        if let Some(client) = self.client {
-            details.insert("client_address".to_owned(), json!(client.to_string()));
-        }
+        let mut details = self.actor().context();
         details.insert("diff".to_owned(), Value::Array(diff));
         details.insert("params".to_owned(), Value::Object(params));
         NewAuditEvent {
