@@ -15,9 +15,7 @@ use super::idempotency::Idempotency;
 use super::problem::{Problem, RequestId};
 use super::sip_account_views::{ASSIGNMENT_KIND, account_etag, assignment_view};
 use super::sip_rules::MAX_POSITION;
-use super::wire::{
-    Precondition, etag, idempotency_key, json_response, matches, parse_id, path_id, read_json,
-};
+use super::wire::{IfMatch, etag, idempotency_key, json_response, parse_id, path_id, read_json};
 use crate::store::assignments::AssignmentTarget;
 use crate::store::{StoreError, audit, sip_admin_accounts, sip_admin_assignments};
 
@@ -105,7 +103,7 @@ pub async fn create(
     let Some(account_id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -136,7 +134,7 @@ pub async fn create(
 async fn create_in(
     call: &Call,
     account_id: Uuid,
-    given: &str,
+    given: &IfMatch,
     input: &NewAssignment,
     idempotency: Option<&Idempotency>,
 ) -> Outcome {
@@ -163,7 +161,7 @@ async fn create_in(
         .await
         .doing("lock a SIP account")?
         .ok_or_else(not_found)?;
-    if !matches(given, &account_etag(account_id, locked.version)) {
+    if !given.matches(&account_etag(account_id, locked.version)) {
         return Err(stale());
     }
     let position = match input.position {
@@ -244,7 +242,7 @@ pub async fn update(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -271,14 +269,14 @@ pub async fn remove(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
     call.finish(edit(&call, id, &given, Edit::Remove).await)
 }
 
-async fn edit(call: &Call, id: Uuid, given: &str, edit: Edit) -> Outcome {
+async fn edit(call: &Call, id: Uuid, given: &IfMatch, edit: Edit) -> Outcome {
     let scope = call.scope();
     let mut tx = call
         .state
@@ -299,7 +297,7 @@ async fn edit(call: &Call, id: Uuid, given: &str, edit: Edit) -> Outcome {
         .await
         .doing("lock an assignment")?
         .ok_or_else(not_found)?;
-    if !matches(given, &etag(ASSIGNMENT_KIND, id, locked.version)) {
+    if !given.matches(&etag(ASSIGNMENT_KIND, id, locked.version)) {
         return Err(stale());
     }
     let account = account_name(&mut tx, call, account_id).await?;

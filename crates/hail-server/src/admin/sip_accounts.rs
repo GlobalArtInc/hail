@@ -17,9 +17,7 @@ use super::problem::{Problem, RequestId};
 use super::secret_calls::{SecretTrouble, bounded};
 use super::sip_account_views::{AccountInput, account_etag, load, parse_account, target};
 use super::sip_rules::aor;
-use super::wire::{
-    Precondition, idempotency_key, json_response, matches, path_id, read_json, wipe,
-};
+use super::wire::{IfMatch, idempotency_key, json_response, path_id, read_json, wipe};
 use crate::secrets::{PURPOSE_SIP_ACCOUNT, SecretRef, SecretStore};
 use crate::store::sip_admin_accounts::{self, AccountChange};
 use crate::store::{StoreError, audit, sip_admin_servers};
@@ -251,7 +249,7 @@ pub async fn remove(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -265,7 +263,7 @@ pub async fn remove(
     .await
 }
 
-async fn remove_in(call: &Call, secrets: &dyn SecretStore, id: Uuid, given: &str) -> Response {
+async fn remove_in(call: &Call, secrets: &dyn SecretStore, id: Uuid, given: &IfMatch) -> Response {
     match delete_row(call, id, given).await {
         Ok(reference) => {
             if let Some(reference) = reference {
@@ -277,7 +275,7 @@ async fn remove_in(call: &Call, secrets: &dyn SecretStore, id: Uuid, given: &str
     }
 }
 
-async fn delete_row(call: &Call, id: Uuid, given: &str) -> Result<Option<SecretRef>, Refusal> {
+async fn delete_row(call: &Call, id: Uuid, given: &IfMatch) -> Result<Option<SecretRef>, Refusal> {
     let scope = call.scope();
     let mut tx = call
         .state
@@ -290,7 +288,7 @@ async fn delete_row(call: &Call, id: Uuid, given: &str) -> Result<Option<SecretR
         .await
         .doing("lock a SIP account")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &account_etag(id, locked.version)) {
+    if !given.matches(&account_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = load(&mut tx, scope, id)

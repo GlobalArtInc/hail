@@ -86,7 +86,8 @@ async fn create_user(
 ) -> Result<Response, Rejection> {
     let (parts, body) = request.into_parts();
     let signin = signin_of(state, request_id)?;
-    let key = request::idempotency_key(&parts.headers, request_id)?;
+    let key =
+        wire::idempotency_key(&parts.headers).map_err(|problem| reject(problem, request_id))?;
     let body =
         request::read_json::<CreateUserRequest>(state, request_id, &parts.headers, body).await?;
     let actor = actor(state, context, &parts);

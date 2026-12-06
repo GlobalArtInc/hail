@@ -4,7 +4,6 @@ use std::net::IpAddr;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hail_proto::admin::IDEMPOTENCY_KEY;
 use hail_proto::problem::{FieldError, FieldErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -13,11 +12,11 @@ use uuid::Uuid;
 
 use super::AdminState;
 use super::problem::{Problem, RequestId};
+use super::wire::MAX_BODY_BYTES;
 use crate::http::{self, BodyError, PeerAddr};
 use crate::oauth::rate_limit;
 
 pub const JSON: &str = "application/json";
-const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const DEFAULT_LIMIT: u32 = 25;
 pub const MAX_LIMIT: u32 = 100;
 pub const MAX_QUERY_CHARS: usize = 200;
@@ -98,53 +97,6 @@ pub async fn read_json<T: DeserializeOwned>(
 
 pub fn parse_id(text: &str, request_id: RequestId) -> Result<Uuid, Rejection> {
     Uuid::try_parse(text).map_err(|_| reject(Problem::not_found(), request_id))
-}
-
-pub fn idempotency_key(
-    headers: &HeaderMap,
-    request_id: RequestId,
-) -> Result<Option<Uuid>, Rejection> {
-    let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let malformed = || {
-        reject(
-            Problem::bad_request("Idempotency-Key must be one UUID"),
-            request_id,
-        )
-    };
-    if values.next().is_some() {
-        return Err(malformed());
-    }
-    value
-        .to_str()
-        .ok()
-        .and_then(|text| Uuid::try_parse(text.trim()).ok())
-        .map(Some)
-        .ok_or_else(malformed)
-}
-
-pub fn require_match(
-    headers: &HeaderMap,
-    current: &str,
-    request_id: RequestId,
-) -> Result<(), Rejection> {
-    let values: Vec<&HeaderValue> = headers.get_all(header::IF_MATCH).iter().collect();
-    if values.is_empty() {
-        return Err(reject(Problem::precondition_required(), request_id));
-    }
-    let matched = values
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(str::trim)
-        .any(|candidate| candidate == "*" || candidate == current);
-    if matched {
-        Ok(())
-    } else {
-        Err(reject(Problem::precondition_failed(), request_id))
-    }
 }
 
 pub fn client_address(
@@ -300,70 +252,9 @@ pub fn json<T: Serialize>(
     response
 }
 
-pub fn etag(kind: &str, id: Uuid, version: i64) -> String {
-    format!("\"{kind}-{}-{version}\"", id.simple())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
-        let mut map = HeaderMap::new();
-        for (name, value) in pairs {
-            map.append(*name, HeaderValue::from_static(value));
-        }
-        map
-    }
-
-    #[test]
-    fn if_match_is_required_and_compared_strongly() {
-        let id = RequestId::new();
-        let current = "\"user-1-2\"";
-        assert_eq!(
-            require_match(&headers(&[]), current, id)
-                .unwrap_err()
-                .status(),
-            StatusCode::PRECONDITION_REQUIRED
-        );
-        for stale in ["\"user-1-1\"", "W/\"user-1-2\"", "user-1-2", ""] {
-            let map = {
-                let mut map = HeaderMap::new();
-                map.insert(header::IF_MATCH, HeaderValue::from_str(stale).unwrap());
-                map
-            };
-            assert_eq!(
-                require_match(&map, current, id).unwrap_err().status(),
-                StatusCode::PRECONDITION_FAILED,
-                "{stale}"
-            );
-        }
-        for fresh in ["\"user-1-2\"", "\"other\", \"user-1-2\"", "*"] {
-            let mut map = HeaderMap::new();
-            map.insert(header::IF_MATCH, HeaderValue::from_str(fresh).unwrap());
-            assert!(require_match(&map, current, id).is_ok(), "{fresh}");
-        }
-    }
-
-    #[test]
-    fn idempotency_keys_are_single_uuids() {
-        let id = RequestId::new();
-        assert_eq!(idempotency_key(&headers(&[]), id).unwrap(), None);
-        let key = "0190f6a2-6c55-7a3c-8c2d-1f3e4b5a6c7d";
-        assert_eq!(
-            idempotency_key(&headers(&[("idempotency-key", key)]), id).unwrap(),
-            Some(Uuid::parse_str(key).unwrap())
-        );
-        for bad in [
-            headers(&[("idempotency-key", "again")]),
-            headers(&[("idempotency-key", key), ("idempotency-key", key)]),
-        ] {
-            assert_eq!(
-                idempotency_key(&bad, id).unwrap_err().status(),
-                StatusCode::BAD_REQUEST
-            );
-        }
-    }
 
     #[test]
     fn queries_reject_unknown_and_repeated_keys_and_ignore_empty_values() {

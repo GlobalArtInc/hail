@@ -16,7 +16,7 @@ use super::problem::{Problem, RequestId};
 use super::sip_server_fields::{
     KIND, audit_view, count, detail, fields_of, parse_fields, server_etag, summary, to_profile,
 };
-use super::wire::{Precondition, idempotency_key, json_response, matches, path_id, read_json};
+use super::wire::{IfMatch, idempotency_key, json_response, path_id, read_json};
 use crate::store::StoreError;
 use crate::store::audit;
 use crate::store::sip_admin_servers;
@@ -200,7 +200,7 @@ pub async fn replace(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -215,7 +215,7 @@ pub async fn replace(
     call.finish(replace_in(&call, id, &given, &fields).await)
 }
 
-async fn replace_in(call: &Call, id: Uuid, given: &str, fields: &SipServerFields) -> Outcome {
+async fn replace_in(call: &Call, id: Uuid, given: &IfMatch, fields: &SipServerFields) -> Outcome {
     let scope = call.scope();
     let mut tx = call
         .state
@@ -228,7 +228,7 @@ async fn replace_in(call: &Call, id: Uuid, given: &str, fields: &SipServerFields
         .await
         .doing("lock a SIP server")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &server_etag(id, locked.version)) {
+    if !given.matches(&server_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = sip_admin_servers::find(&mut *tx, scope, id)
@@ -292,7 +292,7 @@ pub async fn remove(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -306,7 +306,7 @@ fn in_use() -> Refusal {
     ))
 }
 
-async fn remove_in(call: &Call, id: Uuid, given: &str) -> Outcome {
+async fn remove_in(call: &Call, id: Uuid, given: &IfMatch) -> Outcome {
     let scope = call.scope();
     let mut tx = call
         .state
@@ -319,7 +319,7 @@ async fn remove_in(call: &Call, id: Uuid, given: &str) -> Outcome {
         .await
         .doing("lock a SIP server")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &server_etag(id, locked.version)) {
+    if !given.matches(&server_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let row = sip_admin_servers::find(&mut *tx, scope, id)

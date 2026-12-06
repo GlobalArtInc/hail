@@ -10,7 +10,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::request::etag;
+use super::wire::etag;
 use crate::store::admin_devices::{AdminDevice, Person};
 use crate::store::admin_groups::GroupSummary;
 use crate::store::admin_users::{AdminUser, Membership, NameCounter};

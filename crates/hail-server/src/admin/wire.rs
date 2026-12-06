@@ -21,8 +21,24 @@ pub const IDEMPOTENCY_REPLAYED: HeaderName = HeaderName::from_static("idempotenc
 const JSON: &str = "application/json";
 const ANY: &str = "*";
 
-pub fn etag(kind: &str, id: Uuid, version: i64) -> String {
-    format!("\"{kind}-{}-{version}\"", id.simple())
+pub trait TagId {
+    fn tag(&self) -> String;
+}
+
+impl TagId for Uuid {
+    fn tag(&self) -> String {
+        self.simple().to_string()
+    }
+}
+
+impl TagId for &str {
+    fn tag(&self) -> String {
+        (*self).to_owned()
+    }
+}
+
+pub fn etag(kind: &str, id: impl TagId, version: i64) -> String {
+    format!("\"{kind}-{}-{version}\"", id.tag())
 }
 
 pub fn json_response<T: Serialize>(
@@ -44,8 +60,16 @@ pub fn json_response<T: Serialize>(
         bytes,
     )
         .into_response();
-    if let Some(value) = etag.and_then(|etag| HeaderValue::from_str(etag).ok()) {
-        response.headers_mut().insert(header::ETAG, value);
+    if let Some(etag) = etag {
+        match HeaderValue::from_str(etag) {
+            Ok(value) => {
+                response.headers_mut().insert(header::ETAG, value);
+            }
+            Err(error) => {
+                tracing::error!(%error, %request_id, "cannot encode an ETag");
+                return Problem::internal().respond(request_id);
+            }
+        }
     }
     response
 }
@@ -59,38 +83,6 @@ pub fn parse_id(text: &str) -> Option<Uuid> {
         return None;
     }
     Uuid::try_parse(text).ok()
-}
-
-pub enum Precondition {
-    Missing,
-    Given(String),
-}
-
-impl Precondition {
-    pub fn of(headers: &HeaderMap) -> Precondition {
-        let mut values = headers.get_all(header::IF_MATCH).iter();
-        let first = values.next();
-        let value = match (first, values.next()) {
-            (Some(value), None) => value.to_str().map(str::trim).unwrap_or_default(),
-            (None, _) => return Precondition::Missing,
-            (Some(_), Some(_)) => "",
-        };
-        if value.is_empty() {
-            return Precondition::Missing;
-        }
-        Precondition::Given(value.to_owned())
-    }
-
-    pub fn require<'a>(headers: &HeaderMap) -> Result<String, Problem<'a>> {
-        match Precondition::of(headers) {
-            Precondition::Missing => Err(Problem::precondition_required()),
-            Precondition::Given(value) => Ok(value),
-        }
-    }
-}
-
-pub fn matches(given: &str, current: &str) -> bool {
-    given.as_bytes() == current.as_bytes()
 }
 
 pub fn idempotency_key<'a>(headers: &HeaderMap) -> Result<Option<Uuid>, Problem<'a>> {
@@ -189,72 +181,55 @@ pub async fn json_body(headers: &HeaderMap, body: Body) -> Result<Value, Problem
     Ok(value)
 }
 
-pub fn require_if_match(headers: &HeaderMap) -> Result<(), Problem<'static>> {
-    if headers.contains_key(header::IF_MATCH) {
-        Ok(())
-    } else {
-        Err(Problem::precondition_required())
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfMatch(Vec<String>);
+
+impl IfMatch {
+    pub fn require<'a>(headers: &HeaderMap) -> Result<IfMatch, Problem<'a>> {
+        let mut seen = false;
+        let mut tags = Vec::new();
+        for value in headers.get_all(header::IF_MATCH) {
+            seen = true;
+            if let Ok(text) = value.to_str() {
+                tags.extend(
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|tag| !tag.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+        }
+        if seen {
+            Ok(IfMatch(tags))
+        } else {
+            Err(Problem::precondition_required())
+        }
+    }
+
+    pub fn matches(&self, current: &str) -> bool {
+        self.0.iter().any(|tag| tag == ANY || tag == current)
+    }
+
+    pub fn check<'a>(&self, current: &str) -> Result<(), Problem<'a>> {
+        if self.matches(current) {
+            Ok(())
+        } else {
+            Err(Problem::precondition_failed())
+        }
     }
 }
 
-pub fn if_match(headers: &HeaderMap, current: &str) -> Result<(), Problem<'static>> {
-    let mut seen = false;
-    for value in headers.get_all(header::IF_MATCH) {
-        seen = true;
-        let Ok(text) = value.to_str() else {
-            continue;
-        };
-        if text
-            .split(',')
-            .map(str::trim)
-            .any(|candidate| candidate == ANY || candidate == current)
-        {
-            return Ok(());
-        }
-    }
-    if seen {
-        Err(Problem::precondition_failed())
-    } else {
-        Err(Problem::precondition_required())
-    }
+pub fn require_if_match<'a>(headers: &HeaderMap) -> Result<(), Problem<'a>> {
+    IfMatch::require(headers).map(drop)
+}
+
+pub fn if_match<'a>(headers: &HeaderMap, current: &str) -> Result<(), Problem<'a>> {
+    IfMatch::require(headers)?.check(current)
 }
 
 pub fn store_problem(request_id: RequestId, error: &StoreError, what: &str) -> Response {
     tracing::error!(%request_id, %error, what, "an admin request failed in the store");
     Problem::store(error).respond(request_id)
-}
-
-pub fn respond<T: Serialize>(
-    request_id: RequestId,
-    status: StatusCode,
-    body: &T,
-    etag: Option<&str>,
-) -> Response {
-    let bytes = match serde_json::to_vec(body) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tracing::error!(%error, %request_id, "cannot encode an admin response");
-            return Problem::internal().respond(request_id);
-        }
-    };
-    let mut response = (
-        status,
-        [(header::CONTENT_TYPE, HeaderValue::from_static(JSON))],
-        bytes,
-    )
-        .into_response();
-    if let Some(etag) = etag {
-        match HeaderValue::from_str(etag) {
-            Ok(value) => {
-                response.headers_mut().insert(header::ETAG, value);
-            }
-            Err(error) => {
-                tracing::error!(%error, %request_id, "cannot encode an ETag");
-                return Problem::internal().respond(request_id);
-            }
-        }
-    }
-    response
 }
 
 pub struct DiffRow {
@@ -291,26 +266,85 @@ pub fn admin_event(
 mod tests {
     use super::*;
 
-    fn headers(values: &[&str]) -> HeaderMap {
+    fn headers(name: &'static str, values: &[&str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for value in values {
-            headers.append(header::IF_MATCH, HeaderValue::from_str(value).unwrap());
+            headers.append(name, HeaderValue::from_str(value).unwrap());
         }
         headers
     }
 
+    fn status(problem: Problem<'_>) -> StatusCode {
+        problem.respond(RequestId::new()).status()
+    }
+
     #[test]
-    fn if_match_is_strong_and_required() {
-        let current = "\"policy-org-3\"";
-        assert!(if_match(&headers(&[current]), current).is_ok());
-        assert!(if_match(&headers(&["\"a\", \"policy-org-3\""]), current).is_ok());
-        assert!(if_match(&headers(&["*"]), current).is_ok());
-        assert!(if_match(&headers(&["\"policy-org-2\""]), current).is_err());
-        assert!(if_match(&headers(&["W/\"policy-org-3\""]), current).is_err());
-        assert!(if_match(&headers(&["policy-org-3"]), current).is_err());
-        assert!(if_match(&headers(&[]), current).is_err());
-        assert!(require_if_match(&headers(&[])).is_err());
-        assert!(require_if_match(&headers(&["\"x\""])).is_ok());
+    fn if_match_follows_rfc_9110() {
+        let current = "\"user-1-3\"";
+        let check = |values: &[&str]| if_match(&headers("if-match", values), current);
+        for fresh in [
+            &[current][..],
+            &["\"a\", \"user-1-3\""],
+            &["\"a\"", "\"user-1-3\""],
+            &["*"],
+            &["\"a\", *"],
+        ] {
+            assert!(check(fresh).is_ok(), "{fresh:?}");
+        }
+        for stale in [
+            &["\"user-1-2\""][..],
+            &["W/\"user-1-3\""],
+            &["user-1-3"],
+            &[""],
+            &["\"a\"", "W/\"user-1-3\""],
+        ] {
+            assert_eq!(
+                status(check(stale).unwrap_err()),
+                StatusCode::PRECONDITION_FAILED,
+                "{stale:?}"
+            );
+        }
+        assert_eq!(
+            status(check(&[]).unwrap_err()),
+            StatusCode::PRECONDITION_REQUIRED
+        );
+        assert!(require_if_match(&headers("if-match", &["\"x\""])).is_ok());
+        let mut opaque = HeaderMap::new();
+        opaque.insert(
+            header::IF_MATCH,
+            HeaderValue::from_bytes(b"\"\xff\"").unwrap(),
+        );
+        assert_eq!(
+            status(if_match(&opaque, current).unwrap_err()),
+            StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[test]
+    fn etags_name_the_kind_the_id_and_the_version() {
+        let id = Uuid::parse_str("0190f6a2-6c55-7a3c-8c2d-1f3e4b5a6c7d").unwrap();
+        assert_eq!(
+            etag("user", id, 3),
+            "\"user-0190f6a26c557a3c8c2d1f3e4b5a6c7d-3\""
+        );
+        assert_eq!(etag("method", "local", 0), "\"method-local-0\"");
+    }
+
+    #[test]
+    fn idempotency_keys_are_single_uuids() {
+        let name = "idempotency-key";
+        assert_eq!(idempotency_key(&headers(name, &[])).unwrap(), None);
+        let key = "0190f6a2-6c55-7a3c-8c2d-1f3e4b5a6c7d";
+        assert_eq!(
+            idempotency_key(&headers(name, &[key])).unwrap(),
+            Some(Uuid::parse_str(key).unwrap())
+        );
+        for bad in [&["again"][..], &[key, key]] {
+            assert_eq!(
+                status(idempotency_key(&headers(name, bad)).unwrap_err()),
+                StatusCode::BAD_REQUEST
+            );
+        }
     }
 
     #[test]

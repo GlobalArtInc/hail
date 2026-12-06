@@ -16,6 +16,7 @@ use super::problem::{Problem, RequestId};
 use super::request::{self, DEFAULT_LIMIT, Query, Rejection, reject};
 use super::validate;
 use super::views;
+use super::wire;
 use crate::store::admin_groups::{self, LockedGroup};
 use crate::store::groups::{self, GroupSource};
 use crate::store::{OrgScope, StoreError};
@@ -164,7 +165,8 @@ async fn create_group(
     request: Request,
 ) -> Result<Response, Rejection> {
     let (parts, body) = request.into_parts();
-    let key = request::idempotency_key(&parts.headers, request_id)?;
+    let key =
+        wire::idempotency_key(&parts.headers).map_err(|problem| reject(problem, request_id))?;
     let body =
         request::read_json::<CreateGroupRequest>(state, request_id, &parts.headers, body).await?;
     let actor = actor(state, context, &parts);
@@ -277,11 +279,8 @@ async fn update_group(
     else {
         return Err(reject(Problem::not_found(), request_id));
     };
-    request::require_match(
-        &parts.headers,
-        &request::etag("group", id, current.version),
-        request_id,
-    )?;
+    wire::if_match(&parts.headers, &wire::etag("group", id, current.version))
+        .map_err(|problem| reject(problem, request_id))?;
     local(&current, request_id)?;
     match groups::rename(&mut *tx, scope, id, &name).await {
         Ok(_) => {}
@@ -345,11 +344,8 @@ async fn delete_group(
     else {
         return Err(reject(Problem::not_found(), request_id));
     };
-    request::require_match(
-        &parts.headers,
-        &request::etag("group", id, current.version),
-        request_id,
-    )?;
+    wire::if_match(&parts.headers, &wire::etag("group", id, current.version))
+        .map_err(|problem| reject(problem, request_id))?;
     local(&current, request_id)?;
     groups::delete(&mut *tx, scope, id).await.map_err(failed)?;
     audit_log::record(

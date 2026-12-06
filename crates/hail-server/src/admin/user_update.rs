@@ -13,6 +13,7 @@ use super::request::{self, Rejection, reject};
 use super::users::{EMAIL_KEY, representation};
 use super::validate::{self, Errors};
 use super::views;
+use super::wire;
 use crate::store::users::{self, UserChanges};
 use crate::store::{StoreError, admin_users};
 
@@ -87,11 +88,8 @@ async fn update_user(
     else {
         return Err(reject(Problem::not_found(), request_id));
     };
-    request::require_match(
-        &parts.headers,
-        &request::etag("user", id, current.version),
-        request_id,
-    )?;
+    wire::if_match(&parts.headers, &wire::etag("user", id, current.version))
+        .map_err(|problem| reject(problem, request_id))?;
     let before_extension = views::attributes(&current.attributes).extension;
     let after_extension = match &edit.extension {
         Some(extension) => extension.clone(),

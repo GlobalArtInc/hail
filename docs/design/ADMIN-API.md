@@ -147,6 +147,10 @@ fields named per resource. There is no `sort` parameter in stage 1.
   validator, quoted) and the same value in the body member `etag` (decision 3).
 - `PATCH`, `PUT` and `DELETE` of a single resource require `If-Match: <etag>`. Missing:
   `428 precondition_required`. Different: `412 precondition_failed`, and nothing is changed.
+- `If-Match` follows RFC 9110: a comma-separated list of entity tags, possibly over several header
+  fields, matches when one tag equals the current ETag byte for byte or is `*`. Weak tags (`W/"…"`)
+  never match. A header that is present but matches nothing (empty, unreadable, weak or stale tags) is
+  `412`; only a request without any `If-Match` is `428`. ETags are opaque to the console.
 - Two routes change a list that belongs to another resource and take that resource's ETag:
   `PUT /users/{id}/account-order` takes the user's ETag and `POST /sip-accounts/{id}/assignments` takes the
   account's ETag. The user's ETag changes when its account order changes; the account's ETag changes when

@@ -15,7 +15,7 @@ use super::AdminState;
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use super::wire::{
-    DiffRow, admin_event, if_match, json_body, require_if_match, respond, store_problem,
+    DiffRow, admin_event, etag, if_match, json_body, json_response, require_if_match, store_problem,
 };
 use crate::passwords::method::{self, LOCKOUT_AFTER, LOCKOUT_MINUTES, MIN_LENGTH};
 use crate::store::auth_methods::{self, DEFAULT_METHOD_KIND, MethodRow, VersionedMethod};
@@ -36,8 +36,8 @@ struct Change {
     settings: Option<PasswordSettings>,
 }
 
-fn etag(id: &str, version: i64) -> String {
-    format!("\"method-{id}-{version}\"")
+fn method_etag(id: &str, version: i64) -> String {
+    etag("method", id, version)
 }
 
 fn is_password(row: &MethodRow) -> bool {
@@ -57,7 +57,7 @@ fn body_of(method: &VersionedMethod, defaults: PasswordSettings) -> AdminAuthMet
         position: method.row.position,
         user_count: u64::try_from(method.user_count).unwrap_or(0),
         settings: settings_of(&method.row, defaults),
-        etag: etag(&method.row.id, method.version),
+        etag: method_etag(&method.row.id, method.version),
     }
 }
 
@@ -183,7 +183,7 @@ pub async fn list(
     context: AdminContext,
 ) -> Response {
     match listed(&state, &context.scope).await {
-        Ok(list) => respond(request_id, StatusCode::OK, &list, None),
+        Ok(list) => json_response(StatusCode::OK, &list, None, request_id),
         Err(error) => store_problem(request_id, &error, "list sign-in methods"),
     }
 }
@@ -209,7 +209,7 @@ async fn apply(
         return Ok(Updated::Refused(Problem::not_found()));
     };
     let version = auth_methods::version_of(&mut tx, scope, id).await?;
-    if let Err(problem) = if_match(headers, &etag(id, version)) {
+    if let Err(problem) = if_match(headers, &method_etag(id, version)) {
         return Ok(Updated::Refused(problem));
     }
     if change.settings.is_some() && !is_password(&current) {
@@ -280,7 +280,7 @@ pub async fn update(
     match apply(&state, &context, request_id, &id, &headers, &change).await {
         Ok(Updated::Done(method)) => {
             let etag = method.etag.clone();
-            respond(request_id, StatusCode::OK, &method, Some(&etag))
+            json_response(StatusCode::OK, &method, Some(&etag), request_id)
         }
         Ok(Updated::Refused(problem)) => problem.respond(request_id),
         Err(error) => store_problem(request_id, &error, "update a sign-in method"),
@@ -405,7 +405,7 @@ pub async fn order(
         Err(errors) => return Problem::validation(errors).respond(request_id),
     };
     match reorder(&state, &context, request_id, &ids).await {
-        Ok(Ok(list)) => respond(request_id, StatusCode::OK, &list, None),
+        Ok(Ok(list)) => json_response(StatusCode::OK, &list, None, request_id),
         Ok(Err(problem)) => problem.respond(request_id),
         Err(error) => store_problem(request_id, &error, "order sign-in methods"),
     }

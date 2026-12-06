@@ -20,7 +20,7 @@ use super::sip_accounts::{
     Secrets, discard, no_store, run, secret_failure, stored_ref, unknown_server, user_taken,
 };
 use super::sip_rules::aor;
-use super::wire::{Precondition, json_response, matches, path_id, read_json, wipe};
+use super::wire::{IfMatch, json_response, path_id, read_json, wipe};
 use crate::secrets::{PURPOSE_SIP_ACCOUNT, SecretRef, SecretStore};
 use crate::store::sip_admin_accounts::{self, AccountChange};
 use crate::store::{StoreError, audit, sip_admin_servers};
@@ -38,7 +38,7 @@ pub async fn replace(
     let Some(id) = path_id(path) else {
         return call.refuse(Problem::not_found());
     };
-    let given = match Precondition::require(&parts.headers) {
+    let given = match IfMatch::require(&parts.headers) {
         Ok(given) => given,
         Err(problem) => return call.refuse(problem),
     };
@@ -67,7 +67,7 @@ async fn replace_in(
     call: &Call,
     secrets: Option<Arc<dyn SecretStore>>,
     id: Uuid,
-    given: String,
+    given: IfMatch,
     mut input: AccountInput,
 ) -> Response {
     let scope = call.scope();
@@ -114,12 +114,12 @@ async fn replace_in(
     }
 }
 
-async fn current(call: &Call, id: Uuid, given: &str) -> Result<(), Refusal> {
+async fn current(call: &Call, id: Uuid, given: &IfMatch) -> Result<(), Refusal> {
     let version = sip_admin_accounts::version(call.state.tokens.pool(), call.scope(), id)
         .await
         .doing("read a SIP account version")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if matches(given, &account_etag(id, version)) {
+    if given.matches(&account_etag(id, version)) {
         Ok(())
     } else {
         Err(Refusal::Problem(Problem::precondition_failed()))
@@ -129,7 +129,7 @@ async fn current(call: &Call, id: Uuid, given: &str) -> Result<(), Refusal> {
 async fn change(
     call: &Call,
     id: Uuid,
-    given: &str,
+    given: &IfMatch,
     input: &AccountInput,
     fresh: Option<&SecretRef>,
 ) -> Result<(Transaction<'static, Postgres>, Response, Option<SecretRef>), Refusal> {
@@ -149,7 +149,7 @@ async fn change(
         .await
         .doing("lock a SIP account")?
         .ok_or(Refusal::Problem(Problem::not_found()))?;
-    if !matches(given, &account_etag(id, locked.version)) {
+    if !given.matches(&account_etag(id, locked.version)) {
         return Err(Refusal::Problem(Problem::precondition_failed()));
     }
     let before = load(&mut tx, scope, id)

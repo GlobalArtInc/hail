@@ -17,7 +17,7 @@ use super::AdminState;
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
 use super::wire::{
-    DiffRow, admin_event, if_match, json_body, require_if_match, respond, store_problem,
+    DiffRow, admin_event, etag, if_match, json_body, json_response, require_if_match, store_problem,
 };
 use crate::profile::{GroupLayer, LayerSource, PolicyLayer, PolicyLayers, layers_from};
 use crate::store::policies::{self, PolicyScope as StoredScope};
@@ -66,18 +66,23 @@ impl Target {
             Target::User(id) => format!("user:{id}"),
         }
     }
-
-    fn etag(self, version: i64) -> String {
-        format!("\"policy-{}-{version}\"", self.label().replace(':', "-"))
-    }
 }
 
 struct Resolved {
     target: Target,
     name: String,
+    org_id: Uuid,
 }
 
 impl Resolved {
+    fn etag(&self, version: i64) -> String {
+        match self.target {
+            Target::Org => etag("policy_org", self.org_id, version),
+            Target::Group(id) => etag("policy_group", id, version),
+            Target::User(id) => etag("policy_user", id, version),
+        }
+    }
+
     fn scope(&self) -> PolicyScope {
         match self.target {
             Target::Org => PolicyScope::Org,
@@ -111,7 +116,11 @@ async fn resolve(
             .await?
             .map(|user| user.display_name.unwrap_or(user.email)),
     };
-    Ok(name.map(|name| Resolved { target, name }))
+    Ok(name.map(|name| Resolved {
+        target,
+        name,
+        org_id: scope.org_id(),
+    }))
 }
 
 async fn upper_layers(
@@ -182,7 +191,7 @@ fn layer_body(
         settings: own.settings,
         effective: computed.effective,
         ignored: computed.ignored,
-        etag: resolved.target.etag(version),
+        etag: resolved.etag(version),
     }
 }
 
@@ -195,7 +204,7 @@ fn answer(request_id: RequestId, result: Result<Outcome, StoreError>, what: &str
     match result {
         Ok(Outcome::Done(layer)) => {
             let etag = layer.etag.clone();
-            respond(request_id, StatusCode::OK, layer.as_ref(), Some(&etag))
+            json_response(StatusCode::OK, layer.as_ref(), Some(&etag), request_id)
         }
         Ok(Outcome::Refused(problem)) => problem.respond(request_id),
         Err(error) => store_problem(request_id, &error, what),
@@ -286,7 +295,7 @@ async fn write_layer(
         Err(StoreError::Reference { .. }) => return Ok(Outcome::Refused(Problem::not_found())),
         Err(error) => return Err(error),
     };
-    if let Err(problem) = if_match(headers, &target.etag(current.version)) {
+    if let Err(problem) = if_match(headers, &resolved.etag(current.version)) {
         return Ok(Outcome::Refused(problem));
     }
     let draft = match parse_layer(body) {
