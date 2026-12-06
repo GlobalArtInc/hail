@@ -9,10 +9,13 @@ use axum::Router;
 use axum::http::{Method, StatusCode, header};
 use axum::routing::get;
 use hail_server::admin::{
-    ADMIN_PREFIX, Console, ConsoleSettings, Permission, SESSION_PATH, SIGN_OUT_PATH, permissions,
+    ADMIN_PREFIX, Console, ConsoleSettings, GROUP_PATH, GROUP_PREVIEW_PATH, METHOD_PATH,
+    Permission, SESSION_PATH, SIGN_OUT_PATH, USER_PATH, USER_PREVIEW_PATH, permissions,
 };
 use hail_server::api::PROFILE_PATH;
 use hail_server::store::admin_roles::{self, AdminRole};
+use hail_server::store::auth_methods::{self, DEFAULT_METHOD_ID};
+use hail_server::store::groups::{self, GroupSource};
 use hail_server::store::sessions;
 use time::Duration;
 use tokens_support::{Harness, Reply, app_state, code_form, issued, send};
@@ -26,6 +29,18 @@ async fn call(h: &Harness, permission: &Permission, headers: &[(&str, &str)]) ->
     .await
 }
 
+fn known_id(path: &str, group: Uuid, user: Uuid) -> Option<String> {
+    if [GROUP_PATH, GROUP_PREVIEW_PATH].contains(&path) {
+        Some(group.to_string())
+    } else if [USER_PATH, USER_PREVIEW_PATH].contains(&path) {
+        Some(user.to_string())
+    } else if path == METHOD_PATH {
+        Some(DEFAULT_METHOD_ID.to_owned())
+    } else {
+        None
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn every_admin_route_requires_an_admin_console_session() {
@@ -34,6 +49,12 @@ async fn every_admin_route_requires_an_admin_console_session() {
     let user = demoted(&h, "bob@own.test").await;
     let app = h.sign_in(ada, None).await.access;
     let bearer = format!("Bearer {app}");
+    let sales = groups::create(&h.pool, &h.scope, "Sales", GroupSource::Local)
+        .await
+        .unwrap();
+    auth_methods::ensure_default_password_method(&h.pool, &h.scope)
+        .await
+        .unwrap();
     let routes = permissions();
     assert!(routes.len() >= 15);
     for (method, path) in [
@@ -68,17 +89,33 @@ async fn every_admin_route_requires_an_admin_console_session() {
             assert_problem(&reply, StatusCode::FORBIDDEN, "csrf_invalid");
             assert_no_store(&reply);
         }
-        let reply = call(
-            &h,
-            permission,
-            &unsafe_headers(&console.cookie, Some(&console.csrf)),
+        let id = known_id(permission.path, sales.id, ada);
+        let path = match &id {
+            Some(id) => permission.path.replace("{id}", id),
+            None => permission.path.to_owned(),
+        };
+        let reply = send(
+            &h.router,
+            request(
+                permission.method.clone(),
+                &path,
+                &unsafe_headers(&console.cookie, Some(&console.csrf)),
+            ),
         )
         .await;
+        let missing = !path.contains('{') && reply.status == StatusCode::NOT_FOUND;
         assert!(
-            reply.status != StatusCode::UNAUTHORIZED && reply.status != StatusCode::FORBIDDEN,
+            ![
+                StatusCode::UNAUTHORIZED,
+                StatusCode::FORBIDDEN,
+                StatusCode::METHOD_NOT_ALLOWED,
+            ]
+            .contains(&reply.status)
+                && (!reply.status.is_server_error() || reply.status == StatusCode::NOT_IMPLEMENTED)
+                && !missing,
             "{} {}: {}",
             permission.method,
-            permission.path,
+            path,
             reply.summary()
         );
         if !reply.status.is_success() {
