@@ -272,7 +272,8 @@ kept in memory only.
   provenance. Server policy can pin a version range, pause auto-update, or point at a mirror.
 - **Revocation.** On sign-out, device or session revocation (event channel) or a 401 on profile fetch
   whose token refresh the server refuses with `invalid_grant`, the client unregisters provisioned
-  accounts, deletes their secrets from the OS store and drops the profile cache. A 401 that a successful
+  accounts, deletes their secrets from the OS store, drops the profile cache and deletes the local call history of
+  those accounts. A 401 that a successful
   refresh does not cure counts as the server being unavailable. Manual accounts are untouched.
 
 ## 4. Sign-in and accounts in the client

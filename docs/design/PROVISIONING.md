@@ -88,7 +88,8 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 Revocation preempts any request in flight. The wipe deletes the stored password of every account the
 sync knows (applied lines, recorded credentials, accounts of the cached profile), then removes every
 line from the engine (concurrently, each bounded by `ENGINE_REMOVE_TIMEOUT`), then deletes the cached
-profile and the credential records, and finally signs the session out locally, which forgets the
+profile, the credential records and the call history of the issuer's provisioned accounts (`CoreEvent::HistoryChanged`
+follows; manual accounts and other issuers keep theirs, see `HISTORY.md`), and finally signs the session out locally, which forgets the
 refresh token. The status becomes `Revoked` or `SignedOut` with `complete: false` when a password, a
 line or the cache could not be removed; records of passwords that could not be deleted stay so a later
 wipe finds them.
