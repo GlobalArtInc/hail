@@ -1,0 +1,16 @@
+services:
+  server:
+    environment:
+      HAIL_SECRETS_PREVIOUS_KEKS_FILES: /run/secrets/kek_previous
+    secrets:
+      - kek_previous
+
+  cli:
+    environment:
+      HAIL_SECRETS_PREVIOUS_KEKS_FILES: /run/secrets/kek_previous
+    secrets:
+      - kek_previous
+
+secrets:
+  kek_previous:
+    file: ${HAIL_SECRETS_DIR:?set HAIL_SECRETS_DIR to the directory made by deploy/make-secrets.sh}/kek_previous

@@ -1,0 +1,34 @@
+[Unit]
+Description=Hail server
+Requires=hail-postgres.service
+After=hail-postgres.service
+
+[Container]
+ContainerName=hail-server
+Image=docker.io/globalartltd/hail-server:CHANGE_ME_TO_A_RELEASE_TAG_OR_DIGEST
+Network=hail-backend.network
+Network=hail-edge.network
+PublishPort=127.0.0.1:8080:8080
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+EnvironmentFile=%h/.config/hail/server.env
+Environment=HAIL_DATABASE_URL_FILE=/run/secrets/database_url
+Environment=HAIL_SECRETS_KEK_FILE=/run/secrets/kek
+Environment=HAIL_LOG_FORMAT=json
+Secret=hail-database-url,type=mount,target=database_url,uid=65532,gid=65532,mode=0400
+Secret=hail-kek,type=mount,target=kek,uid=65532,gid=65532,mode=0400
+HealthCmd=["CMD", "/usr/local/bin/hail-server", "healthcheck"]
+HealthInterval=10s
+HealthTimeout=3s
+HealthRetries=3
+HealthStartPeriod=30s
+StopTimeout=45
+
+[Service]
+Restart=always
+TimeoutStartSec=180
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -187,6 +187,31 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/single-instance.sh target/debug/bundle/macos/Hail.app/Contents/MacOS/hail-desktop
 
+  deploy-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the compose provider
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet podman-compose==1.6.0
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "PODMAN_COMPOSE_PROVIDER=$RUNNER_TEMP/tools/bin/podman-compose" >> "$GITHUB_ENV"
+          sudo apt-get install --yes --no-install-recommends jq
+      - name: Check the deployment files
+        run: |
+          python3 scripts/check-deploy.py
+          deploy/test-make-secrets.sh
+      - name: Build the server image
+        run: podman build --format docker --file deploy/Containerfile.server --tag localhost/hail-server:ci .
+      - name: Compose up, admin init, discovery, password sign-in, shutdown
+        env:
+          HAIL_IMAGE: localhost/hail-server:ci
+        run: deploy/run-smoke.sh
+
   dco:
     runs-on: ubuntu-latest
     steps:

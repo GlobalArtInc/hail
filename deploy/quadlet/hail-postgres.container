@@ -1,0 +1,36 @@
+[Unit]
+Description=Hail PostgreSQL
+
+[Container]
+ContainerName=hail-postgres
+Image=docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+Network=hail-backend.network
+NetworkAlias=postgres
+Volume=hail-postgres.volume:/var/lib/postgresql/data
+Tmpfs=/tmp
+Tmpfs=/run/postgresql
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+AddCapability=CHOWN
+AddCapability=DAC_OVERRIDE
+AddCapability=FOWNER
+AddCapability=SETGID
+AddCapability=SETUID
+Environment=POSTGRES_USER=hail
+Environment=POSTGRES_DB=hail
+Environment=POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
+Secret=hail-postgres-password,type=mount,target=postgres_password,mode=0400
+HealthCmd=pg_isready --username hail --dbname hail
+HealthInterval=5s
+HealthTimeout=3s
+HealthRetries=20
+HealthStartPeriod=20s
+Notify=healthy
+
+[Service]
+Restart=always
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target
