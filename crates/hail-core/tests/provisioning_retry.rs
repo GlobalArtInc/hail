@@ -121,10 +121,9 @@ async fn a_client_error_that_is_no_refusal_keeps_the_line_and_its_password() {
     ])
     .await;
     lab.active(&["first", "second"]).await;
-    *lock(&lab.server.fake.profile) = profile(vec![
-        account("first", "pbx.example"),
-        account("second", "moved.example"),
-    ]);
+    let mut renamed = account("second", "pbx.example");
+    renamed["display_name"] = json!("Front desk");
+    *lock(&lab.server.fake.profile) = profile(vec![account("first", "pbx.example"), renamed]);
     script(&lab, 408, "body_timeout", None);
     lab.provisioning().sync_now().await.unwrap();
     assert_eq!(lab.engine.keys(), vec!["first", "second"]);
