@@ -222,6 +222,17 @@ check before audio starts runs on the engine thread at 8 kHz mono, so on a Bluet
 switch the profile once more and delay the start of the call, and a device that passes it may still
 fail to open with the call's own format (not measured yet); the choices are not persisted yet.
 
+Mute is per call and lives in the engine: `SipEngine::set_mute(call, muted)` sets baresip's mute flag
+on the call's audio stream on the engine thread. The source keeps running and the call keeps sending RTP
+with silent samples, so the peer sees no re-INVITE, DTMF still goes out, and hold and
+resume do not touch the flag. The flag belongs to the call's audio stream: it survives hold, resume, a
+re-INVITE that changes the codec and a capture device change, and it ends with the call; the next call
+starts unmuted. It can be set in any phase once the call has an audio stream (an incoming call can be
+muted before it is answered); a call without one yet answers `InvalidState`. Repeating the current value
+changes nothing; a change is reported once as `MuteChanged`, and the snapshot carries `muted` for every
+call. Like a device change, mute is applied even when the caller drops the reply. Frames the source
+captured just before the flag flipped may still go out (a few packets).
+
 **Why.** Least new native code before the first call; the modules are proven. A Rust-owned audio graph
 (needed for N-way mixing, recording taps, per-call effects) can replace the modules behind the same
 core API in stage 3 without UI changes.

@@ -46,6 +46,11 @@ pub enum EngineEvent {
         id: TransferId,
     },
     #[non_exhaustive]
+    MuteChanged {
+        call: CallId,
+        muted: bool,
+    },
+    #[non_exhaustive]
     AudioDeviceFailed {
         call: CallId,
         role: AudioRole,
@@ -166,6 +171,7 @@ pub struct CallSummary {
     pub started: SystemTime,
     pub local_hold: bool,
     pub remote_hold: bool,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
