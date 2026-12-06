@@ -84,6 +84,7 @@ Risk: **N** native/FFI, **C** concurrency/realtime, **S** security, **—** none
 | S12 | Internal directory search (users + extensions, trigram index) | S2 | Prefix and fuzzy search tests | — | coder |
 | S13a | Console shell: sign-in, layout, i18n, dev-mode banner, users and groups | S11b | Works against a seeded server; all strings are keys | — | coder-pro |
 | S13b | Console screens: SIP servers, accounts and assignments, methods, policies, devices, audit | S13a | Each screen creates, edits and deletes its entity end to end | — | coder-pro |
+| S13-embed | Console delivery: `console/dist` embedded in `hail-server` behind the `console-embed` feature and served under `/console/` with the index fallback, a strict CSP and cache headers; the server image builds the console | S13a, S14 | Image smoke: `/console/` answers the index, its script and stylesheet with their types; the console sign-in routes keep precedence; no path leaves the bundle | S | coder-opus |
 | S14 | Deployment: compose (server + Postgres), Quadlet units, deployment guide with the third-party components page; CI smoke test | S15 | CI: compose up, `admin init --email <name@domain.tld> --password-file`, discovery 200, password sign-in through `hail-cli` | — | coder-pro |
 | S15 | Bootstrap and dev mode (SERVER §4): `admin init`, random one-time password, `HAIL_DEV_MODE`, loopback guard, `HAIL_DEV_MODE_ALLOW_REMOTE`, audit event, discovery flag, production start-up guard | S6 | Tests: no account exists without `init` or dev mode; second `init` refuses; dev mode seeds `admin/admin` only on an empty database; non-loopback bind fails without the second flag; `dev_mode_enabled` audited at each start; discovery shows `dev_mode: true`; restart without dev mode refuses while `admin/admin` still verifies | S | coder-opus |
 
@@ -136,7 +137,7 @@ Risk: **N** native/FFI, **C** concurrency/realtime, **S** security, **—** none
 
 ### Order and acceptance
 
-Lanes after F1: **server** S1→S2→S3→S4→S5→S6→{S7, S15, S8, S10, S11a}→S9→S11b→S13a→S13b, S14 after S15;
+Lanes after F1: **server** S1→S2→S3→S4→S5→S6→{S7, S15, S8, S10, S11a}→S9→S11b→S13a→S13b, S14 after S15, S13-embed after S13a and S14;
 **engine** C3→C4→{C5, C9, C11} and X1 after C3; **client** C1→C2→C6 (needs S7)→C7→C8→C10→C12;
 **macOS** D1 after C1, then D2–D8. Critical path: F1→S1→S2→S3→S5→S6→S7→C6→C7→C12→T2.
 

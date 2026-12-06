@@ -66,7 +66,7 @@ header_value() {
 }
 
 check_console() {
-    local status asset policy
+    local status policy
     status="$(curl --silent --max-time 10 --dump-header "$work/console.headers" --output "$work/console.html" --write-out '%{http_code}' "$base/console/" || true)"
     [ "$status" = "200" ] || fail "GET /console/ answered ${status:-none}"
     grep -q '<div id="root"></div>' "$work/console.html" || fail "GET /console/ did not return the console index"
@@ -76,12 +76,19 @@ check_console() {
         "default-src 'self';"*"frame-ancestors 'none'"*) ;;
         *) fail "the console index has no strict content security policy" ;;
     esac
-    asset="$(grep -o '/console/assets/[A-Za-z0-9._-]*\.js' "$work/console.html" | head -n 1 || true)"
-    [ -n "$asset" ] || fail "the console index references no script"
+    check_console_asset js "text/javascript; charset=utf-8"
+    check_console_asset css "text/css; charset=utf-8"
+    echo "smoke: the console answers 200 with its index, script and stylesheet"
+}
+
+check_console_asset() {
+    local extension="$1" expected_type="$2" asset status
+    asset="$(grep -o "/console/assets/[A-Za-z0-9._-]*\\.$extension\"" "$work/console.html" | head -n 1 | tr -d '"' || true)"
+    [ -n "$asset" ] || fail "the console index references no .$extension file"
     status="$(curl --silent --max-time 10 --dump-header "$work/asset.headers" --output /dev/null --write-out '%{http_code}' "$base$asset" || true)"
     [ "$status" = "200" ] || fail "GET $asset answered ${status:-none}"
     [ "$(header_value "$work/asset.headers" cache-control)" = "public, max-age=31536000, immutable" ] || fail "$asset is not cached as immutable"
-    echo "smoke: the console answers 200 with its index and script"
+    [ "$(header_value "$work/asset.headers" content-type)" = "$expected_type" ] || fail "$asset is not served as $expected_type"
 }
 
 sign_in_with_curl() {

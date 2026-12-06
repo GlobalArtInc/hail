@@ -130,6 +130,22 @@ jobs:
       - name: licenses
         if: steps.packages.outputs.present == 'true'
         run: node scripts/check-npm-licenses.mjs
+      - name: console build
+        if: steps.packages.outputs.present == 'true'
+        run: pnpm --filter @hail/console build
+      - name: Install toolchain
+        if: steps.packages.outputs.present == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.packages.outputs.present == 'true'
+        with:
+          key: console-embed
+      - name: embedded console clippy
+        if: steps.packages.outputs.present == 'true'
+        run: cargo clippy -p hail-server --all-targets --locked --features console-embed -- -D warnings
+      - name: embedded console test
+        if: steps.packages.outputs.present == 'true'
+        run: cargo test -p hail-server --locked --features console-embed --lib --test console_spa --test console_mount --test landing
 
   desktop:
     runs-on: ubuntu-latest
