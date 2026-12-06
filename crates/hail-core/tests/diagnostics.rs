@@ -6,7 +6,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::TempDir;
 use hail_core::diagnostics::{
-    BundleInfo, DiagnosticsError, LOG_FILE, NumberPolicy, ROTATED_LOG_FILE, SipDirection,
+    BundleInfo, DiagnosticsError, LOG_FILE, MAX_BUNDLE_BYTES, NumberPolicy, ROTATED_LOG_FILE,
+    SipDirection,
 };
 use hail_core::{Core, CoreConfig};
 use tracing::Level;
@@ -187,5 +188,32 @@ async fn bundle_is_written_only_to_a_new_tar_file_at_a_plain_absolute_path() {
         DiagnosticsError::Io { .. }
     ));
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep me");
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn export_of_logs_larger_than_the_bundle_limit_stays_within_eight_mebibytes() {
+    let dir = TempDir::new();
+    let core = Core::start(CoreConfig::new(dir.path())).unwrap();
+    let diagnostics = core.diagnostics();
+    std::fs::create_dir_all(diagnostics.log_dir()).unwrap();
+    let line = "ordinary call event line kept for the bundle size check\n";
+    let log = line.repeat(MAX_BUNDLE_BYTES / line.len() + 4096);
+    std::fs::write(diagnostics.log_dir().join(LOG_FILE), &log).unwrap();
+    let destination = dir.path().join("large.tar");
+
+    let summary = diagnostics
+        .export_bundle(&BundleInfo::new("0.1.0"), &destination)
+        .await
+        .unwrap();
+
+    let written = std::fs::metadata(&destination).unwrap().len();
+    assert!(summary.logs_truncated);
+    assert_eq!(written, summary.bytes);
+    assert!(written <= MAX_BUNDLE_BYTES as u64, "{written} bytes");
+    assert!(
+        written > (MAX_BUNDLE_BYTES - 64 * 1024) as u64,
+        "{written} bytes"
+    );
     core.shutdown().await.unwrap();
 }

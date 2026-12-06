@@ -81,10 +81,11 @@ fn canonical(byte: u8) -> u8 {
     }
 }
 
-fn base64_run(b: &[u8], start: usize, clean: &mut Vec<u8>) -> usize {
+fn base64_run(b: &[u8], start: usize, clean: &mut Vec<u8>) -> (usize, usize) {
     clean.clear();
     let mut i = start;
     let mut end = start;
+    let mut resume = start;
     while i < b.len() {
         if is_base64_byte(b[i]) {
             clean.push(canonical(b[i]));
@@ -106,12 +107,13 @@ fn base64_run(b: &[u8], start: usize, clean: &mut Vec<u8>) -> usize {
             i = after;
             continue;
         }
+        resume = after;
         break;
     }
     while b.get(end) == Some(&b'=') {
         end += 1;
     }
-    end
+    (end, resume.max(end))
 }
 
 fn decodes_to_secret(clean: &[u8], depth: u8) -> bool {
@@ -140,10 +142,11 @@ pub(super) fn base64_runs(text: &str, depth: u8, out: &mut Vec<Range<usize>>) {
             continue;
         }
         let start = i;
-        i = base64_run(b, start, &mut clean);
+        let (end, resume) = base64_run(b, start, &mut clean);
         if clean.len() >= MIN_BASE64_RUN && decodes_to_secret(&clean, depth) {
-            out.push(start..i);
+            out.push(start..end);
         }
+        i = resume;
     }
 }
 
