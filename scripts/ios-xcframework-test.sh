@@ -64,11 +64,11 @@ case "$tool" in
       esac
     done
     cat "${inputs[@]}" >"$out" ;;
-  lipo) echo arm64 ;;
+  lipo) echo "${HAIL_STUB_ARCHS:-arm64}" ;;
   otool)
     if [ "$(slice_id "$2")" = ios-arm64-simulator ]; then platform=7; else platform=2; fi
-    printf '      cmd LC_BUILD_VERSION\n platform %s\n' "$platform" ;;
-  nm) grep -o '_[A-Za-z0-9_]*' "$2" | sort -u | sed 's/^/0000000000000000 T /' ;;
+    printf '      cmd LC_BUILD_VERSION\n platform %s\n' "${HAIL_STUB_PLATFORM:-$platform}" ;;
+  nm) grep -o '_[A-Za-z0-9_]*' "$2" | sort -u | grep -vxF "${HAIL_STUB_DROP_SYMBOL:-}" | sed 's/^/0000000000000000 T /' ;;
   xcodebuild)
     output=""
     libraries=()
@@ -151,6 +151,37 @@ test_incomplete_xcframework_fails() {
   [ ! -e "$root/repo/spikes/ios-callkit/Frameworks/HailBaresip.xcframework" ] || fail incomplete "an incomplete xcframework was written"
 }
 
+expect_rejected_slice() {
+  local name="$1" message="$2" root="$work/$1"
+  shift 2
+  new_repo "$root"
+  if run_script "$root" "$@"; then
+    fail "$name" "script exited 0 for $*"
+  fi
+  awk -v m="$message" 'length($0) >= length(m) && substr($0, length($0) - length(m) + 1) == m { found = 1 } END { exit !found }' "$root/stderr" ||
+    fail "$name" "no error line ends with '$message': $(tail -n 1 "$root/stderr")"
+  [ ! -e "$root/repo/spikes/ios-callkit/Frameworks/HailBaresip.xcframework" ] || fail "$name" "an xcframework was written"
+}
+
+test_wrong_architecture_fails() {
+  expect_rejected_slice wrong-arch "has architectures 'arm64 x86_64', expected arm64" HAIL_STUB_ARCHS="arm64 x86_64"
+}
+
+test_simulator_slice_with_the_device_platform_fails() {
+  expect_rejected_slice wrong-platform "has platforms '2 ', not the ones of aarch64-apple-ios-sim" HAIL_STUB_PLATFORM=2
+}
+
+test_device_slice_with_the_catalyst_platform_fails() {
+  expect_rejected_slice catalyst-platform "has platforms '6 ', not the ones of aarch64-apple-ios" HAIL_STUB_PLATFORM=6
+}
+
+test_each_missing_required_symbol_fails() {
+  local symbol
+  for symbol in _baresip_init _mod_table _exports_audiounit _re_main _SSL_CTX_new _opus_encoder_create _g722_encoder_new; do
+    expect_rejected_slice "missing$symbol" "does not define $symbol" HAIL_STUB_DROP_SYMBOL="$symbol"
+  done
+}
+
 test_refuses_output_that_git_tracks() {
   local root="$work/unignored"
   new_repo "$root"
@@ -164,6 +195,10 @@ test_refuses_output_that_git_tracks() {
 test_builds_both_slices_into_an_ignored_directory
 test_missing_simulator_sdk_fails
 test_incomplete_xcframework_fails
+test_wrong_architecture_fails
+test_simulator_slice_with_the_device_platform_fails
+test_device_slice_with_the_catalyst_platform_fails
+test_each_missing_required_symbol_fails
 test_refuses_output_that_git_tracks
 
 if [ "$failures" -ne 0 ]; then
