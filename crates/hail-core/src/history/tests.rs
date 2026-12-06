@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::auth::{Clock, ManualClock};
 use crate::call_model::{AccountRef, CallId, CallRecord, Direction, EndReason};
-use crate::events::{CoreEvent, EventBus};
+use crate::events::{CoreEvent, EventBus, EventSubscription};
 use crate::history::{
     CallTiming, History, HistoryAccount, HistoryCursor, HistoryError, HistoryKind, HistoryLimits,
     HistoryQuery, NewEntry,
@@ -86,6 +86,12 @@ fn timing(lab: &Lab) -> CallTiming {
     }
 }
 
+async fn next_event(events: &mut EventSubscription) -> Option<CoreEvent> {
+    tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("no event arrived")
+}
+
 async fn all(history: &History) -> Vec<crate::history::Entry> {
     history
         .page(HistoryQuery::first(200))
@@ -139,15 +145,18 @@ async fn answered_missed_and_outgoing_calls_are_recorded_with_their_kind() {
 async fn a_repeated_end_of_the_same_call_is_recorded_once() {
     let lab = lab(HistoryLimits::default());
     let mut events = lab.bus.subscribe().unwrap();
-    assert_eq!(events.recv().await, Some(CoreEvent::Started));
+    assert_eq!(next_event(&mut events).await, Some(CoreEvent::Started));
     let started = at(&lab, Duration::from_secs(60));
     assert!(lab.history.record(entry(5, "100", started)).await.unwrap());
     assert!(!lab.history.record(entry(5, "100", started)).await.unwrap());
     assert!(!lab.history.record(entry(5, "200", started)).await.unwrap());
     assert_eq!(all(&lab.history).await.len(), 1);
-    assert_eq!(events.recv().await, Some(CoreEvent::HistoryChanged));
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(CoreEvent::HistoryChanged)
+    );
     lab.bus.close();
-    assert_eq!(events.recv().await, None);
+    assert_eq!(next_event(&mut events).await, None);
 }
 
 #[tokio::test]
@@ -228,7 +237,7 @@ async fn pages_follow_the_cursor_without_gaps_or_repeats_across_equal_start_time
     }
     let mut seen = Vec::new();
     let mut after: Option<HistoryCursor> = None;
-    loop {
+    for _ in 0..20 {
         let page = lab
             .history
             .page(HistoryQuery {
@@ -244,6 +253,7 @@ async fn pages_follow_the_cursor_without_gaps_or_repeats_across_equal_start_time
             None => break,
         }
     }
+    assert!(seen.len() <= 8, "the paging does not end: {seen:?}");
     let mut unique = seen.clone();
     unique.sort();
     unique.dedup();

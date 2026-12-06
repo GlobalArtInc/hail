@@ -1,3 +1,4 @@
+mod flight;
 mod limiter;
 mod query;
 mod wire;
@@ -11,11 +12,11 @@ use hail_proto::Secret;
 use hail_proto::problem::Problem;
 use reqwest::StatusCode;
 use thiserror::Error;
-use tokio::sync::watch;
 use url::Url;
 
 use crate::auth::http::Reply;
 use crate::auth::{AuthError, Clock, Session};
+use crate::directory::flight::{Flights, Superseded};
 use crate::directory::limiter::Limiter;
 use crate::directory::query::Checked;
 use crate::directory::wire::WirePage;
@@ -68,8 +69,7 @@ struct Inner {
     session: Session,
     url: Url,
     clock: Arc<dyn Clock>,
-    generation: watch::Sender<u64>,
-    gate: tokio::sync::Mutex<()>,
+    flights: Flights,
     limiter: Mutex<Limiter>,
 }
 
@@ -99,8 +99,7 @@ impl Directory {
                 session,
                 url,
                 clock,
-                generation: watch::Sender::new(0),
-                gate: tokio::sync::Mutex::new(()),
+                flights: Flights::new(),
                 limiter: Mutex::new(Limiter::default()),
             }),
         })
@@ -108,26 +107,11 @@ impl Directory {
 
     pub async fn search(&self, query: DirectoryQuery) -> Result<DirectoryPage, DirectoryError> {
         let checked = query.checked()?;
-        let mut mine = 0;
-        self.inner.generation.send_modify(|generation| {
-            *generation = generation.wrapping_add(1);
-            mine = *generation;
-        });
-        let mut watcher = self.inner.generation.subscribe();
-        let run = async {
-            let _single_flight = self.inner.gate.lock().await;
-            self.inner.fetch(&checked).await
-        };
-        tokio::select! {
-            biased;
-            () = replaced(&mut watcher, mine) => Err(DirectoryError::Superseded),
-            outcome = run => outcome,
+        match self.inner.flights.run(self.inner.fetch(&checked)).await {
+            Ok(outcome) => outcome,
+            Err(Superseded) => Err(DirectoryError::Superseded),
         }
     }
-}
-
-async fn replaced(watcher: &mut watch::Receiver<u64>, mine: u64) {
-    let _ = watcher.wait_for(|generation| *generation != mine).await;
 }
 
 fn classify(status: StatusCode, body: &[u8]) -> DirectoryError {
