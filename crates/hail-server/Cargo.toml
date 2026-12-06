@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+console-embed = ["dep:include_dir"]
+
 [dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 anyhow = "1.0.105"
@@ -17,6 +20,7 @@ getrandom = "0.4.3"
 hail-proto = { path = "../hail-proto" }
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
+include_dir = { version = "0.7.4", optional = true }
 log = "0.4.35"
 prometheus = { version = "0.14.0", default-features = false }
 ring = "0.17.14"

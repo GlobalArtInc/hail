@@ -20,6 +20,7 @@ use crate::events::{self, Events};
 use crate::landing;
 use crate::metrics::Metrics;
 use crate::oauth::{self, OAuthState};
+use crate::spa::{self, Assets};
 use crate::tokens::TokenMetrics;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -135,7 +136,8 @@ fn base_routes(serve_metrics: bool) -> Router<AppState> {
         .route(landing::LANDING_PATH, get(landing::landing))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route(discovery::DISCOVERY_PATH, get(discovery::discovery));
+        .route(discovery::DISCOVERY_PATH, get(discovery::discovery))
+        .merge(spa::routes(Assets::embedded()));
     if serve_metrics {
         router.route(METRICS_PATH, get(metrics))
     } else {
