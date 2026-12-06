@@ -51,6 +51,7 @@ async fn a_password_without_its_account_is_deleted_in_the_same_request() {
 
     let url = path(ACCOUNTS, &account);
     let change = account_body(&server, "1001", SECOND);
+    a.faulty.fail_put.store(true, Ordering::SeqCst);
     let stale = a
         .call(Method::PUT, &url, Some(&change), Some("\"old\""), None)
         .await;
@@ -59,11 +60,21 @@ async fn a_password_without_its_account_is_deleted_in_the_same_request() {
         StatusCode::PRECONDITION_FAILED,
         "precondition_failed",
     );
+    let missing = format!("{ACCOUNTS}/{}", Uuid::now_v7());
+    let gone = a
+        .call(
+            Method::PUT,
+            &missing,
+            Some(&change),
+            account["etag"].as_str(),
+            None,
+        )
+        .await;
+    assert_problem(&gone, StatusCode::NOT_FOUND, "not_found");
     assert_eq!(a.secrets().await, 1);
     assert_eq!(a.secret_ref(&account).await.unwrap(), reference);
     assert_eq!(a.stored_password(&reference).await, FIRST);
 
-    a.faulty.fail_put.store(true, Ordering::SeqCst);
     let reply = a
         .call(
             Method::POST,

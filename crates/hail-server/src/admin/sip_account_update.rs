@@ -71,6 +71,9 @@ async fn replace_in(
     mut input: AccountInput,
 ) -> Response {
     let scope = call.scope();
+    if let Err(refusal) = current(call, id, &given).await {
+        return call.finish(Err(refusal));
+    }
     let mut fresh = None;
     if let (Some(password), Some(secrets)) = (input.password.take(), secrets.as_ref()) {
         let stored =
@@ -108,6 +111,18 @@ async fn replace_in(
             }
             call.finish(Err(refusal))
         }
+    }
+}
+
+async fn current(call: &Call, id: Uuid, given: &str) -> Result<(), Refusal> {
+    let revision = sip_admin_accounts::revision(call.state.tokens.pool(), call.scope(), id)
+        .await
+        .doing("read a SIP account revision")?
+        .ok_or(Refusal::Problem(Problem::not_found()))?;
+    if matches(given, &account_etag(id, revision)) {
+        Ok(())
+    } else {
+        Err(Refusal::Problem(Problem::precondition_failed()))
     }
 }
 

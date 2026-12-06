@@ -73,6 +73,12 @@ async fn admin_sip_statements_never_reach_another_organisation() {
             .is_none()
     );
     assert!(
+        sip_admin_accounts::revision(&pool, &scope, f.account)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
         sip_admin_accounts::lock(&pool, &scope, f.account)
             .await
             .unwrap()

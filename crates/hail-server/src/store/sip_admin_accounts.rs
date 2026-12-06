@@ -168,6 +168,20 @@ pub async fn find<'c>(
     row.as_ref().map(AdminAccountRow::from_row).transpose()
 }
 
+pub async fn revision<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<i64>, StoreError> {
+    let revision =
+        sqlx::query_scalar("select revision from sip_account where org_id = $1 and id = $2")
+            .bind(scope.org_id())
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    Ok(revision)
+}
+
 pub async fn lock<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
