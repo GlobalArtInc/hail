@@ -243,8 +243,10 @@ kept in memory only.
   detected secret spans the cut. Dropping the export future before the write finishes removes the
   file; a crash mid-write may leave a truncated `.tar` whose content is already redacted. Known
   gaps: a `Negotiate` token in a Debug-printed header struct, XML-escaped elements such as
-  `&lt;password&gt;`, and a secret element whose value sits in a nested child element are not
-  hidden. SIP traces are off by default and auto-expire after 24 hours.
+  `&lt;password&gt;`, a secret element whose value sits in a nested child element, the second
+  field of a two-field `Basic(user, password)` tuple, a name right after an escaped control
+  character other than a line break or tab (such as `\f` or `\0`), and URL userinfo longer than
+  1 KiB are not hidden. SIP traces are off by default and auto-expire after 24 hours.
 - **Updates.** macOS: Tauri updater with Ed25519-signed manifests, plus Apple notarisation; Windows
   Authenticode, signed deb/rpm repositories and Flatpak in stage 3. Releases carry SBOMs and Sigstore
   provenance. Server policy can pin a version range, pause auto-update, or point at a mirror.
