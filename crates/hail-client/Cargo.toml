@@ -1,0 +1,22 @@
+[package]
+name = "hail-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+hail-core = { path = "../hail-core" }
+hail-proto = { path = "../hail-proto" }
+hail-sip = { path = "../hail-sip" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+url = "2"

@@ -1,0 +1,45 @@
+{
+  "rev": 13,
+  "slice": "accounts",
+  "type": "slice",
+  "value": [
+    {
+      "address": "sip:alice@pbx.example.org",
+      "authUser": "alice",
+      "id": "line-1",
+      "kind": "provisioned",
+      "label": "Office",
+      "locked": true,
+      "manual": null,
+      "status": "registered"
+    },
+    {
+      "address": "sip:alice@home.example",
+      "authUser": null,
+      "id": "9f1c2a7d0b3e4f5a6b7c8d9e0f1a2b3c",
+      "kind": "manual",
+      "label": "Home PBX",
+      "locked": false,
+      "manual": {
+        "authUser": null,
+        "displayName": "Alice",
+        "domain": "home.example",
+        "port": 5061,
+        "srtp": "required",
+        "transport": "tls",
+        "username": "alice"
+      },
+      "status": "waiting_network"
+    },
+    {
+      "address": "",
+      "authUser": null,
+      "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "kind": "manual",
+      "label": "",
+      "locked": false,
+      "manual": null,
+      "status": "off_by_policy"
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+use hail_client::wire::{
+    AccountKind, AccountStatusWire, AccountWire, AudioWire, ChallengeWire, ChoiceOptionWire,
+    CoreStatus, CoreWire, DeviceWire, DiagnosticsWire, FieldKind, FieldWire, HistoryWire,
+    ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire, SecretBackendWire,
+    SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInStep, SignInWire, StepErrorWire,
+    WireState,
+};
+use hail_proto::profile::{Srtp, Transport};
+
+fn text(value: &str) -> String {
+    value.to_owned()
+}
+
+pub fn first_run_state() -> WireState {
+    WireState {
+        core: CoreWire {
+            status: CoreStatus::Running,
+            data_dir_ready: true,
+        },
+        secret_store: SecretStoreWire {
+            backend: SecretBackendWire::Ephemeral,
+            reason: Some(text("missing_entitlement")),
+        },
+        session: SessionWire::none(),
+        sign_in: SignInWire::default(),
+        accounts: Vec::new(),
+        manual_policy: ManualPolicyWire::Allow,
+        calls: Vec::new(),
+        do_not_disturb: false,
+        audio: AudioWire::unavailable(),
+        diagnostics: DiagnosticsWire::default(),
+        history: HistoryWire {
+            rev: 0,
+            seen_until_ms: 0,
+        },
+    }
+}
+
+pub fn accounts() -> Vec<AccountWire> {
+    vec![
+        AccountWire {
+            id: text("line-1"),
+            kind: AccountKind::Provisioned,
+            label: text("Office"),
+            address: text("sip:alice@pbx.example.org"),
+            auth_user: Some(text("alice")),
+            locked: true,
+            status: AccountStatusWire::Registered,
+            manual: None,
+        },
+        AccountWire {
+            id: text("9f1c2a7d0b3e4f5a6b7c8d9e0f1a2b3c"),
+            kind: AccountKind::Manual,
+            label: text("Home PBX"),
+            address: text("sip:alice@home.example"),
+            auth_user: None,
+            locked: false,
+            status: AccountStatusWire::WaitingNetwork,
+            manual: Some(ManualDetailsWire {
+                display_name: Some(text("Alice")),
+                username: text("alice"),
+                auth_user: None,
+                domain: text("home.example"),
+                port: Some(5061),
+                transport: Transport::Tls,
+                srtp: Srtp::Required,
+            }),
+        },
+        AccountWire {
+            id: text("0a1b2c3d4e5f60718293a4b5c6d7e8f9"),
+            kind: AccountKind::Manual,
+            label: String::new(),
+            address: String::new(),
+            auth_user: None,
+            locked: false,
+            status: AccountStatusWire::OffByPolicy,
+            manual: None,
+        },
+    ]
+}
+
+pub fn sample_state() -> WireState {
+    WireState {
+        secret_store: SecretStoreWire {
+            backend: SecretBackendWire::LoginKeychain,
+            reason: None,
+        },
+        session: SessionWire {
+            kind: SessionKind::SignedIn,
+            revoked: false,
+            server: Some(ServerWire {
+                domain: text("hail.example.org"),
+                name: text("Example Org"),
+                dev_mode: true,
+            }),
+            reachable: false,
+        },
+        accounts: accounts(),
+        manual_policy: ManualPolicyWire::AllowDomains,
+        audio: AudioWire {
+            available: true,
+            inputs: vec![DeviceWire {
+                id: text("mic"),
+                name: text("Desk Microphone"),
+            }],
+            outputs: vec![DeviceWire {
+                id: text("speakers"),
+                name: text("Desk Speakers"),
+            }],
+            capture: RoleWire {
+                choice: text("default"),
+                active: Some(text("mic")),
+            },
+            playback: RoleWire {
+                choice: text("speakers"),
+                active: Some(text("speakers")),
+            },
+            ring: RoleWire::default(),
+        },
+        history: HistoryWire {
+            rev: 3,
+            seen_until_ms: 1_765_000_000_000,
+        },
+        ..first_run_state()
+    }
+}
+
+fn field(name: &str, label: &str, kind: FieldKind, required: bool) -> FieldWire {
+    FieldWire {
+        name: text(name),
+        label: text(label),
+        kind,
+        required,
+        options: None,
+    }
+}
+
+pub fn challenge_sign_in() -> SignInWire {
+    SignInWire {
+        step: SignInStep::Challenge,
+        address: text("alice@example.org"),
+        domain: Some(text("hail.example.org")),
+        organisation: Some(text("Example Org")),
+        methods: vec![
+            MethodWire {
+                id: text("password"),
+                label: text("Password"),
+                kind: MethodKind::Challenge,
+            },
+            MethodWire {
+                id: text("sso"),
+                label: text("Company SSO"),
+                kind: MethodKind::Browser,
+            },
+            MethodWire {
+                id: text("kerberos"),
+                label: text("Kerberos"),
+                kind: MethodKind::Unsupported,
+            },
+        ],
+        challenge: Some(ChallengeWire {
+            step_id: text("step-2"),
+            message: Some(text("Enter the code from your app")),
+            error: Some(StepErrorWire {
+                code: text("invalid_code"),
+                message: text("The code is not valid"),
+            }),
+            fields: vec![
+                field("username", "Email", FieldKind::Text, true),
+                field("password", "Password", FieldKind::Secret, true),
+                field("code", "One-time code", FieldKind::Otp, false),
+                FieldWire {
+                    options: Some(vec![ChoiceOptionWire {
+                        value: text("sales"),
+                        label: text("Sales"),
+                    }]),
+                    ..field("team", "Team", FieldKind::Choice, true)
+                },
+            ],
+        }),
+        failure: None,
+        required_version: None,
+        busy: true,
+    }
+}

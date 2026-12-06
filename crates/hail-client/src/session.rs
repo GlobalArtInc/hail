@@ -1,0 +1,95 @@
+use std::sync::Arc;
+
+use hail_core::auth::{AuthClient, SecretKey, SecretKind, SecretStore, Server, Session};
+use hail_core::{PlainSettings, SettingValue};
+use hail_proto::discovery::Issuer;
+
+pub const SESSION_ISSUER_SETTING: &str = "session.issuer";
+
+pub(crate) enum Stored {
+    None,
+    Issuer(Issuer),
+    Unreadable,
+}
+
+pub(crate) enum Restored {
+    NoSession,
+    Session { session: Session, server: Server },
+    Unreachable,
+}
+
+pub(crate) async fn stored(settings: &PlainSettings) -> Stored {
+    match settings.get(SESSION_ISSUER_SETTING).await {
+        Ok(None) => Stored::None,
+        Ok(Some(SettingValue::Text(text))) => match text.parse::<Issuer>() {
+            Ok(issuer) => Stored::Issuer(issuer),
+            Err(_) => {
+                tracing::warn!("the issuer of the stored session is not valid; it is ignored");
+                Stored::None
+            }
+        },
+        Ok(Some(_)) => {
+            tracing::warn!("the issuer of the stored session is not text; it is ignored");
+            Stored::None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the stored session could not be read");
+            Stored::Unreadable
+        }
+    }
+}
+
+pub(crate) async fn reload(
+    settings: PlainSettings,
+    secrets: Arc<dyn SecretStore>,
+    auth: AuthClient,
+) -> Restored {
+    match stored(&settings).await {
+        Stored::None => Restored::NoSession,
+        Stored::Unreadable => Restored::Unreachable,
+        Stored::Issuer(issuer) => restore(issuer, secrets, auth).await,
+    }
+}
+
+pub(crate) async fn restore(
+    issuer: Issuer,
+    secrets: Arc<dyn SecretStore>,
+    auth: AuthClient,
+) -> Restored {
+    let key = SecretKey::new(SecretKind::RefreshToken, &issuer);
+    let stored =
+        tokio::task::spawn_blocking(move || secrets.load(&key).map(|token| token.is_some())).await;
+    match stored {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => return Restored::NoSession,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "the stored session could not be read from the secret store");
+            return Restored::Unreachable;
+        }
+        Err(_) => {
+            tracing::warn!("the secret store task stopped while the session was restored");
+            return Restored::Unreachable;
+        }
+    }
+    let server = match auth.discover(issuer.as_str()).await {
+        Ok(server) => server,
+        Err(error) => {
+            tracing::warn!(%error, "the server of the stored session could not be reached");
+            return Restored::Unreachable;
+        }
+    };
+    if server.issuer().as_str() != issuer.as_str() {
+        tracing::warn!(
+            "the server names another issuer than the stored session; it is not restored"
+        );
+        return Restored::Unreachable;
+    }
+    match auth.restore(&server).await {
+        Ok(Some(session)) => Restored::Session { session, server },
+        Ok(None) => Restored::NoSession,
+        Err(error) => {
+            tracing::warn!(%error, "the stored session could not be restored");
+            Restored::Unreachable
+        }
+    }
+}

@@ -1,0 +1,153 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use hail_core::provisioning::{AccountEngine, Provisioning, ProvisioningStatus};
+use serde_json::Value;
+
+use super::{Actor, Binding, Reply, SessionState, Work};
+use crate::error::ErrorCode;
+use crate::session::{self, Restored, Stored};
+use crate::wire::{ServerWire, SessionKind, SessionWire};
+
+impl Actor {
+    pub(super) fn begin(&mut self, stored: Stored) {
+        match stored {
+            Stored::None => self.standalone(),
+            Stored::Unreadable => self.session = SessionState::Unrestored,
+            Stored::Issuer(issuer) => {
+                let secrets = Arc::clone(&self.secrets);
+                let auth = self.auth.clone();
+                self.restoring(session::restore(issuer, secrets, auth));
+            }
+        }
+    }
+
+    pub(super) fn retry_restore(&mut self, reply: Reply) {
+        self.restore_waiters.push(reply);
+        if self.restore.is_some() {
+            return;
+        }
+        let settings = self.core.settings();
+        let secrets = Arc::clone(&self.secrets);
+        let auth = self.auth.clone();
+        self.restoring(session::reload(settings, secrets, auth));
+        self.refresh();
+    }
+
+    fn restoring(&mut self, restore: impl Future<Output = Restored> + Send + 'static) {
+        self.session = SessionState::Restoring;
+        let handle = self
+            .work
+            .spawn(async move { Work::Restored(restore.await) });
+        self.restore = Some(handle.id());
+    }
+
+    pub(super) fn restore_ended(&mut self, restored: Option<Restored>) {
+        self.restore = None;
+        let outcome = match restored {
+            Some(restored) => self.restored(restored),
+            None => {
+                self.session = SessionState::Unrestored;
+                Err(ErrorCode::Failed)
+            }
+        };
+        self.refresh();
+        for reply in std::mem::take(&mut self.restore_waiters) {
+            self.spawn_bound(reply, std::future::ready(outcome.clone()));
+        }
+    }
+
+    fn standalone(&mut self) {
+        self.session = SessionState::None;
+        let manual = Arc::clone(&self.manual);
+        self.bind(async move {
+            if let Err(error) = manual.standalone().await {
+                tracing::warn!(%error, "manual accounts could not be enabled without a session");
+            }
+        });
+    }
+
+    pub(super) fn bind(&mut self, binding: impl Future<Output = ()> + Send + 'static) {
+        self.bindings.send_modify(|running| *running += 1);
+        let done = Binding(self.bindings.clone());
+        self.work.spawn(async move {
+            binding.await;
+            drop(done);
+            Work::Bound
+        });
+    }
+
+    fn restored(&mut self, restored: Restored) -> Result<Value, ErrorCode> {
+        let (session, server) = match restored {
+            Restored::NoSession => {
+                self.standalone();
+                return Ok(Value::Null);
+            }
+            Restored::Unreachable => {
+                self.session = SessionState::Unrestored;
+                return Err(ErrorCode::Failed);
+            }
+            Restored::Session { session, server } => (session, server),
+        };
+        let wire = ServerWire {
+            domain: server.domain().to_owned(),
+            name: server.name().to_owned(),
+            dev_mode: server.dev_mode(),
+        };
+        let engine: Arc<dyn AccountEngine> = self.lines.clone();
+        match Provisioning::start(
+            &self.core,
+            session,
+            engine,
+            self.provisioning_config.clone(),
+        ) {
+            Ok(provisioning) => {
+                let provisioning = Arc::new(provisioning);
+                let manual = Arc::clone(&self.manual);
+                let followed = Arc::clone(&provisioning);
+                self.bind(async move {
+                    if let Err(error) = manual.follow(&followed).await {
+                        tracing::warn!(%error, "manual accounts could not follow the session");
+                    }
+                });
+                self.provisioning = Some(provisioning);
+                self.session = SessionState::Restored(wire);
+                Ok(Value::Null)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "provisioning did not start for the stored session");
+                self.session = SessionState::Unrestored;
+                Err(ErrorCode::Failed)
+            }
+        }
+    }
+
+    pub(super) fn session_wire(&self) -> SessionWire {
+        match &self.session {
+            SessionState::None => SessionWire::none(),
+            SessionState::Restoring => signed_in(None, true, false),
+            SessionState::Unrestored => signed_in(None, false, false),
+            SessionState::Restored(server) => {
+                let status = self
+                    .provisioning
+                    .as_ref()
+                    .map(|provisioning| provisioning.snapshot().status);
+                let reachable = !matches!(
+                    status,
+                    Some(ProvisioningStatus::Offline | ProvisioningStatus::GraceExpired)
+                );
+                let revoked = matches!(status, Some(ProvisioningStatus::Revoked { .. }));
+                signed_in(Some(server.clone()), reachable, revoked)
+            }
+        }
+    }
+}
+
+fn signed_in(server: Option<ServerWire>, reachable: bool, revoked: bool) -> SessionWire {
+    SessionWire {
+        kind: SessionKind::SignedIn,
+        revoked,
+        server,
+        reachable,
+    }
+}

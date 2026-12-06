@@ -1,0 +1,141 @@
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use hail_client::engine::{
+    EngineAccount, EngineSignal, EngineView, LineRegistration, PortFuture, SignalFuture, SipEvents,
+    SipPort, StartEngine, StartedEngine, StopFuture,
+};
+use hail_sip::{AccountConfig, AudioDevice, AudioRole, EngineError};
+use tokio::sync::{mpsc, watch};
+
+pub enum FakeSignal {
+    Signal(EngineSignal),
+    Panic,
+}
+
+pub struct FakePort {
+    next: AtomicU64,
+    pub registered: Mutex<Vec<(EngineAccount, String)>>,
+    pub configs: Mutex<Vec<String>>,
+    pub routes: Mutex<Vec<(AudioRole, AudioDevice)>>,
+    pub snapshots: AtomicU64,
+    pub stopped: AtomicBool,
+    pub hold: watch::Sender<bool>,
+    signals: mpsc::UnboundedSender<FakeSignal>,
+}
+
+impl FakePort {
+    pub fn signal(&self, signal: EngineSignal) {
+        let _ = self.signals.send(FakeSignal::Signal(signal));
+    }
+
+    pub fn panic_events(&self) {
+        let _ = self.signals.send(FakeSignal::Panic);
+    }
+}
+
+impl SipPort for FakePort {
+    fn register(&self, config: AccountConfig) -> PortFuture<'_, EngineAccount> {
+        Box::pin(async move {
+            let mut open = self.hold.subscribe();
+            let _ = open.wait_for(|held| !held).await;
+            let account = EngineAccount(self.next.fetch_add(1, Ordering::SeqCst) + 1);
+            self.configs.lock().unwrap().push(format!("{config:?}"));
+            self.registered
+                .lock()
+                .unwrap()
+                .push((account, config.aor.clone()));
+            self.signal(EngineSignal::Registration {
+                account,
+                state: LineRegistration::Registered,
+            });
+            Ok(account)
+        })
+    }
+
+    fn update(&self, _: EngineAccount, config: AccountConfig) -> PortFuture<'_, ()> {
+        Box::pin(async move {
+            self.configs.lock().unwrap().push(format!("{config:?}"));
+            Ok(())
+        })
+    }
+
+    fn unregister(&self, account: EngineAccount) -> PortFuture<'_, ()> {
+        Box::pin(async move {
+            self.registered
+                .lock()
+                .unwrap()
+                .retain(|(registered, _)| *registered != account);
+            Ok(())
+        })
+    }
+
+    fn route_audio(&self, role: AudioRole, device: &AudioDevice) -> Result<(), EngineError> {
+        self.routes.lock().unwrap().push((role, device.clone()));
+        Ok(())
+    }
+
+    fn snapshot(&self) -> PortFuture<'_, EngineView> {
+        Box::pin(async move {
+            self.snapshots.fetch_add(1, Ordering::SeqCst);
+            Ok(EngineView {
+                accounts: self
+                    .registered
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(account, _)| (*account, Some(LineRegistration::Registered)))
+                    .collect(),
+            })
+        })
+    }
+
+    fn shutdown(&self) -> StopFuture {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.hold.send_replace(false);
+        Box::pin(async {})
+    }
+}
+
+struct FakeEvents {
+    receiver: mpsc::UnboundedReceiver<FakeSignal>,
+}
+
+impl SipEvents for FakeEvents {
+    fn recv(&mut self) -> SignalFuture<'_> {
+        Box::pin(async move {
+            match self.receiver.recv().await? {
+                FakeSignal::Signal(signal) => Some(signal),
+                FakeSignal::Panic => panic!("the fake engine event stream failed"),
+            }
+        })
+    }
+}
+
+pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
+    let (signals, receiver) = mpsc::unbounded_channel();
+    let port = Arc::new(FakePort {
+        next: AtomicU64::new(0),
+        registered: Mutex::new(Vec::new()),
+        configs: Mutex::new(Vec::new()),
+        routes: Mutex::new(Vec::new()),
+        snapshots: AtomicU64::new(0),
+        stopped: AtomicBool::new(false),
+        hold: watch::Sender::new(false),
+        signals,
+    });
+    let events = Mutex::new(Some(FakeEvents { receiver }));
+    let started = Arc::clone(&port);
+    let start: StartEngine = Arc::new(move |_| {
+        let events = events
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or(EngineError::AlreadyRunning)?;
+        Ok(StartedEngine {
+            port: started.clone(),
+            events: Box::new(events),
+        })
+    });
+    (port, start)
+}

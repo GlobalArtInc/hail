@@ -1,0 +1,13 @@
+[
+  "failed",
+  "stopping",
+  "invalid_argument",
+  "forbidden",
+  "busy",
+  "not_found",
+  "refused",
+  "not_signed_in",
+  "unavailable",
+  "already_exists",
+  "cancelled"
+]

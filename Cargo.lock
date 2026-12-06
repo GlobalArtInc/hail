@@ -1102,6 +1102,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
+name = "hail-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hail-core",
+ "hail-proto",
+ "hail-sip",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "hail-core"
 version = "0.1.0"
 dependencies = [
