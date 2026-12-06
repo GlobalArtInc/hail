@@ -49,6 +49,8 @@ mod tests {
 
     use super::*;
 
+    const PIN: &str = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
     fn base() -> Value {
         json!({
             "id": "first",
@@ -89,19 +91,33 @@ mod tests {
             (&["sip_server", "custom_dns"][..], json!(["192.0.2.53"])),
             (&["sip_server", "allow_self_signed"][..], json!(true)),
             (&["sip_server", "id"][..], json!("pbx-2")),
+            (&["sip_server", "ca_pins"][..], json!([PIN])),
             (&["aor"][..], json!("sip:first@other.example")),
+            (&["credential_mode"][..], json!("ephemeral")),
         ] {
             assert_ne!(digest(changed(path, value)), before, "{path:?}");
         }
     }
 
-    #[test]
-    fn an_edge_account_has_a_registrar_of_its_own() {
+    fn edge(uri: &str) -> Value {
         let mut edge = base();
         edge["credential_mode"] = json!("edge");
-        edge["edge"] = json!({ "uri": "sips:edge.example" });
+        edge["edge"] = json!({ "uri": uri });
         edge["requires"] = json!(["edge"]);
-        assert_ne!(digest(edge), digest(base()));
+        edge
+    }
+
+    #[test]
+    fn an_edge_account_has_a_registrar_of_its_own() {
+        assert_ne!(digest(edge("sips:edge.example")), digest(base()));
+    }
+
+    #[test]
+    fn another_edge_is_another_registrar() {
+        assert_ne!(
+            digest(edge("sips:edge.example")),
+            digest(edge("sips:edge-2.example"))
+        );
     }
 
     #[test]
