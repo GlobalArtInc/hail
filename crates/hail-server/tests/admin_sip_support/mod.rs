@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::{Extension, Router};
-use hail_server::secrets::{PgSecretStore, SecretError, SecretFuture, SecretRef, SecretStore};
+use hail_server::http::PeerAddr;
+use hail_server::secrets::{
+    PURPOSE_SIP_ACCOUNT, PgSecretStore, SecretError, SecretFuture, SecretRef, SecretStore,
+};
 use hail_server::store::OrgScope;
 use serde_json::{Value, json};
 use tokio::sync::Barrier;
@@ -20,11 +23,14 @@ use crate::tokens_support::{Harness, Reply, send};
 pub const SERVERS: &str = "/api/v1/admin/sip-servers";
 pub const ACCOUNTS: &str = "/api/v1/admin/sip-accounts";
 pub const ASSIGNMENTS: &str = "/api/v1/admin/assignments";
+pub const PEER: &str = "203.0.113.7:40000";
 
 pub struct Faulty {
     inner: PgSecretStore,
     pub fail_put: AtomicBool,
     pub fail_delete: AtomicBool,
+    pub hang_put: AtomicBool,
+    pub hang_delete: AtomicBool,
     gate: Mutex<Option<Arc<Barrier>>>,
 }
 
@@ -34,6 +40,8 @@ impl Faulty {
             inner,
             fail_put: AtomicBool::new(false),
             fail_delete: AtomicBool::new(false),
+            hang_put: AtomicBool::new(false),
+            hang_delete: AtomicBool::new(false),
             gate: Mutex::new(None),
         }
     }
@@ -60,6 +68,9 @@ impl SecretStore for Faulty {
     ) -> SecretFuture<'a, SecretRef> {
         if self.fail_put.load(Ordering::SeqCst) {
             return refused();
+        }
+        if self.hang_put.load(Ordering::SeqCst) {
+            return Box::pin(std::future::pending());
         }
         let gate = self.gate.lock().unwrap().clone();
         Box::pin(async move {
@@ -97,6 +108,9 @@ impl SecretStore for Faulty {
     ) -> SecretFuture<'a, ()> {
         if self.fail_delete.load(Ordering::SeqCst) {
             return refused();
+        }
+        if self.hang_delete.load(Ordering::SeqCst) {
+            return Box::pin(std::future::pending());
         }
         self.inner.delete(scope, purpose, reference)
     }
@@ -159,7 +173,8 @@ impl Admin {
             .header("cookie", &self.console.cookie)
             .header("origin", ORIGIN)
             .header("sec-fetch-site", "same-origin")
-            .header("x-csrf-token", &self.console.csrf);
+            .header("x-csrf-token", &self.console.csrf)
+            .extension(PeerAddr(PEER.parse().unwrap()));
         if let Some(etag) = etag {
             builder = builder.header(header::IF_MATCH, etag);
         }
@@ -211,6 +226,26 @@ impl Admin {
     pub async fn secrets(&self) -> i64 {
         self.count("select count(*) from secret where purpose = 'sip_account'")
             .await
+    }
+
+    pub async fn secret_ref(&self, account: &Value) -> Option<String> {
+        let id = uuid::Uuid::parse_str(account["id"].as_str().unwrap()).unwrap();
+        sqlx::query_scalar("select secret_ref from sip_account where id = $1")
+            .bind(id)
+            .fetch_one(&self.h.pool)
+            .await
+            .unwrap()
+    }
+
+    pub async fn stored_password(&self, reference: &str) -> String {
+        let reference: SecretRef = reference.parse().unwrap();
+        let plain = self
+            .h
+            .secrets
+            .get(&self.h.scope, PURPOSE_SIP_ACCOUNT, &reference)
+            .await
+            .unwrap();
+        String::from_utf8(plain.to_vec()).unwrap()
     }
 
     pub async fn audit(&self) -> String {

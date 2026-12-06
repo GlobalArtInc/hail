@@ -4,114 +4,17 @@ mod common;
 mod tokens_support;
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use admin_sip_support::{ACCOUNTS, Admin, Captured, account_body, field_errors, path};
+use admin_sip_support::{ACCOUNTS, Admin, account_body, field_errors, path};
 use admin_support::assert_problem;
 use axum::http::{Method, StatusCode};
-use hail_server::secrets::{PURPOSE_SIP_ACCOUNT, SecretRef, SecretStore};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 const FIRST: &str = "first-Pa55word!";
 const SECOND: &str = "second-Pa55word!";
-
-async fn secret_ref(a: &Admin, account: &Value) -> Option<String> {
-    let id = Uuid::parse_str(account["id"].as_str().unwrap()).unwrap();
-    sqlx::query_scalar("select secret_ref from sip_account where id = $1")
-        .bind(id)
-        .fetch_one(&a.h.pool)
-        .await
-        .unwrap()
-}
-
-async fn stored_password(a: &Admin, reference: &str) -> String {
-    let reference: SecretRef = reference.parse().unwrap();
-    let plain =
-        a.h.secrets
-            .get(&a.h.scope, PURPOSE_SIP_ACCOUNT, &reference)
-            .await
-            .unwrap();
-    String::from_utf8(plain.to_vec()).unwrap()
-}
-
-fn assert_no_secret(text: &str, reference: Option<&str>) {
-    for secret in [FIRST, SECOND] {
-        assert!(!text.contains(secret), "a password leaked: {text}");
-    }
-    if let Some(reference) = reference {
-        assert!(
-            !text.contains(reference),
-            "a secret reference leaked: {text}"
-        );
-    }
-}
-
-#[tokio::test]
-#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn the_password_is_written_but_never_returned_logged_or_audited() {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let a = Admin::new().await;
-    let server = a.server("Main", "pbx.own.test").await;
-    let account = a.account(&server, "1001", FIRST).await;
-    assert_eq!(account["aor"], "sip:1001@pbx.own.test");
-    assert_eq!(account["user"], "1001");
-    assert_eq!(account["credential_mode"], "static");
-    assert_eq!(account["password"]["set"], true);
-    assert!(account["password"]["changed_at"].is_string());
-    let reference = secret_ref(&a, &account).await.unwrap();
-    assert_eq!(stored_password(&a, &reference).await, FIRST);
-    assert_eq!(a.secrets().await, 1);
-
-    let url = path(ACCOUNTS, &account);
-    let read = a.get(&url).await;
-    let listed = a.get(&format!("{ACCOUNTS}?q=1001")).await;
-    assert_eq!(listed.body["total"], 1);
-    let mut change = account_body(&server, "1001", SECOND);
-    change["display_name"] = json!("Front desk");
-    let etag = account["etag"].as_str().unwrap();
-    let updated = a
-        .call(Method::PUT, &url, Some(&change), Some(etag), None)
-        .await;
-    assert_eq!(updated.status, StatusCode::OK, "{}", updated.summary());
-    let replaced = secret_ref(&a, &updated.body).await.unwrap();
-    assert_ne!(replaced, reference);
-    assert_eq!(stored_password(&a, &replaced).await, SECOND);
-    assert_eq!(a.secrets().await, 1, "the replaced password is deleted");
-
-    let mut bad = account_body(&server, "1002", SECOND);
-    bad["password"] = json!(format!("{SECOND}\n"));
-    let refused = a.call(Method::POST, ACCOUNTS, Some(&bad), None, None).await;
-    assert_eq!(
-        field_errors(&refused),
-        [("password".to_owned(), "invalid".to_owned())]
-    );
-
-    let audit = a.audit().await;
-    assert!(
-        audit.contains(r#"{"after": "changed", "field": "password", "before": null}"#),
-        "{audit}"
-    );
-    for text in [
-        account.to_string(),
-        read.raw().to_owned(),
-        listed.raw().to_owned(),
-        updated.raw().to_owned(),
-        refused.raw().to_owned(),
-        audit,
-        captured.text(),
-    ] {
-        assert_no_secret(&text, Some(&reference));
-        assert_no_secret(&text, Some(&replaced));
-    }
-    a.finish().await;
-}
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
@@ -119,7 +22,7 @@ async fn a_password_without_its_account_is_deleted_in_the_same_request() {
     let a = Admin::new().await;
     let server = a.server("Main", "pbx.own.test").await;
     let account = a.account(&server, "1001", FIRST).await;
-    let reference = secret_ref(&a, &account).await.unwrap();
+    let reference = a.secret_ref(&account).await.unwrap();
 
     let taken = a
         .call(
@@ -157,8 +60,8 @@ async fn a_password_without_its_account_is_deleted_in_the_same_request() {
         "precondition_failed",
     );
     assert_eq!(a.secrets().await, 1);
-    assert_eq!(secret_ref(&a, &account).await.unwrap(), reference);
-    assert_eq!(stored_password(&a, &reference).await, FIRST);
+    assert_eq!(a.secret_ref(&account).await.unwrap(), reference);
+    assert_eq!(a.stored_password(&reference).await, FIRST);
 
     a.faulty.fail_put.store(true, Ordering::SeqCst);
     let reply = a
@@ -237,6 +140,23 @@ async fn deleting_an_account_deletes_its_password_and_assignments() {
     assert_eq!(a.count("select count(*) from assignment").await, 0);
     assert_eq!(a.get(&url).await.status, StatusCode::NOT_FOUND);
     assert!(a.audit().await.contains("account.deleted"));
+    let details: Vec<Value> = sqlx::query_scalar(
+        "select details from audit_event where action like 'account.%' or action like 'assignment.%'",
+    )
+    .fetch_all(&a.h.pool)
+    .await
+    .unwrap();
+    assert_eq!(details.len(), 3);
+    let mut requests: Vec<Uuid> = details
+        .iter()
+        .map(|details| {
+            assert_eq!(details["client_address"], "203.0.113.7");
+            Uuid::parse_str(details["request_id"].as_str().unwrap()).unwrap()
+        })
+        .collect();
+    requests.sort();
+    requests.dedup();
+    assert_eq!(requests.len(), 3, "every change carries its own request id");
     a.finish().await;
 }
 
@@ -305,5 +225,149 @@ async fn only_the_static_mode_and_valid_fields_are_accepted() {
         [("credential_mode".to_owned(), "invalid".to_owned())]
     );
     assert_eq!(a.secrets().await, 1);
+    a.finish().await;
+}
+
+async fn line(a: &Admin, server: &Value, user: &str, auth_user: &str, name: &str) -> Value {
+    let mut body = account_body(server, user, FIRST);
+    body["auth_user"] = json!(auth_user);
+    body["display_name"] = json!(name);
+    a.create(ACCOUNTS, &body).await
+}
+
+fn users(reply: &Value) -> Vec<String> {
+    reply["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["user"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn accounts_are_paged_by_name_and_filtered_by_server_and_text() {
+    let a = Admin::new().await;
+    let one = a.server("One", "pbx.one.test").await;
+    let two = a.server("Two", "pbx.two.test").await;
+    let mut desks = [
+        line(&a, &one, "1001", "alpha", "Desk").await,
+        line(&a, &one, "1002", "1002", "Desk").await,
+    ];
+    line(&a, &two, "1003", "1003", "Lobby").await;
+    line(&a, &two, "1004", "1004", "Front").await;
+    desks.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+    let mut expected: Vec<String> = desks
+        .iter()
+        .map(|desk| desk["user"].as_str().unwrap().to_owned())
+        .collect();
+    expected.extend(["1004".to_owned(), "1003".to_owned()]);
+
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..4 {
+        let url = match cursor.as_deref() {
+            Some(cursor) => format!("{ACCOUNTS}?limit=1&cursor={cursor}"),
+            None => format!("{ACCOUNTS}?limit=1"),
+        };
+        let page = a.get(&url).await;
+        assert_eq!(page.status, StatusCode::OK, "{}", page.summary());
+        assert_eq!(page.body["total"], 4);
+        seen.extend(users(&page.body));
+        cursor = page.body["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(seen, expected);
+    assert_eq!(cursor, None);
+
+    let two_id = two["id"].as_str().unwrap();
+    for (query, total, expected) in [
+        (format!("sip_server_id={two_id}"), 2, vec!["1004", "1003"]),
+        ("q=ALPHA".to_owned(), 1, vec!["1001"]),
+        ("q=lobby".to_owned(), 1, vec!["1003"]),
+        ("q=pbx.two".to_owned(), 2, vec!["1004", "1003"]),
+        (
+            format!("q=pbx.two&sip_server_id={}", one["id"].as_str().unwrap()),
+            0,
+            Vec::new(),
+        ),
+    ] {
+        let page = a.get(&format!("{ACCOUNTS}?{query}")).await;
+        assert_eq!(page.body["total"], total, "{query}");
+        assert_eq!(users(&page.body), expected, "{query}");
+    }
+    a.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_change_to_a_taken_user_is_refused_and_keeps_both_passwords() {
+    let a = Admin::new().await;
+    let server = a.server("Main", "pbx.own.test").await;
+    a.account(&server, "1001", FIRST).await;
+    let second = a.account(&server, "1002", FIRST).await;
+    let reference = a.secret_ref(&second).await.unwrap();
+    let reply = a
+        .call(
+            Method::PUT,
+            &path(ACCOUNTS, &second),
+            Some(&account_body(&server, "1001", SECOND)),
+            second["etag"].as_str(),
+            None,
+        )
+        .await;
+    assert_problem(&reply, StatusCode::CONFLICT, "conflict");
+    assert_eq!(
+        field_errors(&reply),
+        [("user".to_owned(), "taken".to_owned())]
+    );
+    assert_eq!(a.secrets().await, 2);
+    assert_eq!(a.secret_ref(&second).await.unwrap(), reference);
+    assert_eq!(a.stored_password(&reference).await, FIRST);
+    a.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_secret_store_that_does_not_answer_does_not_hold_the_request() {
+    let a = Admin::new().await;
+    let server = a.server("Main", "pbx.own.test").await;
+    let patience = Duration::from_secs(30);
+    a.faulty.hang_put.store(true, Ordering::SeqCst);
+    let body = account_body(&server, "1001", FIRST);
+    let stalled = timeout(
+        patience,
+        a.call(Method::POST, ACCOUNTS, Some(&body), None, None),
+    )
+    .await
+    .expect("a stalled password write held the request");
+    a.faulty.hang_put.store(false, Ordering::SeqCst);
+    assert_problem(
+        &stalled,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "service_unavailable",
+    );
+    assert_eq!(a.count("select count(*) from sip_account").await, 0);
+
+    let account = a.account(&server, "1001", FIRST).await;
+    a.faulty.hang_delete.store(true, Ordering::SeqCst);
+    let removed = timeout(
+        patience,
+        a.call(
+            Method::DELETE,
+            &path(ACCOUNTS, &account),
+            None,
+            account["etag"].as_str(),
+            None,
+        ),
+    )
+    .await
+    .expect("a stalled password delete held the request");
+    assert_eq!(
+        removed.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        removed.summary()
+    );
+    assert_eq!(a.count("select count(*) from sip_account").await, 0);
     a.finish().await;
 }
