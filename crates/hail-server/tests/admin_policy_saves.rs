@@ -8,8 +8,9 @@ use axum::http::{Method, Request, StatusCode, header};
 use hail_server::admin::{GROUP_PATH, GROUP_PREVIEW_PATH, ORG_PATH, ORG_PREVIEW_PATH};
 use hail_server::store::groups::{self, GroupSource};
 use hail_server::store::policies::{self, PolicyScope};
+use hail_server::tokens::{TokenService, TokenSettings};
 use serde_json::{Value, json};
-use tokens_support::{Harness, Reply, send};
+use tokens_support::{Harness, Reply, limits, router, send, settings};
 use uuid::Uuid;
 
 async fn call(
@@ -222,6 +223,33 @@ async fn a_missing_layer_and_a_stale_etag_are_reported_before_a_bad_body() {
         &current,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation_failed",
+    );
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_default_session_lifetime_is_the_one_the_server_enforces() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let console = sign_in(&h, ada).await;
+    let shorter = TokenSettings {
+        session_lifetime: time::Duration::days(90),
+        ..settings()
+    };
+    let tokens =
+        TokenService::new(h.pool.clone(), shorter, h.clock.clone(), h.secrets.clone()).unwrap();
+    let served = router(h.pool.clone(), tokens, limits(10_000, 100_000));
+    let request = Request::builder()
+        .uri(ORG_PATH)
+        .header("cookie", &console.cookie)
+        .body(Body::empty())
+        .unwrap();
+    let reply = send(&served, request).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
+    assert_eq!(
+        reply.body["effective"]["session_lifetime_days"],
+        json!({"value": 90, "source": {"type": "default"}, "locked_by": null})
     );
     h.finish().await;
 }
