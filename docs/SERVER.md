@@ -263,7 +263,9 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   S11b), must follow this order. The admin API keeps it: a profile edit locks `user_password`, then
   `app_user`; disable locks the `app_user` rows of every administrator in ID order, then the target
   `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
-  counter; a reset is the password reset above; a device revocation locks `device`, then its sessions.
+  counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
+  a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
+  membership change locks its `app_group` row first.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):

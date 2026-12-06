@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::AdminState;
 use super::audit_log::{self, Change};
 use super::common::{actor, failure_key, hash_failed, respond, signin_of, store_failed};
+use super::groups::local;
 use super::guard::AdminContext;
 use super::idempotency::{Outcome, Replay};
 use super::problem::{Problem, RequestId};
@@ -132,6 +133,20 @@ async fn create_user(
             Outcome::Answer(response) => Ok(*response),
             Outcome::Fresh => Err(reject(Problem::unavailable(), request_id)),
         };
+    }
+    let mut locking: Vec<(usize, Uuid)> = account.groups.iter().copied().enumerate().collect();
+    locking.sort_by_key(|(_, group)| *group);
+    for (index, group) in locking {
+        let Some(locked) = admin_groups::lock(&mut tx, scope, group)
+            .await
+            .map_err(failed)?
+        else {
+            return Err(reject(
+                Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::Unknown),
+                request_id,
+            ));
+        };
+        local(&locked, request_id)?;
     }
     let created = users::create(
         &mut *tx,

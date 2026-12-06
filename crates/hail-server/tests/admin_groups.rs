@@ -229,3 +229,47 @@ async fn membership_is_idempotent_and_listed_by_name() {
     assert_eq!(user_filter.body["total"], 2, "{}", user_filter.summary());
     crud.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn groups_from_other_sources_take_no_members_through_any_route() {
+    let crud = Crud::new().await;
+    let claim = Uuid::now_v7();
+    sqlx::query(
+        "insert into app_group (id, org_id, name, source) values ($1, $2, 'Sales', 'claim')",
+    )
+    .bind(claim)
+    .bind(crud.h.scope.org_id())
+    .execute(&crud.h.pool)
+    .await
+    .unwrap();
+    let local = group(&crud, "Support").await;
+    let bob = crud.h.user("bob@own.test", None, false).await;
+    let put = crud
+        .call(
+            Method::PUT,
+            &format!("/groups/{claim}/members/{bob}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_problem(&put, StatusCode::CONFLICT, "conflict");
+    let body = json!({
+        "email": "eve@own.test",
+        "display_name": "Eve",
+        "attributes": {},
+        "group_ids": [local["id"], claim.to_string()],
+        "password": {"mode": "generate"},
+    });
+    let created = crud.post("/users", Some(body)).await;
+    assert_problem(&created, StatusCode::CONFLICT, "conflict");
+    let left: i64 = sqlx::query_scalar(
+        "select (select count(*) from group_member) + \
+         (select count(*) from app_user where email = 'eve@own.test')",
+    )
+    .fetch_one(&crud.h.pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+    crud.finish().await;
+}
