@@ -2,7 +2,7 @@
 
 `hail_core::accounts` keeps the SIP accounts a user types in by hand and decides, from the server policy
 `manual_accounts`, whether they may run. `ManualAccounts::start(core, engine, secrets, config)` loads the
-stored accounts and spawns one task on the core runtime. The app hands it the same `AccountEngine` the
+stored accounts and spawns one task on the core runtime; one `ManualAccounts` runs per core. The app hands it the same `AccountEngine` the
 provisioning sync uses and an `auth::SecretStore`; it never touches SQLite or the password itself.
 
 ## Storage
@@ -22,7 +22,8 @@ trailing hyphen, a non-numeric last label) or an IP literal, 253 bytes at most, 
 User part: `[A-Za-z0-9._~+*-]`, 64 bytes at most. Authentication user: printable ASCII without space, `"`
 and `\`, 128 bytes at most. Label and display name: 64 characters, trimmed, no control, line-separator
 or direction characters. Port: 1 to 65535. Password: 1 to 256 bytes without control characters. Create
-needs a password; update keeps the stored one when none is given.
+needs a password; update replaces every field (an absent label falls back to the domain) and keeps the
+stored password when none is given.
 
 ## Engine keys and identity
 
