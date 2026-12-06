@@ -8,11 +8,12 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::oneshot;
 
 use crate::audio::{AudioBackend, AudioDevices, AudioRouteSink, AudioSlot};
-use crate::auth::SystemClock;
+use crate::auth::{Clock, SystemClock};
 use crate::diagnostics::Diagnostics;
 
 use crate::error::CoreError;
 use crate::events::{EventBus, EventSubscription};
+use crate::history::{History, HistoryError, HistoryLimits};
 use crate::plain_settings::PlainSettings;
 use crate::provisioning::Registry;
 use crate::store::Store;
@@ -49,6 +50,7 @@ pub struct Core {
     diagnostics: Diagnostics,
     provisioning: Registry,
     audio: AudioSlot,
+    clock: Arc<dyn Clock>,
 }
 
 impl Core {
@@ -79,11 +81,12 @@ impl Core {
             }
         };
         let bus = EventBus::new(config.event_buffer);
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let settings = PlainSettings::new(store.clone(), bus.clone());
         let diagnostics = Diagnostics::new(
             config.data_dir.join(LOG_DIR),
             settings.clone(),
-            Arc::new(SystemClock),
+            Arc::clone(&clock),
         );
         Ok(Core {
             handle: runtime.handle().clone(),
@@ -94,6 +97,7 @@ impl Core {
             diagnostics,
             provisioning: Registry::default(),
             audio: AudioSlot::default(),
+            clock,
         })
     }
 
@@ -107,6 +111,24 @@ impl Core {
 
     pub fn diagnostics(&self) -> Diagnostics {
         self.diagnostics.clone()
+    }
+
+    pub fn history(&self) -> History {
+        History::build(
+            self.store.clone(),
+            self.bus.clone(),
+            Arc::clone(&self.clock),
+            HistoryLimits::default(),
+        )
+    }
+
+    pub fn history_with(&self, limits: HistoryLimits) -> Result<History, HistoryError> {
+        History::new(
+            self.store.clone(),
+            self.bus.clone(),
+            Arc::clone(&self.clock),
+            limits,
+        )
     }
 
     pub fn start_audio(

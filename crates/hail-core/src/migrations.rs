@@ -5,6 +5,7 @@ use crate::error::StoreError;
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_provisioning.sql"),
+    include_str!("../migrations/0003_call_history.sql"),
 ];
 
 pub(crate) fn apply(conn: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {
