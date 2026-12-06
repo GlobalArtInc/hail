@@ -96,7 +96,7 @@ async fn a_generated_password_is_shown_once_and_never_stored_logged_or_replayed_
     let conflict = crud.call(Method::POST, "/users", Some(other), &key).await;
     assert_problem(&conflict, StatusCode::CONFLICT, "idempotency_conflict");
 
-    let stored: String = sqlx::query_scalar("select response::text from idempotency_record")
+    let stored: String = sqlx::query_scalar("select response::text from admin_idempotency")
         .fetch_one(&crud.h.pool)
         .await
         .unwrap();

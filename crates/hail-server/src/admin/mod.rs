@@ -1,25 +1,37 @@
 mod addresses;
+mod assignments;
 mod audit;
 mod audit_log;
+mod call;
 mod common;
 mod cookie;
 mod csrf;
 mod cursor;
 mod devices;
+mod fields;
 mod group_members;
 mod groups;
 mod guard;
 mod idempotency;
+mod page;
 mod problem;
 mod request;
+mod secret_calls;
 mod session;
 mod sign_in;
+mod sip_account_update;
+mod sip_account_views;
+mod sip_accounts;
+mod sip_rules;
+mod sip_server_fields;
+mod sip_servers;
 mod user_actions;
 mod user_create;
 mod user_update;
 mod users;
 mod validate;
 mod views;
+mod wire;
 
 use std::sync::Arc;
 
@@ -60,6 +72,12 @@ pub const GROUP_MEMBER_PATH: &str = "/api/v1/admin/groups/{id}/members/{user_id}
 pub const DEVICES_PATH: &str = "/api/v1/admin/devices";
 pub const DEVICE_REVOKE_PATH: &str = "/api/v1/admin/devices/{id}/revoke";
 pub const AUDIT_PATH: &str = "/api/v1/admin/audit";
+pub const SIP_SERVERS_PATH: &str = "/api/v1/admin/sip-servers";
+pub const SIP_SERVER_PATH: &str = "/api/v1/admin/sip-servers/{id}";
+pub const SIP_ACCOUNTS_PATH: &str = "/api/v1/admin/sip-accounts";
+pub const SIP_ACCOUNT_PATH: &str = "/api/v1/admin/sip-accounts/{id}";
+pub const ACCOUNT_ASSIGNMENTS_PATH: &str = "/api/v1/admin/sip-accounts/{id}/assignments";
+pub const ASSIGNMENT_PATH: &str = "/api/v1/admin/assignments/{id}";
 pub const SIGN_IN_PATH: &str = "/console/sign-in";
 pub const CALLBACK_PATH: &str = CONSOLE_CALLBACK_PATH;
 pub const CONSOLE_HOME: &str = "/console/";
@@ -112,6 +130,30 @@ impl AdminRoute {
     {
         AdminRoute::new(Method::POST, path, role, handler)
     }
+
+    fn put<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        AdminRoute::new(Method::PUT, path, role, handler)
+    }
+
+    fn patch<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        AdminRoute::new(Method::PATCH, path, role, handler)
+    }
+
+    fn delete<H, T>(path: &'static str, role: AdminRole, handler: H) -> AdminRoute
+    where
+        H: Handler<T, AdminState>,
+        T: 'static,
+    {
+        AdminRoute::new(Method::DELETE, path, role, handler)
+    }
 }
 
 fn table() -> Vec<AdminRoute> {
@@ -147,6 +189,19 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::get(DEVICES_PATH, admin, devices::list),
         AdminRoute::post(DEVICE_REVOKE_PATH, admin, devices::revoke),
         AdminRoute::get(AUDIT_PATH, admin, audit::list),
+        AdminRoute::get(SIP_SERVERS_PATH, admin, sip_servers::list),
+        AdminRoute::post(SIP_SERVERS_PATH, admin, sip_servers::create),
+        AdminRoute::get(SIP_SERVER_PATH, admin, sip_servers::show),
+        AdminRoute::put(SIP_SERVER_PATH, admin, sip_servers::replace),
+        AdminRoute::delete(SIP_SERVER_PATH, admin, sip_servers::remove),
+        AdminRoute::get(SIP_ACCOUNTS_PATH, admin, sip_account_views::list),
+        AdminRoute::post(SIP_ACCOUNTS_PATH, admin, sip_accounts::create),
+        AdminRoute::get(SIP_ACCOUNT_PATH, admin, sip_account_views::show),
+        AdminRoute::put(SIP_ACCOUNT_PATH, admin, sip_account_update::replace),
+        AdminRoute::delete(SIP_ACCOUNT_PATH, admin, sip_accounts::remove),
+        AdminRoute::post(ACCOUNT_ASSIGNMENTS_PATH, admin, assignments::create),
+        AdminRoute::patch(ASSIGNMENT_PATH, admin, assignments::update),
+        AdminRoute::delete(ASSIGNMENT_PATH, admin, assignments::remove),
     ]
 }
 

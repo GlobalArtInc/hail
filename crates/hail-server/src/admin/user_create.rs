@@ -2,7 +2,8 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use hail_proto::Secret;
-use hail_proto::admin::{CreateUserRequest, CreateUserResponse, FieldErrorCode, PasswordSpec};
+use hail_proto::admin::{CreateUserRequest, CreateUserResponse, PasswordSpec};
+use hail_proto::problem::FieldErrorCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -11,17 +12,16 @@ use super::audit_log::{self, Change};
 use super::common::{actor, failure_key, hash_failed, respond, signin_of, store_failed};
 use super::groups::local;
 use super::guard::AdminContext;
-use super::idempotency::{Outcome, Replay};
+use super::idempotency::Idempotency;
 use super::problem::{Problem, RequestId};
 use super::request::{self, Rejection, reject};
 use super::users::{EMAIL_KEY, representation};
 use super::validate::{self, Errors};
+use super::wire;
 use crate::passwords;
 use crate::signin::SigninService;
 use crate::store::users::{self, NewUser};
 use crate::store::{StoreError, admin_groups, user_passwords};
-
-const ROUTE_CREATE: &str = "POST /users";
 
 pub async fn create(
     State(state): State<AdminState>,
@@ -65,7 +65,7 @@ fn new_account(
     };
     errors
         .finish()
-        .map_err(|errors| reject(Problem::invalid(errors), request_id))?;
+        .map_err(|errors| reject(Problem::validation(errors), request_id))?;
     match (email, display_name, extension, groups) {
         (Some(email), Some(display_name), Some(extension), Some(groups)) => Ok(NewAccount {
             email,
@@ -94,17 +94,16 @@ async fn create_user(
     let scope = &context.scope;
     let failure = failure_key(signin, scope, request_id).await?;
     let failed = |error: StoreError| store_failed(&error, request_id);
-    let replay = Replay::new(
-        context,
-        &failure,
-        ROUTE_CREATE,
-        key,
-        &body.raw,
-        state.tokens.now(),
-        request_id,
-    );
-    if let Outcome::Answer(response) = replay.check(state.tokens.pool()).await.map_err(failed)? {
-        return Ok(*response);
+    let idempotency =
+        key.map(|key| Idempotency::new(context, key, &parts.method, parts.uri.path(), &body.raw));
+    wire::wipe(body.raw);
+    if let Some(idempotency) = &idempotency
+        && let Some(earlier) = idempotency
+            .earlier(state.tokens.pool(), scope, request_id)
+            .await
+            .map_err(failed)?
+    {
+        return Ok(earlier.respond(request_id));
     }
     let generated = account.password.is_none();
     let password = match account.password {
@@ -127,12 +126,14 @@ async fn create_user(
         .begin()
         .await
         .map_err(|error| failed(error.into()))?;
-    if !replay.claim(&mut tx).await.map_err(failed)? {
+    if let Some(idempotency) = &idempotency
+        && let Some(earlier) = idempotency
+            .claim(&mut tx, scope, request_id)
+            .await
+            .map_err(failed)?
+    {
         tx.rollback().await.map_err(|error| failed(error.into()))?;
-        return match replay.check(state.tokens.pool()).await.map_err(failed)? {
-            Outcome::Answer(response) => Ok(*response),
-            Outcome::Fresh => Err(reject(Problem::unavailable(), request_id)),
-        };
+        return Ok(earlier.respond(request_id));
     }
     let mut locking = account.groups.clone();
     locking.sort_by_key(|(_, group)| *group);
@@ -148,7 +149,7 @@ async fn create_user(
     }
     if let Some(index) = unknown {
         return Err(reject(
-            Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::Unknown),
+            Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::UnknownField),
             request_id,
         ));
     }
@@ -182,7 +183,10 @@ async fn create_user(
             Ok(_) => {}
             Err(StoreError::Reference { .. }) => {
                 return Err(reject(
-                    Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::Unknown),
+                    Problem::invalid_field(
+                        format!("group_ids.{index}"),
+                        FieldErrorCode::UnknownField,
+                    ),
                     request_id,
                 ));
             }
@@ -224,10 +228,12 @@ async fn create_user(
         tracing::error!(%error, %request_id, "cannot encode a created user");
         reject(Problem::internal(), request_id)
     })?;
-    replay
-        .complete(&mut tx, StatusCode::CREATED, &stored)
-        .await
-        .map_err(failed)?;
+    if let Some(idempotency) = &idempotency {
+        idempotency
+            .record(&mut *tx, scope, StatusCode::CREATED, &stored)
+            .await
+            .map_err(failed)?;
+    }
     tx.commit().await.map_err(|error| failed(error.into()))?;
     let etag = user.etag.clone();
     let response = CreateUserResponse {

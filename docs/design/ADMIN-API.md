@@ -172,6 +172,11 @@ fields named per resource. There is no `sort` parameter in stage 1.
   `password_unavailable: true`; the console then says the password can no longer be shown and offers a
   password reset. When the administrator set the password there is nothing to show, and the replay has
   `password_unavailable: false`. A first answer has `password_unavailable: false`.
+- The key is kept per console session together with an HMAC of the method, the path and the raw body,
+  keyed by a secret of that session, so the stored fingerprint reveals nothing about a password in the
+  body. Two requests with the same key that arrive together create one resource: the second waits for
+  the first and then replays its answer. A key is not tied to a route: the same key on another route
+  differs in the fingerprint and is `409 idempotency_conflict`.
 - The console makes one key per logical submission (one form or action) and keeps it while the outcome is
   unknown: after a network error, `408`, `429` or `5xx` a retry sends the same key. It takes a new key after
   a success, after any other final answer (for example `409` or `422`) and when the form is reset or
@@ -1071,12 +1076,21 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 | keep-alive | Empty (transport default) or 5 to 300 seconds |
 | outbound proxy | `sip:` or `sips:` URI without a path |
 | `ca_pins` | Each `sha256:` plus 44 standard base64 characters (SERVER C-7) |
-| STUN URLs | At least one when NAT is `stun`; each starts with `stun:` or `stuns:` |
+| STUN URLs | At least one when NAT is `stun` and none when it is `none` (`422 invalid` on `nat.urls`); each starts with `stun:` or `stuns:`; a bad URL is reported on `nat.urls` |
 | voicemail number | Digits, `*` and `#` |
 | account user part | Letters, digits and `. _ + -`, 1 to 64 characters; unique per SIP server |
 | account auth user | Required |
 | credential mode | `static` in stage 1, on the SIP server and on the account |
 | `max_accounts` | `0` (no limit) or 1 to 100 |
+| label, display name, account name, auth user, call display | At most 128 characters; no control characters |
+| outbound proxy, each STUN URL | At most 512 characters; no control characters |
+| `ca_pins`, STUN URLs | At most 16 pins and 8 URLs |
+| SIP password | 1 to 1024 bytes, no control characters; never trimmed |
+| assignment `position` | 1 to 1000000 |
+| list `q` | At most 200 characters |
+
+The SIP rows above are final (S11b). Every text field is trimmed before it is checked and stored, except
+passwords. A query parameter the route does not know is `422 unknown`, and a repeated one is `400`.
 
 ## 5. Differences from SERVER.md and hail-proto
 

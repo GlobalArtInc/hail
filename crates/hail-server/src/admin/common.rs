@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::http::request::Parts;
 use axum::response::Response;
-use hail_proto::admin::FieldErrorCode;
+use hail_proto::problem::FieldErrorCode;
 
 use super::AdminState;
 use super::audit_log::Actor;

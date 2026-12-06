@@ -22,7 +22,7 @@
       "type": "object"
     },
     "FieldErrorCode": {
-      "enum": [
+      "examples": [
         "required",
         "invalid",
         "too_short",
@@ -52,10 +52,7 @@
       "items": {
         "$ref": "#/$defs/FieldError"
       },
-      "type": [
-        "array",
-        "null"
-      ]
+      "type": "array"
     },
     "request_id": {
       "type": [

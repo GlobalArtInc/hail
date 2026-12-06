@@ -2,9 +2,9 @@ mod common;
 mod isolation_support;
 
 use common::TestDb;
-use hail_server::store::idempotency::RequestKey;
+use hail_server::store::admin_idempotency::{self, IdempotencyKey};
 use hail_server::store::{
-    StoreError, admin_devices, admin_groups, admin_users, audit_query, groups, idempotency,
+    StoreError, admin_devices, admin_groups, admin_users, audit_query, groups,
 };
 use isolation_support::{FOREIGN_FAILURE_KEY, fingerprint, foreign_organisation, own_organisation};
 use serde_json::json;
@@ -22,9 +22,9 @@ async fn admin_store_functions_ignore_another_organisation() {
     let f = foreign_organisation(&pool).await;
     let key = Uuid::now_v7();
     sqlx::query(
-        "insert into idempotency_record (org_id, session_id, route, key, fingerprint, status, \
-         response, created_at) values ($1, $2, 'POST /users', $3, decode(repeat('0f', 32), 'hex'), \
-         201, '{}', now())",
+        "insert into admin_idempotency (org_id, session_id, key, fingerprint, status, response, \
+         expires_at) values ($1, $2, $3, decode(repeat('0f', 32), 'hex'), 201, '{}', \
+         now() + interval '1 day')",
     )
     .bind(f.org)
     .bind(f.session)
@@ -195,28 +195,27 @@ async fn admin_store_functions_ignore_another_organisation() {
         .await
         .unwrap();
 
-    let request = RequestKey {
+    let request = IdempotencyKey {
         session_id: f.session,
-        route: "POST /users",
         key,
     };
     assert!(
-        idempotency::find(&pool, s, request, now - Duration::days(1))
+        admin_idempotency::find(&pool, s, &request)
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        idempotency::claim(&mut c, s, request, &[1; 32], now, now - Duration::days(1))
+        admin_idempotency::claim(&mut *c, s, &request, &[1; 32], 60)
             .await
             .is_err()
     );
     assert!(
-        idempotency::complete(&mut c, s, request, 201, &json!({}))
+        admin_idempotency::record(&mut *c, s, &request, 201, &json!({}))
             .await
             .is_err()
     );
-    idempotency::purge_before(&pool, s, now + Duration::days(1))
+    admin_idempotency::purge_expired(&pool, s, 100)
         .await
         .unwrap();
 

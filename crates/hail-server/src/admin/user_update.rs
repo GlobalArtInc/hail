@@ -46,7 +46,7 @@ fn edit(input: UpdateUserRequest, request_id: RequestId) -> Result<Edit, Rejecti
         .and_then(|value| errors.take(validate::extension(&value)));
     errors
         .finish()
-        .map_err(|errors| reject(Problem::invalid(errors), request_id))?;
+        .map_err(|errors| reject(Problem::validation(errors), request_id))?;
     Ok(Edit {
         email,
         display_name,

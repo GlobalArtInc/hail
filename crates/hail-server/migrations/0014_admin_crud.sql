@@ -24,22 +24,6 @@ create trigger device_next_version before update on device
 create unique index app_group_org_name_key on app_group (org_id, lower(name));
 create index device_seen_idx on device (org_id, last_seen desc, id desc);
 
-create table idempotency_record (
-    org_id uuid not null references organisation (id),
-    session_id uuid not null,
-    route text not null check (route <> ''),
-    key uuid not null,
-    fingerprint bytea not null check (octet_length(fingerprint) = 32),
-    status smallint check (status between 200 and 299),
-    response jsonb,
-    created_at timestamptz not null,
-    primary key (org_id, session_id, route, key),
-    check ((status is null) = (response is null)),
-    foreign key (org_id, session_id) references session (org_id, id) on delete cascade
-);
-
-create index idempotency_record_created_idx on idempotency_record (org_id, created_at);
-
 create or replace function audit_event_reject_change() returns trigger
 language plpgsql
 as $$

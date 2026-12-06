@@ -39,7 +39,7 @@ async fn disable_user(
     let actor = actor(state, context, &parts);
     if id == context.user_id {
         return Err(reject(
-            Problem::conflict(
+            Problem::coded_conflict(
                 "cannot_disable_self",
                 "An administrator cannot disable their own account",
             ),
@@ -68,7 +68,7 @@ async fn disable_user(
         .count();
     if target_is_active_admin && others == 0 {
         return Err(reject(
-            Problem::conflict("last_admin", "This is the last active administrator"),
+            Problem::coded_conflict("last_admin", "This is the last active administrator"),
             request_id,
         ));
     }
@@ -307,7 +307,7 @@ async fn reset_user_password(
                 return Err(reject(Problem::not_found(), request_id));
             };
             validate::new_password(&signin.settings().policy, &value, &target.email)
-                .map_err(|error| reject(Problem::invalid(vec![error]), request_id))?;
+                .map_err(|error| reject(Problem::validation(vec![error]), request_id))?;
             (value, false)
         }
     };
@@ -342,7 +342,7 @@ async fn reset_user_password(
             return Err(reject(
                 Problem::invalid_field(
                     "password.value",
-                    hail_proto::admin::FieldErrorCode::Invalid,
+                    hail_proto::problem::FieldErrorCode::Invalid,
                 ),
                 request_id,
             ));

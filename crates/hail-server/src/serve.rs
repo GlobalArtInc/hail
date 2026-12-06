@@ -547,7 +547,6 @@ impl Background {
                         match admin::clean_up(&tokens, retention).await {
                             Ok(done) => tracing::debug!(
                                 audit_events = done.audit_events,
-                                idempotency_records = done.idempotency_records,
                                 "admin cleanup finished"
                             ),
                             Err(error) => tracing::warn!(%error, "admin cleanup failed"),

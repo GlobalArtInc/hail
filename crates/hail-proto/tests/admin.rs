@@ -1,8 +1,7 @@
 use hail_proto::admin::{
-    AssignmentVia, CreateUserRequest, FieldError, FieldErrorCode, GroupRef, PasswordSpec,
-    UpdateUserRequest,
+    AssignmentVia, CreateUserRequest, GroupRef, PasswordSpec, UpdateUserRequest,
 };
-use hail_proto::problem::Problem;
+use hail_proto::problem::{FieldError, FieldErrorCode, Problem};
 use serde_json::json;
 
 #[test]
@@ -62,7 +61,7 @@ fn the_wire_shapes_match_the_console_contract() {
     );
     let mut problem = Problem::new(422, "validation_failed", "The request failed validation");
     problem.request_id = Some("r1".to_owned());
-    problem.errors = Some(vec![FieldError::new("email", FieldErrorCode::TooLong)]);
+    problem.errors = vec![FieldError::new("email", FieldErrorCode::TooLong)];
     let value = serde_json::to_value(&problem).unwrap();
     assert_eq!(
         value["errors"],

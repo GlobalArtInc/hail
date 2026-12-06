@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use super::AdminState;
 use super::audit_log::{self, Change};
-use super::common::{actor, failure_key, respond, signin_of, store_failed};
+use super::common::{actor, respond, store_failed};
 use super::cursor::{self, CursorKind};
 use super::guard::AdminContext;
-use super::idempotency::{Outcome, Replay};
+use super::idempotency::Idempotency;
 use super::problem::{Problem, RequestId};
 use super::request::{self, DEFAULT_LIMIT, Query, Rejection, reject};
 use super::validate;
@@ -20,7 +20,6 @@ use crate::store::admin_groups::{self, LockedGroup};
 use crate::store::groups::{self, GroupSource};
 use crate::store::{OrgScope, StoreError};
 
-const ROUTE_CREATE: &str = "POST /groups";
 const NAME_KEY: &str = "app_group_org_name_key";
 
 fn name_taken(request_id: RequestId) -> Rejection {
@@ -57,7 +56,7 @@ pub(super) fn local(group: &LockedGroup, request_id: RequestId) -> Result<(), Re
         Ok(())
     } else {
         Err(reject(
-            Problem::conflict("conflict", "Groups from other sources are read-only"),
+            Problem::coded_conflict("conflict", "Groups from other sources are read-only"),
             request_id,
         ))
     }
@@ -165,27 +164,23 @@ async fn create_group(
     request: Request,
 ) -> Result<Response, Rejection> {
     let (parts, body) = request.into_parts();
-    let signin = signin_of(state, request_id)?;
     let key = request::idempotency_key(&parts.headers, request_id)?;
     let body =
         request::read_json::<CreateGroupRequest>(state, request_id, &parts.headers, body).await?;
     let actor = actor(state, context, &parts);
     let name = validate::group_name(&body.value.name)
-        .map_err(|error| reject(Problem::invalid(vec![error]), request_id))?;
+        .map_err(|error| reject(Problem::validation(vec![error]), request_id))?;
     let scope = &context.scope;
-    let failure = failure_key(signin, scope, request_id).await?;
     let failed = |error: StoreError| store_failed(&error, request_id);
-    let replay = Replay::new(
-        context,
-        &failure,
-        ROUTE_CREATE,
-        key,
-        &body.raw,
-        state.tokens.now(),
-        request_id,
-    );
-    if let Outcome::Answer(response) = replay.check(state.tokens.pool()).await.map_err(failed)? {
-        return Ok(*response);
+    let idempotency =
+        key.map(|key| Idempotency::new(context, key, &parts.method, parts.uri.path(), &body.raw));
+    if let Some(idempotency) = &idempotency
+        && let Some(earlier) = idempotency
+            .earlier(state.tokens.pool(), scope, request_id)
+            .await
+            .map_err(failed)?
+    {
+        return Ok(earlier.respond(request_id));
     }
     let mut tx = state
         .tokens
@@ -193,12 +188,14 @@ async fn create_group(
         .begin()
         .await
         .map_err(|error| failed(error.into()))?;
-    if !replay.claim(&mut tx).await.map_err(failed)? {
+    if let Some(idempotency) = &idempotency
+        && let Some(earlier) = idempotency
+            .claim(&mut tx, scope, request_id)
+            .await
+            .map_err(failed)?
+    {
         tx.rollback().await.map_err(|error| failed(error.into()))?;
-        return match replay.check(state.tokens.pool()).await.map_err(failed)? {
-            Outcome::Answer(response) => Ok(*response),
-            Outcome::Fresh => Err(reject(Problem::unavailable(), request_id)),
-        };
+        return Ok(earlier.respond(request_id));
     }
     let created = match groups::create(&mut *tx, scope, &name, GroupSource::Local).await {
         Ok(group) => group,
@@ -226,10 +223,12 @@ async fn create_group(
         tracing::error!(%error, %request_id, "cannot encode a created group");
         reject(Problem::internal(), request_id)
     })?;
-    replay
-        .complete(&mut tx, StatusCode::CREATED, &stored)
-        .await
-        .map_err(failed)?;
+    if let Some(idempotency) = &idempotency {
+        idempotency
+            .record(&mut *tx, scope, StatusCode::CREATED, &stored)
+            .await
+            .map_err(failed)?;
+    }
     tx.commit().await.map_err(|error| failed(error.into()))?;
     let etag = group.summary.etag.clone();
     Ok(request::json(
@@ -263,7 +262,7 @@ async fn update_group(
         request::read_json::<UpdateGroupRequest>(state, request_id, &parts.headers, body).await?;
     let actor = actor(state, context, &parts);
     let name = validate::group_name(&body.value.name)
-        .map_err(|error| reject(Problem::invalid(vec![error]), request_id))?;
+        .map_err(|error| reject(Problem::validation(vec![error]), request_id))?;
     let scope = &context.scope;
     let failed = |error: StoreError| store_failed(&error, request_id);
     let mut tx = state

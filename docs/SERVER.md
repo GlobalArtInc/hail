@@ -268,6 +268,11 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
   a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
   membership change locks its `app_group` row first.
+- **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
+  row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
+  create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
+  an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
+  SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
@@ -581,6 +586,16 @@ store (DESIGN ADR-6). Recommendation in the admin guide: `edge` for mobile and f
 supports static passwords. In stage 1 only `static` exists, so the macOS app holds PBX passwords in the
 Keychain; the admin guide says this plainly.
 
+**Writing a SIP password (S11b).** The secret store and the account rows are separate statements, so a
+change runs in this order: the new password is stored as a new secret, then one transaction points the
+account at it (and writes the audit event), and only after that transaction commits is the replaced
+secret deleted. When the transaction fails, the new secret is deleted in the same request; when the
+commit outcome is unknown, both secrets are kept. Deleting an account deletes its secret after the
+account row is gone. The work runs in its own task, so a client that disconnects does not stop it
+halfway. A failure of one of these deletions, or a crash between the steps, leaves a secret that no
+account points to; it is logged without its reference and holds nothing a reader of the database can
+use without the key encryption key.
+
 ### S-ADR-5. Mobile push: Hail edge + push relay run by the app publisher
 
 **Problem.** iOS gives a suspended app no network; the only wake-up is a PushKit VoIP push, which must
@@ -801,9 +816,10 @@ account templates. Strings through OwnLate.
   count. `hail_credentials_delivered_total`, `hail_credentials_refused_total{reason}` and the unaudited
   counter are served with the other metrics.
 - **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
-  Every replica deletes older audit events once an hour, together with stored idempotent admin
-  responses older than 24 hours. The database itself refuses to update audit events and to delete one
-  younger than 30 days, whatever the setting.
+  Every replica deletes older audit events once an hour. Stored idempotent admin responses live for
+  24 hours; each idempotent creation deletes up to 100 expired ones before it stores its own. The
+  database itself refuses to update audit events and to delete one younger than 30 days, whatever the
+  setting.
 - **Key encryption key.** Stored secrets (SIP passwords, signing keys) are encrypted under a key
   encryption key (KEK): exactly 32 random bytes, standard base64. Configure `[secrets] kek_file` (or `kek`,
   `HAIL_SECRETS_KEK_FILE`, `HAIL_SECRETS_KEK`; prefer the file, an environment value stays visible to the

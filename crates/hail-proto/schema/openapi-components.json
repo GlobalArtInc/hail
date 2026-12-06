@@ -180,6 +180,32 @@
       ],
       "type": "object"
     },
+    "AdminNat": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/components/schemas/AdminNatMode"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "urls"
+      ],
+      "type": "object"
+    },
+    "AdminNatMode": {
+      "enum": [
+        "none",
+        "stun"
+      ],
+      "type": "string"
+    },
     "AdminRole": {
       "enum": [
         "admin"
@@ -210,6 +236,209 @@
         "dev_mode",
         "organisation_name",
         "server"
+      ],
+      "type": "object"
+    },
+    "AdminSipAccount": {
+      "properties": {
+        "aor": {
+          "type": "string"
+        },
+        "assignments": {
+          "items": {
+            "$ref": "#/components/schemas/Assignment"
+          },
+          "type": "array"
+        },
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "password": {
+          "$ref": "#/components/schemas/PasswordState"
+        },
+        "sip_server": {
+          "$ref": "#/components/schemas/SipServerRef"
+        },
+        "updated_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sip_server",
+        "user",
+        "aor",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode",
+        "password",
+        "assignments",
+        "created_at",
+        "updated_at",
+        "etag"
+      ],
+      "type": "object"
+    },
+    "AdminSipServer": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/SipServerFields"
+        },
+        {
+          "properties": {
+            "account_count": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "created_at": {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            "etag": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "updated_at": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          },
+          "required": [
+            "id",
+            "account_count",
+            "created_at",
+            "updated_at",
+            "etag"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Assignee": {
+      "oneOf": [
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "member_count": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "member_count",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AssigneeKey": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/components/schemas/AssigneeType"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "AssigneeType": {
+      "enum": [
+        "user",
+        "group"
+      ],
+      "type": "string"
+    },
+    "Assignment": {
+      "properties": {
+        "assignee": {
+          "$ref": "#/components/schemas/Assignee"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "assignee",
+        "position",
+        "etag"
       ],
       "type": "object"
     },
@@ -810,6 +1039,26 @@
       },
       "type": "object"
     },
+    "CreateAssignmentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "assignee": {
+          "$ref": "#/components/schemas/AssigneeKey"
+        },
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "assignee"
+      ],
+      "type": "object"
+    },
     "CreateGroupRequest": {
       "additionalProperties": false,
       "properties": {
@@ -819,6 +1068,47 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "CreateSipAccountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "password": {
+          "format": "password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "sip_server_id": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sip_server_id",
+        "user",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode",
+        "password"
       ],
       "type": "object"
     },
@@ -1240,7 +1530,7 @@
       "type": "object"
     },
     "FieldErrorCode": {
-      "enum": [
+      "examples": [
         "required",
         "invalid",
         "too_short",
@@ -1561,6 +1851,28 @@
         }
       ]
     },
+    "PasswordState": {
+      "properties": {
+        "changed_at": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "set",
+        "changed_at"
+      ],
+      "type": "object"
+    },
     "Platform": {
       "examples": [
         "macos",
@@ -1746,10 +2058,7 @@
           "items": {
             "$ref": "#/components/schemas/FieldError"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "request_id": {
           "type": [
@@ -2002,6 +2311,36 @@
       ],
       "type": "object"
     },
+    "SipAccountPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/AdminSipAccount"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "total"
+      ],
+      "type": "object"
+    },
     "SipServer": {
       "properties": {
         "allow_self_signed": {
@@ -2114,6 +2453,213 @@
       "required": [
         "id",
         "domain"
+      ],
+      "type": "object"
+    },
+    "SipServerFields": {
+      "properties": {
+        "allow_self_signed": {
+          "type": "boolean"
+        },
+        "ca_pins": {
+          "items": {
+            "$ref": "#/components/schemas/CaPin"
+          },
+          "type": "array"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "dtmf": {
+          "$ref": "#/components/schemas/Dtmf"
+        },
+        "keepalive": {
+          "format": "int32",
+          "maximum": 300,
+          "minimum": 5,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "nat": {
+          "$ref": "#/components/schemas/AdminNat"
+        },
+        "outbound_proxy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "format": "int32",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register": {
+          "type": "boolean"
+        },
+        "register_expires": {
+          "format": "int32",
+          "maximum": 86400,
+          "minimum": 60,
+          "type": "integer"
+        },
+        "registrar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rport": {
+          "type": "boolean"
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "transport": {
+          "$ref": "#/components/schemas/Transport"
+        },
+        "voicemail_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "domain",
+        "port",
+        "registrar",
+        "outbound_proxy",
+        "register",
+        "register_expires",
+        "transport",
+        "srtp",
+        "allow_self_signed",
+        "ca_pins",
+        "rport",
+        "keepalive",
+        "nat",
+        "dtmf",
+        "voicemail_number",
+        "credential_mode"
+      ],
+      "type": "object"
+    },
+    "SipServerPage": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/SipServerSummary"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "total"
+      ],
+      "type": "object"
+    },
+    "SipServerRef": {
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "domain"
+      ],
+      "type": "object"
+    },
+    "SipServerSummary": {
+      "properties": {
+        "account_count": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "port": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "register_expires": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "transport": {
+          "$ref": "#/components/schemas/Transport"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "domain",
+        "port",
+        "transport",
+        "srtp",
+        "register_expires",
+        "credential_mode",
+        "account_count",
+        "etag"
       ],
       "type": "object"
     },
@@ -2265,6 +2811,20 @@
       ],
       "type": "string"
     },
+    "UpdateAssignmentRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "format": "int32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position"
+      ],
+      "type": "object"
+    },
     "UpdateGroupRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2297,6 +2857,49 @@
       },
       "required": [
         "channel"
+      ],
+      "type": "object"
+    },
+    "UpdateSipAccountRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_user": {
+          "type": "string"
+        },
+        "call_display": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential_mode": {
+          "$ref": "#/components/schemas/CredentialMode"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "password": {
+          "format": "password",
+          "type": [
+            "string",
+            "null"
+          ],
+          "writeOnly": true
+        },
+        "sip_server_id": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sip_server_id",
+        "user",
+        "auth_user",
+        "display_name",
+        "call_display",
+        "credential_mode"
       ],
       "type": "object"
     },

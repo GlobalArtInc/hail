@@ -1,5 +1,6 @@
 use hail_proto::Secret;
-use hail_proto::admin::{FieldError, FieldErrorCode, UserAttributes};
+use hail_proto::admin::UserAttributes;
+use hail_proto::problem::{FieldError, FieldErrorCode};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -128,7 +129,7 @@ pub fn group_ids(ids: &[String]) -> Result<Vec<(usize, Uuid)>, FieldError> {
         let Ok(id) = Uuid::try_parse(id) else {
             return Err(FieldError::new(
                 format!("group_ids.{index}"),
-                FieldErrorCode::Unknown,
+                FieldErrorCode::UnknownField,
             ));
         };
         if !parsed.iter().any(|(_, seen)| *seen == id) {
@@ -233,7 +234,7 @@ mod tests {
         );
         assert_eq!(
             group_ids(&["staff".to_owned()]).unwrap_err(),
-            FieldError::new("group_ids.0", FieldErrorCode::Unknown)
+            FieldError::new("group_ids.0", FieldErrorCode::UnknownField)
         );
     }
 }

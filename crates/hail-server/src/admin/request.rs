@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hail_proto::admin::{FieldError, FieldErrorCode, IDEMPOTENCY_KEY};
+use hail_proto::admin::IDEMPOTENCY_KEY;
+use hail_proto::problem::{FieldError, FieldErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -49,7 +50,7 @@ fn field_of(message: &str, prefix: &str) -> Option<String> {
 pub fn shape_errors(error: &serde_json::Error) -> Vec<FieldError> {
     let message = error.to_string();
     if let Some(field) = field_of(&message, "unknown field ") {
-        return vec![FieldError::new(field, FieldErrorCode::Unknown)];
+        return vec![FieldError::new(field, FieldErrorCode::UnknownField)];
     }
     if let Some(field) = field_of(&message, "missing field ") {
         return vec![FieldError::new(field, FieldErrorCode::Required)];
@@ -59,7 +60,7 @@ pub fn shape_errors(error: &serde_json::Error) -> Vec<FieldError> {
 
 pub struct JsonBody<T> {
     pub value: T,
-    pub raw: Value,
+    pub raw: Bytes,
 }
 
 pub async fn read_json<T: DeserializeOwned>(
@@ -70,7 +71,7 @@ pub async fn read_json<T: DeserializeOwned>(
 ) -> Result<JsonBody<T>, Rejection> {
     if !is_json(headers) {
         return Err(reject(
-            Problem::bad_request().with_detail("The request body must be application/json"),
+            Problem::bad_request("The request body must be application/json"),
             request_id,
         ));
     }
@@ -79,20 +80,20 @@ pub async fn read_json<T: DeserializeOwned>(
         Err(BodyError::Busy) => return Err(reject(Problem::unavailable(), request_id)),
         Err(BodyError::Timeout | BodyError::Unreadable) => {
             return Err(reject(
-                Problem::bad_request().with_detail("The request body is too large or unreadable"),
+                Problem::bad_request("The request body is too large or unreadable"),
                 request_id,
             ));
         }
     };
-    let raw: Value = serde_json::from_slice(&bytes).map_err(|_| {
+    let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| {
         reject(
-            Problem::bad_request().with_detail("The request body is not JSON"),
+            Problem::bad_request("The request body is not JSON"),
             request_id,
         )
     })?;
-    let value = T::deserialize(&raw)
-        .map_err(|error| reject(Problem::invalid(shape_errors(&error)), request_id))?;
-    Ok(JsonBody { value, raw })
+    let value = T::deserialize(&parsed)
+        .map_err(|error| reject(Problem::validation(shape_errors(&error)), request_id))?;
+    Ok(JsonBody { value, raw: bytes })
 }
 
 pub fn parse_id(text: &str, request_id: RequestId) -> Result<Uuid, Rejection> {
@@ -109,7 +110,7 @@ pub fn idempotency_key(
     };
     let malformed = || {
         reject(
-            Problem::bad_request().with_detail("Idempotency-Key must be one UUID"),
+            Problem::bad_request("Idempotency-Key must be one UUID"),
             request_id,
         )
     };
@@ -174,7 +175,7 @@ impl Query {
         for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
             let key = key.into_owned();
             if !allowed.contains(&key.as_str()) {
-                errors.push(FieldError::new(clean(&key), FieldErrorCode::Unknown));
+                errors.push(FieldError::new(clean(&key), FieldErrorCode::UnknownField));
                 continue;
             }
             if seen.contains(&key) {
@@ -190,7 +191,7 @@ impl Query {
         if errors.is_empty() {
             Ok(Query { values })
         } else {
-            Err(reject(Problem::invalid(errors), request_id))
+            Err(reject(Problem::validation(errors), request_id))
         }
     }
 
@@ -400,7 +401,7 @@ mod tests {
         let unknown = serde_json::from_str::<Shape>(r#"{"flag": true, "extra": 1}"#).unwrap_err();
         assert_eq!(
             shape_errors(&unknown),
-            vec![FieldError::new("extra", FieldErrorCode::Unknown)]
+            vec![FieldError::new("extra", FieldErrorCode::UnknownField)]
         );
         let missing = serde_json::from_str::<Shape>("{}").unwrap_err();
         assert_eq!(

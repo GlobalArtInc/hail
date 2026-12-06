@@ -9,13 +9,16 @@ use utoipa::{Modify, OpenApi};
 use crate::Secret;
 use crate::Timestamp;
 use crate::admin::{
-    AccountRef, AdminDevice, AdminIdentity, AdminRole, AdminSession, AssignmentVia, AuditActor,
-    AuditActorType, AuditCategory, AuditDetails, AuditDiffRow, AuditEntry, AuditPage, AuditPeriod,
-    AuditResult, CreateGroupRequest, CreateUserRequest, CreateUserResponse, DevicePage, FieldError,
-    FieldErrorCode, Group, GroupPage, GroupRef, GroupSource, GroupSummary, MemberPage,
-    PasswordSpec, ResetPasswordRequest, ResetPasswordResponse, ServerInfo, UpdateGroupRequest,
-    UpdateUserRequest, User, UserAccountEntry, UserAttributes, UserDetail, UserPage, UserRef,
-    UserStatus,
+    AccountRef, AdminDevice, AdminIdentity, AdminNat, AdminNatMode, AdminRole, AdminSession,
+    AdminSipAccount, AdminSipServer, Assignee, AssigneeKey, AssigneeType, Assignment,
+    AssignmentVia, AuditActor, AuditActorType, AuditCategory, AuditDetails, AuditDiffRow,
+    AuditEntry, AuditPage, AuditPeriod, AuditResult, CreateAssignmentRequest, CreateGroupRequest,
+    CreateSipAccountRequest, CreateUserRequest, CreateUserResponse, DevicePage, Group, GroupPage,
+    GroupRef, GroupSource, GroupSummary, MemberPage, PasswordSpec, PasswordState,
+    ResetPasswordRequest, ResetPasswordResponse, ServerInfo, SipAccountPage, SipServerFields,
+    SipServerPage, SipServerRef, SipServerSummary, UpdateAssignmentRequest, UpdateGroupRequest,
+    UpdateSipAccountRequest, UpdateUserRequest, User, UserAccountEntry, UserAttributes, UserDetail,
+    UserPage, UserRef, UserStatus,
 };
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
@@ -31,7 +34,7 @@ use crate::discovery::{
 };
 use crate::events::{EventEnvelope, EventType, EventsQuery};
 use crate::keys::{CaPin, HpkePublicKey};
-use crate::problem::Problem;
+use crate::problem::{FieldError, FieldErrorCode, Problem};
 use crate::profile::{
     Account, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule, DirectorySettings, Dtmf,
     Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange, PortRanges, Profile,
@@ -167,6 +170,19 @@ impl Modify for ConsoleScheme {
         crate::admin::operations::list_devices,
         crate::admin::operations::revoke_device,
         crate::admin::operations::audit,
+        crate::admin::sip_operations::list_sip_servers,
+        crate::admin::sip_operations::create_sip_server,
+        crate::admin::sip_operations::get_sip_server,
+        crate::admin::sip_operations::update_sip_server,
+        crate::admin::sip_operations::delete_sip_server,
+        crate::admin::sip_operations::list_sip_accounts,
+        crate::admin::sip_operations::create_sip_account,
+        crate::admin::sip_operations::get_sip_account,
+        crate::admin::sip_operations::update_sip_account,
+        crate::admin::sip_operations::delete_sip_account,
+        crate::admin::sip_operations::create_assignment,
+        crate::admin::sip_operations::update_assignment,
+        crate::admin::sip_operations::delete_assignment,
     ),
     components(schemas(
         Secret,
@@ -278,6 +294,24 @@ impl Modify for ConsoleScheme {
         AuditDetails,
         AuditEntry,
         AuditPage,
+        AdminNat,
+        AdminNatMode,
+        SipServerFields,
+        AdminSipServer,
+        SipServerSummary,
+        SipServerPage,
+        SipServerRef,
+        AssigneeType,
+        AssigneeKey,
+        Assignee,
+        Assignment,
+        PasswordState,
+        AdminSipAccount,
+        SipAccountPage,
+        CreateSipAccountRequest,
+        UpdateSipAccountRequest,
+        CreateAssignmentRequest,
+        UpdateAssignmentRequest,
     ))
 )]
 struct ApiDocument;

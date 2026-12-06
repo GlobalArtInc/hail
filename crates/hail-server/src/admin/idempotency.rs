@@ -1,129 +1,128 @@
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use hail_proto::admin::IDEMPOTENCY_REPLAYED;
-use hail_proto::schema::canonicalize;
+use ring::hmac;
 use serde_json::Value;
-use sqlx::PgConnection;
+use sqlx::PgExecutor;
 use subtle::ConstantTimeEq;
-use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::guard::AdminContext;
 use super::problem::{Problem, RequestId};
-use super::request::{self, Rejection, reject};
-use crate::signin::FailureKey;
-use crate::store::idempotency::{self, RequestKey, StoredResponse};
-use crate::store::refresh_families::TokenHash;
+use super::wire::{json_response, replayed};
+use crate::store::admin_idempotency::{self, IdempotencyKey, StoredResponse};
 use crate::store::{OrgScope, StoreError};
 
-pub const KEEP_FOR: Duration = Duration::hours(24);
+pub const LIFETIME_SECS: i64 = 24 * 60 * 60;
+const PURGE_BATCH: i64 = 100;
+const LABEL: &[u8] = b"hail-admin-idempotency\n";
 
-pub struct Replay<'a> {
-    scope: &'a OrgScope,
-    key: Option<RequestKey<'a>>,
-    fingerprint: TokenHash,
-    now: OffsetDateTime,
-    request_id: RequestId,
+#[derive(Debug, Clone)]
+pub struct Idempotency {
+    key: IdempotencyKey,
+    fingerprint: [u8; 32],
 }
 
-pub enum Outcome {
-    Fresh,
-    Answer(Box<Response>),
+pub enum Earlier {
+    Replay(Response),
+    Conflict,
 }
 
-impl<'a> Replay<'a> {
+impl Idempotency {
     pub fn new(
-        context: &'a AdminContext,
-        failure_key: &FailureKey,
-        route: &'a str,
-        key: Option<Uuid>,
-        body: &Value,
-        now: OffsetDateTime,
-        request_id: RequestId,
-    ) -> Replay<'a> {
-        let canonical = serde_json::to_vec(&canonicalize(body.clone())).unwrap_or_default();
-        Replay {
-            scope: &context.scope,
-            key: key.map(|key| RequestKey {
+        context: &AdminContext,
+        key: Uuid,
+        method: &Method,
+        path: &str,
+        body: &[u8],
+    ) -> Idempotency {
+        let signing = hmac::Key::new(hmac::HMAC_SHA256, context.csrf_token.expose().as_bytes());
+        let mut state = hmac::Context::with_key(&signing);
+        state.update(LABEL);
+        state.update(method.as_str().as_bytes());
+        state.update(b"\n");
+        state.update(path.as_bytes());
+        state.update(b"\n");
+        state.update(body);
+        let mut fingerprint = [0u8; 32];
+        fingerprint.copy_from_slice(state.sign().as_ref());
+        Idempotency {
+            key: IdempotencyKey {
                 session_id: context.session_id,
-                route,
                 key,
-            }),
-            fingerprint: failure_key.request(&context.scope, route, &canonical),
-            now,
-            request_id,
+            },
+            fingerprint,
         }
     }
 
-    fn since(&self) -> OffsetDateTime {
-        self.now - KEEP_FOR
-    }
-
-    fn answer(&self, stored: StoredResponse) -> Result<Outcome, Rejection> {
-        let same: bool = stored.fingerprint.ct_eq(&self.fingerprint).into();
-        if !same {
-            return Err(reject(
-                Problem::conflict(
-                    "idempotency_conflict",
-                    "This Idempotency-Key was already used with another request body",
-                ),
-                self.request_id,
-            ));
+    fn judge(&self, stored: StoredResponse, request_id: RequestId) -> Option<Earlier> {
+        if !bool::from(stored.fingerprint.as_slice().ct_eq(&self.fingerprint)) {
+            return Some(Earlier::Conflict);
         }
-        let status = StatusCode::from_u16(stored.status).map_err(|_| {
-            tracing::error!(request_id = %self.request_id, "a stored idempotent response has an invalid status");
-            reject(Problem::internal(), self.request_id)
-        })?;
-        let etag = stored
-            .body
+        let (Some(status), Some(body)) = (stored.status, stored.body) else {
+            return None;
+        };
+        let status = u16::try_from(status)
+            .ok()
+            .and_then(|status| StatusCode::from_u16(status).ok())?;
+        let etag = body
             .get("etag")
-            .or_else(|| stored.body.get("user").and_then(|user| user.get("etag")));
-        let mut response = request::json(
-            status,
-            &stored.body,
-            etag.and_then(Value::as_str),
-            self.request_id,
-        );
-        response
-            .headers_mut()
-            .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
-        Ok(Outcome::Answer(Box::new(response)))
+            .or_else(|| body.get("user").and_then(|user| user.get("etag")))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let response = json_response(status, &body, etag.as_deref(), request_id);
+        Some(Earlier::Replay(replayed(response)))
     }
 
-    pub async fn check<'c>(&self, db: impl sqlx::PgExecutor<'c>) -> Result<Outcome, StoreError> {
-        let Some(key) = self.key else {
-            return Ok(Outcome::Fresh);
-        };
-        match idempotency::find(db, self.scope, key, self.since()).await? {
-            None => Ok(Outcome::Fresh),
-            Some(stored) => Ok(self.answer(stored).unwrap_or_else(Outcome::Answer)),
-        }
-    }
-
-    pub async fn claim(&self, connection: &mut PgConnection) -> Result<bool, StoreError> {
-        let Some(key) = self.key else {
-            return Ok(true);
-        };
-        idempotency::claim(
-            connection,
-            self.scope,
-            key,
-            &self.fingerprint,
-            self.now,
-            self.since(),
-        )
-        .await
-    }
-
-    pub async fn complete(
+    pub async fn earlier<'c>(
         &self,
-        connection: &mut PgConnection,
+        db: impl PgExecutor<'c>,
+        scope: &OrgScope,
+        request_id: RequestId,
+    ) -> Result<Option<Earlier>, StoreError> {
+        let stored = admin_idempotency::find(db, scope, &self.key).await?;
+        Ok(stored.and_then(|stored| self.judge(stored, request_id)))
+    }
+
+    pub async fn claim(
+        &self,
+        tx: &mut sqlx::PgConnection,
+        scope: &OrgScope,
+        request_id: RequestId,
+    ) -> Result<Option<Earlier>, StoreError> {
+        admin_idempotency::purge_expired(&mut *tx, scope, PURGE_BATCH).await?;
+        if admin_idempotency::claim(&mut *tx, scope, &self.key, &self.fingerprint, LIFETIME_SECS)
+            .await?
+        {
+            return Ok(None);
+        }
+        let stored = admin_idempotency::find(&mut *tx, scope, &self.key).await?;
+        Ok(Some(
+            stored
+                .and_then(|stored| self.judge(stored, request_id))
+                .unwrap_or(Earlier::Conflict),
+        ))
+    }
+
+    pub async fn record<'c>(
+        &self,
+        db: impl PgExecutor<'c>,
+        scope: &OrgScope,
         status: StatusCode,
         body: &Value,
     ) -> Result<(), StoreError> {
-        let Some(key) = self.key else {
-            return Ok(());
-        };
-        idempotency::complete(connection, self.scope, key, status.as_u16(), body).await
+        admin_idempotency::record(db, scope, &self.key, status.as_u16(), body).await
+    }
+}
+
+impl Earlier {
+    pub fn respond(self, request_id: RequestId) -> Response {
+        match self {
+            Earlier::Replay(response) => response,
+            Earlier::Conflict => Problem::coded_conflict(
+                "idempotency_conflict",
+                "The Idempotency-Key was already used with another request",
+            )
+            .respond(request_id),
+        }
     }
 }

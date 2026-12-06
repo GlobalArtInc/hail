@@ -4,19 +4,19 @@ use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use hail_proto::Timestamp;
-use hail_proto::admin::{AuditCategory, AuditPage, AuditResult, FieldErrorCode};
+use hail_proto::admin::{AuditCategory, AuditPage, AuditResult};
+use hail_proto::problem::FieldErrorCode;
 use time::{Duration, OffsetDateTime};
 
 use super::AdminState;
 use super::common::{respond, store_failed};
 use super::cursor::{self, CursorKind};
 use super::guard::AdminContext;
-use super::idempotency::KEEP_FOR;
 use super::problem::{Problem, RequestId};
 use super::request::{self, Query, Rejection, reject};
 use super::views;
+use crate::store::StoreError;
 use crate::store::audit_query::{self, AuditFilter, PURGE_BATCH};
-use crate::store::{StoreError, idempotency};
 use crate::tokens::TokenService;
 
 pub const DEFAULT_AUDIT_LIMIT: u32 = 50;
@@ -26,7 +26,6 @@ const MAX_PURGE_BATCHES: u32 = 100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdminCleanup {
     pub audit_events: u64,
-    pub idempotency_records: u64,
 }
 
 pub async fn clean_up(
@@ -36,14 +35,10 @@ pub async fn clean_up(
     let scope = match tokens.scope().await {
         Ok(scope) => scope,
         Err(StoreError::NoOrganisation) => {
-            return Ok(AdminCleanup {
-                audit_events: 0,
-                idempotency_records: 0,
-            });
+            return Ok(AdminCleanup { audit_events: 0 });
         }
         Err(error) => return Err(error),
     };
-    let now = tokens.now();
     let mut audit_events = 0;
     for _ in 0..MAX_PURGE_BATCHES {
         let deleted = audit_query::purge_older_than(tokens.pool(), &scope, retention).await?;
@@ -52,12 +47,7 @@ pub async fn clean_up(
             break;
         }
     }
-    let idempotency_records =
-        idempotency::purge_before(tokens.pool(), &scope, now - KEEP_FOR).await?;
-    Ok(AdminCleanup {
-        audit_events,
-        idempotency_records,
-    })
+    Ok(AdminCleanup { audit_events })
 }
 
 fn time_field(

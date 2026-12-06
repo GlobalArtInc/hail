@@ -42,8 +42,8 @@ async fn parallel_retries_with_one_key_create_one_user() {
     .unwrap();
     let mut blocker = crud.h.pool.begin().await.unwrap();
     sqlx::query(
-        "insert into idempotency_record (org_id, session_id, route, key, fingerprint, created_at) \
-         values ($1, $2, 'POST /users', $3, decode(repeat('00', 32), 'hex'), now())",
+        "insert into admin_idempotency (org_id, session_id, key, fingerprint, expires_at) \
+         values ($1, $2, $3, decode(repeat('00', 32), 'hex'), now() + interval '1 day')",
     )
     .bind(crud.h.scope.org_id())
     .bind(session)

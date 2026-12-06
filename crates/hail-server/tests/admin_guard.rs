@@ -68,12 +68,14 @@ async fn every_admin_route_requires_an_admin_console_session() {
         )
         .await;
         assert!(
-            !matches!(
-                reply.status,
-                StatusCode::UNAUTHORIZED
-                    | StatusCode::FORBIDDEN
-                    | StatusCode::INTERNAL_SERVER_ERROR
-            ),
+            reply.status != StatusCode::UNAUTHORIZED && reply.status != StatusCode::FORBIDDEN,
+            "{} {}: {}",
+            permission.method,
+            permission.path,
+            reply.summary()
+        );
+        assert!(
+            !reply.status.is_server_error() || reply.status == StatusCode::NOT_IMPLEMENTED,
             "{} {}: {}",
             permission.method,
             permission.path,

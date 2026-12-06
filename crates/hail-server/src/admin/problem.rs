@@ -2,8 +2,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hail_proto::admin::{FieldError, FieldErrorCode};
-use hail_proto::problem::{ABOUT_BLANK, PROBLEM_JSON};
+use hail_proto::problem::{ABOUT_BLANK, FieldError, FieldErrorCode, PROBLEM_JSON};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -55,9 +54,9 @@ struct Body<'a> {
     title: &'static str,
     status: u16,
     code: &'static str,
-    request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<&'static str>,
+    request_id: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     errors: Vec<FieldError>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +65,7 @@ struct Body<'a> {
     retry_after_seconds: Option<u64>,
 }
 
+#[derive(Debug)]
 pub struct Problem<'a> {
     status: StatusCode,
     code: &'static str,
@@ -96,15 +96,21 @@ impl<'a> Problem<'a> {
         }
     }
 
-    pub fn bad_request() -> Problem<'a> {
+    #[cfg(test)]
+    pub fn field_errors(&self) -> &[FieldError] {
+        &self.errors
+    }
+
+    pub fn bad_request(detail: &'static str) -> Problem<'a> {
         Problem::new(
             StatusCode::BAD_REQUEST,
             "bad_request",
             "The request is malformed",
         )
+        .with_detail(detail)
     }
 
-    pub fn invalid(errors: Vec<FieldError>) -> Problem<'a> {
+    pub fn validation(errors: Vec<FieldError>) -> Problem<'a> {
         Problem {
             errors,
             ..Problem::new(
@@ -116,18 +122,37 @@ impl<'a> Problem<'a> {
     }
 
     pub fn invalid_field(field: impl Into<String>, code: FieldErrorCode) -> Problem<'a> {
-        Problem::invalid(vec![FieldError::new(field, code)])
+        Problem::validation(vec![FieldError::new(field, code)])
     }
 
-    pub fn conflict(code: &'static str, title: &'static str) -> Problem<'a> {
+    pub fn conflict(errors: Vec<FieldError>) -> Problem<'a> {
+        Problem {
+            errors,
+            ..Problem::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "The request conflicts with the current state",
+            )
+        }
+    }
+
+    pub fn coded_conflict(code: &'static str, title: &'static str) -> Problem<'a> {
         Problem::new(StatusCode::CONFLICT, code, title)
     }
 
     pub fn taken(code: &'static str, field: &str, title: &'static str) -> Problem<'a> {
         Problem {
             errors: vec![FieldError::new(field, FieldErrorCode::Taken)],
-            ..Problem::conflict(code, title)
+            ..Problem::coded_conflict(code, title)
         }
+    }
+
+    pub fn precondition_required() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PRECONDITION_REQUIRED,
+            "precondition_required",
+            "The request must carry If-Match with the current ETag",
+        )
     }
 
     pub fn precondition_failed() -> Problem<'a> {
@@ -135,14 +160,6 @@ impl<'a> Problem<'a> {
             StatusCode::PRECONDITION_FAILED,
             "precondition_failed",
             "The resource changed since it was read; nothing was changed",
-        )
-    }
-
-    pub fn precondition_required() -> Problem<'a> {
-        Problem::new(
-            StatusCode::PRECONDITION_REQUIRED,
-            "precondition_required",
-            "This change needs an If-Match header with the resource's ETag",
         )
     }
 
@@ -230,8 +247,8 @@ impl<'a> Problem<'a> {
             title: self.title,
             status: self.status.as_u16(),
             code: self.code,
-            request_id: request_id.to_string(),
             detail: self.detail,
+            request_id: request_id.to_string(),
             errors: self.errors,
             sign_in_url: self.sign_in_url,
             retry_after_seconds: self.retry_after,
