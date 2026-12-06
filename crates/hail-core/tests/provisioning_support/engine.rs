@@ -21,6 +21,7 @@ pub struct Registered {
 
 pub struct FakeEngine {
     pub lines: Mutex<BTreeMap<String, Registered>>,
+    pub history: Mutex<Vec<Registered>>,
     pub refusing: Mutex<BTreeSet<String>>,
     pub stuck: Mutex<BTreeSet<String>>,
     pub log: Arc<Mutex<Vec<String>>>,
@@ -30,6 +31,7 @@ impl FakeEngine {
     pub fn new(log: Arc<Mutex<Vec<String>>>) -> FakeEngine {
         FakeEngine {
             lines: Mutex::new(BTreeMap::new()),
+            history: Mutex::new(Vec::new()),
             refusing: Mutex::new(BTreeSet::new()),
             stuck: Mutex::new(BTreeSet::new()),
             log,
@@ -59,14 +61,13 @@ impl AccountEngine for FakeEngine {
             if lock(&self.refusing).contains(key) {
                 return Err(EngineFailure("the engine refused the account".to_owned()));
             }
-            lock(&self.lines).insert(
-                key.to_owned(),
-                Registered {
-                    line: line.clone(),
-                    auth_user: credentials.auth_user,
-                    password: Zeroizing::new(credentials.password.expose().to_owned()),
-                },
-            );
+            let registered = Registered {
+                line: line.clone(),
+                auth_user: credentials.auth_user,
+                password: Zeroizing::new(credentials.password.expose().to_owned()),
+            };
+            lock(&self.history).push(registered.clone());
+            lock(&self.lines).insert(key.to_owned(), registered);
             Ok(())
         })
     }

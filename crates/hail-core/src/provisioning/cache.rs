@@ -17,6 +17,7 @@ pub(crate) struct StoredCredential {
     pub(crate) auth_user: String,
     pub(crate) realm: Option<String>,
     pub(crate) account_digest: String,
+    pub(crate) registrar_digest: String,
 }
 
 #[derive(Clone)]
@@ -114,14 +115,15 @@ impl Cache {
             .call(move |conn| {
                 Ok(conn
                     .query_row(
-                        "SELECT auth_user, realm, account_digest FROM provisioning_credential \
-                         WHERE issuer = ?1 AND account_id = ?2",
+                        "SELECT auth_user, realm, account_digest, registrar_digest \
+                         FROM provisioning_credential WHERE issuer = ?1 AND account_id = ?2",
                         [&issuer, &account_id],
                         |row| {
                             Ok(StoredCredential {
                                 auth_user: row.get(0)?,
                                 realm: row.get(1)?,
                                 account_digest: row.get(2)?,
+                                registrar_digest: row.get(3)?,
                             })
                         },
                     )
@@ -140,17 +142,19 @@ impl Cache {
             .call(move |conn| {
                 conn.execute(
                     "INSERT INTO provisioning_credential \
-                     (issuer, account_id, auth_user, realm, account_digest) \
-                     VALUES (?1, ?2, ?3, ?4, ?5) \
+                     (issuer, account_id, auth_user, realm, account_digest, registrar_digest) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
                      ON CONFLICT (issuer, account_id) DO UPDATE SET \
                      auth_user = excluded.auth_user, realm = excluded.realm, \
-                     account_digest = excluded.account_digest",
+                     account_digest = excluded.account_digest, \
+                     registrar_digest = excluded.registrar_digest",
                     params![
                         issuer,
                         account_id,
                         credential.auth_user,
                         credential.realm,
-                        credential.account_digest
+                        credential.account_digest,
+                        credential.registrar_digest
                     ],
                 )?;
                 Ok(())

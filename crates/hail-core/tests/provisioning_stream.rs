@@ -158,6 +158,54 @@ async fn a_handshake_rejected_again_after_a_refresh_waits_without_refreshing() {
     lab.stream_open(2).await;
 }
 
+async fn rejected_series(lab: &Lab, rounds: usize) {
+    let fake = &lab.server.fake;
+    let handshakes = fake.handshakes.load(Ordering::SeqCst);
+    fake.rejecting.store(true, Ordering::SeqCst);
+    lab.server.push(Push::Drop);
+    for round in 1..=rounds {
+        let delay = eventually("a backoff sleep", || backoff_sleep(lab)).await;
+        lab.timer.advance(delay);
+        eventually("a rejected handshake", || {
+            (fake.handshakes.load(Ordering::SeqCst) >= handshakes + round).then_some(())
+        })
+        .await;
+    }
+    eventually("a backoff sleep", || backoff_sleep(lab)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_between_two_rejected_handshakes_allows_a_new_refresh() {
+    let lab = Lab::start(
+        profile(vec![account("first", "pbx.example")]),
+        &[("first", "pbx-first-4c1d97")],
+    )
+    .await;
+    lab.active(&["first"]).await;
+    lab.stream_open(1).await;
+    let fake = &lab.server.fake;
+    let syncs = lock(&fake.if_none_match).len();
+    lab.server.push(Push::Event(json!({
+        "id": "5",
+        "type": "profile_changed",
+        "time": "2026-12-05T10:00:00Z"
+    })));
+    eventually("the sync after the event", || {
+        (lock(&fake.if_none_match).len() > syncs).then_some(())
+    })
+    .await;
+    lab.provisioning().sync_now().await.unwrap();
+    let refreshes = fake.generation.load(Ordering::SeqCst);
+
+    rejected_series(&lab, 2).await;
+    assert_eq!(fake.generation.load(Ordering::SeqCst), refreshes + 1);
+    fake.rejecting.store(false, Ordering::SeqCst);
+    reconnect(&lab, 2).await;
+
+    rejected_series(&lab, 2).await;
+    assert_eq!(fake.generation.load(Ordering::SeqCst), refreshes + 2);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_stream_is_closed_after_the_idle_timeout() {
     let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;

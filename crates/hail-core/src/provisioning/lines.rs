@@ -6,6 +6,7 @@ use crate::provisioning::actor::{Actor, Source};
 use crate::provisioning::api::ApiFailure;
 use crate::provisioning::cache::StoredCredential;
 use crate::provisioning::engine::{Line, SipCredentials};
+use crate::provisioning::identity;
 use crate::provisioning::plan::{self, Applied, Change};
 use crate::provisioning::state::{Cause, LineState};
 
@@ -15,7 +16,12 @@ enum Obtained {
         current: bool,
     },
     Missing(LineState),
+    Moved,
     Ended,
+}
+
+fn matches_digest(computed: Option<String>, stored: &str) -> bool {
+    !stored.is_empty() && computed.is_some_and(|digest| digest == stored)
 }
 
 impl Actor {
@@ -69,6 +75,16 @@ impl Actor {
                 current,
             } => (credentials, current),
             Obtained::Ended => return,
+            Obtained::Moved => {
+                self.problem(format!(
+                    "account {key} waits for credentials fetched for its current server"
+                ));
+                if self.applied.contains_key(key) {
+                    self.remove_lines(vec![key.to_owned()]).await;
+                }
+                self.states.insert(key.to_owned(), LineState::NoCredentials);
+                return;
+            }
             Obtained::Missing(state) => {
                 if matches!(state, LineState::Refused { .. }) {
                     if self.applied.contains_key(key) {
@@ -175,12 +191,13 @@ impl Actor {
             realm,
             ..
         } = response;
-        let stored = StoredCredential {
+        let pending = StoredCredential {
             auth_user: auth_user.clone(),
             realm: realm.clone(),
-            account_digest: plan::account_digest(&line.account).unwrap_or_default(),
+            account_digest: String::new(),
+            registrar_digest: String::new(),
         };
-        if let Err(error) = self.cache.remember(key, stored).await {
+        if let Err(error) = self.cache.remember(key, pending).await {
             self.problem(format!(
                 "the credentials of account {key} cannot be recorded: {error}"
             ));
@@ -190,6 +207,18 @@ impl Actor {
             self.problem(format!(
                 "the password of account {key} cannot be stored: {error}"
             ));
+        } else {
+            let stored = StoredCredential {
+                auth_user: auth_user.clone(),
+                realm: realm.clone(),
+                account_digest: plan::account_digest(&line.account).unwrap_or_default(),
+                registrar_digest: identity::registrar_digest(&line.account).unwrap_or_default(),
+            };
+            if let Err(error) = self.cache.remember(key, stored).await {
+                self.problem(format!(
+                    "the credentials of account {key} cannot be recorded: {error}"
+                ));
+            }
         }
         Obtained::Ready {
             credentials: SipCredentials {
@@ -212,10 +241,18 @@ impl Actor {
                 return Obtained::Missing(LineState::NoCredentials);
             }
         };
+        let current = matches_digest(plan::account_digest(&line.account), &stored.account_digest);
+        if !current
+            && !matches_digest(
+                identity::registrar_digest(&line.account),
+                &stored.registrar_digest,
+            )
+        {
+            return Obtained::Moved;
+        }
         match secrets::load(&self.secrets, self.password_key(key)).await {
             Ok(Some(password)) => Obtained::Ready {
-                current: plan::account_digest(&line.account)
-                    .is_some_and(|digest| digest == stored.account_digest),
+                current,
                 credentials: SipCredentials {
                     auth_user: stored.auth_user,
                     password,

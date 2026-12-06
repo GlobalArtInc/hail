@@ -9,6 +9,7 @@ use super::lock;
 pub struct GuardedStore {
     inner: Arc<MemorySecretStore>,
     pub undeletable: Mutex<BTreeSet<SecretKey>>,
+    pub unsavable: Mutex<BTreeSet<SecretKey>>,
 }
 
 impl GuardedStore {
@@ -16,6 +17,7 @@ impl GuardedStore {
         GuardedStore {
             inner,
             undeletable: Mutex::new(BTreeSet::new()),
+            unsavable: Mutex::new(BTreeSet::new()),
         }
     }
 }
@@ -26,6 +28,11 @@ impl SecretStore for GuardedStore {
     }
 
     fn save(&self, key: &SecretKey, value: &Secret) -> Result<(), SecretStoreError> {
+        if lock(&self.unsavable).contains(key) {
+            return Err(SecretStoreError::Unavailable(
+                "the keychain is locked".to_owned(),
+            ));
+        }
         self.inner.save(key, value)
     }
 

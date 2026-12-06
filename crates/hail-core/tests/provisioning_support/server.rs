@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +13,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 use super::lock;
 
@@ -44,6 +44,8 @@ pub struct Fake {
     pub profile_requests: AtomicUsize,
     pub handshakes: AtomicUsize,
     pub rejecting: AtomicBool,
+    pub rejecting_on: Mutex<BTreeSet<&'static str>>,
+    pub rejected: Mutex<Vec<&'static str>>,
     pub scripted: Mutex<Vec<Scripted>>,
     pub log: Arc<Mutex<Vec<String>>>,
     pub if_none_match: Mutex<Vec<Option<String>>>,
@@ -51,6 +53,9 @@ pub struct Fake {
     pub stream_tokens: Mutex<Vec<String>>,
     pub pushes: broadcast::Sender<Push>,
     pub generation: AtomicUsize,
+    pub revoke_hold: AtomicBool,
+    pub revoke_requests: AtomicUsize,
+    pub revoke_release: Notify,
 }
 
 fn problem_after(status: StatusCode, code: &str, retry_after: Option<u64>) -> Response {
@@ -91,7 +96,7 @@ impl Fake {
         }
     }
 
-    fn admit(&self, headers: &HeaderMap) -> Result<String, Response> {
+    fn admit(&self, headers: &HeaderMap, endpoint: &'static str) -> Result<String, Response> {
         if self.is_down() {
             return Err(problem_after(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -106,11 +111,15 @@ impl Fake {
             .filter(|token| token.starts_with("access-"))
             .map(str::to_owned);
         let client = headers.get("hail-client").is_some();
-        let rejecting =
-            self.revoked.load(Ordering::SeqCst) || self.rejecting.load(Ordering::SeqCst);
+        let rejecting = self.revoked.load(Ordering::SeqCst)
+            || self.rejecting.load(Ordering::SeqCst)
+            || lock(&self.rejecting_on).contains(endpoint);
         match token {
             Some(token) if client && !rejecting => Ok(token),
-            _ => Err(problem(StatusCode::UNAUTHORIZED, "invalid_token")),
+            _ => {
+                lock(&self.rejected).push(endpoint);
+                Err(problem(StatusCode::UNAUTHORIZED, "invalid_token"))
+            }
         }
     }
 
@@ -163,13 +172,17 @@ async fn token(State(fake): State<Arc<Fake>>) -> Response {
     .into_response()
 }
 
-async fn revoke() -> StatusCode {
+async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
+    fake.revoke_requests.fetch_add(1, Ordering::SeqCst);
+    if fake.revoke_hold.load(Ordering::SeqCst) {
+        fake.revoke_release.notified().await;
+    }
     StatusCode::OK
 }
 
 async fn serve_profile(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
     fake.profile_requests.fetch_add(1, Ordering::SeqCst);
-    if let Err(refusal) = fake.admit(&headers) {
+    if let Err(refusal) = fake.admit(&headers, "profile") {
         return refusal;
     }
     let asked = headers
@@ -197,7 +210,7 @@ async fn credentials(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(refusal) = fake.admit(&headers) {
+    if let Err(refusal) = fake.admit(&headers, "credentials") {
         return refusal;
     }
     lock(&fake.log).push(format!("credentials {id}"));
@@ -242,7 +255,7 @@ async fn events(
             fake.asked_delay(),
         );
     }
-    let token = match fake.admit(&headers) {
+    let token = match fake.admit(&headers, "events") {
         Ok(token) => token,
         Err(refusal) => return refusal,
     };
@@ -320,6 +333,8 @@ impl FakeServer {
             profile_requests: AtomicUsize::new(0),
             handshakes: AtomicUsize::new(0),
             rejecting: AtomicBool::new(false),
+            rejecting_on: Mutex::new(BTreeSet::new()),
+            rejected: Mutex::new(Vec::new()),
             scripted: Mutex::new(Vec::new()),
             log: Arc::new(Mutex::new(Vec::new())),
             if_none_match: Mutex::new(Vec::new()),
@@ -327,6 +342,9 @@ impl FakeServer {
             stream_tokens: Mutex::new(Vec::new()),
             pushes,
             generation: AtomicUsize::new(0),
+            revoke_hold: AtomicBool::new(false),
+            revoke_requests: AtomicUsize::new(0),
+            revoke_release: Notify::new(),
         });
         let router = Router::new()
             .route("/.well-known/hail", get(discovery))

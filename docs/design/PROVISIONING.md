@@ -41,18 +41,29 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   policy changed, or the engine refused it before) is applied again with its stored password and asks
   the server only when no password is stored. The password goes to the secret store
   (`SecretKind::SipPassword`, key `sip_password <issuer> <account id>`) and to the engine, nowhere
-  else; SQLite keeps only the account id, `auth_user`, `realm` and a SHA-256 digest of the account the
-  password was fetched for, written before the password so a wipe always finds it.
+  else; SQLite keeps only the account id, `auth_user`, `realm` and SHA-256 digests of the account the
+  password was fetched for and of its registrar. The record is written in three steps: first without
+  digests (so a wipe always finds the password), then the password, then the digests. A record
+  without digests (the secret store refused the password, or the process stopped in between) never
+  counts as current or as belonging to any registrar, so its password is asked for again, after a
+  restart too.
 - Only `404` with code `account_not_found` and `409` with code `credential_mode_unsupported`,
   `no_credentials` or `account_unusable` are a refusal: the line and its stored password are removed.
   Any other answer (another `4xx` such as one from a proxy, `429`, `5xx`, a network failure, an invalid
   body) uses the stored password; without one the line waits as `NoCredentials`. A line removed from
   the profile loses its stored password too.
-- A changed account that falls back to its stored password runs on credentials fetched for the
-  earlier account. Its password is asked for again on every line retry until the server delivers one;
-  meanwhile the line is not applied to the engine again and the snapshot lists a problem for it. The
-  digest stored with the credentials marks them as fetched for another account, so the request is
-  repeated after a restart too.
+- A changed account falls back to its stored password only while its registrar is the same: the
+  registrar digest covers `aor`, `credential_mode`, `edge` and the `sip_server` fields that decide
+  where a digest response goes and whom the client trusts there (`id`, `domain`, `port`,
+  `registrar`, `outbound_proxy`, `force_outbound_proxy`, `transport`, `custom_dns`,
+  `allow_self_signed`, `ca_pins`). Such a line runs on credentials fetched for the earlier account; a
+  change of only labels or line settings (for example `display_name`) keeps it running. Its password is
+  asked for again on every line retry until the server delivers one; meanwhile the line is not applied
+  to the engine again and the snapshot lists a problem for it. The digest stored with the credentials
+  marks them as fetched for another account, so the request is repeated after a restart too.
+- When the registrar changed, the earlier password is never sent to the new one: the line is removed
+  from the engine, shows `NoCredentials` and its password is asked for again on every line retry
+  until the server delivers one.
 - A line left as `NoCredentials` or `Failed` (the engine refused it), a line on credentials of its
   earlier account, or one the engine did not remove, is retried before the next poll, with the
   backoff below and not earlier than a `Retry-After` of the server (up to the maximum delay). The
@@ -60,7 +71,15 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 - A `401` on any call refreshes the access token and retries once. When the refresh answers
   `invalid_grant` the session has ended (revoked device or session, disabled user) and everything is
   wiped. A `401` again after a successful refresh counts as the server being unavailable, because key
-  rotation on the server can cause it.
+  rotation on the server can cause it, and waits for the backoff. The profile, the credentials
+  endpoint and the event stream share one series: after a refresh, a `401` on any of them refreshes
+  nothing and joins the series, and the series ends only when every channel in it has been answered
+  by the server again: the profile or the credentials endpoint with `2xx`, `304` or one of the
+  refusals above, the stream by a connection. A proxy or a missing scope that rejects one channel,
+  or all of them, therefore costs one rotation of the refresh token, not one per round and line,
+  while the other channels keep working. Until the series ends, a token the server rejects early is
+  replaced only when it runs out; an access token that runs out is still renewed when it is next
+  needed.
 - Polling: every 6 hours while the event stream is connected, every 60 seconds while it is not, and
   after a failure with exponential backoff from 1 second to 5 minutes, each delay drawn from the
   upper half of its ceiling and not shorter than a `Retry-After` of the server (up to the maximum).
@@ -75,8 +94,9 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   `session_revoked` (recognised by `type` alone, even when `id` or `time` is missing or malformed) and
   close code `4003` wipe everything. Close code `4001` and a `401` on the
   handshake refresh the token; a refresh that answers `invalid_grant` wipes everything. Another `401`
-  on a handshake after such a refresh, before a connection succeeds, waits for the backoff without
-  refreshing again; while the stream is down the fallback poll still finds an ended session.
+  on a handshake after a refresh of the same series (see Sync), waits for the backoff without
+  refreshing again; while the stream is down the fallback poll still finds an ended session once
+  the access token runs out.
 - The id of the last well-formed event (at most 64 characters) is kept in memory and sent as
   `last_event_id` on reconnect. Malformed messages and unknown event types are ignored.
 - Reconnects use the same backoff as polling; a connection that stayed up for 30 seconds resets it, and
@@ -88,10 +108,14 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 Revocation preempts any request in flight. The wipe deletes the stored password of every account the
 sync knows (applied lines, recorded credentials, accounts of the cached profile), then removes every
 line from the engine (concurrently, each bounded by `ENGINE_REMOVE_TIMEOUT`), then deletes the cached
-profile and the credential records, and finally signs the session out locally, which forgets the
-refresh token. The status becomes `Revoked` or `SignedOut` with `complete: false` when a password, a
-line or the cache could not be removed; records of passwords that could not be deleted stay so a later
-wipe finds them.
+profile and the credential records, and then signs the session out locally, which forgets the
+refresh token. The snapshot drops the wiped lines as soon as the wipe is done; only after the
+sign-out the status becomes `Revoked` or `SignedOut` (with `complete: false`
+when a password, a line or the cache could not be removed), so a sign-in the app starts on seeing it
+keeps its new refresh token, which is stored under the same key. The local sign-out first revokes the
+refresh token at the server, so the status can wait for that request (up to the HTTP timeout of 30
+seconds) when the server is slow. Records of passwords that could not be deleted stay so a later wipe
+finds them.
 
 The wipe runs in its own task on the core runtime, so dropping or shutting down the `Provisioning`
 handle does not interrupt it. `sign_out()` returns after the first pass (`WipeIncomplete` when it was
@@ -106,6 +130,12 @@ answer exceeds the policy `offline_grace_days` (default 7), the lines are remove
 shown as paused; passwords and the cache stay. The next answer from the server applies the profile
 again with freshly fetched passwords. Grace is measured on the wall clock of the auth client.
 
+## Storage
+
+The registrar digest of the stored credentials comes with a migration of its own. Records written
+before it have none, so their passwords are asked for again before they are sent to a changed
+account.
+
 ## Not covered yet
 
 - The engine adapter over `hail_sip::SipEngine` and its mapping of profile fields the engine does not
@@ -119,8 +149,5 @@ again with freshly fetched passwords. Grace is measured on the wall clock of the
 - An incomplete wipe is repeated only while the core runs. After a restart nothing removes the
   passwords it left behind until the next session for the same issuer wipes; their credential records
   stay so that wipe finds them.
-- The final `Revoked` status is published before the session signs out locally. An app that signs in
-  again at once can have its new refresh token deleted by that sign-out, because the token key is the
-  same for the issuer.
 - A line on credentials of its earlier account shows as `Active`; only the problem list tells it
   apart.
