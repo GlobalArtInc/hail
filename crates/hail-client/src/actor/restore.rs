@@ -67,7 +67,7 @@ impl Actor {
         });
     }
 
-    fn bind(&mut self, binding: impl Future<Output = ()> + Send + 'static) {
+    pub(super) fn bind(&mut self, binding: impl Future<Output = ()> + Send + 'static) {
         self.bindings.send_modify(|running| *running += 1);
         let done = Binding(self.bindings.clone());
         self.work.spawn(async move {
