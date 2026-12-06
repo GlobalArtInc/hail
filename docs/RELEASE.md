@@ -51,6 +51,8 @@ Create the environment first: GitHub, Settings, Environments, `release`. Under d
 
 The workflow builds a release only when all eight are present, a dry run when none is, and fails when only some are.
 
+One limit to know: the release job installs the npm and Cargo dependencies and runs their build scripts on the same runner before it imports the certificates. Those scripts never see a secret in their environment, but a process one of them left running could read the temporary keychain or the decoded files later in the job. Building in one job and signing in another that installs no dependencies would close this; it is not done yet.
+
 **Certificates.** As the Account Holder, in Certificates, Identifiers & Profiles create a *Developer ID Application* and a *Developer ID Installer* certificate (or in Xcode, Settings, Accounts, Manage Certificates). In Keychain Access select both identities under My Certificates, export them together as `hail-signing.p12` with a strong password, then:
 
 ```sh

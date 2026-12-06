@@ -41,7 +41,11 @@ def tauri_conf_problems(conf: dict, docs: str) -> list[str]:
         problems.append("tauri.conf.json: bundle.macOS.hardenedRuntime must stay on")
     if bundle.get("createUpdaterArtifacts", False) is not False:
         problems.append("tauri.conf.json: updater archives are signed by scripts/release/updater.sh")
-    pubkey = conf.get("plugins", {}).get("updater", {}).get("pubkey")
+    plugins = conf.get("plugins")
+    if not isinstance(plugins, dict) or list(plugins) != ["updater"] or list(plugins["updater"]) != ["pubkey"]:
+        problems.append("tauri.conf.json: plugins holds only updater.pubkey")
+        return problems
+    pubkey = plugins["updater"]["pubkey"]
     if not isinstance(pubkey, str):
         problems.append("tauri.conf.json: plugins.updater.pubkey must be a string")
     elif pubkey:

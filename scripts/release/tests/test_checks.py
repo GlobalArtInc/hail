@@ -63,6 +63,8 @@ class TauriConfTest(unittest.TestCase):
             (conf_with(lambda c: c["bundle"]["macOS"].update({"signingIdentity": "-"})), DOCS),
             (conf_with(lambda c: c["bundle"].update({"createUpdaterArtifacts": True})), DOCS),
             (conf_with(lambda c: c["plugins"]["updater"].update({"pubkey": secret})), DOCS),
+            (conf_with(lambda c: c["plugins"]["updater"].update({"endpoints": ["http://example.com"]})), DOCS),
+            (conf_with(lambda c: c["plugins"].update({"shell": {"open": True}})), DOCS),
         ):
             self.assertTrue(checks.tauri_conf_problems(data, docs))
 
