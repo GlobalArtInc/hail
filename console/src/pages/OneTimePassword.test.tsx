@@ -26,6 +26,7 @@ async function expectGoneAfterLeaving(router: Rendered['router'], password: stri
   expect(stored()).not.toContain(password);
   expect(JSON.stringify(router.state.location)).not.toContain(password);
   expect(window.location.href).not.toContain(password);
+  expect(JSON.stringify(window.history.state)).not.toContain(password);
   await router.navigate('/groups');
   await screen.findByRole('heading', { name: 'Groups', level: 1 });
   expect(document.body.innerHTML).not.toContain(password);
@@ -35,6 +36,7 @@ async function expectGoneAfterLeaving(router: Rendered['router'], password: stri
   expect(screen.queryByLabelText('One-time password')).not.toBeInTheDocument();
   expect(document.body.innerHTML).not.toContain(password);
   expect(JSON.stringify(router.state.location)).not.toContain(password);
+  expect(JSON.stringify(window.history.state)).not.toContain(password);
 }
 
 describe('one-time password lifetime', () => {
