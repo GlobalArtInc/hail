@@ -60,7 +60,8 @@ The build host is a Mac with only the Command Line Tools (no Xcode, so no iOS SD
 | `scripts/ios-xcframework-test.sh` | Passes. |
 | `swift test` in `spikes/ios-callkit/CallFlow` | 6 tests pass. |
 | Mac Catalyst stand-in (`-target arm64-apple-ios15.0-macabi`, macOS SDK with iOS support, where `TARGET_OS_IPHONE` is 1) | `engine.c` and baresip's `audiounit` sources compile without warnings (`-Wall -Wextra`); the three Swift modules type-check in Swift 6 mode against CallKit and AVFAudio. Nothing was linked. This only shows that the code is consistent with the APIs; it says nothing about iOS behaviour. |
-| Linux build of `hail-sip-sys` (container) | Unchanged behaviour for Linux; see the slice report. |
+| C facade on macOS (linked against the macOS `hail-sip-sys` libraries, AddressSanitizer and UBSan, throwaway program) | Start, a second start (`EALREADY`), a command without a call (reported as `COMMAND_FAILED`), stop, a command after stop (`ENOTCONN`) and a restart all behave; no sanitizer report; the password does not appear in the output. No call was made. |
+| `cargo test -p hail-sip-sys` on macOS and in the Linux builder container | Pass; the Linux and macOS module sets are unchanged. |
 
 ## 3. How to reproduce
 
