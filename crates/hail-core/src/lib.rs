@@ -9,6 +9,7 @@ mod migrations;
 mod plain_settings;
 pub mod provisioning;
 mod store;
+pub mod uri;
 
 pub use crate::core::{Core, CoreConfig};
 pub use crate::error::{CoreError, StoreError};
