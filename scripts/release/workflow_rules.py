@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+import script_rules
+
 SECRET_REF = re.compile(r"\$\{\{ secrets\.([A-Z0-9_]+) \}\}")
 PRESENCE_REF = re.compile(r"\$\{\{ secrets\.([A-Z0-9_]+) != '' \}\}")
 XTRACE = re.compile(r"\bset\s+[-+][A-Za-z]*x|\bset\s+-o\s+xtrace|\b(?:ba)?sh\s+-[A-Za-z]*x")
@@ -9,14 +11,35 @@ OUTPUT = re.compile(
     r"\b(?:echo|printf|cat|tee|logger)\b|GITHUB_(?:OUTPUT|ENV|STEP_SUMMARY|PATH)|>&2|/dev/std(?:out|err)"
 )
 MODE_CALL = re.compile(r"scripts/release/(sign-app|installers|verify)\.sh\s+(\S+)")
-ALLOWED_ACTIONS = (
-    "actions/checkout@",
-    "actions/setup-node@",
-    "actions/upload-artifact@",
-    "actions/download-artifact@",
-    "pnpm/action-setup@",
-    "Swatinem/rust-cache@",
+ALLOWED_ACTIONS = re.compile(
+    r"(?:actions/checkout|actions/setup-node|actions/upload-artifact|actions/download-artifact"
+    r"|pnpm/action-setup|Swatinem/rust-cache)@v\d+\.\d+\.\d+"
 )
+PR_PATHS = {
+    ".github/workflows/release.yml",
+    "scripts/release/**",
+    "apps/desktop/src-tauri/**",
+    "apps/desktop/package.json",
+    "crates/**",
+    "!crates/hail-server/**",
+    "third_party/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+}
+RELEASE_SCRIPTS = re.compile(r"scripts/release/([a-z-]+\.sh)")
+RELEASE_ORDER = [
+    "build-app.sh",
+    "signing-setup.sh",
+    "sign-app.sh",
+    "notarize.sh",
+    "installers.sh",
+    "notarize.sh",
+    "notarize.sh",
+    "verify.sh",
+    "updater.sh",
+    "signing-cleanup.sh",
+]
 FORBIDDEN_TEXT = (
     "--draft=false",
     "draft: false",
@@ -76,6 +99,7 @@ def problems(text: str, scripts: dict[str, str]) -> list[str]:
     found.extend(_publish_job(jobs["publish"]))
     for script, body in sorted(scripts.items()):
         found.extend(_script_problems(script, body, secret_names))
+    found.extend(script_rules.required_line_problems(scripts))
     return found
 
 
@@ -113,6 +137,14 @@ def _trigger_problems(data) -> list[str]:
         found.append("release.yml: push must trigger only on tags v*")
     if isinstance(triggers, dict) and "workflow_run" in triggers:
         found.append("release.yml: workflow_run must not trigger a release")
+    pull_request = triggers.get("pull_request") if isinstance(triggers, dict) else None
+    paths = pull_request.get("paths") if isinstance(pull_request, dict) else None
+    if (
+        not isinstance(paths, list)
+        or not PR_PATHS <= set(paths)
+        or paths.index("!crates/hail-server/**") < paths.index("crates/**")
+    ):
+        found.append(f"release.yml: pull requests run the dry run for every path in {sorted(PR_PATHS)}")
     return found
 
 
@@ -148,8 +180,10 @@ def _job_problems(name, job, secret_names) -> list[str]:
         found.append(f"release.yml: {name} has secrets in the job env")
     for step in _steps(job):
         uses = step.get("uses")
-        if uses is not None and not str(uses).startswith(ALLOWED_ACTIONS):
-            found.append(f"release.yml: {name} uses an unreviewed action {uses}")
+        if uses is not None and not ALLOWED_ACTIONS.fullmatch(str(uses)):
+            found.append(f"release.yml: {name} uses {uses}, not a reviewed action pinned to vX.Y.Z")
+        if str(uses).startswith("actions/checkout@") and (step.get("with") or {}).get("persist-credentials") is not False:
+            found.append(f"release.yml: {name} checks out with persist-credentials: false")
         if uses is not None and _step_secrets(step):
             found.append(f"release.yml: {name} hands secrets to the action {uses}")
         run = step.get("run", "")
@@ -161,6 +195,7 @@ def _job_problems(name, job, secret_names) -> list[str]:
         for secret in secret_names:
             if re.search(r"\$\{?!?" + secret + r"\b", run):
                 found.append(f"release.yml: {name}: run expands the secret {secret}")
+        found.extend(script_rules.env_dump_problems(f"release.yml: {name}", list(enumerate(run.splitlines(), start=2))))
         for line in run.splitlines():
             if "gh release create" in line and "--draft" not in line:
                 found.append(f"release.yml: {name}: gh release create without --draft")
@@ -226,6 +261,8 @@ def _release_job(job) -> list[str]:
     for script, mode in MODE_CALL.findall(_runs(job)):
         if mode != "release":
             found.append(f"release.yml: release calls {script}.sh in mode {mode}")
+    if RELEASE_SCRIPTS.findall(_runs(job)) != RELEASE_ORDER:
+        found.append(f"release.yml: release calls the scripts in this order: {' '.join(RELEASE_ORDER)}")
     return found
 
 
@@ -244,7 +281,10 @@ def _script_problems(name, body, secret_names) -> list[str]:
     found = []
     if not body.startswith(SCRIPT_HEADER):
         found.append(f"scripts/release/{name}: must start with bash and set -euo pipefail")
-    for number, line in _logical_lines(body):
+    lines = _logical_lines(body)
+    found.extend(script_rules.env_dump_problems(f"scripts/release/{name}", lines))
+    found.extend(script_rules.decoded_file_problems(f"scripts/release/{name}", lines))
+    for number, line in lines:
         where = f"scripts/release/{name}:{number}"
         if XTRACE.search(line):
             found.append(f"{where}: shell tracing would print secrets")

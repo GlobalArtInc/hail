@@ -8,6 +8,13 @@ on:
       - .github/workflows/release.yml
       - scripts/release/**
       - apps/desktop/src-tauri/**
+      - apps/desktop/package.json
+      - crates/**
+      - "!crates/hail-server/**"
+      - third_party/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
   workflow_dispatch:
 
 permissions:

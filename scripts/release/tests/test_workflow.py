@@ -120,6 +120,33 @@ class WorkflowTest(unittest.TestCase):
         self.assert_caught(replaced("        if: always()\n        run: scripts/release/signing-cleanup.sh", "        run: scripts/release/signing-cleanup.sh"))
         self.assert_caught(replaced("  push:\n    tags: [\"v*\"]", "  push:\n    tags: [\"v*\"]\n    branches: [main]"))
 
+    def test_a_loose_action_pin_or_kept_credentials_are_caught(self):
+        self.assert_caught(replaced("actions/checkout@v7.0.1", "actions/checkout@main"))
+        self.assert_caught(replaced("actions/checkout@v7.0.1", "actions/checkout@v7"))
+        self.assert_caught(replaced("        with:\n          persist-credentials: false\n", ""))
+        self.assert_caught(replaced("persist-credentials: false", "persist-credentials: true"))
+
+    def test_release_steps_out_of_order_are_caught(self):
+        sign = '      - name: Sign the app\n        run: scripts/release/sign-app.sh release "$RUNNER_TEMP/hail/Hail.app"\n'
+        notarise = (
+            "      - name: Notarise the app\n"
+            "        env:\n"
+            "          NOTARY_API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}\n"
+            "          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}\n"
+            "          NOTARY_API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}\n"
+            '        run: scripts/release/notarize.sh "$RUNNER_TEMP/hail/Hail.app"\n'
+        )
+        self.assert_caught(replaced(sign + notarise, notarise + sign))
+
+    def test_a_narrowed_dry_run_trigger_is_caught(self):
+        for path in ("crates/**", "third_party/**", "apps/desktop/package.json", "Cargo.lock"):
+            self.assert_caught(replaced(f"      - {path}\n", ""))
+        self.assert_caught(replaced('      - crates/**\n      - "!crates/hail-server/**"\n', '      - "!crates/hail-server/**"\n      - crates/**\n'))
+
+    def test_a_step_dumping_the_environment_is_caught(self):
+        self.assert_caught(replaced("        run: scripts/release/signing-setup.sh", "        run: printenv"))
+        self.assert_caught(replaced("        run: scripts/release/signing-setup.sh", "        run: |\n          env\n          scripts/release/signing-setup.sh"))
+
 
 if __name__ == "__main__":
     unittest.main()
