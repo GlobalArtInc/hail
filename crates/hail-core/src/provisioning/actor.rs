@@ -216,6 +216,7 @@ impl Actor {
             etag: cached.etag,
             last_contact: cached.last_contact,
         });
+        self.announce_access();
         if self.grace_left() == Some(Duration::ZERO) {
             self.pause().await;
         } else {
@@ -286,6 +287,7 @@ impl Actor {
             etag,
             last_contact: now,
         });
+        self.announce_access();
         self.succeeded();
         self.apply(Source::Server).await;
     }

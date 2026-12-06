@@ -48,6 +48,7 @@ impl Actor {
         let accounts = self.accounts();
         let status = self.status;
         let problems = self.problems.clone();
+        self.announce_access();
         self.shared.update(|snapshot| {
             snapshot.status = status;
             snapshot.accounts = accounts;

@@ -5,6 +5,7 @@ mod cache;
 mod engine;
 mod grace;
 mod lines;
+mod manual_access;
 mod plan;
 mod registry;
 mod state;
@@ -25,7 +26,8 @@ use crate::core::Core;
 use crate::provisioning::actor::{Actor, Command, Intervals, Parts};
 use crate::provisioning::api::Api;
 use crate::provisioning::cache::Cache;
-use crate::provisioning::state::{Cause, Shared};
+use crate::provisioning::state::Cause;
+pub(crate) use crate::provisioning::state::Shared;
 use crate::provisioning::stream::{Listener, StreamSettings};
 
 pub use crate::provisioning::engine::{
@@ -37,7 +39,9 @@ pub use crate::provisioning::state::{
 };
 pub use crate::provisioning::timer::{Sleep, Timer, TokioTimer};
 
+pub(crate) use crate::provisioning::backoff::Backoff;
 pub(crate) use crate::provisioning::registry::Registry;
+pub(crate) use crate::provisioning::wipe::bounded_remove;
 
 const COMMAND_QUEUE: usize = 8;
 
@@ -178,6 +182,10 @@ impl Provisioning {
             shared,
             task: Some(task),
         })
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
     }
 
     pub fn snapshot(&self) -> ProvisioningSnapshot {

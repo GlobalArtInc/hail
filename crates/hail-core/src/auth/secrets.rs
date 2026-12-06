@@ -6,11 +6,14 @@ use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
 use thiserror::Error;
 
+const LOCAL_ISSUER: &str = "local";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SecretKind {
     RefreshToken,
     DeviceId,
     SipPassword,
+    ManualPassword,
 }
 
 impl SecretKind {
@@ -19,6 +22,7 @@ impl SecretKind {
             Self::RefreshToken => "refresh_token",
             Self::DeviceId => "device_id",
             Self::SipPassword => "sip_password",
+            Self::ManualPassword => "manual_password",
         }
     }
 }
@@ -43,6 +47,14 @@ impl SecretKey {
         SecretKey {
             kind: SecretKind::SipPassword,
             issuer: issuer.as_str().to_owned(),
+            subject: Some(account_id.to_owned()),
+        }
+    }
+
+    pub fn manual_password(account_id: &str) -> SecretKey {
+        SecretKey {
+            kind: SecretKind::ManualPassword,
+            issuer: LOCAL_ISSUER.to_owned(),
             subject: Some(account_id.to_owned()),
         }
     }

@@ -12,6 +12,7 @@ pub enum CoreEvent {
     SettingsChanged { key: String },
     EventsSkipped { count: u64 },
     ProvisioningChanged,
+    AccountsChanged,
     AudioDevicesChanged,
     AudioDevicesUnavailable,
     AudioRouteChanged { role: AudioRole },

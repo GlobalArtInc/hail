@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod audio;
 pub mod auth;
 pub mod call_model;

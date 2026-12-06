@@ -229,6 +229,10 @@ impl Lab {
         }
     }
 
+    pub fn core(&self) -> &Core {
+        self.core.as_ref().unwrap()
+    }
+
     pub fn provisioning(&self) -> &Provisioning {
         self.provisioning.as_ref().unwrap()
     }

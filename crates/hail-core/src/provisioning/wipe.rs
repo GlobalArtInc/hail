@@ -12,7 +12,7 @@ use crate::provisioning::plan;
 use crate::provisioning::state::{Cause, ProvisioningStatus};
 use crate::provisioning::timer::Timer;
 
-async fn bounded_remove(
+pub(crate) async fn bounded_remove(
     engine: &dyn AccountEngine,
     timer: &dyn Timer,
     key: &str,
