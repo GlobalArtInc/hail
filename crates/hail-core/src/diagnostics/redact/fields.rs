@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::markup;
 use super::rules::{is_name_byte, name_end};
 use super::text::{
     backslash_run_end, line_break_at, skip_blanks, starts_with_ignore_case, value_end,
@@ -7,12 +8,13 @@ use super::text::{
 
 const DIGEST_SCHEME: &[u8] = b"digest";
 const DIGEST_SECRET_PARAM: &[u8] = b"response";
-const MAX_INNER_WRAPPERS: usize = 2;
+const MAX_INNER_WRAPPERS: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Value {
     Rest(usize),
     Element(usize),
+    Struct(usize),
     Word(usize),
 }
 
@@ -64,50 +66,64 @@ fn pair_value(b: &[u8], start: usize, name_end: usize) -> Option<Value> {
     if b.get(comma) != Some(&b',') {
         return None;
     }
-    let value = skip_space_and_breaks(b, comma + 1);
-    opens_quote(b, value).then_some(Value::Rest(value))
+    inner_value(b, skip_space_and_breaks(b, comma + 1))
 }
 
-fn inner_wrappers_end(b: &[u8], mut at: usize) -> usize {
-    for _ in 0..MAX_INNER_WRAPPERS {
+fn inner_value(b: &[u8], mut at: usize) -> Option<Value> {
+    for _ in 0..=MAX_INNER_WRAPPERS {
+        if opens_quote(b, at) || b.get(at) == Some(&b'[') {
+            return Some(Value::Rest(at));
+        }
         let inner = name_end(b, at);
-        if inner == at || b.get(inner) != Some(&b'(') {
-            break;
+        if inner == at {
+            return None;
+        }
+        if b.get(inner) != Some(&b'(') {
+            return struct_value(b, inner);
         }
         at = skip_space_and_breaks(b, inner + 1);
     }
-    at
+    Some(Value::Rest(at))
 }
 
 fn wrapped_value(b: &[u8], name_end: usize) -> Option<Value> {
     if b.get(name_end) != Some(&b'(') {
         return None;
     }
-    let value = inner_wrappers_end(b, skip_space_and_breaks(b, name_end + 1));
-    (opens_quote(b, value) || b.get(value) == Some(&b'[')).then_some(Value::Rest(value))
+    inner_value(b, skip_space_and_breaks(b, name_end + 1))
 }
 
 fn struct_value(b: &[u8], name_end: usize) -> Option<Value> {
     let brace = skip_blanks(b, name_end);
-    (b.get(brace) == Some(&b'{')).then(|| Value::Rest(skip_space_and_breaks(b, brace + 1)))
+    (b.get(brace) == Some(&b'{')).then(|| Value::Struct(skip_space_and_breaks(b, brace + 1)))
 }
 
-pub(super) fn scheme_token_start(b: &[u8], word_end: usize) -> Option<usize> {
-    if b.get(word_end) == Some(&b'(') {
-        let open = backslash_run_end(b, word_end + 1);
-        return b
-            .get(open)
-            .copied()
-            .is_some_and(is_quote)
-            .then_some(open + 1);
+pub(super) fn scheme_token(
+    b: &[u8],
+    word_end: usize,
+    is_token_byte: fn(u8) -> bool,
+) -> Option<Range<usize>> {
+    let token = if b.get(word_end) == Some(&b'(') {
+        let value = skip_space_and_breaks(b, word_end + 1);
+        if !opens_quote(b, value) {
+            return None;
+        }
+        value
+    } else {
+        let token = skip_blanks(b, word_end);
+        if token == word_end {
+            return None;
+        }
+        token
+    };
+    if let Some(end) = quoted_end(b, token) {
+        return Some(token..end);
     }
-    let token = skip_blanks(b, word_end);
-    (token > word_end).then_some(token)
-}
-
-fn element_value(b: &[u8], start: usize, name_end: usize) -> Option<Value> {
-    let opened = start > 0 && b[start - 1] == b'<';
-    (opened && b.get(name_end) == Some(&b'>')).then_some(Value::Element(name_end + 1))
+    let mut end = token;
+    while end < b.len() && is_token_byte(b[end]) {
+        end += 1;
+    }
+    Some(token..end)
 }
 
 fn option_value(b: &[u8], start: usize, name_end: usize) -> Option<Value> {
@@ -126,23 +142,15 @@ pub(super) fn unseparated_value(b: &[u8], start: usize, name_end: usize) -> Opti
     pair_value(b, start, name_end)
         .or_else(|| wrapped_value(b, name_end))
         .or_else(|| struct_value(b, name_end))
-        .or_else(|| element_value(b, start, name_end))
+        .or_else(|| markup::element_value(b, start, name_end))
         .or_else(|| option_value(b, start, name_end))
-}
-
-fn find_byte(b: &[u8], from: usize, needle: u8) -> Option<usize> {
-    b.get(from..)?
-        .iter()
-        .position(|byte| *byte == needle)
-        .map(|offset| from + offset)
 }
 
 pub(super) fn value_range(b: &[u8], value: Value) -> Range<usize> {
     match value {
         Value::Rest(start) => start..value_end(b, start).max(quoted_end(b, start).unwrap_or(0)),
-        Value::Element(start) => {
-            start..find_byte(b, start, b'<').unwrap_or_else(|| value_end(b, start))
-        }
+        Value::Element(start) => start..markup::element_end(b, start),
+        Value::Struct(start) => start..struct_end(b, start),
         Value::Word(start) => match quoted_end(b, start) {
             Some(end) => start..end,
             None => {
@@ -154,6 +162,36 @@ pub(super) fn value_range(b: &[u8], value: Value) -> Range<usize> {
             }
         },
     }
+}
+
+fn trimmed_end(b: &[u8], start: usize, mut end: usize) -> usize {
+    while end > start && matches!(b[end - 1], b' ' | b'\t') {
+        end -= 1;
+    }
+    end
+}
+
+fn struct_end(b: &[u8], start: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < b.len() {
+        let run = backslash_run_end(b, i);
+        if b.get(run).copied().is_some_and(is_quote) {
+            i = quoted_end(b, i).unwrap_or(b.len());
+            continue;
+        }
+        if line_break_at(b, i).is_some() {
+            return value_end(b, start).max(i);
+        }
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return trimmed_end(b, start, i),
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        i = run.max(i + 1);
+    }
+    b.len()
 }
 
 fn contains_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {

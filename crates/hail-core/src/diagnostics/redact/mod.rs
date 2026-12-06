@@ -1,9 +1,15 @@
 mod encoded;
 mod fields;
+mod markup;
 mod numbers;
 mod rules;
 mod text;
+mod urls;
 
+#[cfg(test)]
+mod form_tests;
+#[cfg(test)]
+mod robustness_tests;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const REDACTED: &str = "[REDACTED]";
 const MAX_DEPTH: u8 = 3;
-const MAX_PASSES: usize = 3;
+const MAX_PASSES: usize = 8;
 const NUMBER_MASK: char = '*';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,30 +70,33 @@ impl Redactor {
     }
 
     pub fn redact(&self, input: &str) -> String {
-        let (mut current, mut found) = self.pass(input);
-        for _ in 1..MAX_PASSES {
-            if !found {
-                break;
-            }
-            let (next, again) = self.pass(&current);
-            if next == current {
-                break;
-            }
-            current = next;
-            found = again;
-        }
-        current
+        self.redact_within(input, MAX_PASSES)
     }
 
-    fn pass(&self, input: &str) -> (String, bool) {
-        let text = strip_terminal_escapes(input);
-        let secrets = merged(&text, secret_ranges(&text, 0));
+    fn redact_within(&self, input: &str, passes: usize) -> String {
+        let mut current = Cow::Borrowed(input);
+        for _ in 0..passes {
+            let next = self.pass(&current);
+            if next == *current {
+                return next;
+            }
+            current = Cow::Owned(next);
+        }
+        if input.ends_with('\n') {
+            format!("{REDACTED}\n")
+        } else {
+            REDACTED.to_owned()
+        }
+    }
+
+    fn pass(&self, input: &str) -> String {
+        let (text, secrets) = plain_text_and_secrets(input);
         let masked = if self.mask_numbers.load(Ordering::Acquire) {
             numbers::digits_to_mask(text.as_bytes())
         } else {
             Vec::new()
         };
-        (render(&text, &secrets, &masked), !secrets.is_empty())
+        render(&text, &secrets, &masked)
     }
 
     pub fn redact_bytes(&self, input: &[u8]) -> String {
@@ -99,9 +108,9 @@ fn secret_ranges(text: &str, depth: u8) -> Vec<Range<usize>> {
     let b = text.as_bytes();
     let mut ranges = Vec::new();
     rules::key_values(b, &mut ranges);
-    rules::url_params(b, &mut ranges);
+    urls::url_params(b, &mut ranges);
     rules::schemes(b, &mut ranges);
-    rules::userinfo(b, &mut ranges);
+    urls::userinfo(b, &mut ranges);
     rules::jwts(b, &mut ranges);
     rules::private_keys(b, &mut ranges);
     fields::digest_credentials(b, &mut ranges);
@@ -112,6 +121,12 @@ fn secret_ranges(text: &str, depth: u8) -> Vec<Range<usize>> {
     }
     ranges.retain(|range| range.start < range.end && &b[range.clone()] != REDACTED.as_bytes());
     ranges
+}
+
+pub(super) fn plain_text_and_secrets(input: &str) -> (Cow<'_, str>, Vec<Range<usize>>) {
+    let text = strip_terminal_escapes(input);
+    let secrets = merged(&text, secret_ranges(&text, 0));
+    (text, secrets)
 }
 
 fn contains_secret(text: &str, depth: u8) -> bool {

@@ -111,3 +111,17 @@ pub(super) fn starts_with_ignore_case(b: &[u8], at: usize, pattern: &[u8]) -> bo
     b.get(at..at + pattern.len())
         .is_some_and(|slice| slice.eq_ignore_ascii_case(pattern))
 }
+
+pub(super) fn find(b: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    b.get(from..)?
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|offset| from + offset)
+}
+
+pub(super) fn find_byte(b: &[u8], from: usize, needle: u8) -> Option<usize> {
+    b.get(from..)?
+        .iter()
+        .position(|byte| *byte == needle)
+        .map(|offset| from + offset)
+}
