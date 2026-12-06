@@ -172,6 +172,27 @@ async fn every_store_function_ignores_another_organisation() {
     not_found!(policies::delete(p, s, user_policy).await);
     not_found!(policies::delete(p, s, policies::PolicyScope::Org).await);
     refused!(policies::upsert(p, s, user_policy, &json!({}), &[]).await);
+    let foreign_layer: uuid::Uuid =
+        sqlx::query_scalar("select id from policy where org_id = $1 and scope = 'org'")
+            .bind(f.org)
+            .fetch_one(p)
+            .await
+            .unwrap();
+    let mut tx = p.begin().await.unwrap();
+    refused!(policies::lock_for_write(&mut tx, s, user_policy).await);
+    drop(tx);
+    let mut tx = p.begin().await.unwrap();
+    let own_layer = policies::lock_for_write(&mut tx, s, policies::PolicyScope::Org)
+        .await
+        .unwrap();
+    assert_ne!(own_layer.id, foreign_layer);
+    assert_eq!(own_layer.version, 0);
+    not_found!(policies::replace(&mut tx, s, foreign_layer, &json!({"x": 1}), &[]).await);
+    empty!(auth_methods::lock_all(&mut tx, s).await);
+    not_found!(auth_methods::version_of(&mut tx, s, "other-sso").await);
+    not_found!(auth_methods::save(&mut tx, s, &method).await);
+    drop(tx);
+    empty!(auth_methods::list_versioned(p, s).await);
 
     let device = devices::NewDevice {
         user_id: f.user,
@@ -222,6 +243,7 @@ async fn every_store_function_ignores_another_organisation() {
     nothing!(sessions::authorization(p, s, f.session).await);
     let later = OffsetDateTime::now_utc() + Duration::days(9);
     not_found!(sessions::extend(p, s, f.session, later).await);
+    not_found!(sessions::end_lifetime_at(p, s, f.session, later).await);
     let details = devices::DeviceDetails::default();
     not_found!(devices::update_details(p, s, f.device, f.user, &details).await);
 

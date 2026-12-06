@@ -328,10 +328,18 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 
 Stage 1 has one method (`password`, ID `local`). `settings` is `null` for a method type this console does
 not know how to configure. Enabling a method restores access after "none enabled". The server refuses to
-disable the last enabled method. Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
+disable the last enabled method. The console itself signs in only through `local`: disabling `local`
+while another method is still enabled is accepted and closes the console to every administrator until
+`local` is enabled again outside the API. In stage 1 another method can only be added outside the API.
+Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
 `lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
 (`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
-with 12 while it is unknown (decision 15).
+with 12 while it is unknown (decision 15). The password method applies `min_length` to the forced change
+step of sign-in too; until an administrator saves settings, the route shows the server's `[signin]`
+values (`min_password_chars`, `lockout_threshold` and `lockout_max_secs` in minutes, each held to the
+ranges above). In stage 1 the sign-in limiter keeps counting with the `[signin]` settings:
+`lockout_after` and `lockout_minutes` are stored and shown but not applied. `user_count` of the password
+method is the number of active users. Method settings other than these three are never returned.
 
 The order is what apps list (discovery `auth_methods`). It is fixed in stage 1: the console offers no way
 to change it (decision 18). `PUT /auth-methods/order` exists for later stages and is audited as
@@ -350,8 +358,13 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 | `POST /policies/org/preview`, `/policies/groups/{id}/preview`, `/policies/users/{id}/preview` | `PolicyLayerInput` | `PolicyLayer` (nothing saved) |
 
 - `settings` holds only the keys this layer sets; an absent key means "inherit". `locked_keys` lists the keys
-  this layer locks for the layers below it. `PUT` replaces both. A layer that was never saved reads as
-  empty with an ETag for version 0.
+  this layer locks for the layers below it. `PUT` replaces both for the keys of this section only:
+  profile keys and locks the API does not show (`recording`, `manual_account_domains`, other codec
+  contexts, a lock on all of `codecs`, and the like) are kept as stored, and `preview` merges them the
+  same way. A lock on all of `codecs` also reads as a lock on `codecs.desktop.audio` and stays until it is
+  removed outside this API. A `PUT` that changes nothing stored keeps the version and the ETag and writes
+  no audit event. A layer that was never saved reads as empty with an ETag for version 0. Errors come in
+  the order `428`, `400`, `404`, `412`, `422`.
 - `effective` is the merge as seen at this layer: organisation for `org`; organisation and this group for a
   group layer; organisation, the user's groups (sorted by name, then ID, byte by byte) and the user for a
   user layer. For every key it gives `value`, `source` (`default`, or the layer that set it) and `locked_by`
@@ -360,20 +373,28 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
 - `preview` computes `effective` and `ignored` for a draft layer without saving it; the console calls it on
   every edit.
 - Keys are flat dotted names; this API uses `codecs.desktop.audio` where the profile nests
-  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list.
+  `codecs.desktop.audio` (the server maps between them). Locking `codecs.desktop.audio` locks that list;
+  the server stores it as a lock on the profile context `codecs.desktop`.
   Locking `auto_update` is stored as locks on both `auto_update` and `allowed_versions` (the console sends
   both).
 - Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`), `srtp_required` (boolean),
   `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`, `pcmu`, `pcma`;
   at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
   `allowed_versions` (comma-separated version bounds such as `>=1.0.0, <2.0.0`), `session_lifetime_days`
-  (1 to 365). Defaults when no layer sets a key: `deny`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
-  `ask`, empty, 180.
+  (1 to 365). Defaults when no layer sets a key: `allow`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
+  `ask`, empty, the server's session lifetime (180 days). These are the values the profile delivers for
+  an unset key; a stored `manual_accounts` value the server does not know reads as `deny` from the layer
+  that set it, as the profile delivers it (SERVER C-10).
 - An absent key, or a key set to `null`, inherits. "No limit" on `max_accounts` is the explicit value `0`,
   so a lower layer can lift a limit an upper layer set unless that layer locked it (decision 5).
-- Policy key names are reconciled with SERVER §6 in S11a: SERVER §6 names `allowed_codecs` and
-  `recording` where this contract uses `codecs.desktop.audio` and has no recording key. The members this
-  contract adds to `hail-proto::Policy` reach `hail-proto` and the OpenAPI document in S11a (decision 4).
+- SERVER §6 and `hail-proto::Policy` use these key names (reconciled in S11b): `allowed_codecs` is gone,
+  `auto_update` has the three modes, and `allowed_versions` and `session_lifetime_days` reach the
+  profile through the same merge. `recording` stays a stage 3 profile key without an admin key. The
+  types of this section are in `hail-proto::admin` and the OpenAPI document.
+- `session_lifetime_days` bounds the refresh family of every session that starts while it applies to the
+  user; sessions already running keep the end they started with (SERVER §4). It only shortens: a session
+  never outlives the server's session lifetime, so a value above it acts as that lifetime. `effective`
+  shows the policy value as set, not the shorter of the two.
 - Overrides are counted per group in `GroupSummary.override_count` (the number of keys in its layer).
 
 ### 2.9 Devices
@@ -1096,12 +1117,10 @@ passwords. A query parameter the route does not know is `422 unknown`, and a rep
 
 - Problem details add `request_id`, `errors`, `sign_in_url` and `retry_after_seconds`; `code` is always
   present on this API.
-- The policy keys `auto_update` (three modes), `allowed_versions` and `session_lifetime_days` do not exist in
-  `hail-proto::Policy` (`auto_update` is a boolean there, the version range is `update.min_version` and
-  `update.max_version`, the session lifetime is a constant in stage 1).
+- The profile's `update.min_version` and `update.max_version` come from the server configuration; the
+  policy `allowed_versions` travels next to them in `policy` and does not replace them in stage 1.
 - Credential mode is stored on the account, as in SERVER §5; the SIP server holds the mode new accounts
   start with (decision 6).
-- Policy key names differ from SERVER §6 (`allowed_codecs`, `recording`) until S11a reconciles them.
 - `Device` is the C-5 representation plus `user`, `revoked_at` and `revoked_by`.
 
 ## 6. Decisions

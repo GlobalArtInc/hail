@@ -2,6 +2,8 @@ mod audit;
 mod devices;
 mod groups;
 pub mod operations;
+mod policies;
+pub mod policy_operations;
 mod session;
 mod sip;
 pub mod sip_operations;
@@ -17,6 +19,11 @@ pub use audit::{
 };
 pub use devices::AdminDevice;
 pub use groups::{CreateGroupRequest, Group, GroupSource, GroupSummary, UpdateGroupRequest};
+pub use policies::{
+    AdminAuthMethod, AdminAuthMethodList, AudioCodec, AuthMethodOrderRequest, EffectiveEntry,
+    EffectivePolicy, IgnoredChange, PasswordSettings, PolicyKey, PolicyLayer, PolicyLayerInput,
+    PolicyScope, PolicySettings, PolicySource, UpdateAuthMethodRequest,
+};
 pub use session::{AdminIdentity, AdminRole, AdminSession, ServerInfo};
 pub use sip::{
     AdminNat, AdminNatMode, AdminSipAccount, AdminSipServer, Assignee, AssigneeKey, AssigneeType,

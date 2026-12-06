@@ -163,6 +163,14 @@ impl<'a> Problem<'a> {
         )
     }
 
+    pub fn last_auth_method() -> Problem<'a> {
+        Problem::new(
+            StatusCode::CONFLICT,
+            "last_auth_method",
+            "The last enabled sign-in method cannot be disabled",
+        )
+    }
+
     pub fn unauthenticated(sign_in_url: Option<&'a str>) -> Problem<'a> {
         Problem {
             sign_in_url,

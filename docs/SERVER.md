@@ -204,7 +204,9 @@ Development mode exists only for local tests and is switched on solely by `HAIL_
   sign-in (below) is in effect switched off.
 - Refresh token: 256-bit random, stored as SHA-256 hash, rotated on every use, family reuse detection
   (reusing an old token revokes the whole family and audits it). Sliding 30 days, absolute session lifetime
-  180 days (a constant in stage 1; it becomes a policy value later). Sign-out revokes it through `/oauth/revoke` (RFC 7009).
+  180 days. The policy `session_lifetime_days` (1 to 365, merged for the user as in §6) shortens the
+  absolute lifetime of sessions that start while it is in effect: the end is fixed when the code is
+  exchanged and kept with the session, so a later policy change does not move it. Sign-out revokes it through `/oauth/revoke` (RFC 7009).
   The client forgets the refresh token on sign-out even when revocation fails (no network); that
   failure is reported and means the session stays live on the server until it expires or the device is
   revoked from the admin console.
@@ -267,7 +269,10 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
   counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
   a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
-  membership change locks its `app_group` row first.
+  membership change locks its `app_group` row first. Admin writes outside sign-in: saving a policy
+  layer takes the group or user row (key share, through the policy row's foreign key) before the
+  `policy` row; changing or reordering sign-in methods locks every `auth_method` row of the
+  organisation in ID order. No sign-in path locks either table.
 - **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
   row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
@@ -459,8 +464,12 @@ unscoped query compiles) until stage 4 adds real tenants.
 - Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials` (response shape: §12
   C-8). That keeps the profile safe to cache and log, and makes every secret delivery a distinct
   audited event.
-- Policies of note: `manual_accounts` (allow / deny / allow_domains), `recording` (off / on demand /
-  always), `offline_grace_days`, `srtp_required`, `allowed_codecs`, `auto_update`.
+- Policies of note (the names the admin API uses, ADMIN-API §2.8): `manual_accounts` (allow / deny /
+  allow_domains), `offline_grace_days`, `srtp_required`, `codecs.desktop.audio` (in the profile the list
+  `codecs.desktop.audio` inside `codecs`), `max_accounts` (`0` is an explicit "no limit"), `auto_update`
+  (auto / ask / paused), `allowed_versions` (version bounds such as `>=1.0.0, <2.0.0`) and
+  `session_lifetime_days` (§4 "Tokens and sessions"). `recording` (off / on demand / always) is a stage 3
+  key the admin API does not offer yet.
 - Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group
   name and then id (compared byte by byte, so `Zulu` comes before `alpha`, and renaming a group can
   change the result), then the user. A lower layer replaces a key set above it. `null` at a lower layer
@@ -1071,7 +1080,7 @@ Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
   client does not support, or contains an unknown enum value is kept as "needs update" (with its `id`
   and label when readable) and never registered; the rest of the profile applies. Discovery
   `auth_methods` are parsed the same way.
-- Unknown policy values fall back per key: `manual_accounts` → deny, `recording` → off; unknown codec
+- Unknown policy values fall back per key: `manual_accounts` → deny, `recording` → off, `auto_update` → ask; unknown codec
   names are dropped from lists, and an empty list means the client's defaults. The settings screen then
   shows "some settings need an app update".
 - Server rule: any field or enum value added after schema version 1 that a client must understand to use

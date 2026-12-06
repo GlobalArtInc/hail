@@ -13,7 +13,9 @@ mod group_members;
 mod groups;
 mod guard;
 mod idempotency;
+mod methods;
 mod page;
+mod policies;
 mod problem;
 mod request;
 mod secret_calls;
@@ -40,6 +42,7 @@ use axum::handler::Handler;
 use axum::http::Method;
 use axum::middleware;
 use axum::routing::{self, MethodRouter};
+use hail_proto::admin::PasswordSettings;
 
 use tokio::sync::Semaphore;
 
@@ -48,6 +51,9 @@ use crate::config::TrustedProxies;
 use crate::discovery::DiscoveryState;
 use crate::http::MAX_CONCURRENT_BODIES;
 use crate::oauth::authorize::CONSOLE_CALLBACK_PATH;
+use crate::passwords::PasswordPolicy;
+use crate::passwords::method;
+use crate::signin::LockoutPolicy;
 use crate::signin::SigninService;
 use crate::store::admin_roles::AdminRole;
 use crate::tokens::TokenService;
@@ -55,6 +61,11 @@ use addresses::Addresses;
 
 pub use audit::{AdminCleanup, CLEANUP_INTERVAL as ADMIN_CLEANUP_INTERVAL, clean_up};
 pub use cookie::{ConsoleSettings, DEFAULT_COOKIE_NAME, SIGN_IN_COOKIE_NAME, SettingsError};
+pub use methods::{METHOD_PATH, METHODS_PATH, ORDER_PATH};
+pub use policies::{
+    POLICY_GROUP_PATH, POLICY_GROUP_PREVIEW_PATH, POLICY_ORG_PATH, POLICY_ORG_PREVIEW_PATH,
+    POLICY_USER_PATH, POLICY_USER_PREVIEW_PATH,
+};
 
 pub const ADMIN_PREFIX: &str = "/api/v1/admin";
 pub const SESSION_PATH: &str = "/api/v1/admin/session";
@@ -202,6 +213,18 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::post(ACCOUNT_ASSIGNMENTS_PATH, admin, assignments::create),
         AdminRoute::patch(ASSIGNMENT_PATH, admin, assignments::update),
         AdminRoute::delete(ASSIGNMENT_PATH, admin, assignments::remove),
+        AdminRoute::get(POLICY_ORG_PATH, admin, policies::get_org),
+        AdminRoute::put(POLICY_ORG_PATH, admin, policies::put_org),
+        AdminRoute::post(POLICY_ORG_PREVIEW_PATH, admin, policies::preview_org),
+        AdminRoute::get(POLICY_GROUP_PATH, admin, policies::get_group),
+        AdminRoute::put(POLICY_GROUP_PATH, admin, policies::put_group),
+        AdminRoute::post(POLICY_GROUP_PREVIEW_PATH, admin, policies::preview_group),
+        AdminRoute::get(POLICY_USER_PATH, admin, policies::get_user),
+        AdminRoute::put(POLICY_USER_PATH, admin, policies::put_user),
+        AdminRoute::post(POLICY_USER_PREVIEW_PATH, admin, policies::preview_user),
+        AdminRoute::get(METHODS_PATH, admin, methods::list),
+        AdminRoute::put(ORDER_PATH, admin, methods::order),
+        AdminRoute::patch(METHOD_PATH, admin, methods::update),
     ]
 }
 
@@ -252,6 +275,7 @@ pub struct AdminState {
     organisation_name: Arc<str>,
     server_address: Arc<str>,
     dev_mode: bool,
+    password_defaults: PasswordSettings,
 }
 
 impl AdminState {
@@ -291,12 +315,25 @@ impl Console {
             server_address: addresses.server_address.into(),
             dev_mode: discovery.dev_mode.0,
             services: AdminServices::default(),
+            password_defaults: method::defaults(
+                &PasswordPolicy::default(),
+                &LockoutPolicy::default(),
+            ),
         };
         Console { state }
     }
 
     pub fn with_services(mut self, services: AdminServices) -> Console {
         self.state.services = services;
+        self
+    }
+
+    pub fn with_password_defaults(
+        mut self,
+        policy: &PasswordPolicy,
+        lockout: &LockoutPolicy,
+    ) -> Console {
+        self.state.password_defaults = method::defaults(policy, lockout);
         self
     }
 

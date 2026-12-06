@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::config::DiscoveryConfig;
 use crate::store::assignments::{self, ProfileAccountRow};
-use crate::store::policies::{self, PolicyScope};
+use crate::store::policies::{self, LayeredPolicy, PolicyScope};
 use crate::store::users::{self, UserStatus};
 use crate::store::{OrgScope, StoreError, organisations};
 
@@ -81,6 +81,14 @@ pub async fn load(
     let accounts = assignments::profile_accounts_for_user(&mut *tx, scope, user_id).await?;
     tx.commit().await?;
 
+    Ok(Some(ProfileInputs {
+        organisation_name: organisation.name,
+        layers: layers_from(stored)?,
+        accounts,
+    }))
+}
+
+pub fn layers_from(stored: Vec<LayeredPolicy>) -> Result<PolicyLayers, StoreError> {
     let mut layers = PolicyLayers::default();
     for entry in stored {
         let layer = PolicyLayer {
@@ -96,11 +104,7 @@ pub async fn load(
             (PolicyScope::Group(_), None) => return Err(StoreError::Malformed("group_name")),
         }
     }
-    Ok(Some(ProfileInputs {
-        organisation_name: organisation.name,
-        layers,
-        accounts,
-    }))
+    Ok(layers)
 }
 
 #[derive(Debug, thiserror::Error)]
