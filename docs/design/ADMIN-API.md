@@ -272,8 +272,9 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
   `200` with the same ETag and writes nothing. Removing the role ends the user's console sessions. An
   administrator cannot remove their own role (`409 cannot_revoke_self`), and the role of the last active
   administrator cannot be removed (`409 last_admin`); as for `disable`, the check holds when two
-  administrators remove each other's role at the same time. Audited as `user.role_granted` and `user.role_revoked`. `PATCH /users/{id}` never
-  changes roles (decision 22).
+  administrators remove each other's role at the same time. Audited as `user.role_granted` and
+  `user.role_revoked`; the latter also carries `details.ended_console_sessions`, the number of console
+  sessions it ended. `PATCH /users/{id}` never changes roles (decision 22).
 - `group_ids` in `POST /users` may name local groups only; a group from another source is `409 conflict`
   and nothing is created (§2.4). An unknown group is `422` on `group_ids.<index>`.
 - Users are not deleted in stage 1, only disabled (decision 10).
