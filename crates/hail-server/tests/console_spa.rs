@@ -64,6 +64,10 @@ fn assert_secured(headers: &HeaderMap) {
 
 #[test]
 fn the_policy_allows_only_own_scripts_and_styles_and_no_framing() {
+    assert_eq!(
+        CONTENT_SECURITY_POLICY,
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    );
     let directives: Vec<&str> = CONTENT_SECURITY_POLICY.split("; ").collect();
     for required in [
         "default-src 'self'",
@@ -151,6 +155,7 @@ async fn extensionless_paths_fall_back_to_the_index() {
     let router = router();
     for path in [
         "/console/users",
+        "/console/users/",
         "/console/users/0190a1b2-7c3d",
         "/console/a?b=c",
     ] {
@@ -266,7 +271,16 @@ async fn the_embedded_index_and_every_file_it_references_are_served() {
         .split('"')
         .filter(|part| part.starts_with("/console/assets/"))
         .collect();
-    assert!(!references.is_empty());
+    assert!(
+        references
+            .iter()
+            .any(|reference| reference.ends_with(".js"))
+    );
+    assert!(
+        references
+            .iter()
+            .any(|reference| reference.ends_with(".css"))
+    );
     for reference in references {
         let (status, headers, _) = get_path(&router, reference).await;
         assert_eq!(status, StatusCode::OK, "{reference}");
@@ -274,5 +288,25 @@ async fn the_embedded_index_and_every_file_it_references_are_served() {
             value(&headers, header::CACHE_CONTROL),
             "public, max-age=31536000, immutable"
         );
+        assert_eq!(
+            value(&headers, header::CONTENT_TYPE),
+            expected_type(reference),
+            "{reference}"
+        );
+    }
+}
+
+#[cfg(feature = "console-embed")]
+fn expected_type(reference: &str) -> &'static str {
+    let extension = reference
+        .rsplit_once('.')
+        .map_or("", |(_, extension)| extension);
+    match extension {
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        other => panic!("the index references an unexpected file type: {other}"),
     }
 }

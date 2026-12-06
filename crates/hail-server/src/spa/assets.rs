@@ -8,13 +8,13 @@ const HASHED_DIRECTORY: &str = "assets/";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const REVALIDATE: &str = "no-cache";
 const OCTET_STREAM: &str = "application/octet-stream";
-const CONTENT_TYPES: [(&str, &str); 19] = [
+const SOURCE_MAP: &str = "map";
+const CONTENT_TYPES: [(&str, &str); 18] = [
     ("html", "text/html; charset=utf-8"),
     ("js", "text/javascript; charset=utf-8"),
     ("mjs", "text/javascript; charset=utf-8"),
     ("css", "text/css; charset=utf-8"),
     ("json", "application/json"),
-    ("map", "application/json"),
     ("webmanifest", "application/manifest+json"),
     ("txt", "text/plain; charset=utf-8"),
     ("svg", "image/svg+xml"),
@@ -51,6 +51,7 @@ impl Assets {
     {
         let files = files
             .into_iter()
+            .filter(|(path, _)| shipped(path))
             .map(|(path, body)| {
                 let asset = Asset {
                     body,
@@ -77,9 +78,17 @@ impl Assets {
     }
 }
 
-fn content_type(path: &str) -> &'static str {
+fn extension(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let Some((_, extension)) = name.rsplit_once('.') else {
+    name.rsplit_once('.').map(|(_, extension)| extension)
+}
+
+fn shipped(path: &str) -> bool {
+    extension(path).is_none_or(|extension| !extension.eq_ignore_ascii_case(SOURCE_MAP))
+}
+
+fn content_type(path: &str) -> &'static str {
+    let Some(extension) = extension(path) else {
         return OCTET_STREAM;
     };
     CONTENT_TYPES
@@ -134,8 +143,26 @@ mod tests {
             content_type("assets/index-CK8CmeNq.JS"),
             "text/javascript; charset=utf-8"
         );
+        assert_eq!(
+            content_type("assets/index-Bx1.css"),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(content_type("favicon.svg"), "image/svg+xml");
+        assert_eq!(content_type("assets/inter-latin.woff2"), "font/woff2");
         assert_eq!(content_type("assets/a.b/c"), OCTET_STREAM);
         assert_eq!(content_type("assets/blob.bin"), OCTET_STREAM);
+    }
+
+    #[test]
+    fn source_maps_are_never_embedded() {
+        let assets = Assets::new([
+            ("assets/index-CK8CmeNq.js".to_owned(), b"a".as_slice()),
+            ("assets/index-CK8CmeNq.js.map".to_owned(), b"b".as_slice()),
+            ("assets/index-CK8CmeNq.css.MAP".to_owned(), b"c".as_slice()),
+        ]);
+        assert!(assets.get("assets/index-CK8CmeNq.js").is_some());
+        assert!(assets.get("assets/index-CK8CmeNq.js.map").is_none());
+        assert!(assets.get("assets/index-CK8CmeNq.css.MAP").is_none());
     }
 
     #[test]

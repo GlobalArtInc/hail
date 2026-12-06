@@ -33,7 +33,7 @@ where
         .route(CONSOLE_ROOT, get(serve))
         .route(CONSOLE_PREFIX, get(serve))
         .route(CONSOLE_FILES, get(serve))
-        .layer(middleware::map_response(secure))
+        .route_layer(middleware::map_response(secure))
         .with_state(assets)
 }
 

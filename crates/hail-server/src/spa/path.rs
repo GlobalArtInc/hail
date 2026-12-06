@@ -25,6 +25,10 @@ pub fn classify(path: &str) -> Target<'_> {
     let Some(rest) = path.strip_prefix(CONSOLE_PREFIX) else {
         return Target::Missing;
     };
+    let (rest, trailing_slash) = match rest.strip_suffix('/') {
+        Some(stripped) => (stripped, true),
+        None => (rest, false),
+    };
     if !rest.bytes().all(allowed) || !rest.split('/').all(plain_segment) {
         return Target::Missing;
     }
@@ -34,7 +38,11 @@ pub fn classify(path: &str) -> Target<'_> {
     }
     let last = rest.rsplit('/').next().unwrap_or(rest);
     if last.contains('.') {
-        return Target::File(rest);
+        return if trailing_slash {
+            Target::Missing
+        } else {
+            Target::File(rest)
+        };
     }
     if first == HASHED_DIRECTORY {
         return Target::Missing;
@@ -51,6 +59,23 @@ mod tests {
         assert_eq!(classify("/console"), Target::App);
         assert_eq!(classify("/console/"), Target::App);
         assert_eq!(classify("/console/users/0190a1b2"), Target::App);
+    }
+
+    #[test]
+    fn one_trailing_slash_still_reaches_the_app() {
+        assert_eq!(classify("/console/users/"), Target::App);
+        assert_eq!(classify("/console/users/0190a1b2/"), Target::App);
+        for path in [
+            "/console/users//",
+            "/console//",
+            "/console/index.html/",
+            "/console/assets/index-CK8CmeNq.js/",
+            "/console/assets/",
+            "/console/sign-in/",
+            "/console/callback/",
+        ] {
+            assert_eq!(classify(path), Target::Missing, "{path}");
+        }
     }
 
     #[test]
@@ -94,7 +119,6 @@ mod tests {
             "/console/./index.html",
             "/console/.env",
             "/console//index.html",
-            "/console/users/",
             "/console/%2e%2e/index.html",
             "/console/%2E%2E%2Fsecret",
             "/console/assets%2f..%2findex.html",
