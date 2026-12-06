@@ -105,6 +105,16 @@ struct CallCoordinatorTests {
         #expect(engine.audioCommands == ["answer"])
     }
 
+    @Test func inviteWithAnActiveSessionIsNotAnsweredUntilTheUserAnswers() {
+        let id = UUID()
+        coordinator.incomingReported(id)
+        coordinator.audioSessionActivated()
+        coordinator.handle(.incoming(peer: "sip:100@lab"))
+        #expect(engine.audioCommands.isEmpty)
+        #expect(coordinator.answerRequested(id))
+        #expect(engine.audioCommands == ["answer"])
+    }
+
     @Test func deactivatedSessionHoldsBackTheNextCall() {
         let first = UUID()
         #expect(coordinator.startRequested(first, uri: "sip:200@lab"))
