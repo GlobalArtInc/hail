@@ -80,6 +80,64 @@ async fn an_administrator_cannot_disable_themselves_or_the_last_active_administr
     crud.finish().await;
 }
 
+async fn wait_for_a_lock_waiter(crud: &Crud) {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&crud.h.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the request never waited for the administrator rows");
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_administrator_disabled_while_waiting_cannot_finish_a_disable() {
+    let crud = Crud::new().await;
+    let bea = admin_user(&crud.h, "bea@own.test").await;
+    let cid = admin_user(&crud.h, "cid@own.test").await;
+    let bea_console = sign_in(&crud.h, bea).await;
+    sign_in(&crud.h, cid).await;
+    let mut tx = crud.h.pool.begin().await.unwrap();
+    sqlx::query("select id from app_user where id = any($1) order by id for update")
+        .bind(vec![crud.admin, bea, cid])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let path = format!("/users/{cid}/disable");
+    let racing = {
+        let console = bea_console;
+        let crud = &crud;
+        async move { crud.call_as(&console, Method::POST, &path, None, &[]).await }
+    };
+    let release = async {
+        wait_for_a_lock_waiter(&crud).await;
+        sqlx::query("update app_user set status = 'disabled' where id = $1")
+            .bind(bea)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (reply, ()) = tokio::join!(racing, release);
+    assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
+    let status: String = sqlx::query_scalar("select status from app_user where id = $1")
+        .bind(cid)
+        .fetch_one(&crud.h.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "active");
+    assert_eq!(live_sessions(&crud, cid).await, 1);
+    crud.finish().await;
+}
+
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn disable_signs_the_user_out_everywhere_and_enable_restores_nothing() {
