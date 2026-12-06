@@ -31,7 +31,15 @@ pub(crate) struct Probed {
 }
 
 pub fn open_secret_store(choice: SecretStoreChoice) -> (Arc<dyn SecretStore>, Backend) {
-    let (store, backend) = choose(choice, system_store, login_keychain);
+    open(choice, system_store, login_keychain)
+}
+
+fn open(
+    choice: SecretStoreChoice,
+    system: impl FnOnce() -> Probed,
+    login: impl FnOnce() -> Option<Arc<dyn SecretStore>>,
+) -> (Arc<dyn SecretStore>, Backend) {
+    let (store, backend) = choose(choice, system, login);
     record(choice, backend);
     (store, backend)
 }

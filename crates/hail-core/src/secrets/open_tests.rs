@@ -1,3 +1,6 @@
+use std::io;
+use std::sync::Mutex;
+
 use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
 
@@ -161,6 +164,109 @@ fn backend_names_are_stable() {
             "memory",
             "ephemeral"
         ]
+    );
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn logged<T>(work: impl FnOnce() -> T) -> (T, String) {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let result = tracing::subscriber::with_default(subscriber, work);
+    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    (result, text)
+}
+
+fn without_secrets(log: &str, store: &Arc<dyn SecretStore>) {
+    keeps_secrets_in_memory(store);
+    for secret in ["token", "hail.example.com", "refresh_token."] {
+        assert!(!log.contains(secret), "{secret} leaked into {log}");
+    }
+}
+
+#[test]
+fn opening_records_an_ephemeral_store_with_its_reason() {
+    let ((store, backend), log) = logged(|| {
+        open(
+            SecretStoreChoice::Auto,
+            move || Probed {
+                store: memory(),
+                backend: Backend::SecretService,
+                probe: Err(SecretStoreError::Unavailable(
+                    StoreUnavailable::NoSecretService,
+                )),
+            },
+            never_login,
+        )
+    });
+    assert_eq!(
+        backend,
+        Backend::Ephemeral {
+            reason: StoreUnavailable::NoSecretService
+        }
+    );
+    assert!(log.contains(" WARN "), "{log}");
+    assert!(log.contains("backend=\"ephemeral\""), "{log}");
+    assert!(log.contains("reason=\"no_secret_service\""), "{log}");
+    without_secrets(&log, &store);
+}
+
+#[test]
+fn opening_records_an_explicit_development_store() {
+    let ((store, backend), log) = logged(|| {
+        open(SecretStoreChoice::LoginKeychain, never_system, || {
+            Some(memory())
+        })
+    });
+    assert_eq!(backend, Backend::LoginKeychain);
+    assert!(log.contains(" WARN "), "{log}");
+    assert!(log.contains("choice=\"login-keychain\""), "{log}");
+    assert!(log.contains("backend=\"login_keychain\""), "{log}");
+    without_secrets(&log, &store);
+}
+
+#[test]
+fn opening_the_memory_store_records_it() {
+    let ((store, backend), log) = logged(|| open_secret_store(SecretStoreChoice::Memory));
+    assert_eq!(backend, Backend::Memory);
+    assert!(log.contains("backend=\"memory\""), "{log}");
+    without_secrets(&log, &store);
+}
+
+#[test]
+fn opening_records_a_system_store_and_a_failed_probe() {
+    let ((_, backend), log) = logged(|| {
+        open(
+            SecretStoreChoice::Auto,
+            system(Err(SecretStoreError::Failed("probe"))),
+            never_login,
+        )
+    });
+    assert_eq!(backend, Backend::DataProtectionKeychain);
+    assert!(
+        log.contains("the secret store answered its probe with an error"),
+        "{log}"
+    );
+    assert!(log.contains(" INFO "), "{log}");
+    assert!(
+        log.contains("backend=\"data_protection_keychain\""),
+        "{log}"
     );
 }
 
