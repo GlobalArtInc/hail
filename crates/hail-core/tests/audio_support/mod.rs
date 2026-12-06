@@ -196,9 +196,17 @@ impl AudioBackend for FakeBackend {
     }
 }
 
+#[derive(Default)]
+struct Hold {
+    armed: bool,
+    holding: bool,
+}
+
 pub struct FakeSink {
     sent: mpsc::UnboundedSender<(AudioRole, RouteTarget)>,
     replies: Mutex<VecDeque<Result<(), RouteError>>>,
+    hold: Mutex<Hold>,
+    held: Condvar,
 }
 
 impl FakeSink {
@@ -210,6 +218,8 @@ impl FakeSink {
         let sink = Arc::new(FakeSink {
             sent,
             replies: Mutex::new(VecDeque::new()),
+            hold: Mutex::new(Hold::default()),
+            held: Condvar::new(),
         });
         (sink, received)
     }
@@ -220,10 +230,45 @@ impl FakeSink {
             .unwrap_or_else(PoisonError::into_inner)
             .push_back(reply);
     }
+
+    pub fn hold_next_route(&self) {
+        self.hold_state().armed = true;
+    }
+
+    pub fn wait_holding(&self) -> bool {
+        let (hold, timeout) = self
+            .held
+            .wait_timeout_while(self.hold_state(), WAIT, |hold| !hold.holding)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(hold);
+        !timeout.timed_out()
+    }
+
+    pub fn release(&self) {
+        self.hold_state().holding = false;
+        self.held.notify_all();
+    }
+
+    fn hold_state(&self) -> std::sync::MutexGuard<'_, Hold> {
+        self.hold.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl AudioRouteSink for FakeSink {
     fn route(&self, role: AudioRole, target: &RouteTarget) -> Result<(), RouteError> {
+        let mut hold = self.hold_state();
+        if hold.armed {
+            hold.armed = false;
+            hold.holding = true;
+            self.held.notify_all();
+            hold = self
+                .held
+                .wait_timeout_while(hold, WAIT, |hold| hold.holding)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+            hold.holding = false;
+        }
+        drop(hold);
         let reply = self
             .replies
             .lock()

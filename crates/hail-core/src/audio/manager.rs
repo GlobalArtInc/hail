@@ -49,7 +49,10 @@ impl Drop for Running {
 }
 
 #[derive(Default)]
-pub(crate) struct AudioSlot(Mutex<Weak<Running>>);
+pub(crate) struct AudioSlot {
+    current: Mutex<Weak<Running>>,
+    lease: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl AudioSlot {
     pub(crate) fn start(
@@ -59,11 +62,11 @@ impl AudioSlot {
         backend: Arc<dyn AudioBackend>,
         sink: Arc<dyn AudioRouteSink>,
     ) -> Result<AudioDevices, CoreError> {
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.strong_count() > 0 {
             return Err(CoreError::AudioAlreadyStarted);
         }
-        let devices = AudioDevices::start(handle, bus, backend, sink)?;
+        let devices = AudioDevices::start(handle, Arc::clone(&self.lease), bus, backend, sink)?;
         *slot = Arc::downgrade(&devices.running);
         Ok(devices)
     }
@@ -83,6 +86,7 @@ impl fmt::Debug for AudioDevices {
 impl AudioDevices {
     fn start(
         handle: &Handle,
+        lease: Arc<tokio::sync::Mutex<()>>,
         bus: EventBus,
         backend: Arc<dyn AudioBackend>,
         sink: Arc<dyn AudioRouteSink>,
@@ -101,7 +105,7 @@ impl AudioDevices {
                 shared.wake.notify_one();
             }
         }))?;
-        handle.spawn(run(Arc::clone(&shared)));
+        handle.spawn(run(Arc::clone(&shared), lease));
         Ok(AudioDevices {
             running: Arc::new(Running {
                 shared,
@@ -274,7 +278,8 @@ impl Shared {
     }
 }
 
-async fn run(shared: Arc<Shared>) {
+async fn run(shared: Arc<Shared>, lease: Arc<tokio::sync::Mutex<()>>) {
+    let _lease = lease.lock_owned().await;
     loop {
         if shared.closed() {
             return;
