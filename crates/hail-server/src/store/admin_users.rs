@@ -204,14 +204,15 @@ pub async fn lock(
     scope: &OrgScope,
     id: Uuid,
 ) -> Result<Option<LockedUser>, StoreError> {
-    locked(
-        connection,
-        scope,
-        id,
+    let row = sqlx::query(
         "select id, email, display_name, status, attributes, must_change_password, version \
          from app_user where org_id = $1 and id = $2 for update",
     )
-    .await
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    row.as_ref().map(locked_user).transpose()
 }
 
 pub async fn lock_no_key_update(
@@ -219,39 +220,27 @@ pub async fn lock_no_key_update(
     scope: &OrgScope,
     id: Uuid,
 ) -> Result<Option<LockedUser>, StoreError> {
-    locked(
-        connection,
-        scope,
-        id,
+    let row = sqlx::query(
         "select id, email, display_name, status, attributes, must_change_password, version \
          from app_user where org_id = $1 and id = $2 for no key update",
     )
-    .await
+    .bind(scope.org_id())
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    row.as_ref().map(locked_user).transpose()
 }
 
-async fn locked(
-    connection: &mut PgConnection,
-    scope: &OrgScope,
-    id: Uuid,
-    query: &'static str,
-) -> Result<Option<LockedUser>, StoreError> {
-    let row = sqlx::query(query)
-        .bind(scope.org_id())
-        .bind(id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    Ok(Some(LockedUser {
-        id: column(&row, "id")?,
-        email: column(&row, "email")?,
-        display_name: column(&row, "display_name")?,
-        status: parsed(&row, "status", UserStatus::parse)?,
-        attributes: column(&row, "attributes")?,
-        must_change_password: column(&row, "must_change_password")?,
-        version: column(&row, "version")?,
-    }))
+fn locked_user(row: &PgRow) -> Result<LockedUser, StoreError> {
+    Ok(LockedUser {
+        id: column(row, "id")?,
+        email: column(row, "email")?,
+        display_name: column(row, "display_name")?,
+        status: parsed(row, "status", UserStatus::parse)?,
+        attributes: column(row, "attributes")?,
+        must_change_password: column(row, "must_change_password")?,
+        version: column(row, "version")?,
+    })
 }
 
 pub async fn lock_admins(
