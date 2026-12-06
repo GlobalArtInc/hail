@@ -13,6 +13,7 @@ pub const USER_UPDATED: &str = "user.updated";
 pub const USER_DISABLED: &str = "user.disabled";
 pub const USER_ENABLED: &str = "user.enabled";
 pub const USER_UNLOCKED: &str = "user.unlocked";
+pub const ACCOUNT_ORDER_UPDATED: &str = "account_order.updated";
 pub const GROUP_CREATED: &str = "group.created";
 pub const GROUP_UPDATED: &str = "group.updated";
 pub const GROUP_DELETED: &str = "group.deleted";

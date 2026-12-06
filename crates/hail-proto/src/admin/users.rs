@@ -114,3 +114,9 @@ pub struct ResetPasswordResponse {
     pub user: User,
     pub one_time_password: Option<Secret>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UserAccountOrderRequest {
+    pub assignment_ids: Vec<String>,
+}

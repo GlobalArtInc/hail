@@ -3796,6 +3796,21 @@
       ],
       "type": "object"
     },
+    "UserAccountOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assignment_ids"
+      ],
+      "type": "object"
+    },
     "UserAttributes": {
       "additionalProperties": false,
       "properties": {

@@ -1,3 +1,4 @@
+mod account_order;
 mod addresses;
 mod assignments;
 mod audit;
@@ -76,6 +77,7 @@ pub const USER_DISABLE_PATH: &str = "/api/v1/admin/users/{id}/disable";
 pub const USER_ENABLE_PATH: &str = "/api/v1/admin/users/{id}/enable";
 pub const USER_UNLOCK_PATH: &str = "/api/v1/admin/users/{id}/unlock";
 pub const USER_RESET_PASSWORD_PATH: &str = "/api/v1/admin/users/{id}/reset-password";
+pub const USER_ACCOUNT_ORDER_PATH: &str = "/api/v1/admin/users/{id}/account-order";
 pub const GROUPS_PATH: &str = "/api/v1/admin/groups";
 pub const GROUP_PATH: &str = "/api/v1/admin/groups/{id}";
 pub const GROUP_MEMBERS_PATH: &str = "/api/v1/admin/groups/{id}/members";
@@ -184,6 +186,7 @@ fn table() -> Vec<AdminRoute> {
             admin,
             user_actions::reset_password,
         ),
+        AdminRoute::put(USER_ACCOUNT_ORDER_PATH, admin, account_order::set),
         AdminRoute::get(GROUPS_PATH, admin, groups::list),
         AdminRoute::post(GROUPS_PATH, admin, groups::create),
         AdminRoute::get(GROUP_PATH, admin, groups::show),

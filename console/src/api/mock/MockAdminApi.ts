@@ -699,25 +699,48 @@ export class MockAdminApi implements AdminApi {
     return this.write((data) => {
       const user = findUser(data, id);
       requireMatch(etagOf('user', user.id, user.version), etag);
+      const requested = new Set<Id>();
+      throwIfInvalid(
+        request.assignment_ids.flatMap((assignmentId, index) => {
+          if (requested.has(assignmentId)) {
+            return [{ field: `assignment_ids.${String(index)}`, code: 'invalid' as const }];
+          }
+          requested.add(assignmentId);
+          return [];
+        }),
+      );
       const entries = accountEntries(data, id);
-      const known = new Set(entries.map((entry) => entry.assignment_id));
-      const requested = new Set(request.assignment_ids);
+      const before = entries.map((entry) => entry.assignment_id);
       if (
-        requested.size !== request.assignment_ids.length ||
-        requested.size !== known.size ||
-        request.assignment_ids.some((assignmentId) => !known.has(assignmentId))
+        requested.size !== before.length ||
+        before.some((assignmentId) => !requested.has(assignmentId))
       ) {
-        throw invalid([{ field: 'assignment_ids', code: 'invalid' }]);
+        throw problem(409, 'conflict', {
+          request_id: REQUEST_ID,
+          errors: [{ field: 'assignment_ids', code: 'invalid' }],
+        });
+      }
+      if (before.every((assignmentId, index) => assignmentId === request.assignment_ids[index])) {
+        return this.userDetail(data, id);
       }
       request.assignment_ids.forEach((assignmentId, index) => {
         const assignment = data.assignments.find((item) => item.id === assignmentId);
-        if (assignment !== undefined) {
+        if (assignment !== undefined && assignment.position !== index + 1) {
           assignment.position = index + 1;
           assignment.version += 1;
+          const account = data.accounts.find((item) => item.id === assignment.account_id);
+          if (account !== undefined) {
+            account.version += 1;
+          }
         }
       });
       user.version += 1;
-      record(data, { action: 'account_order.updated', target: user.display_name });
+      record(data, {
+        action: 'account_order.updated',
+        target: user.display_name,
+        params: { user: user.display_name },
+        diff: [{ field: 'assignment_ids', before, after: [...request.assignment_ids] }],
+      });
       return this.userDetail(data, id);
     });
   }

@@ -20,7 +20,8 @@ use crate::admin::{
     PolicySource, ResetPasswordRequest, ResetPasswordResponse, ServerInfo, SipAccountPage,
     SipServerFields, SipServerPage, SipServerRef, SipServerSummary, UpdateAssignmentRequest,
     UpdateAuthMethodRequest, UpdateGroupRequest, UpdateSipAccountRequest, UpdateUserRequest, User,
-    UserAccountEntry, UserAttributes, UserDetail, UserPage, UserRef, UserStatus,
+    UserAccountEntry, UserAccountOrderRequest, UserAttributes, UserDetail, UserPage, UserRef,
+    UserStatus,
 };
 use crate::auth::{
     AuthorizationCode, AuthorizationCodeGrant, AuthorizeQuery, ChallengeField, ChallengeOption,
@@ -164,6 +165,7 @@ impl Modify for ConsoleScheme {
         crate::admin::operations::enable_user,
         crate::admin::operations::unlock_user,
         crate::admin::operations::reset_password,
+        crate::admin::user_operations::set_account_order,
         crate::admin::operations::list_groups,
         crate::admin::operations::create_group,
         crate::admin::operations::get_group,
@@ -296,6 +298,7 @@ impl Modify for ConsoleScheme {
         UpdateUserRequest,
         ResetPasswordRequest,
         ResetPasswordResponse,
+        UserAccountOrderRequest,
         UserPage,
         GroupSource,
         GroupSummary,

@@ -57,19 +57,39 @@ describe('mock users', () => {
     const { api } = createMock();
     const detail = await api.getUser('usr_ana');
     const ids = detail.accounts.map((entry) => entry.assignment_id);
-    expect(
-      (
-        await rejection(
-          api.setUserAccountOrder('usr_ana', { assignment_ids: ids.slice(0, 1) }, detail.etag),
-        )
-      ).status,
-    ).toBe(422);
+    expect(ids.length).toBeGreaterThan(1);
+    const orders = async (): Promise<number> =>
+      (await allAudit(api)).filter((entry) => entry.action === 'account_order.updated').length;
+    const subset = await rejection(
+      api.setUserAccountOrder('usr_ana', { assignment_ids: ids.slice(0, 1) }, detail.etag),
+    );
+    expect(subset.problem).toMatchObject({
+      status: 409,
+      code: 'conflict',
+      errors: [{ field: 'assignment_ids', code: 'invalid' }],
+    });
+    const twice = await rejection(
+      api.setUserAccountOrder('usr_ana', { assignment_ids: [...ids, ids[0] ?? ''] }, detail.etag),
+    );
+    expect(twice.problem).toMatchObject({
+      status: 422,
+      errors: [{ field: `assignment_ids.${String(ids.length)}`, code: 'invalid' }],
+    });
+    const unchanged = await api.setUserAccountOrder(
+      'usr_ana',
+      { assignment_ids: ids },
+      detail.etag,
+    );
+    expect(unchanged.etag).toBe(detail.etag);
+    expect(await orders()).toBe(0);
     const reordered = await api.setUserAccountOrder(
       'usr_ana',
       { assignment_ids: [...ids].reverse() },
       detail.etag,
     );
     expect(reordered.accounts.map((entry) => entry.assignment_id)).toEqual([...ids].reverse());
+    expect(reordered.etag).not.toBe(detail.etag);
+    expect(await orders()).toBe(1);
     expect(
       (await rejection(api.setUserAccountOrder('usr_ana', { assignment_ids: ids }, detail.etag)))
         .status,

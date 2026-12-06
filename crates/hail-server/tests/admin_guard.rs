@@ -61,8 +61,9 @@ async fn every_admin_route_requires_an_admin_console_session() {
         .await
         .unwrap();
     let routes = permissions();
-    assert!(routes.len() >= 46);
+    assert!(routes.len() >= 47);
     for (method, path) in [
+        (Method::PUT, "/api/v1/admin/users/{id}/account-order"),
         (Method::PUT, "/api/v1/admin/policies/org"),
         (Method::POST, "/api/v1/admin/policies/users/{id}/preview"),
         (Method::PATCH, "/api/v1/admin/auth-methods/{id}"),

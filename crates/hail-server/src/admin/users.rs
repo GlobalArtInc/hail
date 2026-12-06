@@ -216,42 +216,74 @@ async fn list_users(
     Ok(request::json(StatusCode::OK, &page, None, request_id))
 }
 
-fn account_entries(rows: Vec<admin_users::AccountEntry>) -> Vec<UserAccountEntry> {
-    let mut entries: Vec<(Uuid, UserAccountEntry)> = Vec::new();
+pub(super) fn shown(rows: Vec<admin_users::AccountEntry>) -> Vec<admin_users::AccountEntry> {
+    let mut entries: Vec<admin_users::AccountEntry> = Vec::new();
     for row in rows {
         let direct = row.group.is_none();
-        let existing = entries
+        match entries
             .iter()
-            .position(|(account, _)| *account == row.account_id);
-        if existing.is_some() && !direct {
-            continue;
-        }
-        let entry = UserAccountEntry {
-            assignment_id: row.assignment_id.to_string(),
-            position: row.position,
-            account: AccountRef {
-                id: row.account_id.to_string(),
-                label: row.label.clone().unwrap_or_else(|| row.aor.clone()),
-                aor: row.aor.clone(),
-            },
-            via: match row.group {
-                Some((id, name)) => AssignmentVia::Group {
-                    group: GroupRef {
-                        id: id.to_string(),
-                        name,
-                    },
-                },
-                None => AssignmentVia::User,
-            },
-        };
-        match existing {
-            Some(index) => entries[index] = (row.account_id, entry),
-            None => entries.push((row.account_id, entry)),
+            .position(|entry| entry.account_id == row.account_id)
+        {
+            Some(index) if direct => entries[index] = row,
+            Some(_) => {}
+            None => entries.push(row),
         }
     }
-    let mut entries: Vec<UserAccountEntry> = entries.into_iter().map(|(_, entry)| entry).collect();
     entries.sort_by_key(|entry| entry.position);
     entries
+}
+
+fn account_entry(row: admin_users::AccountEntry) -> UserAccountEntry {
+    UserAccountEntry {
+        assignment_id: row.assignment_id.to_string(),
+        position: row.position,
+        account: AccountRef {
+            id: row.account_id.to_string(),
+            label: row.label.unwrap_or_else(|| row.aor.clone()),
+            aor: row.aor,
+        },
+        via: match row.group {
+            Some((id, name)) => AssignmentVia::Group {
+                group: GroupRef {
+                    id: id.to_string(),
+                    name,
+                },
+            },
+            None => AssignmentVia::User,
+        },
+    }
+}
+
+pub(super) async fn detail(
+    state: &AdminState,
+    connection: &mut PgConnection,
+    signin: &SigninService,
+    key: &FailureKey,
+    scope: &OrgScope,
+    id: Uuid,
+) -> Result<Option<UserDetail>, StoreError> {
+    let Some((_, user)) = representation(state, connection, signin, key, scope, id).await? else {
+        return Ok(None);
+    };
+    let accounts = admin_users::accounts(&mut *connection, scope, id).await?;
+    let devices = admin_devices::of_user(&mut *connection, scope, id).await?;
+    let activity = audit_query::page(
+        &mut *connection,
+        scope,
+        &AuditFilter {
+            actor: Some(audit_log::user_target(id)),
+            ..AuditFilter::default()
+        },
+        None,
+        ACTIVITY,
+    )
+    .await?;
+    Ok(Some(UserDetail {
+        user,
+        accounts: shown(accounts).into_iter().map(account_entry).collect(),
+        devices: devices.iter().map(views::device).collect(),
+        activity: activity.iter().map(views::audit_entry).collect(),
+    }))
 }
 
 pub async fn show(
@@ -280,37 +312,13 @@ async fn show_user(
         .acquire()
         .await
         .map_err(|error| failed(error.into()))?;
-    let Some((_, user)) = representation(state, &mut connection, signin, &key, scope, id)
+    let Some(detail) = detail(state, &mut connection, signin, &key, scope, id)
         .await
         .map_err(failed)?
     else {
         return Err(reject(Problem::not_found(), request_id));
     };
-    let accounts = admin_users::accounts(&mut *connection, scope, id)
-        .await
-        .map_err(failed)?;
-    let devices = admin_devices::of_user(&mut *connection, scope, id)
-        .await
-        .map_err(failed)?;
-    let activity = audit_query::page(
-        &mut *connection,
-        scope,
-        &AuditFilter {
-            actor: Some(audit_log::user_target(id)),
-            ..AuditFilter::default()
-        },
-        None,
-        ACTIVITY,
-    )
-    .await
-    .map_err(failed)?;
-    let etag = user.etag.clone();
-    let detail = UserDetail {
-        user,
-        accounts: account_entries(accounts),
-        devices: devices.iter().map(views::device).collect(),
-        activity: activity.iter().map(views::audit_entry).collect(),
-    };
+    let etag = detail.user.etag.clone();
     Ok(request::json(
         StatusCode::OK,
         &detail,
