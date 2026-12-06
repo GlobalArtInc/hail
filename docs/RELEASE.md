@@ -42,7 +42,7 @@ The environment protection is the only thing between a person with write access 
 
 1. Under deployment branches and tags choose selected tags and add `v*`.
 2. Add required reviewers: the people who may release, at least one of whom is not the one tagging, and turn on *Prevent self-review*. Do not allow administrators to bypass the protection.
-3. A reviewer approves only after checking that the tagged commit is on `main` (`git fetch origin && git merge-base --is-ancestor <commit> origin/main`) and that the run's workflow file is the one from `main`. Both the `mode` and the `release` job reference the environment, so each run asks for two approvals, one after the other; the second is not a formality, it is the one that hands out the signing secrets.
+3. A reviewer approves only after checking that the tagged commit is on `main` (`git fetch origin && git merge-base --is-ancestor <commit> origin/main`). Both the `mode` and the `release` job reference the environment, so each run asks for two approvals, one after the other. Neither is a formality: a rewritten workflow reads the secrets in whichever job a reviewer lets through, so the commit is checked before the first approval.
 4. In Settings, Rules, Rulesets add a tag ruleset for `refs/tags/v*` that restricts creation, update and deletion to the release maintainers (the bypass list), so a pushed `v*` tag already comes from a known person.
 
 | Secret | Content |
