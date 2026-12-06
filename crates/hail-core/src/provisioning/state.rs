@@ -131,3 +131,15 @@ impl Shared {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_access_starts_pending_until_the_actor_announces_a_profile() {
+        let shared = Shared::new(EventBus::new(4));
+        assert_eq!(*shared.access.borrow(), ManualAccess::Pending);
+        assert!(!shared.access.borrow().permits("pbx.example"));
+    }
+}

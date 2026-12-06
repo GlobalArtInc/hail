@@ -3,6 +3,7 @@ mod manual_support;
 mod provisioning_support;
 
 use hail_core::accounts::{AccountOrigin, AccountStatus, ManualAccess, ManualError};
+use hail_core::auth::{SecretKey, SecretStore};
 use hail_core::provisioning::{LineState, ProvisioningStatus};
 use manual_support::{PASSWORD, Rig, input, manual_entries, manual_keys};
 use provisioning_support::{Push, account, lock, profile};
@@ -45,9 +46,7 @@ fn keys(id: &str) -> Vec<String> {
 async fn deny_unregisters_and_hides_manual_accounts_but_keeps_their_data_and_allow_brings_them_back()
  {
     let rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
-    rig.access("allow from the profile", ManualAccess::Allow)
-        .await;
+    rig.online().await;
     let id = rig.manual().create(input("sip.example")).await.unwrap();
     rig.keys(&keys(&id)).await;
 
@@ -71,7 +70,6 @@ async fn deny_unregisters_and_hides_manual_accounts_but_keeps_their_data_and_all
         .query_row("SELECT COUNT(*) FROM manual_account", [], |row| row.get(0))
         .unwrap();
     assert_eq!(rows, 1);
-    use hail_core::auth::{SecretKey, SecretStore};
     let kept = rig
         .lab
         .store
@@ -106,7 +104,7 @@ async fn deny_unregisters_and_hides_manual_accounts_but_keeps_their_data_and_all
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn signing_out_returns_the_manual_accounts_while_signed_in_under_deny_keeps_them_off() {
     let mut rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     let id = rig.manual().create(input("sip.example")).await.unwrap();
     change_profile(&rig, denying()).await;
     rig.access("deny", ManualAccess::Deny).await;
@@ -129,9 +127,72 @@ async fn signing_out_returns_the_manual_accounts_while_signed_in_under_deny_keep
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_revocation_under_deny_returns_the_manual_accounts_with_their_data() {
+    let rig = Rig::start(allowing(), &[("first", FIRST)]).await;
+    rig.online().await;
+    let id = rig.manual().create(input("sip.example")).await.unwrap();
+    change_profile(&rig, denying()).await;
+    rig.access("deny", ManualAccess::Deny).await;
+    rig.manual().sync_now().await.unwrap();
+    assert!(manual_keys(&rig.lab.engine).is_empty());
+
+    rig.lab.server.push(Push::Event(json!({
+        "id": "revoke-1",
+        "type": "device_revoked",
+        "time": "2026-12-05T10:00:00Z"
+    })));
+    rig.access("standalone after revocation", ManualAccess::Standalone)
+        .await;
+    rig.manual().sync_now().await.unwrap();
+    rig.keys(&[format!("manual:{id}")]).await;
+    assert_eq!(
+        rig.lab.engine.password(&format!("manual:{id}")).as_deref(),
+        Some(PASSWORD)
+    );
+    assert_eq!(rig.lab.password("first"), None);
+    let snapshot = rig.manual().snapshot();
+    assert_eq!(
+        manual_entries(&snapshot)[0].status,
+        AccountStatus::Line(LineState::Active)
+    );
+    let kept = rig
+        .lab
+        .store
+        .load(&SecretKey::manual_password(&id))
+        .unwrap();
+    assert_eq!(
+        kept.map(|secret| secret.expose().to_owned()).as_deref(),
+        Some(PASSWORD)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn following_a_new_session_after_sign_out_applies_its_policy() {
+    let mut rig = Rig::start(allowing(), &[("first", FIRST)]).await;
+    rig.online().await;
+    let id = rig.manual().create(input("sip.example")).await.unwrap();
+    rig.lab.take().sign_out().await.unwrap();
+    rig.access("standalone after sign-out", ManualAccess::Standalone)
+        .await;
+    rig.keys(&[format!("manual:{id}")]).await;
+
+    *lock(&rig.lab.server.fake.profile) = denying();
+    rig.lab.sign_in_again().await;
+    rig.manual().follow(rig.lab.provisioning()).await.unwrap();
+    rig.access("deny from the new session", ManualAccess::Deny)
+        .await;
+    rig.manual().sync_now().await.unwrap();
+    rig.keys(&["first".to_owned()]).await;
+    assert_eq!(
+        manual_entries(&rig.manual().snapshot())[0].status,
+        AccountStatus::DisabledByPolicy
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_under_deny_never_registers_manual_accounts() {
     let mut rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     rig.manual().create(input("sip.example")).await.unwrap();
     change_profile(&rig, denying()).await;
     rig.access("deny", ManualAccess::Deny).await;
@@ -163,7 +224,7 @@ async fn a_restart_under_deny_never_registers_manual_accounts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_without_a_known_policy_keeps_manual_accounts_off() {
     let mut rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     rig.manual().create(input("sip.example")).await.unwrap();
     rig.lab.server.stop();
     rig.lab.halt().await;
@@ -194,7 +255,7 @@ async fn a_restart_without_a_known_policy_keeps_manual_accounts_off() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn allow_domains_keeps_only_the_listed_domains() {
     let rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     let listed = rig.manual().create(input("sip.example")).await.unwrap();
     let other = rig.manual().create(input("other.example")).await.unwrap();
     rig.keys(&[
@@ -248,7 +309,7 @@ async fn allow_domains_keeps_only_the_listed_domains() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_manual_account_never_shares_an_engine_key_or_an_api_id_with_a_provisioned_one() {
     let rig = Rig::start(allowing(), &[("first", FIRST)]).await;
-    rig.lab.stream_open(1).await;
+    rig.online().await;
     let id = rig.manual().create(input("sip.example")).await.unwrap();
     lock(&rig.lab.server.fake.passwords).insert(id.clone(), "twin-pw".to_owned());
     change_profile(
