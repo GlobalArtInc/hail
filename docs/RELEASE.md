@@ -36,7 +36,14 @@ The core still has to name the access group in every keychain query (`kSecAttrAc
 
 ## 3. One-time setup
 
-Create the environment first: GitHub, Settings, Environments, `release`. Under deployment branches and tags choose selected tags and add `v*`; optionally add required reviewers. The secrets below are environment secrets of `release`, so a pull request or a branch build cannot read them. Set each one from a file or a pipe with `gh secret set NAME --env release`, never as a command-line argument, then delete the local exports.
+Create the environment first: GitHub, Settings, Environments, `release`. The secrets below are environment secrets of `release`, so a pull request or a branch build cannot read them. Set each one from a file or a pipe with `gh secret set NAME --env release`, never as a command-line argument, then delete the local exports.
+
+The environment protection is the only thing between a person with write access and the signing keys, and it is required, not optional. A tag run takes `release.yml` and every script under `scripts/release/` from the tagged commit, not from `main`: anyone who can push a branch and a `v*` tag pointing at it can rewrite those files and receive all eight secrets, the Developer ID certificate, the notary key and the updater private key, and one leaked updater key lets them ship code to every installed app. The deployment policy "selected tags `v*`" only filters ref names, which such a tag satisfies. So:
+
+1. Under deployment branches and tags choose selected tags and add `v*`.
+2. Add required reviewers: the people who may release, at least one of whom is not the one tagging, and turn on *Prevent self-review*. Do not allow administrators to bypass the protection.
+3. A reviewer approves only after checking that the tagged commit is on `main` (`git fetch origin && git merge-base --is-ancestor <commit> origin/main`) and that the run's workflow file is the one from `main`. Both the `mode` and the `release` job reference the environment, so each run asks for two approvals, one after the other; the second is not a formality, it is the one that hands out the signing secrets.
+4. In Settings, Rules, Rulesets add a tag ruleset for `refs/tags/v*` that restricts creation, update and deletion to the release maintainers (the bypass list), so a pushed `v*` tag already comes from a known person.
 
 | Secret | Content |
 |---|---|
@@ -51,7 +58,13 @@ Create the environment first: GitHub, Settings, Environments, `release`. Under d
 
 The workflow builds a release only when all eight are present, a dry run when none is, and fails when only some are.
 
-One limit to know: the release job installs the npm and Cargo dependencies and runs their build scripts on the same runner before it imports the certificates. Those scripts never see a secret in their environment, but a process one of them left running could read the temporary keychain or the decoded files later in the job. Building in one job and signing in another that installs no dependencies would close this; it is not done yet.
+One limit to know: the release job installs the npm and Cargo dependencies and runs their install and build scripts on the same runner, as the same user, before it imports the certificates. Those scripts never see a secret in their own environment, but a background process one of them left running keeps running through the signing steps and, as the same user on macOS, can read:
+
+- the temporary keychain and its decoded files (`profile.plist`, the `.p12` for the moment before it is imported, the notary `.p8` while `notarytool` runs);
+- the environment of the steps that hold secrets: `MACOS_CERTIFICATES_P12` and its password in the keychain step, `NOTARY_API_KEY_P8` and the key ids in both notarisation steps, `TAURI_SIGNING_PRIVATE_KEY` and its password in the update step;
+- the command lines of the signing tools: the `.p12` password passed to `security import -P` and the keychain password passed to `security set-key-partition-list -k`.
+
+GitHub masks the stored secret values in the log, but not what such a process sends elsewhere, and not the decoded `.p8` or `.p12`. Building in one job that installs the dependencies and signing in another that installs nothing and takes the unsigned app as an artifact would close this; it is an open decision and not done yet.
 
 **Certificates.** As the Account Holder, in Certificates, Identifiers & Profiles create a *Developer ID Application* and a *Developer ID Installer* certificate (or in Xcode, Settings, Accounts, Manage Certificates). In Keychain Access select both identities under My Certificates, export them together as `hail-signing.p12` with a strong password, then:
 
@@ -70,7 +83,7 @@ security cms -D -i Hail_Developer_ID.provisionprofile | plutil -p - | grep -A3 -
 base64 -i Hail_Developer_ID.provisionprofile | gh secret set MACOS_PROVISIONING_PROFILE --env release
 ```
 
-A profile lives for years but not forever, and it is tied to the certificate: renew it together with the certificate and update the secret.
+A profile lives for years but not forever, and it is tied to the certificate: renew it together with the certificate and update the secret. `signing-setup.sh` stops the release when the Developer ID Application certificate in the `.p12` is not one of the profile's `DeveloperCertificates`, because such an app is signed and notarised but refused at launch.
 
 **Notarisation key.** In App Store Connect, Users and Access, Integrations, App Store Connect API, Team Keys, create a key with the *Developer* role. The `.p8` downloads only once.
 
@@ -95,14 +108,15 @@ Put the content of `~/.tauri/hail-updater.key.pub` into `plugins.updater.pubkey`
 ## 4. Releasing a version
 
 1. Raise the version in `apps/desktop/src-tauri/Cargo.toml` (and `Cargo.lock`) and in `apps/desktop/package.json`; merge it to `main`.
-2. Tag the merge commit and push the tag: `git tag -s v0.2.0 -m "Hail 0.2.0" && git push origin v0.2.0`. The tag must equal the app version with a `v` in front (`v1.2.3` or `v1.2.3-rc.1`).
-3. The workflow runs: `mode` reads which secrets exist; `release` checks the tag and the updater key, builds the universal app before any secret reaches the runner, imports the certificates into a temporary keychain, signs, notarises and staples the app, builds and signs the DMG and the PKG, notarises and staples both, runs the Gatekeeper checks, signs the update archive and writes `latest.json`, and removes the keychain even when a step failed; `publish` uploads everything to a draft release.
-4. Do the checks in section 7 with the files from the draft.
-5. Publish the draft. From that moment `releases/latest/download/latest.json` serves the new version.
+2. Tag the merge commit and push the tag: `git tag -s v0.2.0 -m "Hail 0.2.0" && git push origin v0.2.0`. The tag must equal the app version with a `v` in front (`v1.2.3` or `v1.2.3-rc.1`). The new version must be higher than every published one: the workflow does not compare it with earlier releases.
+3. Approve the two environment deployments as described in section 3. The workflow runs: `mode` reads which secrets exist; `release` checks the tag and the updater key, builds the universal app before any secret reaches the runner, imports the certificates into a temporary keychain, signs, notarises and staples the app, builds and signs the DMG and the PKG, notarises and staples both, runs the Gatekeeper checks, signs the update archive and writes `latest.json`, and removes the keychain even when a step failed; `publish` uploads everything to a draft release.
+4. Check that a draft release for the tag appeared. A run that ends green with only the warning "No signing secrets in the release environment" built a dry run and published nothing: the environment has no secrets.
+5. Do the checks in section 7 with the files from the draft.
+6. Publish the draft. A tag with a suffix (`v1.2.3-rc.1`) is published with *Set as a pre-release* and never as the latest release. Only the highest published version may be the latest release: a fix for an older line is published without *Set as the latest release*, because GitHub would otherwise make the newer-dated, lower release the latest. From the moment a release is the latest, `releases/latest/download/latest.json` serves it to every installed app.
 
 ## 5. Dry run
 
-Pull requests that touch the workflow, `scripts/release/` or `apps/desktop/src-tauri/`, a manual run (`workflow_dispatch`), and a tag pushed while the `release` environment has no secrets all run the `dry-run` job: the same build, an ad-hoc signature without the restricted entitlements, an unsigned DMG and PKG, the dry-run checks, and a `hail-dry-run` artifact kept for seven days. It never reads a secret, never notarises and never creates a release; the release check enforces this. The artifact is for looking at the bundle: macOS will refuse to open it from a download until the quarantine flag is removed.
+Pull requests that touch the workflow, `scripts/release/`, `apps/desktop/src-tauri/`, `apps/desktop/package.json`, the crates the app links (`crates/` except `hail-server`), `third_party/`, the root `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, a manual run (`workflow_dispatch`), and a tag pushed while the `release` environment has no secrets all run the `dry-run` job: the same build, an ad-hoc signature without the restricted entitlements, an unsigned DMG and PKG, the dry-run checks, and a `hail-dry-run` artifact kept for seven days. It never reads a secret, never notarises and never creates a release; the release check enforces this. The artifact is for looking at the bundle: macOS will refuse to open it from a download until the quarantine flag is removed.
 
 Locally, on a Mac with the toolchain:
 
@@ -123,7 +137,7 @@ python3 -m unittest discover -s scripts/release/tests
 |---|---|
 | `scripts/release/mode.sh` | Release when all eight secrets are present, dry run when none is, failure otherwise. |
 | `scripts/release/build-app.sh` | `tauri build --no-sign --bundles app` for the target, copies `Hail.app` out. |
-| `scripts/release/signing-setup.sh` | Decodes the profile and checks it, creates a temporary keychain with a random masked password, imports the `.p12`, finds exactly one Application and one Installer identity of the profile's team. |
+| `scripts/release/signing-setup.sh` | Decodes the profile and checks it, creates a temporary keychain with a random masked password, imports the `.p12`, finds exactly one Application and one Installer identity of the profile's team, and checks that the profile lists the Application certificate. |
 | `scripts/release/sign-app.sh` | Renders the entitlements, embeds the profile, signs (Developer ID or ad-hoc), verifies. |
 | `scripts/release/notarize.sh` | `notarytool submit --wait` with the API key written to a temporary file, prints the log on failure, staples, validates. |
 | `scripts/release/installers.sh` | DMG and PKG, signed in a release. |
@@ -132,7 +146,7 @@ python3 -m unittest discover -s scripts/release/tests
 | `scripts/release/signing-cleanup.sh` | Deletes the keychain and the decoded files. |
 | `scripts/release/release_tool.py` | Helpers for the scripts, and `check`, the static rules CI runs on every push. |
 
-The static rules: the entitlements are exactly the template above; `tauri.conf.json` keeps the identifier, the minimum system stated here, the hardened runtime, and a public (never secret) updater key; secrets appear only in a step's `env` under their own name, never in a `run` line, a job or workflow `env`, or an action input; no shell tracing; no script line prints a secret; the dry run reads no secret, uses no release script and signs only ad-hoc; the release job builds before the first secret, removes the keychain in an `always()` step after the last one, and only `publish` may write, only as a draft; only reviewed actions are used; no tracked file holds a minisign secret key or a `.p12`, `.p8` or provisioning profile.
+The static rules: the entitlements are exactly the template above; `tauri.conf.json` keeps the identifier, the minimum system stated here, the hardened runtime, and a public (never secret) updater key; secrets appear only in a step's `env` under their own name, never in a `run` line, a job or workflow `env`, or an action input; no shell tracing; no script line prints a secret, and no script or step reads the whole environment (`printenv`, `env`, `set`, `export -p`, `declare`, `compgen`, `ps`, `environ`, `getenv`); a secret is decoded only into a temporary file, and no line reads or copies that file except the tool that needs it; the checks that make a release safe stay in place and in order (`spctl`, `stapler validate` and `pkgutil --check-signature` in `verify.sh`, `minisign -V` before `latest.json` in `updater.sh`, the keychain deletion in `signing-cleanup.sh`, the hardened runtime and the profile comparison in `sign-app.sh`); the release job calls the scripts in the order build, keychain, sign, notarise, installers, notarise, verify, update, clean up; the rendered entitlements, in both modes, equal the reviewed set; the dry run reads no secret, uses no release script and signs only ad-hoc; the release job builds before the first secret, removes the keychain in an `always()` step after the last one, and only `publish` may write, only as a draft; only reviewed actions are used, each pinned to an exact `vX.Y.Z`, and every checkout sets `persist-credentials: false`; pull requests run the dry run for every path that goes into the app; no tracked file holds a minisign secret key or a `.p12`, `.p8` or provisioning profile.
 
 ## 7. Checks on a clean Mac (owner, first release and after any change here)
 
