@@ -10,7 +10,7 @@ checked on a Mac without Xcode, and exactly what a person with an iPhone has to 
 |---|---|---|
 | iOS targets for the engine crate | `crates/hail-sip-sys/build.rs` | `aarch64-apple-ios` and `aarch64-apple-ios-sim` build libre, baresip, opus, libg722 and the vendored OpenSSL with the stage 1 module set plus `audiounit`. CMake gets `CMAKE_SYSTEM_NAME=iOS` (from the `cmake` crate), `CMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator` from the target ABI, `CMAKE_OSX_ARCHITECTURES=arm64` and `CMAKE_OSX_DEPLOYMENT_TARGET` from `IPHONEOS_DEPLOYMENT_TARGET` (rustc default when unset). Other iOS architectures fail the build. |
 | xcframework build | `scripts/ios-xcframework.sh` | Builds both targets with `cargo build -p hail-sip-sys --release --locked`, takes the static libraries from Cargo's build-script messages, merges them per target with `libtool`, adds the libre headers and `baresip.h`, and runs `xcodebuild -create-xcframework`. Output: `spikes/ios-callkit/Frameworks/HailBaresip.xcframework`, ignored by git. |
-| Script test | `scripts/ios-xcframework-test.sh` | Runs the script against a stub toolchain in a throwaway git repository: both slices are built, a missing SDK fails, an output directory git does not ignore is refused before anything is built. |
+| Script test | `scripts/ios-xcframework-test.sh` | Runs the script against a stub toolchain in a throwaway git repository: both slices are built; a missing SDK, a missing slice, a library that is not arm64 only, a slice with the wrong Mach-O platform and each missing required symbol fail and write nothing; an output directory git does not ignore is refused before anything is built. |
 | Call flow | `spikes/ios-callkit/CallFlow` | Pure Swift package with `CallCoordinator`: the one place that decides when the engine may dial or answer. Tested with `swift test`. |
 | Engine bridge | `spikes/ios-callkit/Sources/HailSpikeEngineC`, `.../HailSpikeEngine` | A small C facade over baresip (`hail_spike_start`, `dial`, `answer`, `hangup`, `hold`, `stop`) and a Swift class `BaresipEngine` that implements the coordinator's `CallEngine`. |
 | CallKit provider | `spikes/ios-callkit/Sources/HailCallKitSpike` | `SpikeCallProvider`: a `CXProvider` delegate plus explicit calls `reportIncomingCall(from:)`, `startOutgoingCall(to:)`, `endCall`, `setHeld`, `shutdown`. |
@@ -58,9 +58,9 @@ The build host is a Mac with only the Command Line Tools (no Xcode, so no iOS SD
 | `scripts/ios-xcframework.sh` | Stops with `xcrun cannot find xcodebuild; install Xcode ...`, exit 1. **The iOS build itself has not run anywhere.** |
 | `cargo build -p hail-sip-sys --release --target aarch64-apple-ios` | Fails in `cc` at `xcrun --show-sdk-path --sdk iphoneos`, as expected without Xcode. |
 | `scripts/ios-xcframework-test.sh` | Passes. |
-| `swift test` in `spikes/ios-callkit/CallFlow` | 6 tests pass. |
-| Mac Catalyst stand-in (`-target arm64-apple-ios15.0-macabi`, macOS SDK with iOS support, where `TARGET_OS_IPHONE` is 1) | `engine.c` and baresip's `audiounit` sources compile without warnings (`-Wall -Wextra`); the three Swift modules type-check in Swift 6 mode against CallKit and AVFAudio. Nothing was linked. This only shows that the code is consistent with the APIs; it says nothing about iOS behaviour. |
-| C facade on macOS (linked against the macOS `hail-sip-sys` libraries, AddressSanitizer and UBSan, throwaway program) | Start, a second start (`EALREADY`), a command without a call (reported as `COMMAND_FAILED`), stop, a command after stop (`ENOTCONN`) and a restart all behave; no sanitizer report; the password does not appear in the output. No call was made. |
+| `swift test` in `spikes/ios-callkit/CallFlow` | 15 tests pass. |
+| Mac Catalyst stand-in (`-target arm64-apple-ios15.0-macabi`, macOS SDK with iOS support, where `TARGET_OS_IPHONE` is 1) | `engine.c` and baresip's `audiounit` sources compile without warnings (`-Wall -Wextra`); the three Swift modules type-check in Swift 6 mode against CallKit and AVFAudio. Nothing was linked. This only shows that the code is consistent with the APIs; it says nothing about iOS behaviour. Run by hand; no script in the repository repeats it. |
+| C facade on macOS (linked against the macOS `hail-sip-sys` libraries, AddressSanitizer and UBSan, throwaway program) | Start, a second start (`EALREADY`), a command without a call (reported as `COMMAND_FAILED`), stop, a command after stop (`ENOTCONN`) and a restart all behave; no sanitizer report; the password does not appear in the output. No call was made. The program was throwaway; no script in the repository repeats this run. |
 | `cargo test -p hail-sip-sys` on macOS and in the Linux builder container | Pass; the Linux and macOS module sets are unchanged. |
 
 ## 3. How to reproduce
@@ -81,7 +81,7 @@ the right Mach-O platform (iOS 2, simulator 7), when one of `baresip_init`, `mod
 defined, when the xcframework does not contain exactly the `ios-arm64` and `ios-arm64-simulator`
 slices, or when the output directory is not ignored by git.
 
-Tests that need no Xcode:
+Tests that need no Xcode (neither runs in CI yet):
 
 ```
 scripts/ios-xcframework-test.sh
@@ -136,6 +136,21 @@ Risks found while reading the code, to watch during the measurements:
   out for `TARGET_OS_IPHONE`). Not tried on a device.
 - **Background**: without push (stage 2) the sockets are suspended when the app leaves the foreground
   without an active call; the measurement in item 1 is taken with the app in the foreground.
+- **Headers as a module**: the xcframework carries the libre headers and `baresip.h` flat, without a
+  `module.modulemap`, and `HailSpikeEngineC` includes `<re.h>`. How SwiftPM exposes the headers of a
+  static xcframework to a C target built with modules on is not verified: `xcodebuild build` has not
+  run. If it fails, add a `module.modulemap` to the slice headers or build the C target with
+  `-fno-modules`.
+- **Outgoing call order**: `reportOutgoingCall(with:startedConnectingAt:)` is sent after
+  `didActivate` and `dial`, while Apple's Speakerbox sample sends it right after fulfilling
+  `CXStartCallAction`. If CallKit on the device waits for that report before activating the session,
+  the call never starts: `dial` waits for `didActivate`. Check on the device that `didActivate`
+  arrives for an outgoing call before the report; if it does not, report started connecting right
+  after fulfilling the action.
+- **Engine start on the main thread**: `BaresipEngine.register` runs on the main actor, and
+  `hail_spike_start` blocks its caller until the engine thread has loaded the modules, created the
+  TLS context and allocated the user agent. That time is inside the 3 s of item 1 and freezes the UI
+  while it lasts. Accepted for the spike; stage 2 starts the engine off the main thread.
 - **Linking**: the package links AudioToolbox, CoreAudio, CoreFoundation and libresolv for the
   engine; whether the iOS link needs more (for example SystemConfiguration) shows up only with Xcode.
 
