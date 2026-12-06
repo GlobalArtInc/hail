@@ -1,5 +1,6 @@
 pub mod auth;
 mod core;
+pub mod diagnostics;
 mod error;
 mod events;
 mod migrations;

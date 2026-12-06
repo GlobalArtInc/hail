@@ -136,6 +136,27 @@ impl PlainSettings {
         Ok(())
     }
 
+    pub(crate) async fn snapshot(&self) -> Result<Vec<(String, Option<SettingValue>)>, CoreError> {
+        let rows = self
+            .store
+            .call(|conn| {
+                let mut statement =
+                    conn.prepare("SELECT key, kind, value FROM settings ORDER BY key")?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<Result<Vec<(String, String, String)>, _>>()?;
+                Ok(rows)
+            })
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, kind, raw)| {
+                let value = SettingValue::decode(&kind, raw);
+                (key, value)
+            })
+            .collect())
+    }
+
     pub async fn get_text(&self, key: &str) -> Result<Option<String>, CoreError> {
         self.get_as(key, "text", |value| match value {
             SettingValue::Text(text) => Some(text),

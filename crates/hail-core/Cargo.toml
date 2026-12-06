@@ -20,6 +20,8 @@ sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 url = "2"
 zeroize = "1.9.2"
 
@@ -28,3 +30,4 @@ axum = { version = "0.8", default-features = false, features = ["form", "http1",
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 tokio = { version = "1", features = ["macros", "time", "rt-multi-thread", "sync"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "fmt", "json", "std"] }
