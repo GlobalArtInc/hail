@@ -61,7 +61,7 @@ async fn every_admin_route_requires_an_admin_console_session() {
         .await
         .unwrap();
     let routes = permissions();
-    assert!(routes.len() >= 21);
+    assert!(routes.len() >= 46);
     for (method, path) in [
         (Method::PUT, "/api/v1/admin/policies/org"),
         (Method::POST, "/api/v1/admin/policies/users/{id}/preview"),
@@ -168,10 +168,16 @@ async fn answered() -> &'static str {
 }
 
 #[test]
-fn every_admin_route_is_described_in_openapi() {
+fn the_route_table_and_the_openapi_document_name_the_same_admin_routes() {
     let document = serde_json::to_value(hail_proto::schema::openapi_document()).unwrap();
+    let mut routed = std::collections::BTreeSet::new();
     for permission in permissions() {
         let method = permission.method.as_str().to_lowercase();
+        assert!(
+            routed.insert((method.clone(), permission.path.to_owned())),
+            "{method} {} is in the route table twice",
+            permission.path
+        );
         let operation = &document["paths"][permission.path][&method];
         assert!(operation.is_object(), "{method} {}", permission.path);
         assert_eq!(
@@ -181,6 +187,23 @@ fn every_admin_route_is_described_in_openapi() {
             permission.path
         );
     }
+    let mut documented = std::collections::BTreeSet::new();
+    for (path, operations) in document["paths"].as_object().unwrap() {
+        if !path.starts_with(ADMIN_PREFIX) {
+            continue;
+        }
+        for method in operations.as_object().unwrap().keys() {
+            if ["get", "put", "post", "delete", "patch"].contains(&method.as_str()) {
+                documented.insert((method.clone(), path.clone()));
+            }
+        }
+    }
+    let unrouted: Vec<_> = documented.difference(&routed).collect();
+    assert!(
+        unrouted.is_empty(),
+        "documented admin routes missing from the route table: {unrouted:?}"
+    );
+    assert!(routed.len() >= 46, "only {} admin routes", routed.len());
 }
 
 #[tokio::test]

@@ -278,6 +278,17 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
   an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
   SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
+- **Lock order, admin API as a whole.** An idempotent creation (`POST` with `Idempotency-Key`) claims
+  its `admin_idempotency` row before any other row; the row belongs to one console session and key,
+  so only retries of that key wait on it. Admin revocations (device revocation, disable) write
+  `device_revoked` and `session_revoked` after the `device`, `session` and `refresh_family` rows, as
+  the `event_stream` rule above requires. Deleting a group locks its `app_group` row and then deletes
+  its memberships, assignments and policy layer through the cascade, waiting for any of those rows
+  another transaction holds. The SIP and policy writes reach `app_group` and `app_user` only through
+  the key-share lock a foreign key takes while a new row is inserted, never after they lock an existing
+  assignment or policy row of that group, so the two never wait in a cycle.
+  Every update of `app_user`, `app_group`, `device`, `sip_server`, `sip_account`, `assignment`,
+  `policy` and `auth_method` moves the row's `version` by one through a trigger; no path sets it.
 
 Settings, section `[signin]`, each also as `HAIL_SIGNIN_<KEY>` (for example
 `HAIL_SIGNIN_LOCKOUT_THRESHOLD`):
