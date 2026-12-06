@@ -277,7 +277,25 @@ mod tests {
                 Ok(collection.search_items(store.attributes(&account))?.len())
             })
             .unwrap();
-        store.delete(&key()).unwrap();
         assert_eq!(items, 1);
+        store
+            .with_collection(|collection| {
+                collection
+                    .create_item(
+                        ITEM_LABEL,
+                        store.attributes(&account),
+                        &[b'a', 0xff, b'b'],
+                        true,
+                        CONTENT_TYPE,
+                    )
+                    .map(drop)
+            })
+            .unwrap();
+        assert_eq!(
+            store.load(&key()).err(),
+            Some(SecretStoreError::Failed("the stored secret is not UTF-8"))
+        );
+        store.delete(&key()).unwrap();
+        assert_eq!(store.load(&key()).err(), None);
     }
 }
