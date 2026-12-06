@@ -1,3 +1,7 @@
+const ESCAPED_SPACES: &[&[u8]] = &[
+    b"n", b"r", b"t", b"u000a", b"u000d", b"u0009", b"x0a", b"x0d", b"x09",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Break {
     Cr,
@@ -10,6 +14,27 @@ pub(super) fn backslash_run_end(b: &[u8], at: usize) -> usize {
         end += 1;
     }
     end
+}
+
+fn escaped_space_at(b: &[u8], at: usize, form: &[u8]) -> bool {
+    at > 0
+        && b[at - 1] == b'\\'
+        && b.get(at..at + form.len())
+            .is_some_and(|slice| slice[0] == form[0] && slice[1..].eq_ignore_ascii_case(&form[1..]))
+}
+
+pub(super) fn escaped_space_end(b: &[u8], at: usize) -> Option<usize> {
+    ESCAPED_SPACES
+        .iter()
+        .find(|form| escaped_space_at(b, at, form))
+        .map(|form| at + form.len())
+}
+
+pub(super) fn follows_escaped_space(b: &[u8], at: usize) -> bool {
+    ESCAPED_SPACES.iter().any(|form| {
+        at.checked_sub(form.len())
+            .is_some_and(|start| escaped_space_at(b, start, form))
+    })
 }
 
 pub(super) fn line_break_at(b: &[u8], at: usize) -> Option<(Break, usize)> {

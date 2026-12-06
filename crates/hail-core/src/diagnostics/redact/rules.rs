@@ -1,7 +1,11 @@
 use std::ops::Range;
 
-use super::fields::{Value, scheme_token, unseparated_value, value_range};
-use super::text::{backslash_run_end, find, skip_blanks, starts_with_ignore_case};
+use super::REDACTED;
+use super::fields::{Value, scheme_token, skip_space_and_breaks, unseparated_value, value_range};
+use super::text::{
+    backslash_run_end, escaped_space_end, find, follows_escaped_space, skip_blanks,
+    starts_with_ignore_case,
+};
 
 const SENSITIVE_NAME_PARTS: &[&str] = &[
     "authorization",
@@ -30,6 +34,13 @@ const SENSITIVE_NAME_PARTS: &[&str] = &[
     "codeverifier",
     "devicecode",
     "passcode",
+    "signature",
+    "hmackey",
+    "authkey",
+    "sharedkey",
+    "licensekey",
+    "recoverycode",
+    "oauthverifier",
 ];
 
 const SENSITIVE_NAMES: &[&str] = &[
@@ -108,6 +119,36 @@ fn is_sensitive(name: &str) -> bool {
     SENSITIVE_NAMES.contains(&name) || SENSITIVE_NAME_PARTS.iter().any(|part| name.contains(part))
 }
 
+fn name_starts(b: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize> {
+    let unescaped = escaped_space_end(b, start).filter(|after| *after < end);
+    unescaped.into_iter().chain(std::iter::once(start))
+}
+
+fn sensitive_name_start(b: &[u8], start: usize, end: usize, buffer: &mut String) -> Option<usize> {
+    name_starts(b, start, end).find(|from| {
+        normalized(&b[*from..end], buffer);
+        is_sensitive(buffer)
+    })
+}
+
+fn is_token_scheme(word: &[u8]) -> bool {
+    TOKEN_SCHEMES
+        .iter()
+        .any(|scheme| word.eq_ignore_ascii_case(scheme))
+}
+
+fn redacted_call(b: &[u8], open: usize) -> bool {
+    let marker = skip_space_and_breaks(b, open + 1);
+    if !b[marker..].starts_with(REDACTED.as_bytes()) {
+        return false;
+    }
+    let mut close = skip_space_and_breaks(b, marker + REDACTED.len());
+    if b.get(close) == Some(&b',') {
+        close = skip_space_and_breaks(b, close + 1);
+    }
+    b.get(close) == Some(&b')')
+}
+
 pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
     let mut buffer = String::new();
     let mut i = 0;
@@ -116,11 +157,16 @@ pub(super) fn key_values(b: &[u8], out: &mut Vec<Range<usize>>) {
             i += 1;
             continue;
         }
-        let start = i;
-        i = name_end(b, start);
+        let first = i;
+        i = name_end(b, first);
+        let Some(start) = sensitive_name_start(b, first, i, &mut buffer) else {
+            continue;
+        };
         let path_segment = start >= 2 && &b[start - 2..start] == b"::";
-        normalized(&b[start..i], &mut buffer);
-        if path_segment || !is_sensitive(&buffer) {
+        let scheme_call = is_token_scheme(&b[start..i])
+            && b.get(i) == Some(&b'(')
+            && (scheme_token(b, i, is_token_byte).is_some() || redacted_call(b, i));
+        if path_segment || scheme_call {
             continue;
         }
         let separated = separator_end(b, i).map(|separator| Value::Rest(skip_blanks(b, separator)));
@@ -142,11 +188,7 @@ pub(super) fn schemes(b: &[u8], out: &mut Vec<Range<usize>>) {
         }
         let start = i;
         i = name_end(b, start);
-        let word = &b[start..i];
-        if !TOKEN_SCHEMES
-            .iter()
-            .any(|scheme| word.eq_ignore_ascii_case(scheme))
-        {
+        if !name_starts(b, start, i).any(|from| is_token_scheme(&b[from..i])) {
             continue;
         }
         let Some(token) = scheme_token(b, i, is_token_byte) else {
@@ -168,7 +210,7 @@ fn base64url_run(b: &[u8], start: usize) -> usize {
 pub(super) fn jwts(b: &[u8], out: &mut Vec<Range<usize>>) {
     let mut i = 0;
     while i < b.len() {
-        let boundary = i == 0 || !is_base64url_byte(b[i - 1]);
+        let boundary = i == 0 || !is_base64url_byte(b[i - 1]) || follows_escaped_space(b, i);
         if !boundary || !b[i..].starts_with(b"eyJ") {
             i += 1;
             continue;

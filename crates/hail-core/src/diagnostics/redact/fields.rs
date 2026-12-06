@@ -3,7 +3,8 @@ use std::ops::Range;
 use super::markup;
 use super::rules::{is_name_byte, name_end};
 use super::text::{
-    backslash_run_end, line_break_at, skip_blanks, starts_with_ignore_case, value_end,
+    backslash_run_end, follows_escaped_space, line_break_at, skip_blanks, starts_with_ignore_case,
+    value_end,
 };
 
 const DIGEST_SCHEME: &[u8] = b"digest";
@@ -28,7 +29,7 @@ fn opens_quote(b: &[u8], at: usize) -> bool {
         .is_some_and(is_quote)
 }
 
-fn skip_space_and_breaks(b: &[u8], mut at: usize) -> usize {
+pub(super) fn skip_space_and_breaks(b: &[u8], mut at: usize) -> usize {
     loop {
         let next = skip_blanks(b, at);
         match line_break_at(b, next) {
@@ -203,7 +204,7 @@ fn contains_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
 pub(super) fn digest_credentials(b: &[u8], out: &mut Vec<Range<usize>>) {
     let mut i = 0;
     while i < b.len() {
-        let boundary = i == 0 || !is_name_byte(b[i - 1]);
+        let boundary = i == 0 || !is_name_byte(b[i - 1]) || follows_escaped_space(b, i);
         if !boundary || !starts_with_ignore_case(b, i, DIGEST_SCHEME) {
             i += 1;
             continue;

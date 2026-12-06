@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::rules::{name_end, normalized};
-use super::text::starts_with_ignore_case;
+use super::text::{follows_escaped_space, starts_with_ignore_case};
 
 const URL_SECRET_PARAMS: &[&str] = &["code", "key", "sig", "auth", "jwt", "ticket", "sid", "otp"];
 
@@ -124,11 +124,21 @@ fn authority_stop(byte: u8) -> bool {
     )
 }
 
-fn userinfo_secret(b: &[u8], start: usize, whole: bool, out: &mut Vec<Range<usize>>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Userinfo {
+    Whole,
+    Password,
+    SipPassword,
+}
+
+fn userinfo_secret(b: &[u8], start: usize, kind: Userinfo, out: &mut Vec<Range<usize>>) {
     let limit = b.len().min(start + MAX_USERINFO);
     let mut last_at = None;
     let mut end = start;
     while end < limit && !authority_stop(b[end]) {
+        if b[end] == b';' && kind == Userinfo::SipPassword && last_at.is_some() {
+            break;
+        }
         if b[end] == b'@' {
             last_at = Some(end);
         }
@@ -137,7 +147,7 @@ fn userinfo_secret(b: &[u8], start: usize, whole: bool, out: &mut Vec<Range<usiz
     let Some(last_at) = last_at else {
         return;
     };
-    if whole {
+    if kind == Userinfo::Whole {
         out.push(start..last_at);
         return;
     }
@@ -146,16 +156,21 @@ fn userinfo_secret(b: &[u8], start: usize, whole: bool, out: &mut Vec<Range<usiz
     }
 }
 
-fn carries_token_userinfo(b: &[u8], colon: usize) -> bool {
+fn url_userinfo(b: &[u8], colon: usize) -> Userinfo {
     let mut start = colon;
-    while start > 0 && b[start - 1].is_ascii_alphanumeric() {
+    while start > 0 && b[start - 1].is_ascii_alphanumeric() && !follows_escaped_space(b, start) {
         start -= 1;
     }
-    let boundary = start == 0 || !matches!(b[start - 1], b'+' | b'-' | b'.');
-    boundary
+    let boundary = start == 0 || !matches!(b[start - 1], b'-' | b'.');
+    let token = boundary
         && TOKEN_USERINFO_SCHEMES
             .iter()
-            .any(|scheme| b[start..colon].eq_ignore_ascii_case(scheme))
+            .any(|scheme| b[start..colon].eq_ignore_ascii_case(scheme));
+    if token {
+        Userinfo::Whole
+    } else {
+        Userinfo::Password
+    }
 }
 
 pub(super) fn userinfo(b: &[u8], out: &mut Vec<Range<usize>>) {
@@ -164,15 +179,15 @@ pub(super) fn userinfo(b: &[u8], out: &mut Vec<Range<usize>>) {
             continue;
         }
         if b[at..].starts_with(b"://") {
-            userinfo_secret(b, at + 3, carries_token_userinfo(b, at), out);
+            userinfo_secret(b, at + 3, url_userinfo(b, at), out);
             continue;
         }
-        if at > 0 && b[at - 1].is_ascii_alphanumeric() {
+        if at > 0 && b[at - 1].is_ascii_alphanumeric() && !follows_escaped_space(b, at) {
             continue;
         }
         for scheme in [&b"sips:"[..], &b"sip:"[..]] {
             if starts_with_ignore_case(b, at, scheme) {
-                userinfo_secret(b, at + scheme.len(), false, out);
+                userinfo_secret(b, at + scheme.len(), Userinfo::SipPassword, out);
                 break;
             }
         }
