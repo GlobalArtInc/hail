@@ -22,14 +22,6 @@ impl Transport {
         .find(|(name, _)| value.eq_ignore_ascii_case(name))
         .map(|(_, transport)| transport)
     }
-
-    fn name(self) -> &'static str {
-        match self {
-            Transport::Udp => "udp",
-            Transport::Tcp => "tcp",
-            Transport::Tls => "tls",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,10 +76,6 @@ pub(super) fn parse(rest: &str, secure: bool) -> Result<DialTarget, UriError> {
     let display = render_address(user.as_deref(), &hostport);
     let mut uri = String::from(if secure { "sips:" } else { "sip:" });
     uri.push_str(&display);
-    if let Some(transport) = params.transport {
-        uri.push_str(";transport=");
-        uri.push_str(transport.name());
-    }
     if let Some(kind) = params.user {
         uri.push_str(";user=");
         uri.push_str(kind.name());

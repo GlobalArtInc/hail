@@ -86,12 +86,17 @@ fn sip_links_normalise_without_headers() {
         ),
         (
             "sip:alice@example.com;TRANSPORT=TCP",
-            "sip:alice@example.com;transport=tcp",
+            "sip:alice@example.com",
             "alice@example.com",
         ),
         (
+            "sip:victim@evil.example;transport=udp",
+            "sip:victim@evil.example",
+            "victim@evil.example",
+        ),
+        (
             "sip:+1555@example.com;user=phone;transport=udp",
-            "sip:+1555@example.com;transport=udp;user=phone",
+            "sip:+1555@example.com;user=phone",
             "+1555@example.com",
         ),
         (
@@ -188,6 +193,8 @@ fn malformed_and_dangerous_links_are_rejected() {
         ("sip:alice@-bad.example", UriError::InvalidHost),
         ("sip:alice@example.com.", UriError::InvalidHost),
         ("sip:alice@example..com", UriError::InvalidHost),
+        ("sip:alice@0x7f.0.0.1", UriError::InvalidHost),
+        ("sip:alice@example.123", UriError::InvalidHost),
         (&long_host, UriError::InvalidHost),
         (&long_label, UriError::InvalidHost),
         ("sip://alice@example.com", UriError::InvalidUser),
@@ -215,6 +222,10 @@ fn malformed_and_dangerous_links_are_rejected() {
             UriError::InvalidParameter,
         ),
         ("sip:alice@example.com;", UriError::InvalidParameter),
+        (
+            "sip:alice@example.com;user=phone;user=ip",
+            UriError::InvalidParameter,
+        ),
         ("tel:", UriError::InvalidNumber),
         ("tel:+", UriError::InvalidNumber),
         ("tel:+1*555", UriError::InvalidNumber),
@@ -227,8 +238,10 @@ fn malformed_and_dangerous_links_are_rejected() {
         ("tel:+1555?body=x", UriError::InvalidNumber),
         ("tel:+1555;ext=", UriError::InvalidParameter),
         ("tel:+1555;ext=1;ext=2", UriError::InvalidParameter),
+        ("tel:+1555;ext=1a", UriError::InvalidParameter),
         ("tel:+1555;isub=a%20b", UriError::InvalidParameter),
         ("tel:7042;phone-context=-bad", UriError::InvalidParameter),
+        ("tel:7042;phone-context=0x7f.1", UriError::InvalidParameter),
         ("tel:+1555;tgrp=x", UriError::UnsupportedParameter),
         ("callto:", UriError::InvalidNumber),
         ("callto://+15551234", UriError::InvalidNumber),
@@ -255,6 +268,14 @@ fn length_limits_hold_at_the_boundary() {
     assert_eq!(fill(MAX_URI_LEN).len(), MAX_URI_LEN);
     assert!(parse(&fill(MAX_URI_LEN)).is_ok());
     assert_eq!(parse(&fill(MAX_URI_LEN + 1)), Err(UriError::TooLong));
+
+    let mapped = |user: usize| format!("sip:{}@[::ffff:ffff:ffff]", "u".repeat(user));
+    let fits = parse(&mapped(483)).expect("a 512-byte canonical form fits");
+    assert_eq!(fits.to_uri().len(), MAX_URI_LEN);
+    assert_eq!(mapped(489).len(), MAX_URI_LEN);
+    for user in [484, 489] {
+        assert_eq!(parse(&mapped(user)), Err(UriError::TooLong), "{user}");
+    }
 
     assert!(parse("sip:alice@example.com:1").is_ok());
     assert!(parse("sip:alice@example.com:65535").is_ok());

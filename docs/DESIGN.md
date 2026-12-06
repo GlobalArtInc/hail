@@ -376,13 +376,18 @@ non-ASCII byte are refused, so Unicode hosts are rejected rather than IDNA-norma
   are validated and dropped; any other parameter is refused. The extension is not dialled.
 - `sip:` and `sips:` `[user@]host[:port]`. Any `?` (headers such as `Replaces`, `Route`, `body`,
   `Call-Info`, `subject`) is refused, as is a password in the user part. The host is a DNS name of at
-  most 253 characters, IPv4, or a bracketed IPv6 literal without a zone; the port is 1–65535. Only
-  `transport` (`udp`, `tcp`, `tls`; not `udp` on `sips:`) and `user` (`phone`, `ip`) parameters are
-  kept; any other (`maddr`, `lr`, `method`, …) is refused.
+  most 253 characters, IPv4, or a bracketed IPv6 literal without a zone; the last label of a DNS name
+  starts with a letter, so `0x7f.0.0.1` or `example.123` never reach a resolver that reads them as
+  IPv4. The port is 1–65535. `transport` (`udp`, `tcp`, `tls`; not `udp` on `sips:`) is validated
+  and dropped: the account profile chooses the transport (§5), so a link cannot ask for plain UDP and
+  the dialler ignores any transport a target might carry. `user` (`phone`, `ip`) is kept. Any other
+  parameter (`maddr`, `lr`, `method`, …) is refused, and a repeated parameter is refused.
 - `callto:` is a number as in `tel:`, or a nested `sip:`/`sips:` URI.
 
 The result is canonical: lower-case scheme and host, upper-case escapes, decimal port, parameters in
-a fixed order. Parsing the canonical form gives the same result.
+a fixed order. Parsing the canonical form gives the same result. Normalising can lengthen a link (an
+IPv4-mapped IPv6 host prints in dotted form), so a link whose canonical form exceeds 512 bytes is
+refused as well.
 
 **Bridge contract.** The shell keeps one pending link; a newer link replaces it, so quick repeated
 links never pile up. On each accepted link the shell shows the main window and emits
