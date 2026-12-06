@@ -1,3 +1,5 @@
+import { getLocale } from './locale';
+
 export type MessageParams = Record<string, string | number>;
 
 interface PluralOption {
@@ -5,8 +7,28 @@ interface PluralOption {
   text: string;
 }
 
-const pluralRules = new Intl.PluralRules('en');
-const numberFormat = new Intl.NumberFormat('en');
+const pluralRulesByLocale = new Map<string, Intl.PluralRules>();
+const numberFormatByLocale = new Map<string, Intl.NumberFormat>();
+
+function pluralRules(): Intl.PluralRules {
+  const locale = getLocale();
+  let rules = pluralRulesByLocale.get(locale);
+  if (rules === undefined) {
+    rules = new Intl.PluralRules(locale);
+    pluralRulesByLocale.set(locale, rules);
+  }
+  return rules;
+}
+
+function numberFormat(): Intl.NumberFormat {
+  const locale = getLocale();
+  let format = numberFormatByLocale.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale);
+    numberFormatByLocale.set(locale, format);
+  }
+  return format;
+}
 
 function matchingBrace(text: string, open: number): number {
   let depth = 0;
@@ -66,13 +88,15 @@ function renderPlural(
     : undefined;
   const chosen =
     exact ??
-    (known ? options.find((option) => option.selector === pluralRules.select(count)) : undefined) ??
+    (known
+      ? options.find((option) => option.selector === pluralRules().select(count))
+      : undefined) ??
     options.find((option) => option.selector === 'other');
   if (!chosen) {
     throw new Error(`Plural "${name}" has no matching option in: ${message}`);
   }
   const shown = known
-    ? numberFormat.format(count)
+    ? numberFormat().format(count)
     : raw === undefined
       ? placeholder(name)
       : NOT_A_NUMBER;

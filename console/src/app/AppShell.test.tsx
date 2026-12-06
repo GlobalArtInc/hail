@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderRoute } from '../test/render';
+import { problem } from '../api/errors';
+import { createApi, renderRoute } from '../test/render';
 
 describe('app shell', () => {
   it('groups the navigation like the mockups and marks the current page', async () => {
@@ -74,6 +75,51 @@ describe('app shell', () => {
     ).toBeInTheDocument();
   });
 
+  it('stays signed in and says so when the sign-out request fails', async () => {
+    const prepared = createApi();
+    prepared.api.signOut = () => Promise.reject(problem(0, 'network_error'));
+    const { user } = renderRoute('/users', { prepared });
+    await user.click(await screen.findByRole('button', { name: 'Rui Costa · Account menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(
+      await screen.findByText(
+        /^Sign-out failed, you are still signed in\. The server can't be reached/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
+  });
+
+  it('treats a sign-out answered with 401 as an ended session', async () => {
+    const prepared = createApi();
+    prepared.api.signOut = () => Promise.reject(problem(401, 'unauthenticated'));
+    const { user } = renderRoute('/users', { prepared });
+    await user.click(await screen.findByRole('button', { name: 'Rui Costa · Account menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in to Example Corp' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Your session has ended. Sign in again to continue.'),
+    ).toBeInTheDocument();
+  });
+
+  it('switches the language from the account menu and remembers it', async () => {
+    const { user } = renderRoute('/users');
+    const trigger = await screen.findByRole('button', { name: 'Rui Costa · Account menu' });
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Language: English' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Пользователи', level: 1 }),
+    ).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute('lang', 'ru');
+    expect(window.localStorage.getItem('hail-console-locale')).toBe('ru');
+    expect(screen.getByRole('navigation', { name: 'Основная навигация' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Rui Costa · Меню учётной записи' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Язык: русский' }));
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute('lang', 'en');
+  });
+
   it('shows a 404 inside the shell for an unknown address', async () => {
     renderRoute('/nowhere');
     expect(await screen.findByText("This page doesn't exist")).toBeInTheDocument();
@@ -98,11 +144,11 @@ describe('API selection', () => {
     expect(resolveApiMode(undefined, false)).toBe('http');
     expect(resolveApiMode('http', true)).toBe('http');
     expect(resolveApiMode('mock', false)).toBe('mock');
-    expect(() => resolveApiMode('fake', true)).toThrow(/VITE_API/);
+    expect(() => resolveApiMode('fake', true)).toThrow(/VITE_HAIL_API/);
   });
 
   it('hides the developer panel when the HTTP API is selected', async () => {
-    vi.stubEnv('VITE_API', 'http');
+    vi.stubEnv('VITE_HAIL_API', 'http');
     vi.resetModules();
     const config = await import('./config');
     expect(config.apiMode).toBe('http');
@@ -110,7 +156,7 @@ describe('API selection', () => {
   });
 
   it('shows it only for the mock API in a dev build', async () => {
-    vi.stubEnv('VITE_API', 'mock');
+    vi.stubEnv('VITE_HAIL_API', 'mock');
     vi.resetModules();
     const config = await import('./config');
     expect(config.devPanelEnabled).toBe(true);

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Route, RouterProvider, createBrowserRouter, createRoutesFromElements } from 'react-router';
 import type { AdminApi } from './api/adminApi';
 import { ApiProvider } from './app/ApiProvider';
+import { LocaleProvider } from './app/LocaleProvider';
 import { routerBasename } from './app/config';
 import { NotFoundPage, RedirectIfSignedIn, RequireSession } from './app/Guards';
 import { RouteError } from './app/RouteError';
@@ -59,7 +60,9 @@ export function App({ api }: AppProps) {
       <ThemeProvider>
         <ToastProvider>
           <SessionProvider>
-            <RouterProvider router={router} />
+            <LocaleProvider>
+              <RouterProvider router={router} />
+            </LocaleProvider>
           </SessionProvider>
         </ToastProvider>
       </ThemeProvider>

@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { Button } from './Button';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
+import { errorMessageKey, isForbidden } from '../api/errorText';
 import { isApiError } from '../api/errors';
 
 export type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'accent' | 'dev';
@@ -170,15 +171,17 @@ export function ErrorState({ title, error, onRetry }: ErrorStateProps) {
           <Icon name="circle-alert" />
         </div>
         <h2>{title}</h2>
-        <p>{t('console.common.error.body')}</p>
+        <p>{t(errorMessageKey(error))}</p>
         <p className="problem">
           {t('console.common.error.code', { code: summary.code, request: summary.request })}
         </p>
-        <div className="actions">
-          <Button variant="primary" icon="refresh" onClick={onRetry}>
-            {t('console.common.retry')}
-          </Button>
-        </div>
+        {isForbidden(error) ? null : (
+          <div className="actions">
+            <Button variant="primary" icon="refresh" onClick={onRetry}>
+              {t('console.common.retry')}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

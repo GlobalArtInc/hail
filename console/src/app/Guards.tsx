@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router';
-import { LinkButton } from '../components/Button';
-import { ErrorState } from '../components/Display';
+import { Button, LinkButton } from '../components/Button';
+import { isForbidden } from '../api/errorText';
+import { EmptyState, ErrorState, errorSummary } from '../components/Display';
 import { t } from '../i18n';
 import { AppShell } from './AppShell';
 import { useSessionContext } from './SessionProvider';
@@ -29,6 +30,23 @@ export function RequireSession() {
         replace
         state={{ from: location.pathname + location.search, expired: state.reason === 'expired' }}
       />
+    );
+  }
+  if (state.status === 'error' && isForbidden(state.error)) {
+    const summary = errorSummary(state.error);
+    return (
+      <div className="auth-main">
+        <EmptyState
+          icon="circle-alert"
+          title={t('console.session.forbidden.title')}
+          body={`${t('console.session.forbidden.body')} ${t('console.common.error.code', { code: summary.code, request: summary.request })}`}
+          actions={
+            <Button variant="primary" icon="refresh" onClick={refresh}>
+              {t('console.common.retry')}
+            </Button>
+          }
+        />
+      </div>
     );
   }
   if (state.status === 'error') {
