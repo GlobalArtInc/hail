@@ -1,6 +1,6 @@
 # Deploying the Hail server
 
-This guide installs the Hail server and PostgreSQL 17 on one host with Podman, either with a compose file or with Quadlet units for systemd. Design background is in [SERVER.md](SERVER.md) section 10; this page is the runbook. Every command below was run against the files in `deploy/` with a locally built image. Two things were not run: pulling a published image (section 3, section 8) and traffic through a real reverse proxy (section 6).
+This guide installs the Hail server and PostgreSQL 17 on one host with Podman, either with a compose file or with Quadlet units for systemd. Design background is in [SERVER.md](SERVER.md) section 10; this page is the runbook. Every command below was run against the files in `deploy/` with a locally built image. Three things were not run: pulling a published image (sections 3 and 8), traffic through a real reverse proxy (section 6), and the Quadlet variants of backup and key rotation (section 9).
 
 All values in the examples that you must replace look like `hail.example.com`, `admin@example.com` or `CHANGE_ME_...`. Nothing in the repository is a real secret.
 
@@ -78,6 +78,8 @@ The `curl` talks to the published port on the host. Through the proxy (section 6
 
 Do not run `admin init` without `--password-file` in a container: the generated password is printed to the container log, and whatever collects the log keeps it until someone has changed it.
 
+Stop with `podman compose stop server postgres`. The server gets 45 seconds (`stop_grace_period`): it reports not ready for `server.drain_secs` (5), then waits up to `server.shutdown_timeout_secs` (30) for requests in flight. A shorter timeout ends it with status 137 and cuts those requests off.
+
 ## 5. Development mode
 
 `HAIL_DEV_MODE=1` creates a well-known `admin` account for trying Hail out on a laptop. It is for probes only: do not put it in `.env`, a unit or a compose override on a host that real users reach. The server records dev mode in discovery, console, logs, metrics and audit, binds it to loopback unless a second flag is set, and refuses to start in production mode while the development account exists (`admin reset-password` fixes that). Nothing in `deploy/` sets it.
@@ -98,13 +100,13 @@ Warning. Without `trusted_proxies` the server sees every client at the proxy's a
 
 Two things are backed up, separately.
 
-Database, with a dump taken inside the PostgreSQL container so the password never leaves it:
+Database, with a dump taken inside the PostgreSQL container so the password never leaves it. The dump holds password hashes, so create it readable by you only:
 
 ```
-podman compose exec -T postgres pg_dump --username hail --format custom hail > hail-$(date +%F).dump
+(umask 077; podman compose exec -T postgres pg_dump --username hail --format custom hail > hail-$(date +%F).dump)
 ```
 
-Restore into an empty database of a fresh install, with the server stopped:
+Restore over the database of this or a fresh installation, with the server stopped:
 
 ```
 podman compose stop server
@@ -184,6 +186,8 @@ systemctl --user status hail-server.service
 ```
 
 Set `HAIL_IMAGE` in the shell to the same image as the `Image=` line. After the first sign-in, delete `~/hail-secrets/admin_password`; keep a copy of `~/hail-secrets/kek` apart from the host (section 7) and delete the other files, since the values now live in Podman's secret store.
+
+Backups and rotation under Quadlet follow sections 7 and 8 with different commands, which were not run for this guide. Dump with `podman exec hail-postgres pg_dump --username hail --format custom hail`. To rotate the key, create a second Podman secret from the old key (`podman secret create hail-kek-previous <file>`), add `Secret=hail-kek-previous,type=mount,target=kek_previous,uid=65532,gid=65532,mode=0400` and `Environment=HAIL_SECRETS_PREVIOUS_KEKS_FILES=/run/secrets/kek_previous` to a drop-in of `hail-server.container`, replace `hail-kek` with the new key (`podman secret rm hail-kek` and `create` again), restart the unit, and run `keys rotate` and `keys status` in a one-shot container as for `admin init`.
 
 The `.container` files carry the same hardening as the compose file; `scripts/check-deploy.py` checks both. `hail-server.service` waits for `hail-postgres.service`, which reports ready only after PostgreSQL's health check passes (`Notify=healthy`).
 
