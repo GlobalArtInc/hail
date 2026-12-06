@@ -5,6 +5,7 @@ use tauri::{AppHandle, Runtime, State, Webview};
 
 use crate::bridge::{Bridge, StatusPayload};
 use crate::error::{ErrorCode, report};
+use crate::links::{DialPrefill, SharedPrefill};
 use crate::tray::{self, TrayState};
 use crate::windows::{self, INCOMING, MAIN};
 
@@ -94,6 +95,15 @@ pub async fn window_hide_incoming<R: Runtime>(
         })
     })
     .await
+}
+
+#[tauri::command]
+pub async fn dialer_take_prefill<R: Runtime>(
+    webview: Webview<R>,
+    pending: State<'_, SharedPrefill>,
+) -> Result<Option<DialPrefill>, ErrorCode> {
+    require(&webview, &[MAIN])?;
+    Ok(pending.take())
 }
 
 #[cfg(test)]

@@ -415,6 +415,48 @@ headset unplugged mid-call (audio moves to the default device without dropping t
 device during a call (call continues, no new registrations); iPhone locked and app closed, call
 arrives (stage 2).
 
+### Dial links (`tel:`, `sip:`, `sips:`, `callto:`)
+
+**Registration (macOS).** `apps/desktop/src-tauri/Info.plist` declares the four schemes in
+`CFBundleURLTypes`; Tauri merges it into the bundle. macOS delivers a link as `RunEvent::Opened`,
+both when it launches the app and when the app already runs. A second copy started with links in its
+arguments hands them to the first through the single-instance plugin; only arguments with one of the
+four schemes are read. Every link goes through `hail_core::uri::parse`; the link text is never logged,
+only the error kind.
+
+**Parser rules.** At most 512 bytes of printable ASCII: control characters, spaces, NUL and any
+non-ASCII byte are refused, so Unicode hosts are rejected rather than IDNA-normalised (punycode
+`xn--` labels are plain ASCII and pass). Percent escapes of control or non-ASCII bytes are refused.
+- `tel:` global (`+` and digits) or local (digits, `*`, `#`) numbers, at most 32 symbols. Visual
+  separators `-` `.` `(` `)` and `%20` are dropped; `%23` is `#`. A local number without
+  `phone-context` is accepted, since browsers produce such links. `ext`, `isub` and `phone-context`
+  are validated and dropped; any other parameter is refused. The extension is not dialled.
+- `sip:` and `sips:` `[user@]host[:port]`. Any `?` (headers such as `Replaces`, `Route`, `body`,
+  `Call-Info`, `subject`) is refused, as is a password in the user part. The host is a DNS name of at
+  most 253 characters, IPv4, or a bracketed IPv6 literal without a zone; the last label of a DNS name
+  starts with a letter, so `0x7f.0.0.1` or `example.123` never reach a resolver that reads them as
+  IPv4. The port is 1–65535. `transport` (`udp`, `tcp`, `tls`; not `udp` on `sips:`) is validated
+  and dropped: the account profile chooses the transport (§5), so a link cannot ask for plain UDP and
+  the dialler ignores any transport a target might carry. `user` (`phone`, `ip`) is kept. Any other
+  parameter (`maddr`, `lr`, `method`, …) is refused, and a repeated parameter is refused.
+- `callto:` is a number as in `tel:`, or a nested `sip:`/`sips:` URI.
+
+The result is canonical: lower-case scheme and host, upper-case escapes, decimal port, parameters in
+a fixed order. Parsing the canonical form gives the same result. Normalising can lengthen a link (an
+IPv4-mapped IPv6 host prints in dotted form), so a link whose canonical form exceeds 512 bytes is
+refused as well.
+
+**Bridge contract.** The shell keeps one pending link; a newer link replaces it, so quick repeated
+links never pile up. On each accepted link the shell shows the main window and emits
+`hail://dialer-prefill` to it with `{ "kind": "number" | "sip", "target": string, "display": string }`
+(`target` is the dial string or the canonical SIP URI; `display` is safe to show as is). The command
+`dialer_take_prefill` (main window only) returns the pending link or `null` and clears it; the event
+is only a hint. The UI calls the command at start (a link that launched the app arrives before the UI
+listens) and after each event, but only once the dialer can be shown: after sign-in or in
+manual-only mode. Until then the link stays pending and the UI may show the sign-in screen. The UI
+fills the dialer with `target`, shows `display` and starts the call only on the user's click; a link
+never starts a call by itself. A rejected link changes nothing and emits nothing.
+
 ## 7. Owner decisions and open questions
 
 ### Accepted on 2026-12-02

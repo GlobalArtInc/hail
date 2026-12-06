@@ -6,6 +6,9 @@ export const TRAY_SET_STATE_COMMAND = 'tray_set_state';
 export const WINDOW_SHOW_INCOMING_COMMAND = 'window_show_incoming';
 export const WINDOW_HIDE_INCOMING_COMMAND = 'window_hide_incoming';
 export const CORE_EVENT_NAME = 'hail://core-event';
+export const DIALER_TAKE_PREFILL_COMMAND = 'dialer_take_prefill';
+export const DIALER_PREFILL_EVENT_NAME = 'hail://dialer-prefill';
+export const MAX_DIAL_LINK_LENGTH = 512;
 
 export const MAIN_WINDOW_LABEL = 'main';
 export const INCOMING_WINDOW_LABEL = 'incoming';
@@ -39,6 +42,14 @@ export interface CoreUnknownPayload {
 
 export type CoreEventPayload =
   CoreStartedPayload | CoreSettingsChangedPayload | CoreEventsSkippedPayload | CoreUnknownPayload;
+
+export type DialPrefillKind = 'number' | 'sip';
+
+export interface DialPrefillPayload {
+  readonly kind: DialPrefillKind;
+  readonly target: string;
+  readonly display: string;
+}
 
 const STATUSES: readonly CoreStatus[] = ['stopped', 'starting', 'running', 'failed'];
 
@@ -93,4 +104,24 @@ export function parseCoreEvent(value: unknown): CoreEventPayload | null {
 
 export function parseCommandError(value: unknown): CommandErrorCode | null {
   return COMMAND_ERROR_CODES.find((code) => code === value) ?? null;
+}
+
+function isLinkText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_DIAL_LINK_LENGTH &&
+    /^[\x21-\x7e]+$/.test(value)
+  );
+}
+
+export function parseDialPrefill(value: unknown): DialPrefillPayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { kind, target, display } = value;
+  if ((kind !== 'number' && kind !== 'sip') || !isLinkText(target) || !isLinkText(display)) {
+    return null;
+  }
+  return { kind, target, display };
 }

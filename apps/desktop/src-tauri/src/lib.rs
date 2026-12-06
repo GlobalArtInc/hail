@@ -3,6 +3,7 @@ mod bridge;
 mod commands;
 mod error;
 mod lifecycle;
+mod links;
 #[cfg(test)]
 mod test_support;
 mod tray;
@@ -17,9 +18,11 @@ use crate::bridge::{Bridge, CoreEventPayload, EventSink};
 use crate::commands::SharedBridge;
 use crate::error::report;
 use crate::lifecycle::ExitGate;
+use crate::links::SharedPrefill;
 use crate::tray::TrayState;
 
 pub const CORE_EVENT: &str = "hail://core-event";
+pub use crate::links::DIALER_PREFILL_EVENT;
 
 struct TauriSink<R: Runtime> {
     app: AppHandle<R>,
@@ -47,6 +50,7 @@ fn manage_state<R: Runtime>(app: &App<R>) {
     });
     app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, sink)));
     app.manage(Arc::new(ExitGate::default()));
+    app.manage::<SharedPrefill>(SharedPrefill::default());
 }
 
 fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Error>> {
@@ -69,14 +73,15 @@ fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
         commands::tray_set_state,
         commands::window_show_incoming,
         commands::window_hide_incoming,
+        commands::dialer_take_prefill,
     ]
 }
 
 pub fn run() {
     let built = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            windows::show_main(app);
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            lifecycle::on_second_instance,
+        ))
         .menu(app_menu::build)
         .on_menu_event(app_menu::on_menu_event)
         .invoke_handler(invoke_handler())
@@ -107,14 +112,16 @@ mod acl_tests {
     use super::{context, invoke_handler};
     use crate::bridge::Bridge;
     use crate::commands::SharedBridge;
+    use crate::links::SharedPrefill;
     use crate::test_support::{NullSink, invoke, window};
 
-    const COMMANDS: [&str; 5] = [
+    const COMMANDS: [&str; 6] = [
         "core_start",
         "core_status",
         "tray_set_state",
         "window_show_incoming",
         "window_hide_incoming",
+        "dialer_take_prefill",
     ];
 
     fn app() -> App<MockRuntime> {
@@ -123,6 +130,7 @@ mod acl_tests {
             .build(context())
             .expect("mock app");
         app.manage::<SharedBridge>(Arc::new(Bridge::new(None, Arc::new(NullSink))));
+        app.manage::<SharedPrefill>(SharedPrefill::default());
         app
     }
 
@@ -148,6 +156,10 @@ mod acl_tests {
             invoke(&main, "window_hide_incoming", json!({})),
             Ok(Value::Null)
         );
+        assert_eq!(
+            invoke(&main, "dialer_take_prefill", json!({})),
+            Ok(Value::Null)
+        );
         for command in [
             "plugin:window|start_dragging",
             "plugin:window|internal_toggle_maximize",
@@ -169,6 +181,7 @@ mod acl_tests {
             "core_status",
             "tray_set_state",
             "window_show_incoming",
+            "dialer_take_prefill",
         ] {
             assert!(
                 denied(invoke(&incoming, command, json!({"state": "offline"}))),

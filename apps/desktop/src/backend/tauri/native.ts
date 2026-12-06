@@ -1,11 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
+  DIALER_TAKE_PREFILL_COMMAND,
   TRAY_SET_STATE_COMMAND,
   WINDOW_HIDE_INCOMING_COMMAND,
   WINDOW_SHOW_INCOMING_COMMAND,
   parseCommandError,
+  parseDialPrefill,
 } from './contract';
-import type { CommandErrorCode, TrayState } from './contract';
+import type { CommandErrorCode, DialPrefillPayload, TrayState } from './contract';
 
 export interface NativeSuccess {
   readonly ok: true;
@@ -17,6 +19,13 @@ export interface NativeFailure {
 }
 
 export type NativeResult = NativeSuccess | NativeFailure;
+
+export interface PrefillTaken {
+  readonly ok: true;
+  readonly prefill: DialPrefillPayload | null;
+}
+
+export type PrefillResult = PrefillTaken | NativeFailure;
 
 async function run(
   command: string,
@@ -40,4 +49,18 @@ export function showIncomingWindow(): Promise<NativeResult> {
 
 export function hideIncomingWindow(): Promise<NativeResult> {
   return run(WINDOW_HIDE_INCOMING_COMMAND);
+}
+
+export async function takeDialPrefill(): Promise<PrefillResult> {
+  let taken: unknown;
+  try {
+    taken = await invoke<unknown>(DIALER_TAKE_PREFILL_COMMAND);
+  } catch (error) {
+    return { ok: false, code: parseCommandError(error) ?? 'failed' };
+  }
+  if (taken === null) {
+    return { ok: true, prefill: null };
+  }
+  const prefill = parseDialPrefill(taken);
+  return prefill === null ? { ok: false, code: 'failed' } : { ok: true, prefill };
 }
