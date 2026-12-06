@@ -36,6 +36,24 @@ async fn live_sessions(crud: &Crud, id: Uuid) -> i64 {
     count(crud, sql, id).await
 }
 
+async fn live_families(crud: &Crud, id: Uuid) -> i64 {
+    let sql = "select count(*) from refresh_family f join session s on s.id = f.session_id \
+               where s.user_id = $1 and f.revoked_at is null";
+    count(crud, sql, id).await
+}
+
+async fn give_console_families(crud: &Crud, id: Uuid) {
+    sqlx::query(
+        "insert into refresh_family (id, org_id, session_id) \
+         select gen_random_uuid(), org_id, id from session \
+         where user_id = $1 and client_id = 'hail-console' and revoked_at is null",
+    )
+    .bind(id)
+    .execute(&crud.h.pool)
+    .await
+    .unwrap();
+}
+
 async fn active_admins(crud: &Crud) -> Vec<Uuid> {
     sqlx::query_scalar(
         "select u.id from app_user u join admin_role r on r.user_id = u.id \
@@ -103,6 +121,8 @@ async fn the_admin_role_is_granted_and_removed_through_its_own_routes() {
     let console = sign_in(&crud.h, bob).await;
     sign_in(&crud.h, bob).await;
     assert_eq!(console_sessions(&crud, bob).await, 2);
+    give_console_families(&crud, bob).await;
+    assert_eq!(live_families(&crud, bob).await, 3);
     assert_eq!(session(&crud, &console).await, StatusCode::OK);
 
     let removed = crud.call(Method::DELETE, &role(bob), None, &[]).await;
@@ -112,6 +132,7 @@ async fn the_admin_role_is_granted_and_removed_through_its_own_routes() {
     assert_ne!(demoted, promoted);
     assert_eq!(console_sessions(&crud, bob).await, 0);
     assert_eq!(live_sessions(&crud, bob).await, 1);
+    assert_eq!(live_families(&crud, bob).await, 1);
     assert_eq!(session(&crud, &console).await, StatusCode::UNAUTHORIZED);
     let ended = "select count(*) from event where user_id = $1 and kind = 'session_revoked'";
     assert_eq!(count(&crud, ended, bob).await, 2);
@@ -202,11 +223,41 @@ async fn a_disable_and_a_role_removal_at_once_keep_an_active_administrator() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_administrator_disabled_while_waiting_cannot_change_a_role() {
+    let crud = Crud::new().await;
+    let bea = admin_user(&crud.h, "bea@own.test").await;
+    let cid = admin_user(&crud.h, "cid@own.test").await;
+    let bea_console = sign_in(&crud.h, bea).await;
+    let mut holder = hold_admins(&crud, vec![crud.admin, bea, cid]).await;
+    let release = async {
+        crud.wait_for_lock_waiters(1).await;
+        sqlx::query("update app_user set status = 'disabled' where id = $1")
+            .bind(bea)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        holder.commit().await.unwrap();
+    };
+    let cid_role = role(cid);
+    let (reply, ()) = tokio::join!(
+        crud.call_as(&bea_console, Method::DELETE, &cid_role, None, &[]),
+        release
+    );
+    assert_problem(&reply, StatusCode::FORBIDDEN, "forbidden");
+    assert_eq!(active_admins(&crud).await, [crud.admin, cid]);
+    assert_eq!(crud.audit_count(REVOKED).await, 0);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn a_reset_of_ones_own_password_keeps_the_asking_console_session() {
     let crud = Crud::new().await;
     let other = sign_in(&crud.h, crud.admin).await;
     let app = crud.h.sign_in("ada@own.test", PASSWORD).await;
     assert_eq!(live_sessions(&crud, crud.admin).await, 3);
+    give_console_families(&crud, crud.admin).await;
+    assert_eq!(live_families(&crud, crud.admin).await, 3);
     let reply = crud
         .post(
             &format!("/users/{}/reset-password", crud.admin),
@@ -216,6 +267,7 @@ async fn a_reset_of_ones_own_password_keeps_the_asking_console_session() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
     let password = reply.body["one_time_password"].as_str().unwrap().to_owned();
     assert_eq!(live_sessions(&crud, crud.admin).await, 1);
+    assert_eq!(live_families(&crud, crud.admin).await, 1);
     assert_eq!(crud.get("/session").await.status, StatusCode::OK);
     assert_eq!(session(&crud, &other).await, StatusCode::UNAUTHORIZED);
     let refreshed = crud.h.refresh(&app.refresh).await;
