@@ -79,10 +79,9 @@ fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
 
 pub fn run() {
     let built = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            windows::show_main(app);
-            links::open_arguments(app, &argv);
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            lifecycle::on_second_instance,
+        ))
         .menu(app_menu::build)
         .on_menu_event(app_menu::on_menu_event)
         .invoke_handler(invoke_handler())

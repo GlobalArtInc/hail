@@ -9,7 +9,6 @@ use tauri::{AppHandle, ExitRequestApi, Manager, RunEvent, Runtime, Window, Windo
 use crate::bridge::StopOutcome;
 use crate::commands::SharedBridge;
 use crate::error::report;
-#[cfg(target_os = "macos")]
 use crate::links;
 use crate::windows::{self, MAIN};
 
@@ -136,6 +135,11 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
         RunEvent::Opened { urls } => links::open(app, urls.iter().map(Url::as_str)),
         _ => {}
     }
+}
+
+pub fn on_second_instance<R: Runtime>(app: &AppHandle<R>, argv: Vec<String>, _cwd: String) {
+    windows::show_main(app);
+    links::open_arguments(app, &argv);
 }
 
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {

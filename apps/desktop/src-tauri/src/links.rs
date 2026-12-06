@@ -97,13 +97,16 @@ pub fn open<'a, R: Runtime>(app: &AppHandle<R>, links: impl IntoIterator<Item = 
     receive(links, &pending, &TauriPrefill { app: app.clone() });
 }
 
-pub fn open_arguments<R: Runtime>(app: &AppHandle<R>, argv: &[String]) {
-    let links: Vec<&str> = argv
-        .iter()
+fn link_arguments(argv: &[String]) -> Vec<&str> {
+    argv.iter()
         .skip(1)
         .map(String::as_str)
         .filter(|argument| uri::has_supported_scheme(argument))
-        .collect();
+        .collect()
+}
+
+pub fn open_arguments<R: Runtime>(app: &AppHandle<R>, argv: &[String]) {
+    let links = link_arguments(argv);
     if !links.is_empty() {
         open(app, links);
     }
