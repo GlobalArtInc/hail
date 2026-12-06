@@ -52,6 +52,8 @@ Stage 1 (DESIGN ADR-1), registered statically through baresip's generated `mod_t
 - all targets: `opus`, `libg722`, `g711`, `auconv`, `auresamp`, `aufile`, `srtp`, `stun`, `turn`, `mwi`,
   `uuid`;
 - macOS: `coreaudio`;
+- iOS (`aarch64-apple-ios`, `aarch64-apple-ios-sim`; spike X1, `docs/spikes/X1-ios-callkit.md`):
+  `audiounit`;
 - Linux (headless CI only): no audio driver.
 
 `auconv` and `auresamp` convert sample format, rate and channel count between the codec and the
@@ -112,6 +114,10 @@ the `openssl` row in `sources.tsv`.
   own build script and sees only the environment, so without the variable OpenSSL is compiled for
   the SDK version and the build prints a warning. The official value is set by CI and by packaging
   (slice D8) through `MACOSX_DEPLOYMENT_TARGET`.
+- iOS: the same with `IPHONEOS_DEPLOYMENT_TARGET` (rustc default 10.0 for the device, 14.0 for the
+  simulator; `scripts/ios-xcframework.sh` sets 15.0). CMake also gets `CMAKE_OSX_SYSROOT`
+  (`iphoneos` or `iphonesimulator`, from the target ABI) and `CMAKE_OSX_ARCHITECTURES=arm64`; only
+  aarch64 is supported.
 
 ### Reproducibility gaps
 
