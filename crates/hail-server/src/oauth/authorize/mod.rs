@@ -27,6 +27,7 @@ use page::Notice;
 use params::Params;
 use redirect::Back;
 
+pub use page::escape;
 pub use redirect::{
     CONSOLE_CALLBACK_PATH, DESKTOP_CALLBACK_PATH, IOS_REDIRECT_URI, console_redirect_uri,
 };
