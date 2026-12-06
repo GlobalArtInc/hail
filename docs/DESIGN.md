@@ -288,6 +288,16 @@ unsigned build, and a release build with a broken entitlement, would quietly kee
 a file keychain whose access list follows the user's clicks. A plaintext or self-encrypted file on any
 platform.
 
+### ADR-7. Application layer `hail-client`
+
+The core modules (`auth`, `provisioning`, `accounts`, `call_model`, `audio`, `diagnostics`, `history`) are state
+machines without I/O; each says that an executor drives them. `hail-client` is that executor: one crate with one
+actor and one request table (`Client::execute`) over the core, the SIP engine and the secret store. The Tauri
+commands of the desktop app and `hail-cli` are thin wrappers over it, so both clients share one implementation of
+sign-in, provisioning, calls and history. The webview gets state through an ordered channel (a full snapshot, then
+parts of state with a growing `rev`) and never receives a URL, a path, a password or log text it can act on. The
+contract is in `docs/design/BRIDGE.md`.
+
 ## 3. Client security
 
 - **Server trust.** Server identity is the TLS certificate validated against the OS trust store.
