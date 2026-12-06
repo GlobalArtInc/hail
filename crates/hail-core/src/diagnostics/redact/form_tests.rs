@@ -139,8 +139,12 @@ fn values_in_deep_wrappers_pairs_and_wrapped_structs_are_hidden() {
     ] {
         assert_hidden(&input, &[SECRET]);
     }
-    let none = format!("{:?}", ("password", None::<&str>));
-    assert_eq!(redact(&none), none);
+    for none in [
+        format!("{:?}", ("password", None::<&str>)),
+        format!("{:?}", Password(Some(Some(None)))),
+    ] {
+        assert_eq!(redact(&none), none);
+    }
 }
 
 #[test]
