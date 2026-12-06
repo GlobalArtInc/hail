@@ -1,0 +1,29 @@
+@ 1
+> incoming e1 a1 sip:alice@h
+< notice incoming c1 plain
+> incoming e2 a1 sip:bob@h
+< engine reject e2 486
+< notice refused e2 no-line
+> dial a1 sip:carol@h
+! no-free-line
+> answer c1
+< engine answer e1
+= 0:c1:answering:live
+> failed e1 answer
+< notice command-failed c1 answer
+= 0:c1:incoming:live
+> answer c1
+< engine answer e1
+> state e1 established
+> dial a1 sip:carol@h
+! no-free-line
+> state e1 terminated:remote-hangup
+< notice ended c1 answered=true remote-hangup
+= idle
+> dial a1 sip:carol@h
+< engine dial c2 a1 sip:carol@h
+> dial a1 sip:dan@h
+! call-setting-up
+> stopped
+< notice ended c2 answered=false shutdown
+= idle

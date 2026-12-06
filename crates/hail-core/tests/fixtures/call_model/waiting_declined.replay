@@ -1,0 +1,27 @@
+> incoming e1 a1 sip:alice@h
+< notice incoming c1 plain
+> answer c1
+< engine answer e1
+> state e1 established
+= 0:c1:established:live
+> incoming e2 a1 sip:bob@h
+< notice incoming c2 waiting
+> decline c2
+< engine reject e2 603
+= 0:c1:established:live 1:c2:incoming:live+ending
+> decline c2
+= 0:c1:established:live 1:c2:incoming:live+ending
+> answer c2
+! wrong-state
+> state e2 terminated:local-reject
+< notice ended c2 answered=false local-reject
+= 0:c1:established:live
+> incoming e3 a1 sip:carol@h
+< notice incoming c3 waiting
+> state e3 terminated:remote-hangup
+< notice ended c3 answered=false remote-hangup
+= 0:c1:established:live
+> dial a1 sip:dave@h
+< engine hold e1
+< engine dial c4 a1 sip:dave@h
+= 0:c1:established:hold-pending 1:c4:calling:live

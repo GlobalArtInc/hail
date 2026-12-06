@@ -1,0 +1,17 @@
+> dnd on
+= dnd
+> incoming e1 a1 sip:alice@h
+< engine reject e1 486
+< notice refused e1 dnd
+= dnd
+> state e1 terminated:local-reject
+= dnd
+> dnd off
+= idle
+> incoming e2 a1 sip:alice@h
+< notice incoming c1 plain
+> dnd on
+= dnd 0:c1:incoming:live
+> dial a1 sip:bob@h
+< engine dial c2 a1 sip:bob@h
+= dnd 0:c1:incoming:live 1:c2:calling:live

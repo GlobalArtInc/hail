@@ -1,0 +1,50 @@
+> dial a1 sip:bob@h
+< engine dial c1 a1 sip:bob@h
+> dial-started c1 e1
+> state e1 established
+> dtmf c1 12#A
+< engine dtmf e1 12#A
+> dtmf c1 12e
+! invalid-digits
+> dtmf c1 -
+! invalid-digits
+> hold c1
+< engine hold e1
+= 0:c1:established:hold-pending
+> hold c1
+= 0:c1:established:hold-pending
+> dtmf c1 1
+! wrong-state
+> state e1 held-local
+= 0:c1:established:held
+> hold c1
+> resume c1
+< engine resume e1
+= 0:c1:established:resume-pending
+> resume c1
+> failed e1 resume
+< notice command-failed c1 resume
+= 0:c1:established:held
+> resume c1
+< engine resume e1
+> state e1 established
+= 0:c1:established:live
+> state e1 held-remote
+= 0:c1:established:live+remote-hold
+> state e1 held-both
+= 0:c1:established:held+remote-hold
+> state e1 established
+= 0:c1:established:live
+> hold c1
+< engine hold e1
+> failed e1 hold
+< notice command-failed c1 hold
+= 0:c1:established:live
+> hangup c1
+< engine hangup e1
+= 0:c1:established:live+ending
+> hold c1
+! wrong-state
+> failed e1 hangup
+< notice command-failed c1 hangup
+= 0:c1:established:live

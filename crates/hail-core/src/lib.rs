@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod call_model;
 mod core;
 mod error;
 mod events;

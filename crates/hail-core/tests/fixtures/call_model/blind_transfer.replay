@@ -1,0 +1,34 @@
+> dial a1 sip:bob@h
+< engine dial c1 a1 sip:bob@h
+> dial-started c1 e1
+> state e1 established
+= 0:c1:established:live
+> blind c1 sip:carol@h
+< engine blind e1 sip:carol@h
+= 0:c1:established:live+blind-requested
+> blind c1 sip:dan@h
+! transfer-in-progress
+> progress e1 trying
+= 0:c1:established:live+blind-trying
+> progress e1 ringing
+= 0:c1:established:live+blind-ringing
+> progress e1 trying
+= 0:c1:established:live+blind-ringing
+> progress e1 failed:603
+< notice transfer-failed c1 603
+= 0:c1:established:live
+> progress e1 trying
+= 0:c1:established:live
+> blind c1 sip:dan@h
+< engine blind e1 sip:dan@h
+> progress e1 succeeded
+< notice transfer-completed c1
+= 0:c1:established:live+blind-succeeded
+> progress e1 succeeded
+> progress e1 failed
+= 0:c1:established:live+blind-succeeded
+> state e1 terminated:transferred
+< notice ended c1 answered=true transferred
+= idle
+> blind c1 sip:dan@h
+! unknown-call
