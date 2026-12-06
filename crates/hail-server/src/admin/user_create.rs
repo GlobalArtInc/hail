@@ -36,7 +36,7 @@ struct NewAccount {
     email: String,
     display_name: String,
     attributes: Value,
-    groups: Vec<Uuid>,
+    groups: Vec<(usize, Uuid)>,
     password: Option<Secret>,
 }
 
@@ -134,19 +134,23 @@ async fn create_user(
             Outcome::Fresh => Err(reject(Problem::unavailable(), request_id)),
         };
     }
-    let mut locking: Vec<(usize, Uuid)> = account.groups.iter().copied().enumerate().collect();
+    let mut locking = account.groups.clone();
     locking.sort_by_key(|(_, group)| *group);
+    let mut unknown = None;
     for (index, group) in locking {
-        let Some(locked) = admin_groups::lock(&mut tx, scope, group)
+        match admin_groups::lock(&mut tx, scope, group)
             .await
             .map_err(failed)?
-        else {
-            return Err(reject(
-                Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::Unknown),
-                request_id,
-            ));
-        };
-        local(&locked, request_id)?;
+        {
+            Some(locked) => local(&locked, request_id)?,
+            None => unknown = Some(unknown.map_or(index, |seen: usize| seen.min(index))),
+        }
+    }
+    if let Some(index) = unknown {
+        return Err(reject(
+            Problem::invalid_field(format!("group_ids.{index}"), FieldErrorCode::Unknown),
+            request_id,
+        ));
     }
     let created = users::create(
         &mut *tx,
@@ -173,7 +177,7 @@ async fn create_user(
     user_passwords::upsert(&mut *tx, scope, created.id, &hash, true)
         .await
         .map_err(failed)?;
-    for (index, group) in account.groups.iter().enumerate() {
+    for (index, group) in &account.groups {
         match admin_groups::add_member(&mut tx, scope, *group, created.id).await {
             Ok(_) => {}
             Err(StoreError::Reference { .. }) => {
@@ -198,7 +202,7 @@ async fn create_user(
                     account
                         .groups
                         .iter()
-                        .map(Uuid::to_string)
+                        .map(|(_, group)| group.to_string())
                         .collect::<Vec<_>>()
                 ),
             ),

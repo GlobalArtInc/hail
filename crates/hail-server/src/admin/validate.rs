@@ -119,11 +119,11 @@ pub fn with_extension(attributes: &Value, extension: Option<&str>) -> Value {
     Value::Object(object)
 }
 
-pub fn group_ids(ids: &[String]) -> Result<Vec<Uuid>, FieldError> {
+pub fn group_ids(ids: &[String]) -> Result<Vec<(usize, Uuid)>, FieldError> {
     if ids.len() > MAX_GROUPS_PER_REQUEST {
         return Err(FieldError::new("group_ids", FieldErrorCode::TooLong));
     }
-    let mut parsed = Vec::with_capacity(ids.len());
+    let mut parsed: Vec<(usize, Uuid)> = Vec::with_capacity(ids.len());
     for (index, id) in ids.iter().enumerate() {
         let Ok(id) = Uuid::try_parse(id) else {
             return Err(FieldError::new(
@@ -131,8 +131,8 @@ pub fn group_ids(ids: &[String]) -> Result<Vec<Uuid>, FieldError> {
                 FieldErrorCode::Unknown,
             ));
         };
-        if !parsed.contains(&id) {
-            parsed.push(id);
+        if !parsed.iter().any(|(_, seen)| *seen == id) {
+            parsed.push((index, id));
         }
     }
     Ok(parsed)
@@ -226,9 +226,10 @@ mod tests {
     #[test]
     fn group_ids_must_be_uuids_and_repeat_once() {
         let id = Uuid::now_v7();
+        let other = Uuid::now_v7();
         assert_eq!(
-            group_ids(&[id.to_string(), id.to_string()]).unwrap(),
-            vec![id]
+            group_ids(&[id.to_string(), id.to_string(), other.to_string()]).unwrap(),
+            vec![(0, id), (2, other)]
         );
         assert_eq!(
             group_ids(&["staff".to_owned()]).unwrap_err(),
