@@ -71,11 +71,15 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 - A `401` on any call refreshes the access token and retries once. When the refresh answers
   `invalid_grant` the session has ended (revoked device or session, disabled user) and everything is
   wiped. A `401` again after a successful refresh counts as the server being unavailable, because key
-  rotation on the server can cause it, and waits for the backoff. The API calls and the event stream
-  share one series: after a refresh, further `401` answers on any of them refresh nothing until a
-  call is answered with `2xx` or `304` or the stream connects, so a proxy or a missing scope that
-  rejects every token costs one rotation of the refresh token, not one per round and line. An access
-  token that runs out is still renewed when it is next needed.
+  rotation on the server can cause it, and waits for the backoff. The profile, the credentials
+  endpoint and the event stream share one series: after a refresh, a `401` on any of them refreshes
+  nothing and joins the series, and the series ends only when every channel in it has been answered
+  by the server again: the profile or the credentials endpoint with `2xx`, `304` or one of the
+  refusals above, the stream by a connection. A proxy or a missing scope that rejects one channel,
+  or all of them, therefore costs one rotation of the refresh token, not one per round and line,
+  while the other channels keep working. Until the series ends, a token the server rejects early is
+  replaced only when it runs out; an access token that runs out is still renewed when it is next
+  needed.
 - Polling: every 6 hours while the event stream is connected, every 60 seconds while it is not, and
   after a failure with exponential backoff from 1 second to 5 minutes, each delay drawn from the
   upper half of its ceiling and not shorter than a `Retry-After` of the server (up to the maximum).
@@ -105,7 +109,8 @@ Revocation preempts any request in flight. The wipe deletes the stored password 
 sync knows (applied lines, recorded credentials, accounts of the cached profile), then removes every
 line from the engine (concurrently, each bounded by `ENGINE_REMOVE_TIMEOUT`), then deletes the cached
 profile and the credential records, and then signs the session out locally, which forgets the
-refresh token. Only after that the status becomes `Revoked` or `SignedOut` (with `complete: false`
+refresh token. The snapshot drops the wiped lines as soon as the wipe is done; only after the
+sign-out the status becomes `Revoked` or `SignedOut` (with `complete: false`
 when a password, a line or the cache could not be removed), so a sign-in the app starts on seeing it
 keeps its new refresh token, which is stored under the same key. The local sign-out first revokes the
 refresh token at the server, so the status can wait for that request (up to the HTTP timeout of 30
@@ -127,9 +132,9 @@ again with freshly fetched passwords. Grace is measured on the wall clock of the
 
 ## Storage
 
-Until the first release the migrations 0001-0002 are edited in place. The registrar digest of the
-stored credentials comes with a migration of its own; records written before it have none, so their
-passwords are asked for again before they are sent to a changed account.
+The registrar digest of the stored credentials comes with a migration of its own. Records written
+before it have none, so their passwords are asked for again before they are sent to a changed
+account.
 
 ## Not covered yet
 
