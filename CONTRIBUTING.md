@@ -78,6 +78,13 @@ Ignored tests in `hail-core`:
   dbus-run-session -- sh -c 'printf hail-test | gnome-keyring-daemon --unlock --components=secrets >/dev/null && HAIL_TEST_SECRET_SERVICE=1 cargo test -p hail-core --lib -- --ignored a_running_secret_service_keeps_the_contract'
   ```
 
+- Linux, Secret Service that fails to start: needs `dbus-daemon` on `PATH`. The test starts its own
+  bus whose Secret Service activation runs `/bin/false` and expects `NoSecretService`.
+
+  ```
+  cargo test -p hail-core --lib -- --ignored a_secret_service_that_fails_to_start_is_unavailable
+  ```
+
 - macOS, data protection keychain: the test binary must be signed with a `keychain-access-groups`
   entitlement backed by a provisioning profile, which means an app-like bundle with an embedded
   profile. Unsigned and ad-hoc signed binaries get `MissingEntitlement`. Run the signed binary with
