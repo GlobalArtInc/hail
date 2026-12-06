@@ -349,6 +349,28 @@ async fn a_secret_store_that_does_not_answer_does_not_hold_the_request() {
     assert_eq!(a.count("select count(*) from sip_account").await, 0);
 
     let account = a.account(&server, "1001", FIRST).await;
+    a.faulty.hang_put.store(true, Ordering::SeqCst);
+    let change = account_body(&server, "1001", SECOND);
+    let stalled = timeout(
+        patience,
+        a.call(
+            Method::PUT,
+            &path(ACCOUNTS, &account),
+            Some(&change),
+            account["etag"].as_str(),
+            None,
+        ),
+    )
+    .await
+    .expect("a stalled password change held the request");
+    a.faulty.hang_put.store(false, Ordering::SeqCst);
+    assert_problem(
+        &stalled,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "service_unavailable",
+    );
+    let reference = a.secret_ref(&account).await.unwrap();
+    assert_eq!(a.stored_password(&reference).await, FIRST);
     a.faulty.hang_delete.store(true, Ordering::SeqCst);
     let removed = timeout(
         patience,
