@@ -1,6 +1,6 @@
 # Deploying the Hail server
 
-This guide installs the Hail server and PostgreSQL 17 on one host with Podman, either with a compose file or with Quadlet units for systemd. Design background is in [SERVER.md](SERVER.md) section 10; this page is the runbook. Every command below was run against the files in `deploy/` with a locally built image. Three things were not run: pulling a published image (sections 3 and 8), traffic through a real reverse proxy (section 6), and the Quadlet variants of backup and key rotation (section 9).
+This guide installs the Hail server and PostgreSQL 17 on one host with Podman, either with a compose file or with Quadlet units for systemd. Design background is in [SERVER.md](SERVER.md) section 10; this page is the runbook. Every command below was run against the files in `deploy/` with a locally built image. Five things were not run: pulling a published image (sections 3 and 8), traffic through a real reverse proxy and the peer-address probe on a Linux host (section 6), the restart service after a reboot (section 4), and the Quadlet variants of backup and key rotation (section 9).
 
 All values in the examples that you must replace look like `hail.example.com`, `admin@example.com` or `CHANGE_ME_...`. Nothing in the repository is a real secret.
 
@@ -25,9 +25,11 @@ What the files enforce, and CI checks with `scripts/check-deploy.py` and `deploy
 - secrets reach the containers only as files (`HAIL_DATABASE_URL_FILE`, `HAIL_SECRETS_KEK_FILE`, `POSTGRES_PASSWORD_FILE`) with mode 0400; no secret is in an environment variable, in the compose file, in the image or in the shell history;
 - the PostgreSQL image is pinned by digest.
 
+One limit to know: the server connects to PostgreSQL as the `hail` user, which `POSTGRES_USER` makes the PostgreSQL superuser of this instance. The database holds only Hail's data and is reachable only from the server's network, but a separate role with just the rights of the schema would be a second line of defence; the files here do not create one.
+
 ## 2. Requirements
 
-- A Linux host with Podman and, for compose, a compose provider: `podman-compose` 1.6.0 and `docker-compose` 5.5 (through the Podman socket) were both used with Podman 6.1.4 on arm64, rootless. Quadlet needs Podman 5 or newer (`Notify=healthy`) and systemd. CI uses the Ubuntu runner's Podman, `podman-compose` 1.6.0 and x86_64.
+- A Linux host with Podman and, for compose, a compose provider: `podman-compose` 1.6.0 and `docker-compose` 5.5 (through the Podman socket) were both used with Podman 6.1.4 on arm64, rootless. The compose file works only with rootless Podman, run by an ordinary user who owns the secret files; on a host where Podman runs as root, use Quadlet (section 9). Quadlet needs Podman 5 or newer (`Notify=healthy`) and systemd. CI uses the Ubuntu runner's Podman, `podman-compose` 1.6.0 and x86_64.
 - A DNS name and a TLS-terminating reverse proxy in front of the server (section 6). The server speaks plain HTTP on its API port.
 - `openssl`, and `jq` and `curl` for the smoke test.
 
@@ -46,6 +48,8 @@ podman build --format docker --file deploy/Containerfile.server --tag localhost/
 ```
 
 ## 4. Install with compose
+
+Run every command in this section as an ordinary user with rootless Podman, not as root and not with `sudo`. The compose file maps that user to the server's user 65532 (`userns_mode: keep-id`), which is what lets the server read the 0400 secret files; files owned by root stay unreadable for it and the server fails to start. On a rootful host use Quadlet (section 9).
 
 ```
 cd deploy
@@ -78,6 +82,13 @@ The `curl` talks to the published port on the host. Through the proxy (section 6
 
 Do not run `admin init` without `--password-file` in a container: the generated password is printed to the container log, and whatever collects the log keeps it until someone has changed it.
 
+After a reboot of the host nothing restarts the stack by itself: `restart: unless-stopped` only applies while Podman is running. Enable the restart service for your user once, with lingering so that it starts without a login:
+
+```
+loginctl enable-linger "$USER"
+systemctl --user enable --now podman-restart.service
+```
+
 Stop with `podman compose stop server postgres`. The server gets 45 seconds (`stop_grace_period`): it reports not ready for `server.drain_secs` (5), then waits up to `server.shutdown_timeout_secs` (30) for requests in flight. A shorter timeout ends it with status 137 and cuts those requests off.
 
 ## 5. Development mode
@@ -92,6 +103,13 @@ Tell the server which proxies to trust, as a comma-separated CIDR list, in `.env
 
 ```
 HAIL_TRUSTED_PROXIES=10.0.0.0/8
+```
+
+`10.0.0.0/8` is only a placeholder: list the address the server sees the proxy from. For a proxy on another host that is its own address. For a proxy on the same host, which connects to the published port on `127.0.0.1`, the address inside the container is not `127.0.0.1` and depends on how Podman forwards the port, so read it instead of guessing. This throw-away container prints the peer of a connection made the same way (the `Foreign Address` column); start it, and from a second terminal on the host run `curl` against the port and then `netstat`:
+
+```
+podman run --rm --name hail-peer-probe --publish 127.0.0.1:18081:8080 docker.io/library/alpine:3 sh -c 'nc -l -p 8080 >/dev/null & sleep 60'
+curl --max-time 20 http://127.0.0.1:18081/ & sleep 2; podman exec hail-peer-probe netstat -tn
 ```
 
 Warning. Without `trusted_proxies` the server sees every client at the proxy's address. All failed sign-ins and all token requests then share one rate-limit bucket, a flood from one client locks everyone out, the network of the proxy becomes a "known network" for every account that signs in through it, and the per-name sign-in lock is in effect switched off. Set it, and list only your own proxies: the server believes the `X-Forwarded-For` the listed proxies send, so a wrong entry lets clients choose their own address.
@@ -121,12 +139,13 @@ The key encryption key, `secrets/kek`, is copied to a place that is not the back
 Upgrade. Migrations run at start under a database lock, and release N's schema works with release N-1's binary, so replicas can be replaced one by one. Take a backup first, because a downgrade is a restore.
 
 ```
-HAIL_IMAGE=docker.io/globalartltd/hail-server:CHANGE_ME_TO_THE_NEW_TAG
+cd deploy
+sed -i 's|^HAIL_IMAGE=.*|HAIL_IMAGE=docker.io/globalartltd/hail-server:CHANGE_ME_TO_THE_NEW_TAG|' .env
 podman compose pull server
 podman compose up --detach server
 ```
 
-Set the new tag in `.env` rather than in the shell so the next `up` does not go back.
+The tag is set in `.env`, not in the shell: compose reads `HAIL_IMAGE` from there, and the next `up` keeps the new tag. Check with `podman compose ps` that the server runs the new image.
 
 Rotate the key encryption key. Data keys are re-wrapped, data is not re-encrypted, and every step can be repeated.
 
@@ -139,7 +158,7 @@ podman compose --file compose.yaml --file compose.rotation.yaml --profile tools 
 podman compose --file compose.yaml --file compose.rotation.yaml --profile tools run --rm -T cli keys status
 ```
 
-When `keys status` shows only the new fingerprint, drop the previous key and go back to the plain file:
+`keys status` still names the old key on its `previous key encryption keys` line, because it is still configured. What matters are the `wraps` lines: the old key must not appear there as `(previous)` or `(not configured)`, and the line ending in `(current)` must carry all the secrets. When that holds, drop the previous key and go back to the plain file:
 
 ```
 podman compose up --detach server
@@ -150,7 +169,7 @@ Keep the old key in the backup until the next database backup has been taken und
 
 ## 9. Install with Quadlet
 
-The units in `deploy/quadlet/` run the same two containers under systemd and use Podman secrets instead of files. These steps are for a rootless user with lingering enabled (`loginctl enable-linger <user>`); a system-wide install differs only in the directories (`/etc/containers/systemd/`, `/etc/hail/server.env`) and in running every command as root.
+The units in `deploy/quadlet/` run the same two containers under systemd and use Podman secrets instead of files. These steps are for a rootless user with lingering enabled (`loginctl enable-linger <user>`); a system-wide install uses `/etc/containers/systemd/` and `/etc/hail/server.env`, runs every command as root with `systemctl` instead of `systemctl --user`, and needs the `EnvironmentFile=` line of `hail-server.container` changed to `/etc/hail/server.env`, because `%h` in a system unit is root's home. The units start at boot by themselves (`WantedBy=default.target`, with lingering for a rootless user).
 
 ```
 mkdir -p ~/.config/containers/systemd ~/.config/hail
@@ -195,26 +214,26 @@ The `.container` files carry the same hardening as the compose file; `scripts/ch
 
 Hail's own code is MIT. Hail modifies none of the components below and links none of them with GPL code of its own.
 
-**Rust dependencies of `hail-server`.** The server binary statically links 303 crates (the dependency graph for all targets, `Cargo.lock` as of this guide). `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD. A crate offered under several licences appears under each in this count:
+**Rust dependencies of `hail-server`.** The dependency graph of the Linux build (`cargo tree -p hail-server -e normal --target x86_64-unknown-linux-gnu`, `Cargo.lock` as of this guide) has 215 third-party crates. That is an upper bound for what the image carries: it includes proc macros and their helpers, which run at build time only, and it leaves out the crates of other targets (Windows, WebAssembly, UEFI). `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD. A crate offered under several licences appears under each in this count:
 
 | Licence | Crates |
 |---|---|
-| MIT | 277 |
-| Apache-2.0 | 229 |
+| MIT | 189 |
+| Apache-2.0 | 159 |
 | Unicode-3.0 | 21 |
-| ISC | 6 |
-| Unlicense | 5 |
+| ISC | 5 |
 | Zlib | 4 |
+| Unlicense | 2 |
 | BSD-3-Clause | 2 |
 | BSL-1.0 (`ryu`, `whoami`, each also under MIT or Apache-2.0) | 2 |
-| Apache-2.0 WITH LLVM-exception (`wasi`, WebAssembly only, also MIT or Apache-2.0) | 1 |
-| LGPL-2.1-or-later (`r-efi`, UEFI targets only, also MIT or Apache-2.0) | 1 |
 
 Regenerate the list, with every crate and its licence, from a checkout:
 
 ```
-cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license
+cargo tree -p hail-server -e normal --target x86_64-unknown-linux-gnu --prefix none --format '{p} {l}'
 ```
+
+`cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license` counts the graph for all targets and the development dependencies as well, so its totals are higher; the `r-efi` crate (LGPL-2.1-or-later, also offered under MIT or Apache-2.0) and `wasi` appear only there.
 
 **Server image base.** `gcr.io/distroless/cc-debian12:nonroot`, pinned by digest in `Containerfile.server`. Source: https://github.com/GoogleContainerTools/distroless, packages from Debian 12 with sources at https://sources.debian.org/. The image carries these Debian packages, each with its licence text in `/usr/share/doc/<package>/copyright`:
 
