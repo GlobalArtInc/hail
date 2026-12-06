@@ -71,9 +71,19 @@ fn entry<T: DeserializeOwned>(
     key: PolicyKey,
     default: T,
 ) -> EffectiveEntry<T> {
+    let parsed = raw_value(merged, key).and_then(|value| parse_value::<T>(key, value));
+    entry_of(merged, names, key, parsed, default)
+}
+
+fn entry_of<T>(
+    merged: &MergedPolicy,
+    names: &Names,
+    key: PolicyKey,
+    parsed: Option<T>,
+    default: T,
+) -> EffectiveEntry<T> {
     let keys = origin_keys(key);
     let locked_by = merged.first_lock(&keys).map(|source| names.scope(source));
-    let parsed = raw_value(merged, key).and_then(|value| parse_value::<T>(key, value));
     let origin = keys.iter().find_map(|name| merged.origins.get(*name));
     match (parsed, origin) {
         (Some(value), Some(origin)) => EffectiveEntry {
@@ -91,11 +101,12 @@ fn entry<T: DeserializeOwned>(
 
 fn effective(merged: &MergedPolicy, names: &Names, lifetime_days: u32) -> EffectivePolicy {
     EffectivePolicy {
-        manual_accounts: entry(
+        manual_accounts: entry_of(
             merged,
             names,
             PolicyKey::ManualAccounts,
-            ManualAccounts::Deny,
+            merged.policy.manual_accounts,
+            ManualAccounts::Allow,
         ),
         srtp_required: entry(merged, names, PolicyKey::SrtpRequired, false),
         offline_grace_days: entry(merged, names, PolicyKey::OfflineGraceDays, 7),

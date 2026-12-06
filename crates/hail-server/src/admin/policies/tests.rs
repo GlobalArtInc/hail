@@ -7,8 +7,10 @@ use uuid::Uuid;
 
 use super::input::{from_stored, parse_layer, to_stored};
 use super::view::{Names, view};
+use crate::config::DiscoveryConfig;
 use crate::profile::{
-    GroupLayer, LayerSource, PolicyLayer, PolicyLayers, merge, session_lifetime_of,
+    GroupLayer, LayerSource, PolicyLayer, PolicyLayers, ProfileInputs, ProfileSettings, assemble,
+    merge, session_lifetime_of,
 };
 
 const SALES: u128 = 1;
@@ -372,7 +374,7 @@ fn every_key_has_its_contract_default() {
     let computed = view(&PolicyLayers::default(), &names(), LayerSource::Org, 180);
     let effective = serde_json::to_value(&computed.effective).unwrap();
     for (key, value) in [
-        ("manual_accounts", json!("deny")),
+        ("manual_accounts", json!("allow")),
         ("srtp_required", json!(false)),
         ("offline_grace_days", json!(7)),
         ("codecs.desktop.audio", json!(["opus", "pcmu", "pcma"])),
@@ -383,6 +385,31 @@ fn every_key_has_its_contract_default() {
     ] {
         assert_eq!(effective[key]["value"], value, "{key}");
         assert_eq!(effective[key]["source"], default_source(), "{key}");
+    }
+}
+
+#[test]
+fn manual_accounts_reads_as_the_profile_delivers_it() {
+    let config = DiscoveryConfig::new("https://hail.example.com".parse().unwrap());
+    let settings = ProfileSettings::from_discovery(&config);
+    for stored in [
+        json!({}),
+        json!({"manual_accounts": "deny"}),
+        json!({"manual_accounts": "allow_domains"}),
+        json!({"manual_accounts": "sometimes"}),
+    ] {
+        let layers = PolicyLayers {
+            org: Some(layer(stored.clone(), &[])),
+            ..PolicyLayers::default()
+        };
+        let inputs = ProfileInputs {
+            organisation_name: "Own".to_owned(),
+            layers: layers.clone(),
+            accounts: vec![],
+        };
+        let delivered = assemble(&settings, &inputs).profile.policy.manual_accounts;
+        let shown = view(&layers, &names(), LayerSource::Org, 180).effective;
+        assert_eq!(Some(shown.manual_accounts.value), delivered, "{stored}");
     }
 }
 
