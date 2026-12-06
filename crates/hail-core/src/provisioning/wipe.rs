@@ -69,6 +69,7 @@ impl Actor {
 
     async fn finish(mut self, cause: Cause, reply: oneshot::Sender<Result<(), AuthError>>) {
         let mut complete = self.wipe().await;
+        self.publish();
         let signed_out = self.session.sign_out().await;
         if let Err(error) = &signed_out {
             self.problem(format!("the session could not be signed out: {error}"));

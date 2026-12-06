@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -55,6 +54,7 @@ pub struct Fake {
     pub pushes: broadcast::Sender<Push>,
     pub generation: AtomicUsize,
     pub revoke_hold: AtomicBool,
+    pub revoke_requests: AtomicUsize,
     pub revoke_release: Notify,
 }
 
@@ -172,12 +172,10 @@ async fn token(State(fake): State<Arc<Fake>>) -> Response {
     .into_response()
 }
 
-const REVOKE_HOLD_LIMIT: Duration = Duration::from_secs(1);
-
 async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
+    fake.revoke_requests.fetch_add(1, Ordering::SeqCst);
     if fake.revoke_hold.load(Ordering::SeqCst) {
-        let _released =
-            tokio::time::timeout(REVOKE_HOLD_LIMIT, fake.revoke_release.notified()).await;
+        fake.revoke_release.notified().await;
     }
     StatusCode::OK
 }
@@ -345,6 +343,7 @@ impl FakeServer {
             pushes,
             generation: AtomicUsize::new(0),
             revoke_hold: AtomicBool::new(false),
+            revoke_requests: AtomicUsize::new(0),
             revoke_release: Notify::new(),
         });
         let router = Router::new()
