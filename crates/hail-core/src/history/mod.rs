@@ -3,6 +3,8 @@ mod entry;
 mod service;
 
 #[cfg(test)]
+mod consistency_tests;
+#[cfg(test)]
 mod tests;
 
 pub use crate::history::entry::{

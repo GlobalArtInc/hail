@@ -10,6 +10,7 @@ use crate::events::{CoreEvent, EventBus};
 use crate::history::db::{self, Retention};
 use crate::history::entry::{
     HistoryId, HistoryPage, HistoryQuery, MAX_NAME_CHARS, MAX_PEER_CHARS, NewEntry, clean,
+    collapse_whitespace,
 };
 use crate::store::Store;
 
@@ -140,15 +141,17 @@ impl History {
         };
         let retention = self.retention()?;
         let kind = entry.kind;
-        let inserted = self
+        let recorded = self
             .store
             .call(move |conn| Ok(db::insert(conn, &entry, started_ms, retention)?))
             .await?;
-        if inserted {
+        if recorded.kept {
             tracing::info!(kind = kind.label(), "call recorded in the history");
+        }
+        if recorded.changed() {
             self.bus.publish(CoreEvent::HistoryChanged);
         }
-        Ok(inserted)
+        Ok(recorded.kept)
     }
 
     pub async fn page(&self, query: HistoryQuery) -> Result<HistoryPage, HistoryError> {
@@ -162,10 +165,14 @@ impl History {
         };
         let retention = self.retention()?;
         let (limit, after) = (query.limit, query.after);
-        Ok(self
+        let (page, pruned) = self
             .store
             .call(move |conn| Ok(db::page(conn, search.as_deref(), limit, after, retention)?))
-            .await?)
+            .await?;
+        if pruned > 0 {
+            self.bus.publish(CoreEvent::HistoryChanged);
+        }
+        Ok(page)
     }
 
     pub async fn delete(&self, id: HistoryId) -> Result<bool, HistoryError> {
@@ -189,7 +196,7 @@ impl History {
 }
 
 fn normalise(text: &str) -> Result<String, HistoryError> {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = collapse_whitespace(text);
     if collapsed.chars().any(char::is_control) || collapsed.chars().count() > MAX_SEARCH_CHARS {
         return Err(HistoryError::InvalidSearch);
     }

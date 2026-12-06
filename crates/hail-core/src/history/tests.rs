@@ -19,15 +19,15 @@ impl Drop for Scratch {
     }
 }
 
-struct Lab {
-    history: History,
-    clock: Arc<ManualClock>,
-    bus: EventBus,
+pub(super) struct Lab {
+    pub(super) history: History,
+    pub(super) clock: Arc<ManualClock>,
+    pub(super) bus: EventBus,
     _dir: Scratch,
     store: Store,
 }
 
-fn lab(limits: HistoryLimits) -> Lab {
+pub(super) fn lab(limits: HistoryLimits) -> Lab {
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir =
@@ -46,11 +46,11 @@ fn lab(limits: HistoryLimits) -> Lab {
     }
 }
 
-fn at(lab: &Lab, back: Duration) -> SystemTime {
+pub(super) fn at(lab: &Lab, back: Duration) -> SystemTime {
     lab.clock.wall() - back
 }
 
-fn entry(call_id: u64, peer: &str, started: SystemTime) -> NewEntry {
+pub(super) fn entry(call_id: u64, peer: &str, started: SystemTime) -> NewEntry {
     NewEntry {
         call_id,
         account: HistoryAccount::provisioned("https://hail.example", "main"),
@@ -86,13 +86,13 @@ fn timing(lab: &Lab) -> CallTiming {
     }
 }
 
-async fn next_event(events: &mut EventSubscription) -> Option<CoreEvent> {
+pub(super) async fn next_event(events: &mut EventSubscription) -> Option<CoreEvent> {
     tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .expect("no event arrived")
 }
 
-async fn all(history: &History) -> Vec<crate::history::Entry> {
+pub(super) async fn all(history: &History) -> Vec<crate::history::Entry> {
     history
         .page(HistoryQuery::first(200))
         .await

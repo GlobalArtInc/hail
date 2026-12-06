@@ -267,11 +267,15 @@ pub(crate) fn clean(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
+pub(crate) fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(crate) fn search_text(peer: &str, display_name: Option<&str>) -> String {
-    let mut text = peer.to_lowercase();
+    let mut text = collapse_whitespace(peer).to_lowercase();
     if let Some(name) = display_name {
         text.push('\n');
-        text.push_str(&name.to_lowercase());
+        text.push_str(&collapse_whitespace(name).to_lowercase());
     }
     text
 }
@@ -319,6 +323,14 @@ mod tests {
         assert_eq!(cursor.to_string().parse::<HistoryCursor>(), Ok(cursor));
         assert!("".parse::<HistoryCursor>().is_err());
         assert!("1.x".parse::<HistoryCursor>().is_err());
+    }
+
+    #[test]
+    fn the_search_text_collapses_white_space_like_the_query() {
+        assert_eq!(
+            search_text("sip:1  00@x", Some("Ann \u{a0} Lee\u{2003}")),
+            "sip:1 00@x\nann lee"
+        );
     }
 
     #[test]

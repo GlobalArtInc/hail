@@ -176,14 +176,9 @@ impl Inner {
             StatusCode::TOO_MANY_REQUESTS => Err(DirectoryError::RateLimited {
                 retry_after: self.block(reply.retry_after),
             }),
-            status if status.is_server_error() => {
-                if reply.retry_after.is_some() {
-                    self.block(reply.retry_after);
-                }
-                Err(DirectoryError::Unavailable {
-                    retry_after: reply.retry_after,
-                })
-            }
+            status if status.is_server_error() => Err(DirectoryError::Unavailable {
+                retry_after: reply.retry_after.map(|asked| self.block(Some(asked))),
+            }),
             status => Err(classify(status, &reply.body)),
         }
     }

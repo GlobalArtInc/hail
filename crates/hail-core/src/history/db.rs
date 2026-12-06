@@ -16,12 +16,24 @@ pub(crate) struct Retention {
     pub(crate) oldest_ms: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    pub(crate) kept: bool,
+    pub(crate) pruned_others: usize,
+}
+
+impl Recorded {
+    pub(crate) fn changed(self) -> bool {
+        self.kept || self.pruned_others > 0
+    }
+}
+
 pub(crate) fn insert(
     conn: &mut Connection,
     entry: &NewEntry,
     started_ms: i64,
     retention: Retention,
-) -> Result<bool, rusqlite::Error> {
+) -> Result<Recorded, rusqlite::Error> {
     let tx = conn.transaction()?;
     let duration_ms = i64::try_from(entry.duration.as_millis()).unwrap_or(i64::MAX);
     let search = search_text(&entry.peer, entry.display_name.as_deref());
@@ -45,11 +57,24 @@ pub(crate) fn insert(
             entry.sip_status,
         ],
     )?;
-    if inserted == 1 {
-        prune(&tx, retention)?;
+    if inserted != 1 {
+        return Ok(Recorded {
+            kept: false,
+            pruned_others: 0,
+        });
     }
+    let id = tx.last_insert_rowid();
+    let pruned = prune(&tx, retention)?;
+    let kept: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM call_history WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
     tx.commit()?;
-    Ok(inserted == 1)
+    Ok(Recorded {
+        kept,
+        pruned_others: pruned.saturating_sub(usize::from(!kept)),
+    })
 }
 
 pub(crate) fn prune(conn: &Connection, retention: Retention) -> Result<usize, rusqlite::Error> {
@@ -71,10 +96,11 @@ pub(crate) fn page(
     limit: usize,
     after: Option<HistoryCursor>,
     retention: Retention,
-) -> Result<HistoryPage, rusqlite::Error> {
-    if after.is_none() {
-        prune(conn, retention)?;
-    }
+) -> Result<(HistoryPage, usize), rusqlite::Error> {
+    let pruned = match after {
+        None => prune(conn, retention)?,
+        Some(_) => 0,
+    };
     let mut sql = format!("SELECT {COLUMNS} FROM call_history WHERE 1 = 1");
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(cursor) = after {
@@ -107,10 +133,13 @@ pub(crate) fn page(
     } else {
         None
     };
-    Ok(HistoryPage {
-        entries: entries.into_iter().map(|(entry, _)| entry).collect(),
-        next,
-    })
+    Ok((
+        HistoryPage {
+            entries: entries.into_iter().map(|(entry, _)| entry).collect(),
+            next,
+        },
+        pruned,
+    ))
 }
 
 fn read(row: &Row<'_>) -> Result<(Entry, i64), rusqlite::Error> {
