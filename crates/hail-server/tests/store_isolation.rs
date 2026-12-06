@@ -235,7 +235,12 @@ async fn every_store_function_ignores_another_organisation() {
         device_id: Some(f.device),
     };
     empty!(events::after(p, s, &reader, 0, 10).await);
-    assert_eq!(events::delete_before(p, s, later).await.unwrap(), 0);
+    assert_eq!(
+        events::delete_older_than(p, s, Duration::ZERO)
+            .await
+            .unwrap(),
+        0
+    );
 
     let now = OffsetDateTime::now_utc();
     nothing!(signing_keys::active(p, s).await);

@@ -160,8 +160,8 @@ async fn an_expiring_access_token_ends_the_stream_with_4001() {
 async fn a_client_that_stops_answering_pings_is_closed() {
     let h = Harness::new(4).await;
     let settings = EventSettings {
-        ping_interval: Duration::from_millis(250),
-        idle_timeout: Duration::from_millis(1500),
+        ping_interval: Duration::from_millis(500),
+        idle_timeout: Duration::from_secs(5),
         ..EventSettings::default()
     };
     let r = Replica::start(&h, settings).await;
@@ -169,10 +169,48 @@ async fn a_client_that_stops_answering_pings_is_closed() {
     let signed = h.sign_in(ada, None).await;
     let mut answering = r.connect(&signed.access, "").await;
     let deaf = r.connect(&signed.access, "").await;
-    assert!(silent_for(&mut answering, Duration::from_secs(5)).await);
+    assert!(silent_for(&mut answering, Duration::from_secs(8)).await);
     wait_for_open(&r.events, 1).await;
     assert!(silent(&mut answering).await);
     drop(deaf);
+    r.stop().await;
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_idle_stream_is_closed_at_the_idle_timeout_without_waiting_for_a_ping() {
+    let h = Harness::new(4).await;
+    let settings = EventSettings {
+        ping_interval: Duration::from_secs(60),
+        idle_timeout: Duration::from_secs(1),
+        ..EventSettings::default()
+    };
+    let r = Replica::start(&h, settings).await;
+    let ada = h.user("ada@example.test").await;
+    let signed = h.sign_in(ada, None).await;
+    let mut client = r.connect(&signed.access, "").await;
+    assert_eq!(close_code(&mut client).await, Some(1001));
+    r.stop().await;
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn retention_is_measured_by_the_database_clock() {
+    let h = Harness::new(4).await;
+    let ahead = h.clock.now() + time::Duration::hours(25);
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new(ahead));
+    let r = Replica::start_with(&h, EventSettings::default(), clock).await;
+    let ada = h.user("ada@example.test").await;
+    publish(&r.pool, &h.scope, EventType::ProfileChanged, &[ada]).await;
+    publish(&r.pool, &h.scope, EventType::DirectoryChanged, &[ada]).await;
+    assert_eq!(r.events.clean_up().await.unwrap(), 0);
+    sqlx::query("update event set created_at = now() - interval '24 hours 1 minute' where id = 1")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(r.events.clean_up().await.unwrap(), 1);
     r.stop().await;
     h.finish().await;
 }

@@ -11,16 +11,19 @@ use hail_proto::auth::ClientId;
 use hail_proto::events::{CLOSE_SESSION_REVOKED, EventType};
 use hail_server::config::TokenConfig;
 use hail_server::events::EventSettings;
-use hail_server::store::{OrgScope, users};
+use hail_server::store::{OrgScope, events, users};
 use hail_server::tokens::codes::s256_challenge;
 use hail_server::tokens::{CodeParams, SystemClock, TokenService, TokenSettings};
 use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use common::TestDb;
 use common::secrets::store;
-use events_support::{Replica, close_code, connect, next_event, publish, refused_with, silent};
+use events_support::{
+    Replica, close_code, connect, kinds, next_event, publish, refused_with, silent,
+};
 use server_support::Server;
 use tokens_support::{DESKTOP_CLIENT, Harness, form_request, revoke_form, send, verifier};
 
@@ -64,6 +67,51 @@ async fn a_change_on_one_replica_reaches_a_client_on_another() {
 
     a.stop().await;
     b.stop().await;
+    h.finish().await;
+}
+
+async fn allow_connections(database: &TestDb, allowed: bool) {
+    let mut admin = PgConnection::connect(&common::admin_url()).await.unwrap();
+    let name = &database.name;
+    let statement = format!("alter database \"{name}\" allow_connections {allowed}");
+    sqlx::query(AssertSqlSafe(statement))
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn events_written_while_the_listener_is_down_arrive_once_it_listens_again() {
+    let h = Harness::new(4).await;
+    let r = Replica::start(&h, EventSettings::default()).await;
+    let ada = h.user("ada@example.test").await;
+    let signed = h.sign_in(ada, None).await;
+    let mut client = r.connect(&signed.access, "").await;
+    let mut writer = h.pool.acquire().await.unwrap();
+
+    allow_connections(&h.database, false).await;
+    let terminated: Vec<bool> = sqlx::query_scalar(
+        "select pg_terminate_backend(pid, 5000) from pg_stat_activity \
+         where datname = current_database() and query ilike 'listen %'",
+    )
+    .fetch_all(&mut *writer)
+    .await
+    .unwrap();
+    assert_eq!(terminated, [true]);
+    for kind in [EventType::ProfileChanged, EventType::DirectoryChanged] {
+        events::users_changed(&mut writer, &h.scope, kind, &[ada])
+            .await
+            .unwrap();
+    }
+    allow_connections(&h.database, true).await;
+
+    let arrived = [next_event(&mut client).await, next_event(&mut client).await];
+    assert_eq!(kinds(&arrived), ["profile_changed", "directory_changed"]);
+    assert!(silent(&mut client).await);
+    drop(writer);
+    r.stop().await;
     h.finish().await;
 }
 

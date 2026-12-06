@@ -157,7 +157,6 @@ impl Events {
             Err(StoreError::NoOrganisation) => return Ok(0),
             Err(error) => return Err(error),
         };
-        let before = self.tokens().now() - RETENTION;
         let mut tx = self.pool().begin().await?;
         let locked: bool = sqlx::query_scalar("select pg_try_advisory_xact_lock($1)")
             .bind(CLEANUP_LOCK)
@@ -167,7 +166,7 @@ impl Events {
             tx.rollback().await?;
             return Ok(0);
         }
-        let deleted = events::delete_before(&mut *tx, &scope, before).await?;
+        let deleted = events::delete_older_than(&mut *tx, &scope, RETENTION).await?;
         tx.commit().await?;
         Ok(deleted)
     }
@@ -189,4 +188,33 @@ where
         .route_layer(middleware::from_fn_with_state(tokens, auth::require))
         .layer(middleware::map_response(no_store))
         .with_state(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_bound_what_a_stream_holds_and_match_the_documented_timings() {
+        let settings = EventSettings::default();
+        assert_eq!(settings.page_size, 64);
+        assert_eq!(settings.max_write_buffer_bytes, 64 * 1024);
+        assert_eq!(settings.max_message_bytes, 4096);
+        assert_eq!(
+            settings.limits,
+            Limits {
+                per_session: 2,
+                per_user: 10,
+                total: 10_000,
+            }
+        );
+        let timings = [
+            settings.ping_interval,
+            settings.idle_timeout,
+            settings.send_timeout,
+            settings.recheck_interval,
+            settings.store_timeout,
+        ];
+        assert_eq!(timings.map(|timing| timing.as_secs()), [30, 70, 10, 30, 5]);
+    }
 }

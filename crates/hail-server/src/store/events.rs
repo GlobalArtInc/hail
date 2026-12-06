@@ -2,7 +2,7 @@ use hail_proto::events::EventType;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgExecutor};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::{OrgScope, StoreError, column};
@@ -190,14 +190,14 @@ pub async fn after<'c>(
     rows.iter().map(StoredEvent::from_row).collect()
 }
 
-pub async fn delete_before<'c>(
+pub async fn delete_older_than<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
-    before: OffsetDateTime,
+    age: Duration,
 ) -> Result<u64, StoreError> {
-    let result = sqlx::query("delete from event where org_id = $1 and created_at < $2")
+    let result = sqlx::query("delete from event where org_id = $1 and created_at < now() - $2")
         .bind(scope.org_id())
-        .bind(before)
+        .bind(age)
         .execute(db)
         .await?;
     Ok(result.rows_affected())

@@ -42,6 +42,7 @@ impl Listener {
 
 async fn subscribe(pool: &PgPool) -> Result<PgListener, sqlx::Error> {
     let mut listener = PgListener::connect_with(pool).await?;
+    listener.eager_reconnect(false);
     listener.listen(CHANNEL).await?;
     Ok(listener)
 }
@@ -61,7 +62,10 @@ async fn listen(events: Events, pool: PgPool) {
     loop {
         match subscribe(&pool).await {
             Ok(mut listener) => {
-                tracing::info!(channel = CHANNEL, "listening for events");
+                tracing::info!(
+                    channel = CHANNEL,
+                    "listening for events; rereading every stream"
+                );
                 events.wake_all();
                 loop {
                     match listener.try_recv().await {
@@ -72,9 +76,9 @@ async fn listen(events: Events, pool: PgPool) {
                         Ok(None) => {
                             tracing::warn!(
                                 channel = CHANNEL,
-                                "the event listener reconnected; rereading every stream"
+                                "the event listener lost its connection"
                             );
-                            events.wake_all();
+                            break;
                         }
                         Err(sqlx::Error::PoolClosed) => return,
                         Err(error) => {

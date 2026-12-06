@@ -20,6 +20,7 @@ use crate::tokens::jwt::CLOCK_LEEWAY_SECS;
 
 const TOKEN_PARAMETER: &str = "access_token";
 const RETRY_AFTER_SECS: &str = "5";
+const WEBSOCKET: &str = "websocket";
 
 fn with_retry_after(mut response: Response) -> Response {
     response.headers_mut().insert(
@@ -47,11 +48,17 @@ fn not_upgradable(rejection: &WebSocketUpgradeRejection) -> Response {
         StatusCode::UPGRADE_REQUIRED => StatusCode::UPGRADE_REQUIRED,
         _ => StatusCode::BAD_REQUEST,
     };
-    problem(
+    let mut response = problem(
         status,
         "websocket_required",
         "This endpoint accepts only a WebSocket upgrade",
-    )
+    );
+    if status == StatusCode::UPGRADE_REQUIRED {
+        response
+            .headers_mut()
+            .insert(header::UPGRADE, HeaderValue::from_static(WEBSOCKET));
+    }
+    response
 }
 
 fn invalid_query(title: &str) -> Response {

@@ -106,6 +106,20 @@ async fn the_handshake_takes_the_token_from_the_header_only_and_checks_the_origi
     assert_eq!(reply.body["code"], "websocket_required");
     assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
 
+    let not_upgradable = Request::get("/api/v1/events")
+        .header(header::AUTHORIZATION, format!("Bearer {}", signed.access))
+        .header("hail-client", DESKTOP_CLIENT)
+        .header(header::CONNECTION, "upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header(header::SEC_WEBSOCKET_VERSION, "13")
+        .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(Body::empty())
+        .unwrap();
+    let reply = send(&r.router, not_upgradable).await;
+    assert_eq!(reply.status, StatusCode::UPGRADE_REQUIRED);
+    assert_eq!(reply.body["code"], "websocket_required");
+    assert_eq!(reply.headers[header::UPGRADE], "websocket");
+
     r.stop().await;
     h.finish().await;
 }

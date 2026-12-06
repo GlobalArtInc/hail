@@ -103,14 +103,11 @@ impl Connection {
                 }
                 () = wake.notified() => self.deliver(socket).await?,
                 _ = recheck.tick() => {
-                    self.recheck().await?;
+                    let live = self.recheck().await?;
                     self.deliver(socket).await?;
-                }
-                _ = ping.tick() => {
-                    if heard.elapsed() >= settings.idle_timeout {
-                        return Err(End::Close(close_code::AWAY, "idle timeout"));
+                    if !live {
+                        return Err(End::Close(CLOSE_SESSION_REVOKED, "session revoked"));
                     }
-                    self.send(socket, Message::Ping(Default::default())).await?;
                 }
                 received = socket.recv() => match received {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => heard = Instant::now(),
@@ -120,6 +117,10 @@ impl Connection {
                     }
                     Some(Err(error)) => return Err(receive_failure(error)),
                 },
+                () = tokio::time::sleep_until(heard + settings.idle_timeout) => {
+                    return Err(End::Close(close_code::AWAY, "idle timeout"));
+                }
+                _ = ping.tick() => self.send(socket, Message::Ping(Default::default())).await?,
             }
         }
     }
@@ -214,15 +215,14 @@ impl Connection {
         }
     }
 
-    async fn recheck(&self) -> Result<(), End> {
+    async fn recheck(&self) -> Result<bool, End> {
         let checked = tokio::time::timeout(
             self.events.settings().store_timeout,
             self.events.still_live(&self.scope, self.reader.session_id),
         )
         .await;
         match checked {
-            Ok(Ok(true)) => Ok(()),
-            Ok(Ok(false)) => Err(End::Close(CLOSE_SESSION_REVOKED, "session revoked")),
+            Ok(Ok(live)) => Ok(live),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "cannot check the session of an event stream");
                 Err(End::Close(close_code::ERROR, "events unavailable"))
