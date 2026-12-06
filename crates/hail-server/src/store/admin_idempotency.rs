@@ -90,13 +90,15 @@ pub async fn record<'c>(
 pub async fn purge_expired<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
-    session_id: Uuid,
+    batch: i64,
 ) -> Result<u64, StoreError> {
     let result = sqlx::query(
-        "delete from admin_idempotency where org_id = $1 and session_id = $2 and expires_at <= now()",
+        "delete from admin_idempotency where org_id = $1 and (session_id, key) in \
+         (select session_id, key from admin_idempotency where org_id = $1 and expires_at <= now() \
+         order by expires_at limit $2 for update skip locked)",
     )
     .bind(scope.org_id())
-    .bind(session_id)
+    .bind(batch)
     .execute(db)
     .await?;
     Ok(result.rows_affected())

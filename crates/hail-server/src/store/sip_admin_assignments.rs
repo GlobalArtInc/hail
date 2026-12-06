@@ -161,16 +161,28 @@ pub async fn next_position<'c>(
     scope: &OrgScope,
     target: AssignmentTarget,
 ) -> Result<i64, StoreError> {
-    let (user_id, group_id) = target_ids(target);
-    let highest: i64 = sqlx::query_scalar(
-        "select coalesce(max(position), 0)::bigint from assignment where org_id = $1 \
-         and user_id is not distinct from $2 and group_id is not distinct from $3",
-    )
-    .bind(scope.org_id())
-    .bind(user_id)
-    .bind(group_id)
-    .fetch_one(db)
-    .await?;
+    let highest: i64 = match target {
+        AssignmentTarget::User(user_id) => {
+            sqlx::query_scalar(
+                "select coalesce(max(position), 0)::bigint from assignment \
+                 where org_id = $1 and user_id = $2",
+            )
+            .bind(scope.org_id())
+            .bind(user_id)
+            .fetch_one(db)
+            .await?
+        }
+        AssignmentTarget::Group(group_id) => {
+            sqlx::query_scalar(
+                "select coalesce(max(position), 0)::bigint from assignment \
+                 where org_id = $1 and group_id = $2",
+            )
+            .bind(scope.org_id())
+            .bind(group_id)
+            .fetch_one(db)
+            .await?
+        }
+    };
     Ok(highest + 1)
 }
 

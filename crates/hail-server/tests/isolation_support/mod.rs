@@ -188,6 +188,12 @@ pub async fn foreign_organisation(pool: &PgPool) -> Foreign {
              values ($1, decode(repeat('0f', 32), 'hex'), $2, now() - interval '400 days')",
             vec![f.org, f.user],
         ),
+        (
+            "insert into admin_idempotency (org_id, session_id, key, fingerprint, created_at, \
+             expires_at) values ($1, $2, $2, decode(repeat('10', 32), 'hex'), \
+             now() - interval '2 days', now() - interval '1 day')",
+            vec![f.org, f.session],
+        ),
     ];
     for (sql, ids) in statements {
         let mut query = sqlx::query(sql);

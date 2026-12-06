@@ -13,6 +13,7 @@ use crate::store::admin_idempotency::{self, IdempotencyKey, StoredResponse};
 use crate::store::{OrgScope, StoreError};
 
 pub const LIFETIME_SECS: i64 = 24 * 60 * 60;
+const PURGE_BATCH: i64 = 100;
 const LABEL: &[u8] = b"hail-admin-idempotency\n";
 
 #[derive(Debug, Clone)]
@@ -84,7 +85,7 @@ impl Idempotency {
         scope: &OrgScope,
         request_id: RequestId,
     ) -> Result<Option<Earlier>, StoreError> {
-        admin_idempotency::purge_expired(&mut *tx, scope, self.key.session_id).await?;
+        admin_idempotency::purge_expired(&mut *tx, scope, PURGE_BATCH).await?;
         if admin_idempotency::claim(&mut *tx, scope, &self.key, &self.fingerprint, LIFETIME_SECS)
             .await?
         {

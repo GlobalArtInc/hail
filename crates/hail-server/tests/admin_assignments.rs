@@ -6,7 +6,7 @@ mod tokens_support;
 use admin_sip_support::{
     ACCOUNTS, ASSIGNMENTS, Admin, SERVERS, account_body, field_errors, path, server_body,
 };
-use admin_support::assert_problem;
+use admin_support::{assert_problem, sign_in};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -214,6 +214,17 @@ async fn assignments_follow_the_account_etag_and_their_own() {
     let unassigned = a.get(&format!("{ACCOUNTS}?unassigned=true")).await;
     assert_eq!(unassigned.body["total"], 1);
     assert_eq!(unassigned.body["items"][0]["id"], first["id"]);
+    let current = a.get(&path(ACCOUNTS, &first)).await.body;
+    let next = a
+        .call(
+            Method::POST,
+            &url,
+            Some(&assignee("group", &sales)),
+            current["etag"].as_str(),
+            None,
+        )
+        .await;
+    assert_eq!(next.body["position"], 8, "{}", next.summary());
 
     let audit = a.audit().await;
     for action in [
@@ -312,5 +323,36 @@ async fn an_idempotency_key_replays_the_first_answer_and_refuses_another_body() 
     assert_eq!(replay.status, StatusCode::CREATED, "{}", replay.summary());
     assert_eq!(replay.body, made.body);
     assert_eq!(a.count("select count(*) from assignment").await, 1);
+    a.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn expired_idempotency_keys_of_idle_sessions_are_purged() {
+    let mut a = Admin::new().await;
+    sqlx::query(
+        "insert into admin_idempotency (org_id, session_id, key, fingerprint, created_at, \
+         expires_at) select org_id, id, $1, decode(repeat('01', 32), 'hex'), \
+         now() - interval '2 days', now() - interval '1 day' from session",
+    )
+    .bind(Uuid::now_v7())
+    .execute(&a.h.pool)
+    .await
+    .unwrap();
+    let expired = "select count(*) from admin_idempotency where expires_at <= now()";
+    assert!(a.count(expired).await >= 1);
+    let ada: Uuid = sqlx::query_scalar("select user_id from admin_role")
+        .fetch_one(&a.h.pool)
+        .await
+        .unwrap();
+    a.console = sign_in(&a.h, ada).await;
+    let key = Uuid::now_v7().to_string();
+    let body = server_body("Main", "pbx.own.test");
+    let reply = a
+        .call(Method::POST, SERVERS, Some(&body), None, Some(&key))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.summary());
+    assert_eq!(a.count(expired).await, 0);
+    assert_eq!(a.count("select count(*) from admin_idempotency").await, 1);
     a.finish().await;
 }

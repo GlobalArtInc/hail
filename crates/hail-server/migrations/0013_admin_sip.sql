@@ -9,6 +9,8 @@ alter table sip_account
 
 create unique index sip_account_server_aor_key on sip_account (org_id, sip_server_id, aor);
 
+create index assignment_account_idx on assignment (org_id, account_id);
+
 alter table assignment
     add column revision bigint not null default 1 check (revision > 0);
 

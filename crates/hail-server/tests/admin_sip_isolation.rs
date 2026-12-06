@@ -139,7 +139,7 @@ async fn admin_sip_statements_never_reach_another_organisation() {
         Err(StoreError::Reference { .. })
     ));
     assert!(matches!(
-        admin_idempotency::purge_expired(&pool, &scope, f.session).await,
+        admin_idempotency::purge_expired(&pool, &scope, 100).await,
         Ok(0)
     ));
 
