@@ -3,7 +3,17 @@ mod directory_support;
 use std::time::Duration;
 
 use directory_support::{Lab, Script, person};
-use hail_core::directory::{DirectoryError, DirectoryQuery, MAX_QUERY_CHARS};
+use hail_core::directory::{DirectoryError, DirectoryPage, DirectoryQuery, MAX_QUERY_CHARS};
+use tokio::task::JoinHandle;
+
+async fn finished(
+    handle: JoinHandle<Result<DirectoryPage, DirectoryError>>,
+) -> Result<DirectoryPage, DirectoryError> {
+    tokio::time::timeout(Duration::from_secs(20), handle)
+        .await
+        .expect("the search did not finish")
+        .unwrap()
+}
 
 fn staff() -> Vec<serde_json::Value> {
     vec![
@@ -206,9 +216,9 @@ async fn a_newer_search_cancels_the_running_one_and_replaces_the_waiting_ones() 
         let directory = lab.directory.clone();
         tokio::spawn(async move { directory.search(DirectoryQuery::new("third")).await })
     };
-    assert_eq!(running.await.unwrap(), Err(DirectoryError::Superseded));
-    assert_eq!(second.await.unwrap(), Err(DirectoryError::Superseded));
-    assert_eq!(third.await.unwrap().unwrap().entries.len(), 0);
+    assert_eq!(finished(running).await, Err(DirectoryError::Superseded));
+    assert_eq!(finished(second).await, Err(DirectoryError::Superseded));
+    assert_eq!(finished(third).await.unwrap().entries.len(), 0);
     let asked: Vec<String> = lab
         .server
         .requests()
