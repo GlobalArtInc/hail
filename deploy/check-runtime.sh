@@ -7,6 +7,7 @@ if [ "$#" -ne 2 ]; then
 fi
 secrets_dir="$1"
 project="$2"
+HEALTH_TIMEOUT_SECS="${HAIL_HEALTH_TIMEOUT_SECS:-180}"
 
 fail() {
     echo "runtime check: $*" >&2
@@ -26,8 +27,24 @@ inspect() {
     podman inspect --format "$2" "$1"
 }
 
+wait_healthy() {
+    local id="$1" name="$2" deadline=$((SECONDS + HEALTH_TIMEOUT_SECS)) status
+    while :; do
+        status="$(inspect "$id" '{{.State.Health.Status}}' 2>/dev/null)" || fail "$name: the container has no health check"
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy) fail "$name: the health check reports unhealthy" ;;
+        esac
+        [ "$SECONDS" -lt "$deadline" ] || fail "$name: not healthy after $HEALTH_TIMEOUT_SECS seconds, status is $status"
+        sleep 2
+    done
+}
+
 server="$(container_of server)"
 postgres="$(container_of postgres)"
+
+wait_healthy "$postgres" postgres
+wait_healthy "$server" server
 
 for id in "$server" "$postgres"; do
     [ "$(inspect "$id" '{{.HostConfig.ReadonlyRootfs}}')" = "true" ] || fail "$id: root filesystem is writable"
@@ -58,4 +75,4 @@ if find "$secrets_dir" -type f ! -perm 0400 | grep -q .; then
     fail "files in $secrets_dir with a mode other than 0400"
 fi
 
-echo "runtime check: server runs as $user, root filesystems are read-only, postgres publishes no port, secrets are 0400"
+echo "runtime check: server and postgres are healthy, server runs as $user, root filesystems are read-only, postgres publishes no port, secrets are 0400"
