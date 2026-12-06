@@ -64,6 +64,7 @@ async fn trace_is_off_by_default_and_records_nothing() {
 
 #[tokio::test]
 async fn trace_expires_exactly_twenty_four_hours_after_it_was_enabled() {
+    assert_eq!(SIP_TRACE_TTL, Duration::from_secs(86_400));
     let fixture = Fixture::new();
     let trace = fixture.trace();
     let SipTraceStatus::On {
@@ -75,13 +76,15 @@ async fn trace_expires_exactly_twenty_four_hours_after_it_was_enabled() {
     };
     assert_eq!(
         expires_at.duration_since(enabled_at).unwrap(),
-        SIP_TRACE_TTL
+        Duration::from_secs(86_400)
     );
 
-    fixture
-        .clock
-        .advance(SIP_TRACE_TTL - Duration::from_secs(1));
+    fixture.clock.advance(Duration::from_secs(86_399));
     assert!(trace.record(SipDirection::Received, "SIP/2.0 200 OK"));
+    assert!(matches!(
+        fixture.trace().load().await.unwrap(),
+        SipTraceStatus::On { .. }
+    ));
 
     fixture.clock.advance(Duration::from_secs(1));
     assert!(!trace.record(SipDirection::Received, "SIP/2.0 200 OK"));
@@ -99,7 +102,7 @@ async fn enabled_moment_survives_a_restart_and_expiry_is_persisted_on_load() {
         SipTraceStatus::On { .. }
     ));
 
-    fixture.clock.advance(SIP_TRACE_TTL);
+    fixture.clock.advance(Duration::from_secs(86_400));
     let after_a_day = fixture.trace();
     assert_eq!(after_a_day.load().await.unwrap(), SipTraceStatus::Off);
     assert_eq!(fixture.stored().await, Some(0));

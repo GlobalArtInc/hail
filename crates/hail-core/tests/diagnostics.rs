@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::TempDir;
 use hail_core::diagnostics::{
-    BundleInfo, DiagnosticsError, LOG_FILE, MAX_BUNDLE_BYTES, ROTATED_LOG_FILE, SipDirection,
+    BundleInfo, DiagnosticsError, LOG_FILE, NumberPolicy, ROTATED_LOG_FILE, SipDirection,
 };
 use hail_core::{Core, CoreConfig};
 use tracing::Level;
@@ -17,6 +17,7 @@ const URL_TOKEN: &str = "tok_7HqLpW2xV9mZ4nB8cR1s";
 const BEARER: &str = "brr_K3jD8fH2qL6pX0wZ5vN9";
 const PASSWORD: &str = "pw_Tq4mZ8xLr2Vn";
 const OLD_LOG_SECRET: &str = "legacy_R5tY7uI9oP1aS3dF";
+const CALLEE: &str = "79991234567";
 
 fn secrets() -> [&'static str; 6] {
     [
@@ -61,6 +62,7 @@ fn log_with_secrets(core: &Core) {
         );
         tracing::info!("header Authorization: Bearer {BEARER}");
         tracing::warn!(password = PASSWORD, "challenge step");
+        tracing::info!("dialling sip:+{CALLEE}@pbx.example");
         assert!(trace.record(SipDirection::Sent, &register()));
     });
     assert_eq!(writer.failed_records(), 0);
@@ -71,6 +73,7 @@ async fn exported_bundle_contains_no_secret_from_logs_settings_or_the_database()
     let dir = TempDir::new();
     let core = Core::start(CoreConfig::new(dir.path())).unwrap();
     let diagnostics = core.diagnostics();
+    assert_eq!(diagnostics.redactor().number_policy(), NumberPolicy::Mask);
     diagnostics.sip_trace().enable().await.unwrap();
     let settings = core.settings();
     settings
@@ -107,6 +110,7 @@ async fn exported_bundle_contains_no_secret_from_logs_settings_or_the_database()
         assert!(!contains(&bundle, secret), "{secret} reached the bundle");
     }
     assert!(!contains(&bundle, "SQLite format 3"));
+    assert!(!contains(&bundle, &CALLEE[..9]));
     for expected in [
         "hail-diagnostics/manifest.json",
         "hail-diagnostics/settings.txt",
@@ -114,6 +118,8 @@ async fn exported_bundle_contains_no_secret_from_logs_settings_or_the_database()
         "hail-diagnostics/logs/hail.log.1",
         "ui.theme = \"dark\"",
         "\"core_version\"",
+        "\"number_policy\": \"mask\"",
+        "dialling sip:+",
         "outgoing",
     ] {
         assert!(contains(&bundle, expected), "{expected} is missing");
@@ -121,24 +127,28 @@ async fn exported_bundle_contains_no_secret_from_logs_settings_or_the_database()
     core.shutdown().await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn oversized_logs_are_cut_to_the_bundle_limit() {
+async fn log_directory_log_file_and_bundle_are_private_to_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = TempDir::new();
     let core = Core::start(CoreConfig::new(dir.path())).unwrap();
     let diagnostics = core.diagnostics();
-    std::fs::create_dir_all(diagnostics.log_dir()).unwrap();
-    let line = format!("{}\n", ".".repeat(127));
-    let big = line.repeat(MAX_BUNDLE_BYTES / line.len() + 1000);
-    std::fs::write(diagnostics.log_dir().join(LOG_FILE), &big).unwrap();
-    let destination = dir.path().join("big.tar");
+    let writer = diagnostics.open_log_writer().unwrap();
+    let subscriber = tracing_subscriber::fmt().with_writer(writer).finish();
+    tracing::subscriber::with_default(subscriber, || tracing::info!("started"));
+    let destination = dir.path().join("private.tar");
 
-    let summary = diagnostics
+    diagnostics
         .export_bundle(&BundleInfo::new("0.1.0"), &destination)
         .await
         .unwrap();
 
-    assert!(summary.logs_truncated);
-    assert!(std::fs::metadata(&destination).unwrap().len() <= MAX_BUNDLE_BYTES as u64);
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(diagnostics.log_dir()), 0o700);
+    assert_eq!(mode(&diagnostics.log_dir().join(LOG_FILE)), 0o600);
+    assert_eq!(mode(&destination), 0o600);
     core.shutdown().await.unwrap();
 }
 

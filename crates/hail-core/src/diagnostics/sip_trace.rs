@@ -8,11 +8,11 @@ use crate::auth::Clock;
 use crate::error::CoreError;
 use crate::plain_settings::PlainSettings;
 
-pub const SIP_TRACE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+pub const SIP_TRACE_TTL: Duration = Duration::from_secs(TTL_SECONDS.unsigned_abs());
 pub const SIP_TRACE_TARGET: &str = "hail::sip_trace";
 pub(crate) const SIP_TRACE_SETTING: &str = "diagnostics.sip_trace_enabled_at";
 const OFF: i64 = 0;
-const TTL_SECONDS: i64 = 24 * 60 * 60;
+const TTL_SECONDS: i64 = 86_400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SipTraceStatus {

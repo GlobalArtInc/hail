@@ -49,6 +49,21 @@ pub struct BundleSummary {
     pub logs_truncated: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    pub(super) bundle: usize,
+    pub(super) log_read: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            bundle: MAX_BUNDLE_BYTES,
+            log_read: MAX_LOG_READ,
+        }
+    }
+}
+
 pub(super) struct BundleInputs<'a> {
     pub(super) redactor: &'a Redactor,
     pub(super) settings: Vec<(String, Option<SettingValue>)>,
@@ -56,11 +71,12 @@ pub(super) struct BundleInputs<'a> {
     pub(super) log_dir: &'a Path,
     pub(super) info: &'a BundleInfo,
     pub(super) created: SystemTime,
+    pub(super) limits: Limits,
 }
 
-struct Entry {
-    name: &'static str,
-    content: String,
+pub(super) struct Entry {
+    pub(super) name: &'static str,
+    pub(super) content: String,
 }
 
 fn io_error(action: &'static str) -> impl FnOnce(io::Error) -> DiagnosticsError {
@@ -143,7 +159,7 @@ fn after_partial_line(text: &str) -> &str {
     rest
 }
 
-fn read_log(redactor: &Redactor, path: &Path) -> Result<LogRead, DiagnosticsError> {
+fn read_log(redactor: &Redactor, path: &Path, limit: u64) -> Result<LogRead, DiagnosticsError> {
     let link = match fs::symlink_metadata(path) {
         Ok(link) => link,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -168,13 +184,13 @@ fn read_log(redactor: &Redactor, path: &Path) -> Result<LogRead, DiagnosticsErro
     if !opened.is_file() || !is_same_file(&link, &opened) {
         return Ok(skipped);
     }
-    let truncated = opened.len() > MAX_LOG_READ;
+    let truncated = opened.len() > limit;
     if truncated {
-        file.seek(SeekFrom::Start(opened.len() - MAX_LOG_READ))
+        file.seek(SeekFrom::Start(opened.len() - limit))
             .map_err(io_error("read a log file"))?;
     }
     let mut raw = Vec::new();
-    file.take(MAX_LOG_READ)
+    file.take(limit)
         .read_to_end(&mut raw)
         .map_err(io_error("read a log file"))?;
     let lossy = String::from_utf8_lossy(&raw);
@@ -233,14 +249,20 @@ fn manifest(inputs: &BundleInputs<'_>, logs: &[&str], skipped: &[&str], truncate
 
 pub(super) fn build(inputs: &BundleInputs<'_>) -> Result<(Vec<u8>, bool), DiagnosticsError> {
     let settings = settings_text(inputs.redactor, &inputs.settings)?;
-    let mut budget = MAX_BUNDLE_BYTES
+    let mut budget = inputs
+        .limits
+        .bundle
         .checked_sub(tar::end_size() + MANIFEST_RESERVE + tar::entry_size(settings.len()))
         .ok_or(DiagnosticsError::TooLarge("settings"))?;
     let mut logs = Vec::new();
     let mut skipped = Vec::new();
     let mut truncated = false;
     for (file, entry) in LOG_ENTRIES {
-        let read = read_log(inputs.redactor, &inputs.log_dir.join(file))?;
+        let read = read_log(
+            inputs.redactor,
+            &inputs.log_dir.join(file),
+            inputs.limits.log_read,
+        )?;
         truncated |= read.truncated;
         if read.skipped {
             skipped.push(file);
@@ -274,19 +296,27 @@ pub(super) fn build(inputs: &BundleInputs<'_>) -> Result<(Vec<u8>, bool), Diagno
         },
     ];
     entries.extend(logs);
-    let mtime = unix_seconds(inputs.created);
+    let archive = pack(inputs.redactor, &entries, unix_seconds(inputs.created))?;
+    if archive.len() > inputs.limits.bundle {
+        return Err(DiagnosticsError::TooLarge("bundle"));
+    }
+    Ok((archive, truncated))
+}
+
+pub(super) fn pack(
+    redactor: &Redactor,
+    entries: &[Entry],
+    mtime: u64,
+) -> Result<Vec<u8>, DiagnosticsError> {
     let mut archive = Vec::new();
-    for entry in &entries {
-        if inputs.redactor.redact(&entry.content) != entry.content {
+    for entry in entries {
+        if redactor.redact(&entry.content) != entry.content {
             return Err(DiagnosticsError::RedactionUnstable(entry.name));
         }
         tar::append(&mut archive, entry.name, mtime, entry.content.as_bytes());
     }
     tar::finish(&mut archive);
-    if archive.len() > MAX_BUNDLE_BYTES {
-        return Err(DiagnosticsError::TooLarge("bundle"));
-    }
-    Ok((archive, truncated))
+    Ok(archive)
 }
 
 pub(super) fn validate_destination(path: &Path) -> Result<(), DiagnosticsError> {
@@ -297,10 +327,10 @@ pub(super) fn validate_destination(path: &Path) -> Result<(), DiagnosticsError> 
     }
     if path
         .components()
-        .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+        .any(|part| matches!(part, Component::ParentDir))
     {
         return Err(DiagnosticsError::InvalidDestination(
-            "the path must not contain . or .. components",
+            "the path must not contain .. components",
         ));
     }
     let named_tar = path
