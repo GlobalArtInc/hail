@@ -97,6 +97,7 @@ async fn an_unknown_group_is_reported_at_its_first_position_in_the_request() {
     let [lower, higher] = unknown;
     for (groups, field) in [
         (vec![known, known, lower], "group_ids.2"),
+        (vec![lower, higher], "group_ids.0"),
         (vec![higher, known, lower], "group_ids.0"),
         (vec![known, higher, lower, higher], "group_ids.1"),
     ] {
