@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hail_core::provisioning::ProvisioningStatus;
-use provisioning_support::{Lab, Push, RETRY_MAX, account, eventually, lock, profile};
+use provisioning_support::{Lab, Push, RETRY_MAX, Scripted, account, eventually, lock, profile};
 
 async fn rejected_syncs(lab: &Lab, count: usize) {
     lab.server.fake.rejecting.store(true, Ordering::SeqCst);
@@ -171,5 +171,27 @@ async fn a_stream_rejected_during_a_credentials_series_keeps_it_open_after_they_
         rejected_on(&lab, "events") == 3
     })
     .await;
+    assert_eq!(refreshes(&lab), before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_that_does_not_show_the_token_was_accepted_keeps_the_series_open() {
+    let lab = settled().await;
+    let before = refreshes(&lab);
+    lock(&lab.server.fake.rejecting_on).insert("credentials");
+    add_second(&lab);
+    lab.provisioning().sync_now().await.unwrap();
+    lock(&lab.server.fake.rejecting_on).remove("credentials");
+    lock(&lab.server.fake.scripted).push(Scripted {
+        account: "second".to_owned(),
+        status: 503,
+        code: "unavailable",
+        retry_after: None,
+    });
+    lab.provisioning().sync_now().await.unwrap();
+    assert!(lab.log().contains(&"credentials second".to_owned()));
+    lock(&lab.server.fake.rejecting_on).insert("credentials");
+    lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(rejected_on(&lab, "credentials"), 3);
     assert_eq!(refreshes(&lab), before + 1);
 }
