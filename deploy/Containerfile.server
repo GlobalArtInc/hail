@@ -1,9 +1,20 @@
+FROM docker.io/library/node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS console
+
+WORKDIR /src
+RUN npm install --global pnpm@12.21.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY console/package.json ./console/package.json
+RUN pnpm install --frozen-lockfile --filter @hail/console
+COPY console ./console
+RUN pnpm --filter @hail/console build
+
 FROM docker.io/library/rust:1.99-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p hail-server
+COPY --from=console /src/console/dist ./console/dist
+RUN cargo build --release --locked -p hail-server --features console-embed
 
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 

@@ -805,6 +805,14 @@ health, edge status, per-device push state with "test push". Stage 3: `helpdesk`
 method configuration for OIDC, LDAP, Kerberos with a "test sign-in" button, directory sources, quality,
 account templates. Strings through OwnLate.
 
+Delivery: the image builds `console/` and embeds `console/dist` in the binary (Cargo feature
+`console-embed`; without it nothing is served). `/console/` serves the index with `no-cache` and an
+`ETag`, hashed files under `/console/assets/` as immutable, and the index for any other path below
+`/console/` without a file extension, except the sign-in routes, `session` and `api`. Paths are looked
+up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Console answers carry
+`default-src 'self'` with no inline script or style, `frame-ancestors 'none'`, `nosniff`,
+`Referrer-Policy: no-referrer` and a `Permissions-Policy` that grants nothing (DEPLOYMENT §3).
+
 ## 10. Deployment
 
 - **Artefacts.** `hail-server` for Linux x86_64 and arm64 (glibc, because system GSSAPI is loaded at

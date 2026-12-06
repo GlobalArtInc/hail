@@ -19,5 +19,6 @@ pub mod profile;
 pub mod secrets;
 pub mod serve;
 pub mod signin;
+pub mod spa;
 pub mod store;
 pub mod tokens;

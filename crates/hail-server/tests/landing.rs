@@ -119,3 +119,18 @@ async fn the_root_is_counted_under_its_own_route_and_closed_while_starting() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(header_of(&headers, header::RETRY_AFTER), "5");
 }
+
+#[cfg(not(feature = "console-embed"))]
+#[tokio::test]
+async fn without_the_embedded_console_its_paths_are_not_found() {
+    let router = router("https://hail.example.com");
+    for path in [
+        "/console",
+        "/console/",
+        "/console/users",
+        "/console/index.html",
+    ] {
+        let (status, _, _) = send(&router, Method::GET, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
