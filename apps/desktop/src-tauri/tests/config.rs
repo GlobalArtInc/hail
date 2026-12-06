@@ -34,10 +34,19 @@ fn security_switches_stay_safe() {
     }
     assert_eq!(security["freezePrototype"], Value::Bool(true));
     assert_eq!(config["app"]["withGlobalTauri"], Value::Bool(false));
-    assert!(
-        config["plugins"].is_null(),
+    let plugins = config["plugins"].as_object().expect("plugins");
+    assert_eq!(
+        plugins.keys().collect::<Vec<_>>(),
+        ["updater"],
         "plugin configuration needs review"
     );
+    let updater = plugins["updater"].as_object().expect("plugins.updater");
+    assert_eq!(
+        updater.keys().collect::<Vec<_>>(),
+        ["pubkey"],
+        "only the updater public key is configured"
+    );
+    assert!(updater["pubkey"].is_string(), "the updater key is a string");
     for window in config["app"]["windows"].as_array().expect("windows") {
         assert!(window.get("url").is_none(), "window URLs are set in code");
         assert_ne!(window.get("devtools"), Some(&Value::Bool(true)));
