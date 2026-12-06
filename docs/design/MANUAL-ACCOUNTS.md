@@ -82,7 +82,7 @@ their line states or the access change; provisioned changes still raise `Provisi
 ## Not covered
 
 - The engine adapter, the settings screen (D4) and the mapping of `Line` onto engine settings.
-- `srtp_required` and `allowed_codecs` of the profile do not apply to manual lines.
+- `srtp_required` and `codecs` of the profile do not apply to manual lines.
 - Organisation domain rules beyond the exact list (wildcards, suffixes) are not defined by the server.
 - A line that lost its password in the secret store shows `NoCredentials` and is not retried by timer.
 - The password of a row that can no longer be read stays in the secret store; the app offers no way to

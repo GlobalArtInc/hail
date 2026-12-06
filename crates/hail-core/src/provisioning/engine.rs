@@ -28,7 +28,6 @@ pub struct EngineFailure(pub String);
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LinePolicy {
     pub srtp_required: Option<bool>,
-    pub allowed_codecs: Vec<Codec>,
     pub codecs: Option<CodecList>,
 }
 
@@ -36,7 +35,6 @@ impl LinePolicy {
     pub(crate) fn from_policy(policy: &Policy) -> LinePolicy {
         LinePolicy {
             srtp_required: policy.srtp_required,
-            allowed_codecs: policy.allowed_codecs.clone(),
             codecs: policy
                 .codecs
                 .as_ref()

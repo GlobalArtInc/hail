@@ -21,7 +21,7 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
 - The sync may drop an `apply` future before it completes (revocation preempts it). The engine must
   keep such a key removable: a later `remove(key)` takes away whatever the dropped call left behind.
 - `Line` is the profile account as received plus the policy values a line depends on
-  (`srtp_required`, `allowed_codecs`, `codecs.desktop`). Mapping them onto the engine's own account
+  (`srtp_required`, `codecs.desktop`). Mapping them onto the engine's own account
   settings is the engine adapter's job.
 
 ## Sync
