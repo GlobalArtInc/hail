@@ -7,3 +7,8 @@ node_modules/
 dist/
 *.tsbuildinfo
 deploy/secrets/
+/spikes/ios-callkit/Frameworks/
+/spikes/ios-callkit/.build/
+/spikes/ios-callkit/.swiftpm/
+/spikes/ios-callkit/CallFlow/.build/
+/spikes/ios-callkit/CallFlow/.swiftpm/

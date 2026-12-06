@@ -27,12 +27,23 @@ struct OpenSsl {
     crypto: PathBuf,
 }
 
+struct AppleTarget {
+    deployment_env: &'static str,
+    deployment_target: String,
+    sdk: Option<IosSdk>,
+}
+
+struct IosSdk {
+    name: &'static str,
+    architecture: &'static str,
+}
+
 struct Env {
     third_party: PathBuf,
     out_dir: PathBuf,
     profile: &'static str,
     empty_pkg_config: PathBuf,
-    deployment_target: Option<String>,
+    apple: Option<AppleTarget>,
     openssl_root: PathBuf,
 }
 
@@ -58,9 +69,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/shim.c");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
     println!("cargo:rerun-if-env-changed=NM");
 
-    let deployment_target = (target_os == "macos").then(macos_deployment_target);
+    let apple = apple_target(&target_os);
     let openssl = openssl_paths();
 
     let empty_pkg_config = out_dir.join("empty-pkg-config");
@@ -71,7 +83,7 @@ fn main() {
         out_dir,
         profile,
         empty_pkg_config,
-        deployment_target,
+        apple,
         openssl_root: openssl.root.clone(),
     };
 
@@ -120,17 +132,47 @@ fn module_set(target_os: &str) -> Vec<&'static str> {
     let mut modules = COMMON_MODULES.to_vec();
     match target_os {
         "macos" => modules.push("coreaudio"),
+        "ios" => modules.push("audiounit"),
         "linux" => {}
         other => panic!("hail-sip-sys has no module set for target OS {other}"),
     }
     modules
 }
 
-fn macos_deployment_target() -> String {
-    if let Some(value) = env::var("MACOSX_DEPLOYMENT_TARGET")
-        .ok()
-        .filter(|v| !v.is_empty())
+fn apple_target(target_os: &str) -> Option<AppleTarget> {
+    match target_os {
+        "macos" => Some(AppleTarget {
+            deployment_env: "MACOSX_DEPLOYMENT_TARGET",
+            deployment_target: deployment_target("MACOSX_DEPLOYMENT_TARGET"),
+            sdk: None,
+        }),
+        "ios" => Some(AppleTarget {
+            deployment_env: "IPHONEOS_DEPLOYMENT_TARGET",
+            deployment_target: deployment_target("IPHONEOS_DEPLOYMENT_TARGET"),
+            sdk: Some(ios_sdk()),
+        }),
+        _ => None,
+    }
+}
+
+fn ios_sdk() -> IosSdk {
+    let architecture = match required_env("CARGO_CFG_TARGET_ARCH").as_str() {
+        "aarch64" => "arm64",
+        other => panic!("hail-sip-sys builds iOS only for aarch64, not {other}"),
+    };
+    let name = match env::var("CARGO_CFG_TARGET_ABI")
+        .unwrap_or_default()
+        .as_str()
     {
+        "" => "iphoneos",
+        "sim" => "iphonesimulator",
+        other => panic!("hail-sip-sys has no iOS SDK for target ABI {other}"),
+    };
+    IosSdk { name, architecture }
+}
+
+fn deployment_target(variable: &str) -> String {
+    if let Some(value) = env::var(variable).ok().filter(|v| !v.is_empty()) {
         return value;
     }
     let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
@@ -145,11 +187,12 @@ fn macos_deployment_target() -> String {
     let text = String::from_utf8(output.stdout).expect("rustc printed non-UTF-8 output");
     let value = text
         .trim()
-        .strip_prefix("MACOSX_DEPLOYMENT_TARGET=")
+        .strip_prefix(variable)
+        .and_then(|rest| rest.strip_prefix('='))
         .unwrap_or_else(|| panic!("unexpected rustc deployment target output: {text}"))
         .to_owned();
     println!(
-        "cargo:warning=MACOSX_DEPLOYMENT_TARGET is not set: vendored C code targets the rustc default {value}, but openssl-sys builds OpenSSL for the SDK version; set MACOSX_DEPLOYMENT_TARGET for consistent artifacts"
+        "cargo:warning={variable} is not set: vendored C code targets the rustc default {value}, but openssl-sys does not receive it and builds OpenSSL with its own default; set {variable} for consistent artifacts"
     );
     value
 }
@@ -166,8 +209,8 @@ fn c_build(env: &Env) -> cc::Build {
             env.openssl_root.display()
         ))
         .flag(format!("-ffile-prefix-map={}=out", env.out_dir.display()));
-    if let Some(target) = &env.deployment_target {
-        build.env("MACOSX_DEPLOYMENT_TARGET", target);
+    if let Some(apple) = &env.apple {
+        build.env(apple.deployment_env, &apple.deployment_target);
     }
     build
 }
@@ -200,9 +243,13 @@ fn openssl_paths() -> OpenSsl {
 fn cmake_config(env: &Env, source: &str, out: &str) -> cmake::Config {
     let mut cfg = cmake::Config::new(env.third_party.join(source));
     cfg.init_c_cfg(c_build(env));
-    if let Some(target) = &env.deployment_target {
-        cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", target)
-            .env("MACOSX_DEPLOYMENT_TARGET", target);
+    if let Some(apple) = &env.apple {
+        cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", &apple.deployment_target)
+            .env(apple.deployment_env, &apple.deployment_target);
+        if let Some(sdk) = &apple.sdk {
+            cfg.define("CMAKE_OSX_SYSROOT", sdk.name)
+                .define("CMAKE_OSX_ARCHITECTURES", sdk.architecture);
+        }
     }
     cfg.out_dir(env.out_dir.join(out))
         .profile(env.profile)
@@ -384,6 +431,12 @@ fn system_libs(target_os: &str) {
                 "CoreAudio",
                 "AudioToolbox",
             ] {
+                println!("cargo:rustc-link-lib=framework={fw}");
+            }
+            println!("cargo:rustc-link-lib=dylib=resolv");
+        }
+        "ios" => {
+            for fw in ["CoreFoundation", "CoreAudio", "AudioToolbox"] {
                 println!("cargo:rustc-link-lib=framework={fw}");
             }
             println!("cargo:rustc-link-lib=dylib=resolv");
