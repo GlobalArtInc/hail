@@ -1,0 +1,116 @@
+{
+  "rev": 12,
+  "state": {
+    "accounts": [
+      {
+        "address": "sip:alice@pbx.example.org",
+        "authUser": "alice",
+        "id": "line-1",
+        "kind": "provisioned",
+        "label": "Office",
+        "locked": true,
+        "manual": null,
+        "status": "registered"
+      },
+      {
+        "address": "sip:alice@home.example",
+        "authUser": null,
+        "id": "9f1c2a7d0b3e4f5a6b7c8d9e0f1a2b3c",
+        "kind": "manual",
+        "label": "Home PBX",
+        "locked": false,
+        "manual": {
+          "authUser": null,
+          "displayName": "Alice",
+          "domain": "home.example",
+          "port": 5061,
+          "srtp": "required",
+          "transport": "tls",
+          "username": "alice"
+        },
+        "status": "waiting_network"
+      },
+      {
+        "address": "",
+        "authUser": null,
+        "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "kind": "manual",
+        "label": "",
+        "locked": false,
+        "manual": null,
+        "status": "off_by_policy"
+      }
+    ],
+    "audio": {
+      "available": true,
+      "capture": {
+        "active": "mic",
+        "choice": "default"
+      },
+      "inputs": [
+        {
+          "id": "mic",
+          "name": "Desk Microphone"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "speakers",
+          "name": "Desk Speakers"
+        }
+      ],
+      "playback": {
+        "active": "speakers",
+        "choice": "speakers"
+      },
+      "ring": {
+        "active": null,
+        "choice": "default"
+      }
+    },
+    "calls": [],
+    "core": {
+      "dataDirReady": true,
+      "status": "running"
+    },
+    "diagnostics": {
+      "stats": {},
+      "trace": {
+        "expiresAtMs": null,
+        "on": false
+      }
+    },
+    "doNotDisturb": false,
+    "history": {
+      "rev": 3,
+      "seenUntilMs": 1765000000000
+    },
+    "manualPolicy": "allow_domains",
+    "secretStore": {
+      "backend": "login_keychain",
+      "reason": null
+    },
+    "session": {
+      "kind": "signed_in",
+      "reachable": false,
+      "revoked": false,
+      "server": {
+        "devMode": true,
+        "domain": "hail.example.org",
+        "name": "Example Org"
+      }
+    },
+    "signIn": {
+      "address": "",
+      "busy": false,
+      "challenge": null,
+      "domain": null,
+      "failure": null,
+      "methods": [],
+      "organisation": null,
+      "requiredVersion": null,
+      "step": "address"
+    }
+  },
+  "type": "snapshot"
+}

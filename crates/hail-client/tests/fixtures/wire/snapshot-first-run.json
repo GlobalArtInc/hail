@@ -1,0 +1,63 @@
+{
+  "rev": 1,
+  "state": {
+    "accounts": [],
+    "audio": {
+      "available": false,
+      "capture": {
+        "active": null,
+        "choice": "default"
+      },
+      "inputs": [],
+      "outputs": [],
+      "playback": {
+        "active": null,
+        "choice": "default"
+      },
+      "ring": {
+        "active": null,
+        "choice": "default"
+      }
+    },
+    "calls": [],
+    "core": {
+      "dataDirReady": true,
+      "status": "running"
+    },
+    "diagnostics": {
+      "stats": {},
+      "trace": {
+        "expiresAtMs": null,
+        "on": false
+      }
+    },
+    "doNotDisturb": false,
+    "history": {
+      "rev": 0,
+      "seenUntilMs": 0
+    },
+    "manualPolicy": "allow",
+    "secretStore": {
+      "backend": "ephemeral",
+      "reason": "missing_entitlement"
+    },
+    "session": {
+      "kind": "none",
+      "reachable": true,
+      "revoked": false,
+      "server": null
+    },
+    "signIn": {
+      "address": "",
+      "busy": false,
+      "challenge": null,
+      "domain": null,
+      "failure": null,
+      "methods": [],
+      "organisation": null,
+      "requiredVersion": null,
+      "step": "address"
+    }
+  },
+  "type": "snapshot"
+}

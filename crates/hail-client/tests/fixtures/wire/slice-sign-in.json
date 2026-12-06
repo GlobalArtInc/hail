@@ -1,0 +1,74 @@
+{
+  "rev": 14,
+  "slice": "signIn",
+  "type": "slice",
+  "value": {
+    "address": "alice@example.org",
+    "busy": true,
+    "challenge": {
+      "error": {
+        "code": "invalid_code",
+        "message": "The code is not valid"
+      },
+      "fields": [
+        {
+          "kind": "text",
+          "label": "Email",
+          "name": "username",
+          "options": null,
+          "required": true
+        },
+        {
+          "kind": "secret",
+          "label": "Password",
+          "name": "password",
+          "options": null,
+          "required": true
+        },
+        {
+          "kind": "otp",
+          "label": "One-time code",
+          "name": "code",
+          "options": null,
+          "required": false
+        },
+        {
+          "kind": "choice",
+          "label": "Team",
+          "name": "team",
+          "options": [
+            {
+              "label": "Sales",
+              "value": "sales"
+            }
+          ],
+          "required": true
+        }
+      ],
+      "message": "Enter the code from your app",
+      "stepId": "step-2"
+    },
+    "domain": "hail.example.org",
+    "failure": null,
+    "methods": [
+      {
+        "id": "password",
+        "kind": "challenge",
+        "label": "Password"
+      },
+      {
+        "id": "sso",
+        "kind": "browser",
+        "label": "Company SSO"
+      },
+      {
+        "id": "kerberos",
+        "kind": "unsupported",
+        "label": "Kerberos"
+      }
+    ],
+    "organisation": "Example Org",
+    "requiredVersion": null,
+    "step": "challenge"
+  }
+}
