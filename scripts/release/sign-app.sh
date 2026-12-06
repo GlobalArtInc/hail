@@ -40,13 +40,14 @@ if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([a-z,-]*runtime' "$work/detai
   exit 1
 fi
 if [ "$mode" = dry-run ]; then
-  expected='^Signature=adhoc$'
-else
-  expected="^TeamIdentifier=$HAIL_TEAM_ID\$"
-fi
-if ! grep -q "$expected" "$work/details.txt" \
-  || { [ "$mode" = release ] && ! grep -q '^Authority=Developer ID Application: ' "$work/details.txt"; }; then
-  echo "sign-app: the signature does not match the $mode mode" >&2
+  if ! grep -q '^Signature=adhoc$' "$work/details.txt" || [ -e "$app/Contents/embedded.provisionprofile" ]; then
+    echo "sign-app: a dry run must be ad-hoc and carry no profile" >&2
+    exit 1
+  fi
+elif ! grep -q "^TeamIdentifier=$HAIL_TEAM_ID\$" "$work/details.txt" \
+  || ! grep -q '^Authority=Developer ID Application: ' "$work/details.txt" \
+  || ! cmp -s "$HAIL_PROFILE" "$app/Contents/embedded.provisionprofile"; then
+  echo "sign-app: the release signature lacks the Developer ID, the team or the profile" >&2
   exit 1
 fi
 echo "sign-app: signed $app ($mode)"
