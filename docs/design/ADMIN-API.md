@@ -168,8 +168,10 @@ fields named per resource. There is no `sort` parameter in stage 1.
   (with `Idempotency-Replayed: true`); the same key with another body is `409 idempotency_conflict`.
   Without the key a retried `POST` creates twice (the second usually fails on uniqueness).
 - A stored response never holds a one-time password. A replay of `POST /users` returns the stored response
-  with `one_time_password: null` and `password_unavailable: true`; the console then says the password can
-  no longer be shown and offers a password reset. A first answer has `password_unavailable: false`.
+  with `one_time_password: null`. When the server generated the password, the replay has
+  `password_unavailable: true`; the console then says the password can no longer be shown and offers a
+  password reset. When the administrator set the password there is nothing to show, and the replay has
+  `password_unavailable: false`. A first answer has `password_unavailable: false`.
 - The console makes one key per logical submission (one form or action) and keeps it while the outcome is
   unknown: after a network error, `408`, `429` or `5xx` a retry sends the same key. It takes a new key after
   a success, after any other final answer (for example `409` or `422`) and when the form is reset or
@@ -210,7 +212,7 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | Method and path | Request | Response | Errors |
 |---|---|---|---|
 | `GET /users` | `UserListQuery` (`q` over display name and e-mail; `status`; `group_id`) | `Page<User>`, by display name | |
-| `POST /users` | `CreateUserRequest` | `201 CreateUserResponse` | `409 email_taken`, `422` |
+| `POST /users` | `CreateUserRequest` | `201 CreateUserResponse` | `409 email_taken`, `409 conflict`, `422` |
 | `GET /users/{id}` | | `UserDetail` + `ETag` | `404` |
 | `PATCH /users/{id}` | `UpdateUserRequest` + `If-Match` | `User` | `404`, `409 email_taken`, `412`, `422`, `428` |
 | `POST /users/{id}/disable` | | `User` | `404`, `409 cannot_disable_self`, `409 last_admin` |
@@ -241,6 +243,8 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
   user's ETag. A line that reaches the user through a group has one `position` for every member, so moving
   it on one user's card moves it for the whole group; the console warns about this. A per-user order is a
   stage 3 item (decision 7).
+- `group_ids` in `POST /users` may name local groups only; a group from another source is `409 conflict`
+  and nothing is created (§2.4). An unknown group is `422` on `group_ids.<index>`.
 - Users are not deleted in stage 1, only disabled (decision 10).
 
 ### 2.4 Groups
@@ -257,7 +261,8 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | `DELETE /groups/{id}/members/{userId}` | | `204` | `404` (unknown group) |
 
 Deleting a group removes its memberships, its assignments and its policy layer. `source` is `local` in
-stage 1; groups from other sources are read-only (`ldap`, `claim`; stage 3).
+stage 1; groups from other sources are read-only (`ldap`, `claim`; stage 3): adding or removing a member
+is `409 conflict`.
 
 ### 2.5 SIP servers
 
@@ -389,13 +394,13 @@ no secret, push handle or HPKE key.
   action codes: `sign_in` (`auth.*`), `devices` (`device.*`), `credentials` (`credentials.*`), `admin`
   (everything an administrator changes), `server` (`server.started`, `dev_mode_enabled`).
 - `action` is a stable code; the console turns known codes into text and shows other codes as "Other event".
-  Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `credentials.delivered`,
-  `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`, `user.updated`, `user.disabled`,
-  `user.enabled`, `user.unlocked`, `password_reset`, `account_order.updated`, `group.created`,
-  `group.updated`, `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`,
-  `sip_server.updated`, `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`,
-  `assignment.created`, `assignment.updated`, `assignment.deleted`, `method.updated`,
-  `auth_method_order.updated`, `policy.updated`.
+  Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `auth.password_changed`,
+  `credentials.delivered`, `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`,
+  `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `password_reset`,
+  `account_order.updated`, `group.created`, `group.updated`, `group.deleted`, `group.member_added`,
+  `group.member_removed`, `sip_server.created`, `sip_server.updated`, `sip_server.deleted`,
+  `account.created`, `account.updated`, `account.deleted`, `assignment.created`, `assignment.updated`,
+  `assignment.deleted`, `method.updated`, `auth_method_order.updated`, `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
   `user`, `value`).
@@ -1051,8 +1056,13 @@ Starting limits the mock and the console enforce today; the final numbers are fi
 
 | Field | Rule |
 |---|---|
-| e-mail | Required; one `@`, a dot in the domain; unique among users, ignoring case |
+| e-mail | Required; one `@`, a dot in the domain; at most 254 bytes; unique among users, ignoring case (final) |
 | display name, label, group name, account name | Required after trimming |
+| user display name | At most 200 characters, no control characters (final) |
+| group name | At most 100 characters, no control characters; unique, ignoring case (final) |
+| user extension (`attributes.extension`) | Optional; at most 32 characters, no control characters (final) |
+| `group_ids` in `POST /users` | At most 100; a repeated ID counts once (final) |
+| `q` in list queries | At most 200 characters, no control characters (final) |
 | password (set by an administrator) | At least the password method's `min_length` (8 to 128; 12 while unknown) |
 | one-time password (generated) | At least 128 bits of entropy; the mock uses 28 characters from 32 in groups of four |
 | SIP domain, registrar | Host name: letters, digits, dots and hyphens; no scheme, no path |
