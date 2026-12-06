@@ -156,3 +156,89 @@ fn role(state: &RoleState) -> RoleWire {
         active: state.active.as_ref().map(|id| id.as_str().to_owned()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hail_core::auth::StoreUnavailable;
+    use hail_proto::tolerant::UpdateReason;
+
+    use super::*;
+
+    #[test]
+    fn line_states_and_registrations_map_to_one_status() {
+        use AccountStatusWire as Wire;
+        let active = AccountStatus::Line(LineState::Active);
+        let cases = [
+            (
+                active.clone(),
+                Some(LineRegistration::Registered),
+                Wire::Registered,
+            ),
+            (active.clone(), None, Wire::Registering),
+            (
+                active.clone(),
+                Some(LineRegistration::Failed(RegistrationFault::Network)),
+                Wire::WaitingNetwork,
+            ),
+            (
+                active.clone(),
+                Some(LineRegistration::Failed(RegistrationFault::Rejected)),
+                Wire::Failed,
+            ),
+            (active, Some(LineRegistration::Unregistered), Wire::Failed),
+            (
+                AccountStatus::Line(LineState::Pending),
+                None,
+                Wire::Registering,
+            ),
+            (
+                AccountStatus::Line(LineState::Paused),
+                None,
+                Wire::WaitingNetwork,
+            ),
+            (
+                AccountStatus::Line(LineState::NoCredentials),
+                None,
+                Wire::Failed,
+            ),
+            (
+                AccountStatus::Line(LineState::NeedsUpdate(UpdateReason::Malformed)),
+                None,
+                Wire::Failed,
+            ),
+            (AccountStatus::DisabledByPolicy, None, Wire::OffByPolicy),
+        ];
+        for (status_in, registration, expected) in cases {
+            assert_eq!(status(&status_in, registration), expected, "{status_in:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_explicit_permission_opens_manual_accounts() {
+        assert_eq!(policy(&ManualAccess::Standalone), ManualPolicyWire::Allow);
+        assert_eq!(policy(&ManualAccess::Allow), ManualPolicyWire::Allow);
+        assert_eq!(
+            policy(&ManualAccess::AllowDomains(Vec::new())),
+            ManualPolicyWire::AllowDomains
+        );
+        for closed in [
+            ManualAccess::Unresolved,
+            ManualAccess::Pending,
+            ManualAccess::Deny,
+        ] {
+            assert_eq!(policy(&closed), ManualPolicyWire::Deny);
+        }
+    }
+
+    #[test]
+    fn only_an_ephemeral_store_carries_a_reason() {
+        let ephemeral = secret_store(Backend::Ephemeral {
+            reason: StoreUnavailable::MissingEntitlement,
+        });
+        assert_eq!(ephemeral.backend, SecretBackendWire::Ephemeral);
+        assert_eq!(ephemeral.reason.as_deref(), Some("missing_entitlement"));
+        let login = secret_store(Backend::LoginKeychain);
+        assert_eq!(login.backend, SecretBackendWire::LoginKeychain);
+        assert_eq!(login.reason, None);
+    }
+}

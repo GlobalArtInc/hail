@@ -90,6 +90,12 @@ fn values_the_engine_cannot_honour_refuse_the_line() {
             refusal
         );
     }
+    let mut edge = line(json!({}));
+    edge.account.credential_mode = CredentialMode::Edge;
+    assert_eq!(
+        account_config(&edge, credentials()).unwrap_err(),
+        Refusal::Edge
+    );
     let mut video_only = line(json!({}));
     video_only.policy.codecs = Some(CodecList {
         audio: vec![ProfileCodec::H264],
