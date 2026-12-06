@@ -4,6 +4,7 @@ mod backoff;
 mod cache;
 mod engine;
 mod grace;
+mod identity;
 mod lines;
 mod plan;
 mod registry;
