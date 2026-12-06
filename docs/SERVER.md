@@ -266,7 +266,9 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   event is written: after every row the change itself locks, and in user id order when one transaction
   writes events for several users. The admin API keeps it: a profile edit locks `user_password`, then
   `app_user`; disable locks the `app_user` rows of every administrator in ID order, then the target
-  `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
+  `app_user`, its devices, sessions and refresh families, and granting or removing the role `admin`
+  does the same without devices; both read the administrators again once these locks are held, because
+  the locking read sees the roles of its own snapshot; unlock locks `app_user`, then the name
   counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
   a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
   membership change locks its `app_group` row first. Admin writes outside sign-in: saving a policy
@@ -278,6 +280,8 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
   an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
   SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
+  Reordering a user's accounts locks that `app_user` row `for no key update`, which does not conflict
+  with the key-share lock, then the `sip_account` rows and the `assignment` rows, each in ID order.
 - **Lock order, admin API as a whole.** An idempotent creation (`POST` with `Idempotency-Key`) claims
   its `admin_idempotency` row before any other row; the row belongs to one console session and key,
   so only retries of that key wait on it. Admin revocations (device revocation, disable) write
