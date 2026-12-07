@@ -16,6 +16,7 @@ const TLS_RECORD: u8 = 0x16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply {
     Silent,
+    OptionsOnly,
     Status { options: u16, register: u16 },
     ForeignCallId,
     Truncated,
@@ -106,6 +107,10 @@ pub fn answer(request: &str, reply: Reply) -> Option<Vec<u8>> {
     let call_id = header(request, "Call-ID");
     let text = match reply {
         Reply::Silent => return None,
+        Reply::OptionsOnly if method == "REGISTER" => return None,
+        Reply::OptionsOnly => {
+            format!("SIP/2.0 200 Stand\r\n{echoed}{call_id}\r\nContent-Length: 0\r\n\r\n")
+        }
         Reply::Status { options, register } => {
             let code = if method == "REGISTER" {
                 register

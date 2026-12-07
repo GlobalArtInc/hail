@@ -354,3 +354,29 @@ pub(crate) async fn probe(endpoint: &Endpoint, pair: &Pair, context: &Context) -
     let round_trip_ms = first.round_trip_ms.or(second.round_trip_ms);
     report(endpoint, first.probe, second.probe, tls, round_trip_ms)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_codes_fall_into_their_classes() {
+        for (status, register, options) in [
+            (200, Class::OpenRegistrar, Class::Alive),
+            (202, Class::OpenRegistrar, Class::Alive),
+            (302, Class::Other, Class::Other),
+            (401, Class::Challenge, Class::Challenge),
+            (407, Class::Challenge, Class::Challenge),
+            (403, Class::Forbidden, Class::Forbidden),
+            (404, Class::UnknownUser, Class::Other),
+            (480, Class::Other, Class::Other),
+            (500, Class::ServerError, Class::ServerError),
+            (503, Class::ServerError, Class::ServerError),
+            (599, Class::ServerError, Class::ServerError),
+            (600, Class::Other, Class::Other),
+        ] {
+            assert_eq!(register_class(status), register, "REGISTER {status}");
+            assert_eq!(options_class(status), options, "OPTIONS {status}");
+        }
+    }
+}

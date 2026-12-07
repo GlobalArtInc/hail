@@ -151,3 +151,30 @@ async fn ca_pins_replace_the_trust_store() {
     assert_eq!(tls(&refused).verdict, TlsVerdict::UntrustedIssuer);
     assert!(!tls(&refused).accepted_by_policy);
 }
+
+#[tokio::test]
+async fn a_pinned_certificate_out_of_its_validity_is_not_accepted() {
+    let authority = Authority::new("Hail check CA");
+    for (validity, verdict) in [
+        (Validity::Expired, TlsVerdict::Expired),
+        (Validity::NotYetValid, TlsVerdict::NotYetValid),
+    ] {
+        let leaf = authority.issue(&[DOMAIN], validity);
+        let leaf_pin = leaf.pin();
+        let chained = authority
+            .issue(&[DOMAIN], validity)
+            .with_extra(authority.der.clone());
+        for (identity, pin) in [(&leaf, leaf_pin), (&chained, authority.pin())] {
+            let report = checked(identity, no_roots(), |asked| asked.ca_pins = vec![pin]).await;
+            assert_eq!(
+                tls(&report),
+                TlsResult {
+                    verdict,
+                    accepted_by_policy: false
+                },
+                "{validity:?}"
+            );
+            assert_eq!(report.overall, Overall::Failed);
+        }
+    }
+}

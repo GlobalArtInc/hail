@@ -267,3 +267,29 @@ async fn the_whole_check_stops_at_its_total_limit() {
         assert_eq!(target.options.outcome, Outcome::Timeout, "{target:?}");
     }
 }
+
+#[tokio::test]
+async fn answers_gathered_before_the_total_limit_are_kept() {
+    let authority = Authority::new("Hail check CA");
+    let identity = authority.issue(&[DOMAIN], support::certs::Validity::Current);
+    let stand = Stand::start(Behaviour::every(Reply::OptionsOnly), Some(&identity)).await;
+    let mut bounded = settings(true, authority.roots());
+    bounded.limits.total = Duration::from_millis(1500);
+    bounded.limits.udp_wait = Duration::from_secs(30);
+    bounded.limits.response = Duration::from_secs(30);
+    let report = check(
+        &request(Transport::Tls, Some(stand.port)),
+        &loopback(),
+        &bounded,
+    )
+    .await
+    .unwrap();
+    for target in &report.targets {
+        assert_eq!(target.options.status, Some(200), "{target:?}");
+        assert_eq!(target.register.outcome, Outcome::Timeout, "{target:?}");
+    }
+    assert_eq!(
+        on(&report, ProbeTransport::Tls).tls.map(|tls| tls.verdict),
+        Some(TlsVerdict::Valid)
+    );
+}
