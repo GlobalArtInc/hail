@@ -146,7 +146,7 @@ async fn browse(auth: AuthClient, server: Server, method: String) -> Result<Sess
 
 impl Actor {
     fn may_sign_in(&self) -> Result<(), ErrorCode> {
-        if self.signin.running.is_some() {
+        if self.signin.busy() {
             return Err(ErrorCode::Busy);
         }
         if matches!(
@@ -175,10 +175,12 @@ impl Actor {
         if let Err(code) = self.may_sign_in() {
             return self.answer(reply, Err(code));
         }
+        if args.address.len() > MAX_ADDRESS_BYTES {
+            return self.answer(reply, Err(ErrorCode::InvalidArgument));
+        }
         let address = args.address.trim().to_owned();
-        let parsed = match ServerAddress::parse(&address) {
-            Ok(parsed) if args.address.len() <= MAX_ADDRESS_BYTES => parsed,
-            _ => return self.answer(reply, Err(ErrorCode::InvalidArgument)),
+        let Ok(parsed) = ServerAddress::parse(&address) else {
+            return self.answer(reply, Err(ErrorCode::InvalidArgument));
         };
         self.signin.phase = Phase::Resolving {
             address: address.clone(),
@@ -266,9 +268,6 @@ impl Actor {
         let Some(prompt) = &challenge.prompt else {
             return Err(ErrorCode::Refused);
         };
-        if challenge.lockout.is_some() {
-            return Err(ErrorCode::Busy);
-        }
         if prompt.step != args.step_id {
             return Err(ErrorCode::NotFound);
         }

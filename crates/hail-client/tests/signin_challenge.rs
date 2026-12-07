@@ -197,9 +197,19 @@ async fn a_rate_limited_answer_locks_the_step_until_retry_after_has_passed() {
     .await;
     assert_eq!(locked.sign_in.step, SignInStep::Challenge);
     assert!(locked.sign_in.busy);
+    for request in [login(PASSWORD), discover(server.issuer()), choose("local")] {
+        assert_eq!(run.client.execute(request).await, Err(ErrorCode::Busy));
+    }
     assert_eq!(
-        run.client.execute(login(PASSWORD)).await,
-        Err(ErrorCode::Busy)
+        run.mirror.state().unwrap().sign_in.step,
+        SignInStep::Challenge
+    );
+    assert_eq!(
+        server
+            .fake
+            .discovered
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
     );
     until(&mut run.stream, &mut run.mirror, |state| {
         !state.sign_in.busy
