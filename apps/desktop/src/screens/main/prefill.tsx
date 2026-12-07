@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from 'react';
 import { useBackend, useSnapshot } from '../../backend/react';
 import { onDialPrefill, takeDialPrefill } from '../../backend/tauri/native';
-import { useNavigate } from '../../router/route';
+import { useNavigate, useRoute } from '../../router/route';
 
 export interface DialPrefill {
   readonly id: number;
@@ -37,9 +37,11 @@ export function DialPrefillProvider({ active, children }: DialPrefillProviderPro
   const backend = useBackend();
   const navigate = useNavigate();
   const hasCalls = useSnapshot().calls.length > 0;
+  const onKeypad = useRoute() === 'keypad';
   const [prefill, setPrefill] = useState<DialPrefill | null>(null);
   const [failed, setFailed] = useState(false);
   const serial = useRef(0);
+  const shown = useRef<number | null>(null);
   const listening = active && backend.kind === 'tauri';
 
   useEffect(() => {
@@ -94,6 +96,17 @@ export function DialPrefillProvider({ active, children }: DialPrefillProviderPro
       navigate('keypad');
     }
   }, [prefillId, hasCalls, navigate]);
+
+  useEffect(() => {
+    if (prefillId === null) {
+      return;
+    }
+    if (onKeypad) {
+      shown.current = prefillId;
+    } else if (shown.current === prefillId) {
+      setPrefill(null);
+    }
+  }, [prefillId, onKeypad]);
 
   const value = useMemo<PrefillValue>(
     () => ({

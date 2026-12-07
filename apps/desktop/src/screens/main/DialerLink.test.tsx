@@ -1,7 +1,9 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../../App';
 import { baseSnapshot } from '../../backend/mock/fixtures';
+import { MockBackend } from '../../backend/mock/MockBackend';
 import type { DialPrefillPayload } from '../../backend/tauri/contract';
 import { open, snapshotWith, talking } from '../../test/callHarness';
 
@@ -138,6 +140,39 @@ describe('dialer filled from a dial link', () => {
     backend.show({ calls: [], focusedCallId: null });
     expect(await screen.findByRole('combobox', NUMBER)).toHaveValue('+15550142');
     expect(backend.call('placeCall')).not.toHaveBeenCalled();
+  });
+
+  it('drops a link the user left unused and does not bring it back after another call', async () => {
+    native.take.mockResolvedValue(link('+15550142'));
+    const backend = open(snapshotWith([]), '#/keypad');
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', NUMBER)).toHaveValue('+15550142');
+    });
+    await act(async () => {
+      window.location.hash = '#/recents';
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    backend.show({ calls: [talking('4')], focusedCallId: '4' });
+    expect(await screen.findByRole('timer')).toBeInTheDocument();
+    backend.show({ calls: [], focusedCallId: null });
+    expect(await screen.findByRole('combobox', NUMBER)).toHaveValue('');
+    expect(screen.queryByText('Number from a link')).not.toBeInTheDocument();
+  });
+
+  it('never reads links with the mock backend', async () => {
+    native.take.mockResolvedValue(link('+15550142'));
+    window.location.hash = '#/keypad';
+    render(<App backend={new MockBackend('ready')} showDevTools={false} />);
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(native.take).not.toHaveBeenCalled();
+    expect(native.hints).toHaveLength(0);
+    expect(screen.getByRole('combobox', NUMBER)).toHaveValue('');
   });
 });
 
