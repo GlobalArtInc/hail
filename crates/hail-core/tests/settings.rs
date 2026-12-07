@@ -59,6 +59,33 @@ async fn overwrite_may_change_the_type_and_typed_getter_reports_a_mismatch() {
 }
 
 #[tokio::test]
+async fn remove_deletes_a_key_and_announces_only_a_real_removal() {
+    let dir = TempDir::new();
+    let core = Core::start(CoreConfig::new(dir.path())).unwrap();
+    let mut events = core.subscribe().unwrap();
+    assert_eq!(next(&mut events).await, Some(CoreEvent::Started));
+    let settings = core.settings();
+
+    settings
+        .set("session.issuer", "https://hail.example")
+        .await
+        .unwrap();
+    settings.remove("absent.key").await.unwrap();
+    settings.remove("session.issuer").await.unwrap();
+    let changed = |key: &str| CoreEvent::SettingsChanged {
+        key: key.to_owned(),
+    };
+    assert_eq!(next(&mut events).await, Some(changed("session.issuer")));
+    assert_eq!(next(&mut events).await, Some(changed("session.issuer")));
+    assert_eq!(settings.get("session.issuer").await.unwrap(), None);
+    assert!(matches!(
+        settings.remove("has space").await,
+        Err(CoreError::InvalidSettingKey)
+    ));
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn invalid_keys_and_non_finite_numbers_are_rejected() {
     let dir = TempDir::new();
     let core = Core::start(CoreConfig::new(dir.path())).unwrap();
