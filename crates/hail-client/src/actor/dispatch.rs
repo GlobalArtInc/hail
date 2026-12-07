@@ -97,12 +97,12 @@ impl Actor {
             | Request::CallTransferRequestReject(_)
             | Request::CallSetDnd(_)
             | Request::DiagnosticsSetTrace(_)
-            | Request::DiagnosticsExport
-            | Request::HistoryPage(_)
-            | Request::HistoryDelete(_)
-            | Request::HistoryClear
-            | Request::HistoryMarkSeen
-            | Request::DirectorySearch(_) => self.answer(reply, Err(ErrorCode::Unavailable)),
+            | Request::DiagnosticsExport => self.answer(reply, Err(ErrorCode::Unavailable)),
+            Request::HistoryPage(args) => self.history_page(args, reply),
+            Request::HistoryDelete(args) => self.history_delete(args, reply),
+            Request::HistoryClear => self.history_clear(reply),
+            Request::HistoryMarkSeen => self.history_mark_seen(reply),
+            Request::DirectorySearch(args) => self.directory_search(args, reply),
         }
     }
 

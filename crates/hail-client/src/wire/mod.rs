@@ -1,8 +1,13 @@
+mod lookup;
 mod message;
 mod mirror;
 mod signin;
 mod state;
 
+pub use lookup::{
+    DirectoryEntryWire, DirectorySearchWire, HistoryEntryWire, HistoryKindWire, HistoryPageWire,
+    UnknownHistoryKind,
+};
 pub use message::{Message, Slice};
 pub use mirror::{Applied, Mirror};
 pub use signin::{

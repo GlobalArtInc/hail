@@ -225,7 +225,7 @@ pub struct AudioSelect {
     pub device: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryPage {
     #[serde(default)]
@@ -234,7 +234,16 @@ pub struct HistoryPage {
     pub search: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+impl std::fmt::Debug for HistoryPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HistoryPage")
+            .field("cursor", &self.cursor)
+            .field("search", &self.search.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DirectorySearch {
     pub text: String,
@@ -242,6 +251,16 @@ pub struct DirectorySearch {
     pub cursor: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+}
+
+impl std::fmt::Debug for DirectorySearch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectorySearch")
+            .field("text", &"[redacted]")
+            .field("cursor", &self.cursor.as_ref().map(|_| "[redacted]"))
+            .field("limit", &self.limit)
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -323,5 +342,22 @@ mod tests {
         assert!(!printed.contains("manual-pass-4417"), "{printed}");
         assert!(!printed.contains("challenge-pass-9921"), "{printed}");
         assert!(printed.contains("[redacted]"));
+    }
+
+    #[test]
+    fn search_text_never_reaches_debug_output() {
+        let search: Request = serde_json::from_value(json!({
+            "cmd": "directory_search",
+            "args": { "text": "ann-query-5521", "cursor": "cursor-ann-5521", "limit": 5 }
+        }))
+        .unwrap();
+        let page: Request = serde_json::from_value(json!({
+            "cmd": "history_page",
+            "args": { "search": "lee-query-6612" }
+        }))
+        .unwrap();
+        let printed = format!("{search:?} {page:#?}");
+        assert!(!printed.contains("5521"), "{printed}");
+        assert!(!printed.contains("6612"), "{printed}");
     }
 }

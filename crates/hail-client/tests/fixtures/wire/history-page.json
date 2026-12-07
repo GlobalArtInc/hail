@@ -1,0 +1,29 @@
+{
+  "entries": [
+    {
+      "id": "42",
+      "kind": "missed",
+      "peer": "sip:201@pbx.example",
+      "displayName": "Ann Lee",
+      "accountId": "line-1",
+      "startedAtMs": 1767225600000,
+      "durationMs": 0,
+      "connected": false,
+      "reason": "no_answer",
+      "sipStatus": 487
+    },
+    {
+      "id": "41",
+      "kind": "outgoing",
+      "peer": "tel:+4930201",
+      "displayName": null,
+      "accountId": "manual-7",
+      "startedAtMs": 1767222000000,
+      "durationMs": 95000,
+      "connected": true,
+      "reason": "local_hangup",
+      "sipStatus": null
+    }
+  ],
+  "nextCursor": "1767222000000.41"
+}

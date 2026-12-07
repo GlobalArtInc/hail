@@ -110,6 +110,7 @@ impl Actor {
         session: Session,
         server: &Server,
     ) -> Result<(), ProvisioningError> {
+        self.open_directory(&session);
         let engine: Arc<dyn AccountEngine> = self.lines.clone();
         let provisioning = Arc::new(Provisioning::start(
             &self.core,
