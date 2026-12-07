@@ -29,6 +29,14 @@ function readStored(): string | null {
   }
 }
 
+function writeStored(locale: Locale): void {
+  try {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    return;
+  }
+}
+
 function activate(locale: Locale): void {
   setLocale(locale);
   document.documentElement.lang = locale;
@@ -91,11 +99,8 @@ export function LocaleProvider({ children, initial }: LocaleProviderProps) {
         return false;
       }
       activate(next);
-      try {
-        window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
-      } finally {
-        setChosen(next);
-      }
+      writeStored(next);
+      setChosen(next);
       return true;
     },
     [toast],

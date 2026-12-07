@@ -33,6 +33,7 @@ describe('language choice', () => {
     expect(options.map((option) => option.textContent)).toEqual(
       LOCALES.map((locale) => LOCALE_NAMES[locale]),
     );
+    expect(options.map((option) => option.getAttribute('lang'))).toEqual([...LOCALES]);
     expect(within(dialog).getByRole('combobox', { name: 'Language: English' })).toHaveValue('en');
   });
 
