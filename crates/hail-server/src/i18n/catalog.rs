@@ -66,10 +66,16 @@ impl Catalog {
             })?;
         let mut entries = Vec::with_capacity(Key::ALL.len());
         for key in Key::ALL {
-            let text = texts.remove(key.id()).ok_or(CatalogError::Missing {
-                locale: tag,
-                key: key.id(),
-            })?;
+            let Some(text) = texts.remove(key.id()) else {
+                let Some(reference) = reference else {
+                    return Err(CatalogError::Missing {
+                        locale: tag,
+                        key: key.id(),
+                    });
+                };
+                entries.push(reference.get(*key).to_owned());
+                continue;
+            };
             let own = placeholders(&text).filter(|_| !text.trim().is_empty());
             let Some(own) = own else {
                 return Err(CatalogError::Malformed {
@@ -149,6 +155,20 @@ mod tests {
                 key: Key::PolicyReused.id()
             }
         );
+    }
+
+    #[test]
+    fn a_key_missing_from_a_language_falls_back_to_the_reference_text() {
+        let reference = Catalog::parse(Locale::En, &encode(&complete()), None).unwrap();
+        let mut entries = complete();
+        entries.remove(Key::PolicyReused.id());
+        entries.insert(Key::PageBusy.id().to_owned(), "own text".to_owned());
+        let catalog = Catalog::parse(Locale::Ru, &encode(&entries), Some(&reference)).unwrap();
+        assert_eq!(
+            catalog.get(Key::PolicyReused),
+            format!("text for {}", Key::PolicyReused.id())
+        );
+        assert_eq!(catalog.get(Key::PageBusy), "own text");
     }
 
     #[test]

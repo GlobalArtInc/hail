@@ -14,6 +14,7 @@ import {
   StatusDot,
 } from '../../design';
 import { formatClock } from '../../i18n';
+import type { Locale } from '../../i18n';
 import { useLocale, useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
 import { hrefFor } from '../../router/route';
@@ -276,7 +277,7 @@ interface SuggestionRowProps {
   readonly query: string;
   readonly selected: boolean;
   readonly callable: boolean;
-  readonly locale: 'en';
+  readonly locale: Locale;
   readonly onSelect: () => void;
   readonly onCall: () => void;
 }

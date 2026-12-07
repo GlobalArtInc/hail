@@ -1,7 +1,20 @@
 import { getLocale } from './i18n/locale';
 import type { Locale } from './i18n/locale';
 
-const DATE_LOCALES: Record<Locale, string> = { en: 'en-GB', ru: 'ru-RU' };
+const DATE_LOCALES: Record<Locale, string> = {
+  en: 'en-GB',
+  ru: 'ru-RU',
+  'sr-Latn': 'sr-Latn-RS',
+  de: 'de-DE',
+  es: 'es-ES',
+  fr: 'fr-FR',
+  'pt-BR': 'pt-BR',
+  it: 'it-IT',
+  pl: 'pl-PL',
+  ja: 'ja-JP',
+  'zh-CN': 'zh-CN',
+  tr: 'tr-TR',
+};
 
 interface Formats {
   dateTime: Intl.DateTimeFormat;

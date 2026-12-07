@@ -403,6 +403,30 @@ mod tests {
         assert!(text(notice).await.contains("This sign-in page has expired"));
     }
 
+    #[tokio::test]
+    async fn every_locale_gets_a_page_in_its_own_language() {
+        for locale in Locale::ALL {
+            let reply = form(
+                &ClientId::Desktop,
+                &sample(&CREDENTIALS),
+                &BTreeMap::new(),
+                "http:",
+                locale,
+            );
+            assert_eq!(reply.headers()[header::CONTENT_LANGUAGE], locale.tag());
+            let page = text(reply).await;
+            assert!(
+                page.contains(&format!("<html lang=\"{}\">", locale.tag())),
+                "{locale:?}"
+            );
+            let label = super::text(locale, Key::FieldPassword, &[]);
+            assert!(
+                page.contains(&format!("<label for=\"password\">{label}</label>")),
+                "{locale:?}"
+            );
+        }
+    }
+
     #[test]
     fn substituted_values_are_escaped() {
         let hostile = "<img src=x onerror=alert(1)>&\"'";

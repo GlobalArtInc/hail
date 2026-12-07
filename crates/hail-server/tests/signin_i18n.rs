@@ -133,7 +133,9 @@ async fn the_challenge_answers_in_the_locale_the_client_asks_for() {
     assert_eq!(labels(&plain), ("Email".into(), "Password".into()));
     assert_localized(&plain, "en");
     for (header, expected) in [
-        ("fr, de;q=0.4", "en"),
+        ("nl, ar;q=0.4", "en"),
+        ("fr, de;q=0.4", "fr"),
+        ("pt-PT;q=0.3, ja;q=0.2", "pt-BR"),
         ("en;q=0.2, ru;q=0.9", "ru"),
         ("ru;q=0.2, en;q=0.9", "en"),
         ("ru;q=0", "en"),
@@ -327,6 +329,36 @@ async fn a_locked_name_gets_the_same_page_as_a_wrong_password_in_every_locale() 
         assert_eq!(without_tokens(&locked), without_tokens(&wrong));
         let expected = if language == RU { WRONG_RU } else { WRONG_EN };
         assert!(locked.raw().contains(expected));
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_sign_in_page_answers_in_every_language_the_browser_can_ask_for() {
+    let harness = SigninHarness::new().await;
+    let query = authorize_query("hail-desktop", DESKTOP_REDIRECT, &verifier());
+    for (header, tag) in [
+        ("de-AT,de;q=0.9", "de"),
+        ("es-MX", "es"),
+        ("fr-CA", "fr"),
+        ("it", "it"),
+        ("pl-PL", "pl"),
+        ("ja-JP", "ja"),
+        ("tr", "tr"),
+        ("sr-Cyrl-RS", "sr-Latn"),
+        ("pt-PT", "pt-BR"),
+        ("zh-SG", "zh-CN"),
+        ("zh-TW,en;q=0.5", "en"),
+        ("ru;q=0, nl", "en"),
+    ] {
+        let reply = page_get(&harness, &query, Some(header)).await;
+        assert_page(&reply, 200);
+        assert_localized(&reply, tag);
+        assert!(
+            reply.raw().contains(&format!("<html lang=\"{tag}\">")),
+            "{header}"
+        );
     }
     harness.finish().await;
 }

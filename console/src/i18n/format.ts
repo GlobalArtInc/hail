@@ -1,4 +1,5 @@
 import { getLocale } from './locale';
+import type { Locale } from './locale';
 
 export type MessageParams = Record<string, string | number>;
 
@@ -10,8 +11,7 @@ interface PluralOption {
 const pluralRulesByLocale = new Map<string, Intl.PluralRules>();
 const numberFormatByLocale = new Map<string, Intl.NumberFormat>();
 
-function pluralRules(): Intl.PluralRules {
-  const locale = getLocale();
+function pluralRules(locale: Locale): Intl.PluralRules {
   let rules = pluralRulesByLocale.get(locale);
   if (rules === undefined) {
     rules = new Intl.PluralRules(locale);
@@ -20,8 +20,7 @@ function pluralRules(): Intl.PluralRules {
   return rules;
 }
 
-function numberFormat(): Intl.NumberFormat {
-  const locale = getLocale();
+function numberFormat(locale: Locale): Intl.NumberFormat {
   let format = numberFormatByLocale.get(locale);
   if (format === undefined) {
     format = new Intl.NumberFormat(locale);
@@ -78,6 +77,7 @@ function renderPlural(
   optionsSource: string,
   params: MessageParams,
   message: string,
+  locale: Locale,
 ): string {
   const raw = params[name];
   const count = raw === undefined ? Number.NaN : Number(raw);
@@ -89,21 +89,21 @@ function renderPlural(
   const chosen =
     exact ??
     (known
-      ? options.find((option) => option.selector === pluralRules().select(count))
+      ? options.find((option) => option.selector === pluralRules(locale).select(count))
       : undefined) ??
     options.find((option) => option.selector === 'other');
   if (!chosen) {
     throw new Error(`Plural "${name}" has no matching option in: ${message}`);
   }
   const shown = known
-    ? numberFormat().format(count)
+    ? numberFormat(locale).format(count)
     : raw === undefined
       ? placeholder(name)
       : NOT_A_NUMBER;
-  return render(chosen.text.replaceAll('#', shown), params, message);
+  return render(chosen.text.replaceAll('#', shown), params, message, locale);
 }
 
-function render(template: string, params: MessageParams, message: string): string {
+function render(template: string, params: MessageParams, message: string, locale: Locale): string {
   let output = '';
   let cursor = 0;
   while (cursor < template.length) {
@@ -126,15 +126,19 @@ function render(template: string, params: MessageParams, message: string): strin
       if (kind !== 'plural') {
         throw new Error(`Unsupported argument type "${kind}" in: ${message}`);
       }
-      output += renderPlural(name, rest.slice(secondComma + 1), params, message);
+      output += renderPlural(name, rest.slice(secondComma + 1), params, message, locale);
     }
     cursor = close + 1;
   }
   return output;
 }
 
-export function formatMessage(message: string, params: MessageParams = {}): string {
-  return render(message, params, message);
+export function formatMessage(
+  message: string,
+  params: MessageParams = {},
+  locale: Locale = getLocale(),
+): string {
+  return render(message, params, message, locale);
 }
 
 export function placeholderNames(message: string): string[] {
@@ -164,4 +168,31 @@ export function placeholderNames(message: string): string[] {
   };
   scan(message);
   return [...names];
+}
+
+export function pluralSelectors(message: string): string[][] {
+  const blocks: string[][] = [];
+  const scan = (template: string): void => {
+    let cursor = 0;
+    while (cursor < template.length) {
+      const open = template.indexOf('{', cursor);
+      if (open === -1) {
+        return;
+      }
+      const close = matchingBrace(template, open);
+      const inner = template.slice(open + 1, close);
+      const firstComma = inner.indexOf(',');
+      if (firstComma !== -1) {
+        const rest = inner.slice(firstComma + 1);
+        const options = parsePluralOptions(rest.slice(rest.indexOf(',') + 1));
+        blocks.push(options.map((option) => option.selector));
+        for (const option of options) {
+          scan(option.text);
+        }
+      }
+      cursor = close + 1;
+    }
+  };
+  scan(message);
+  return blocks;
 }

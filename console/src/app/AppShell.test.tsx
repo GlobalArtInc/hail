@@ -103,23 +103,6 @@ describe('app shell', () => {
     ).toBeInTheDocument();
   });
 
-  it('switches the language from the account menu and remembers it', async () => {
-    const { user } = renderRoute('/users');
-    const trigger = await screen.findByRole('button', { name: 'Rui Costa · Account menu' });
-    await user.click(trigger);
-    await user.click(screen.getByRole('menuitem', { name: 'Language: English' }));
-    expect(
-      await screen.findByRole('heading', { name: 'Пользователи', level: 1 }),
-    ).toBeInTheDocument();
-    expect(document.documentElement).toHaveAttribute('lang', 'ru');
-    expect(window.localStorage.getItem('hail-console-locale')).toBe('ru');
-    expect(screen.getByRole('navigation', { name: 'Основная навигация' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Rui Costa · Меню учётной записи' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Язык: русский' }));
-    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeInTheDocument();
-    expect(document.documentElement).toHaveAttribute('lang', 'en');
-  });
-
   it('shows a 404 inside the shell for an unknown address', async () => {
     renderRoute('/nowhere');
     expect(await screen.findByText("This page doesn't exist")).toBeInTheDocument();
