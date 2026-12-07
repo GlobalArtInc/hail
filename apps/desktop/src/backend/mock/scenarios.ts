@@ -85,6 +85,13 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
         elapsedSeconds: 190,
       }),
     ]),
+  'call-transfer-request': (base) =>
+    withCalls(base, [
+      {
+        ...marcusTalking(),
+        transferRequest: { id: 'transfer-1', target: 'sip:4410@pbx.example.com' },
+      },
+    ]),
   'call-insecure': (base) => ({
     ...withCalls(base, [
       makeCall('call-lab', LAB_CALLER, LAB_LINE_ID, {
@@ -157,6 +164,7 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'call', group: 'call' },
   { id: 'call-ringing', group: 'call' },
   { id: 'call-two', group: 'call' },
+  { id: 'call-transfer-request', group: 'call' },
   { id: 'call-insecure', group: 'call' },
   { id: 'call-reconnecting', group: 'call' },
   { id: 'call-unrated', group: 'call' },

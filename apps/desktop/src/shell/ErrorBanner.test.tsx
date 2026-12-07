@@ -43,8 +43,8 @@ const CODES: readonly BackendErrorCode[] = [
   'account-unavailable',
 ];
 
-function backendWithError(code: BackendErrorCode): HailBackend {
-  const snapshot = { ...emptySnapshot(), error: { code, detail: null } };
+function backendWithError(code: BackendErrorCode, detail: string | null = null): HailBackend {
+  const snapshot = { ...emptySnapshot(), error: { code, detail } };
   const real = new TauriBackend('main');
   return {
     kind: 'tauri',
@@ -85,6 +85,34 @@ describe('error banner', () => {
     expect(titles.size).toBe(CODES.length);
     expect(bodies.size).toBe(CODES.length);
     expect(titles).not.toContain('');
+  });
+
+  it.each([
+    ['refused', "That can't be done in the call's current state."],
+    ['not_found', 'That call or transfer has already ended.'],
+    ['unavailable', "Calling isn't available right now. Check your connection and try again."],
+    ['failed', "Hail couldn't do that. Try again"],
+  ])('explains a refused command with %s', (detail, text) => {
+    render(
+      <I18nProvider preference="en">
+        <BackendProvider backend={backendWithError('command-failed', detail)}>
+          <ErrorBanner />
+        </BackendProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(text);
+    expect(screen.getByRole('alert')).toHaveTextContent("That didn't work");
+  });
+
+  it('leaves a target the core refuses to the field that holds it', () => {
+    render(
+      <I18nProvider preference="en">
+        <BackendProvider backend={backendWithError('invalid-target')}>
+          <ErrorBanner />
+        </BackendProvider>
+      </I18nProvider>,
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it.each(['#/keypad', '#/settings/accounts', '#/diagnostics'])('shows on %s', (hash) => {

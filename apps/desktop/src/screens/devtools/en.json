@@ -20,6 +20,7 @@
   "devtools.scenario.call-insecure": "Not encrypted",
   "devtools.scenario.call-reconnecting": "Reconnecting",
   "devtools.scenario.call-ringing": "Outgoing ringing",
+  "devtools.scenario.call-transfer-request": "Transfer request",
   "devtools.scenario.call-two": "Two lines",
   "devtools.scenario.call-unrated": "Quality not reported",
   "devtools.scenario.diag-good": "Good network",

@@ -285,10 +285,16 @@ export function makeCall(
 ): Call {
   return {
     id,
+    line: 0,
     party,
     accountId,
     direction: 'outgoing',
     phase: 'talking',
+    holdPending: false,
+    remoteHold: false,
+    ending: false,
+    transfer: { kind: 'none', stage: null },
+    transferRequest: null,
     elapsedSeconds: 0,
     heldSeconds: 0,
     muted: false,

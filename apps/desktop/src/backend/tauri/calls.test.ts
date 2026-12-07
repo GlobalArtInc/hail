@@ -252,12 +252,52 @@ describe('call actions of the Tauri backend', () => {
     },
   );
 
-  it('stays quiet about a cancelled command', async () => {
+  it.each(['cancelled', 'busy'])('stays quiet about a %s command', async (code) => {
     const backend = await calling();
     backend.actions.hangUp('4');
-    await settle(0, 'cancelled');
+    await settle(0, code);
     expect(backend.getSnapshot().error).toBeNull();
   });
+
+  it('sends the answer to a transfer request that the far end made', async () => {
+    const backend = await calling();
+    backend.actions.acceptTransferRequest('2');
+    backend.actions.rejectTransferRequest('2');
+    backend.actions.rejectTransferRequest('3');
+    expect(sent()).toEqual([
+      ['call_transfer_request_accept', { transferId: '2' }],
+      ['call_transfer_request_reject', { transferId: '3' }],
+    ]);
+  });
+
+  it.each([
+    [
+      'dial',
+      (backend: TauriBackend) => {
+        backend.actions.placeCall('line-1', PARTY);
+      },
+    ],
+    [
+      'blind transfer',
+      (backend: TauriBackend) => {
+        backend.actions.transferNow('4', PARTY);
+      },
+    ],
+    [
+      'consultation',
+      (backend: TauriBackend) => {
+        backend.actions.transferTalkFirst('4', PARTY);
+      },
+    ],
+  ])(
+    'reports a target the core refuses for a %s apart from the banner errors',
+    async (_name, send) => {
+      const backend = await calling();
+      send(backend);
+      await settle(0, 'invalid_argument');
+      expect(backend.getSnapshot().error).toEqual({ code: 'invalid-target', detail: null });
+    },
+  );
 
   it('never dials from an account that is not registered', async () => {
     const backend = await calling();

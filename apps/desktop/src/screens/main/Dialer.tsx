@@ -2,66 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
 import { matchesQuery, partyFromContact, partyFromNumber } from '../../backend/party';
-import type { Contact, HistoryEntry, Party } from '../../backend/types';
-import {
-  EmptyState,
-  Highlight,
-  Icon,
-  IconButton,
-  KeypadKey,
-  ListRow,
-  Select,
-  StatusDot,
-} from '../../design';
-import { formatClock } from '../../i18n';
-import type { Locale } from '../../i18n';
+import type { Party } from '../../backend/types';
+import { Banner, EmptyState, Icon, IconButton, KeypadKey, Select, StatusDot } from '../../design';
 import { useLocale, useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
 import { hrefFor } from '../../router/route';
 import { callBlock, dotFor } from '../../shell/status';
-import { CALL_BLOCK_KEYS, directionKey } from './labels';
-
-interface KeypadSpec {
-  readonly digit: string;
-  readonly letters: string;
-}
-
-const KEYS: readonly KeypadSpec[] = [
-  { digit: '1', letters: '' },
-  { digit: '2', letters: 'ABC' },
-  { digit: '3', letters: 'DEF' },
-  { digit: '4', letters: 'GHI' },
-  { digit: '5', letters: 'JKL' },
-  { digit: '6', letters: 'MNO' },
-  { digit: '7', letters: 'PQRS' },
-  { digit: '8', letters: 'TUV' },
-  { digit: '9', letters: 'WXYZ' },
-  { digit: '*', letters: '' },
-  { digit: '0', letters: '+' },
-  { digit: '#', letters: '' },
-];
+import { KEYPAD_KEYS } from '../keypadKeys';
+import { useActionGuard } from '../useActionGuard';
+import { SuggestionRow, uniqueRecent } from './DialerSuggestions';
+import type { Suggestion } from './DialerSuggestions';
+import { CALL_BLOCK_KEYS } from './labels';
+import { useDialPrefill } from './prefill';
 
 const MAX_MATCHES = 5;
-const MAX_RECENT = 3;
-
-interface Suggestion {
-  readonly id: string;
-  readonly party: Party;
-  readonly contact: Contact | null;
-  readonly entry: HistoryEntry | null;
-}
-
-function uniqueRecent(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
-  const seen = new Set<string>();
-  const result: HistoryEntry[] = [];
-  for (const entry of history) {
-    if (!seen.has(entry.party.number)) {
-      seen.add(entry.party.number);
-      result.push(entry);
-    }
-  }
-  return result.slice(0, MAX_RECENT);
-}
 
 export function Dialer() {
   const t = useT();
@@ -72,10 +26,22 @@ export function Dialer() {
   const [chosenAccount, setChosenAccount] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const linked = useDialPrefill();
+  const guard = useActionGuard(String(snapshot.calls.length));
+  const [staleError] = useState(snapshot.error);
+  const [appliedLink, setAppliedLink] = useState<number | null>(null);
+  const invalidTarget = snapshot.error?.code === 'invalid-target' && snapshot.error !== staleError;
+  const linkId = linked.prefill?.id ?? null;
+
+  if (linked.prefill !== null && linkId !== appliedLink) {
+    setAppliedLink(linkId);
+    setNumber(linked.prefill.target);
+    setSelected(0);
+  }
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+  }, [linkId]);
   const query = number.trim();
   const accountId =
     snapshot.accounts.find((account) => account.id === chosenAccount)?.id ??
@@ -111,13 +77,18 @@ export function Dialer() {
 
   const callParty = (party: Party) => {
     if (callable && accountId !== '') {
-      actions.placeCall(accountId, party);
+      guard.run(() => {
+        linked.clear();
+        actions.placeCall(accountId, party);
+      });
     }
   };
 
   const callNumber = () => {
     const active = suggestions[activeIndex];
-    if (active !== undefined) {
+    if (linked.prefill !== null && number === linked.prefill.target) {
+      callParty(partyFromNumber(linked.prefill.target));
+    } else if (active !== undefined) {
       callParty(active.party);
     } else if (query !== '') {
       callParty(partyFromNumber(query));
@@ -136,6 +107,17 @@ export function Dialer() {
       setSelected(Math.max(0, activeIndex - 1));
     }
   };
+
+  const changeNumber = (value: string) => {
+    setNumber(value);
+    setSelected(0);
+    if (invalidTarget) {
+      actions.dismissError();
+    }
+  };
+
+  const linkedNumber =
+    linked.prefill !== null && number === linked.prefill.target ? linked.prefill.display : null;
 
   const accountOptions = snapshot.accounts.map((entry) => ({
     value: entry.id,
@@ -181,6 +163,8 @@ export function Dialer() {
               inputMode="tel"
               role="combobox"
               aria-label={t('app.keypad.number')}
+              aria-invalid={invalidTarget ? true : undefined}
+              aria-describedby={invalidTarget ? 'dial-invalid' : undefined}
               aria-autocomplete="list"
               aria-expanded={suggestions.length > 0}
               aria-controls="dial-suggestions"
@@ -189,8 +173,7 @@ export function Dialer() {
               value={number}
               ref={inputRef}
               onChange={(event) => {
-                setNumber(event.target.value);
-                setSelected(0);
+                changeNumber(event.target.value);
               }}
               onKeyDown={onKeyDown}
             />
@@ -199,10 +182,26 @@ export function Dialer() {
               label={t('app.keypad.delete')}
               disabled={number === ''}
               onClick={() => {
-                setNumber((current) => current.slice(0, -1));
+                changeNumber(number.slice(0, -1));
               }}
             />
           </div>
+          {invalidTarget ? (
+            <p className="error-text" id="dial-invalid" role="alert">
+              <Icon name="circle-alert" size="sm" />
+              {t('error.invalid_target.body')}
+            </p>
+          ) : null}
+          {linkedNumber === null ? null : (
+            <Banner tone="info" icon="info" title={t('app.keypad.link.title')}>
+              {t('app.keypad.link.body', { number: linkedNumber })}
+            </Banner>
+          )}
+          {linked.failed ? (
+            <Banner tone="warning" icon="triangle-alert">
+              {t('app.keypad.link.failed')}
+            </Banner>
+          ) : null}
           {suggestions.length > 0 ? (
             <div className="suggest">
               <p className="suggest-title">
@@ -219,7 +218,7 @@ export function Dialer() {
                     suggestion={suggestion}
                     query={query}
                     selected={index === activeIndex}
-                    callable={callable}
+                    callable={callable && !guard.busy}
                     locale={locale}
                     onSelect={() => {
                       setSelected(index);
@@ -235,14 +234,13 @@ export function Dialer() {
         </div>
         <div>
           <div className="keypad" role="group" aria-label={t('app.keypad.label')}>
-            {KEYS.map((key) => (
+            {KEYPAD_KEYS.map((key) => (
               <KeypadKey
                 key={key.digit}
                 digit={key.digit}
                 letters={key.letters}
                 onPress={(digit) => {
-                  setNumber((current) => current + digit);
-                  setSelected(0);
+                  changeNumber(number + digit);
                 }}
               />
             ))}
@@ -254,7 +252,7 @@ export function Dialer() {
               className="btn-call"
               aria-label={t('app.keypad.call')}
               aria-describedby={block === null ? undefined : 'dial-reason'}
-              disabled={!callable || (query === '' && activeIndex === -1)}
+              disabled={!callable || guard.busy || (query === '' && activeIndex === -1)}
               onClick={callNumber}
             >
               <Icon name="phone" />
@@ -269,68 +267,5 @@ export function Dialer() {
         </div>
       </div>
     </MainFrame>
-  );
-}
-
-interface SuggestionRowProps {
-  readonly suggestion: Suggestion;
-  readonly query: string;
-  readonly selected: boolean;
-  readonly callable: boolean;
-  readonly locale: Locale;
-  readonly onSelect: () => void;
-  readonly onCall: () => void;
-}
-
-function SuggestionRow({
-  suggestion,
-  query,
-  selected,
-  callable,
-  locale,
-  onSelect,
-  onCall,
-}: SuggestionRowProps) {
-  const t = useT();
-  const { party, contact, entry } = suggestion;
-  const name = party.name ?? party.number;
-  const subtitle =
-    contact !== null ? (
-      <>
-        {contact.extension === null ? null : (
-          <Highlight text={t('app.directory.ext', { ext: contact.extension })} query={query} />
-        )}
-        {' · '}
-        {contact.shared ? t('app.directory.source.shared') : (contact.department ?? '')}
-      </>
-    ) : entry === null ? null : (
-      <>
-        {t(directionKey(entry))} {'·'} {formatClock(entry.startedAtMs, locale)}
-      </>
-    );
-  return (
-    <ListRow
-      id={suggestion.id}
-      selected={selected}
-      avatar={party.name}
-      title={contact === null ? name : <Highlight text={name} query={query} />}
-      subtitle={subtitle}
-      tail={contact?.favourite === true ? <Icon name="star-filled" size="sm" /> : undefined}
-      onSelect={onSelect}
-      action={
-        <IconButton
-          icon="phone"
-          size="sm"
-          variant="success"
-          disabled={!callable}
-          label={
-            party.name === null
-              ? t('app.call_number', { number: party.number })
-              : t('app.call_person', { name: party.name })
-          }
-          onClick={onCall}
-        />
-      }
-    />
   );
 }

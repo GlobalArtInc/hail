@@ -17,6 +17,7 @@ import type {
   SnapshotListener,
   Unsubscribe,
 } from '../types';
+import { dialable } from './dial';
 import { mockDirectoryPage, mockHistoryPage } from './lookup';
 import { deriveDiagnostics } from './diagnostics';
 import { selectAudio } from './audio';
@@ -244,6 +245,14 @@ export class MockBackend implements HailBackend {
     });
   }
 
+  private clearTransferRequest(transferId: string): void {
+    this.commit({
+      calls: this.snapshot.calls.map((call) =>
+        call.transferRequest?.id === transferId ? { ...call, transferRequest: null } : call,
+      ),
+    });
+  }
+
   private holdTalking(except: string | null): readonly Call[] {
     return this.snapshot.calls.map((call) =>
       call.phase === 'talking' && call.id !== except ? { ...call, phase: 'held' as const } : call,
@@ -291,6 +300,10 @@ export class MockBackend implements HailBackend {
     const account = this.snapshot.accounts.find((entry) => entry.id === accountId);
     if (account?.status !== 'registered') {
       this.commit({ error: { code: 'account-unavailable', detail: null } });
+      return;
+    }
+    if (!dialable(target)) {
+      this.commit({ error: { code: 'invalid-target', detail: null } });
       return;
     }
     const id = this.nextId('call');
@@ -522,6 +535,18 @@ export class MockBackend implements HailBackend {
           return;
         }
         this.removeCalls([transfer.consultCallId]);
+      },
+      acceptTransferRequest: (transferId) => {
+        const asked = this.snapshot.calls.find((call) => call.transferRequest?.id === transferId);
+        if (asked?.transferRequest === undefined || asked.transferRequest === null) {
+          return;
+        }
+        const target = asked.transferRequest.target;
+        this.clearTransferRequest(transferId);
+        this.placeCall(asked.accountId, { name: null, number: target, extension: null });
+      },
+      rejectTransferRequest: (transferId) => {
+        this.clearTransferRequest(transferId);
       },
       toggleFavourite: (contactId) => {
         this.commit({

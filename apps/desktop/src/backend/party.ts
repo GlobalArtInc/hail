@@ -32,3 +32,15 @@ export function matchesQuery(contact: Contact, query: string): boolean {
     .map((value) => value.toLocaleLowerCase());
   return haystack.some((value) => value.includes(needle));
 }
+
+const SIP_SCHEME = /^sips?:/i;
+
+export function displayNumber(number: string): string {
+  if (!SIP_SCHEME.test(number)) {
+    return number;
+  }
+  const address = number.replace(SIP_SCHEME, '');
+  const at = address.lastIndexOf('@');
+  const user = at === -1 ? '' : address.slice(0, at);
+  return user === '' ? address : user;
+}

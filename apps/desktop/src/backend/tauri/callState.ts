@@ -124,10 +124,16 @@ export class CallMirror {
     const stats = state.diagnostics.stats[wire.id];
     return {
       id: wire.id,
+      line: wire.line,
       party: { name: wire.displayName, number: wire.peer, extension: null },
       accountId: wire.accountId,
       direction: wire.direction,
       phase: mapped,
+      holdPending: wire.media === 'hold_pending' || wire.media === 'resume_pending',
+      remoteHold: wire.remoteHold,
+      ending: wire.ending,
+      transfer: { kind: wire.transfer.kind, stage: wire.transfer.stage },
+      transferRequest: wire.transferRequest,
       elapsedSeconds: wire.answeredAtMs === null ? 0 : seconds(wire.answeredAtMs, nowMs),
       heldSeconds: this.held(wire.id, mapped, nowMs),
       muted: wire.muted,

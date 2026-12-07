@@ -15,6 +15,7 @@ export const SCENARIO_KEYS: Readonly<Record<string, DevKey>> = {
   call: 'devtools.scenario.call',
   'call-ringing': 'devtools.scenario.call-ringing',
   'call-two': 'devtools.scenario.call-two',
+  'call-transfer-request': 'devtools.scenario.call-transfer-request',
   'call-insecure': 'devtools.scenario.call-insecure',
   'call-reconnecting': 'devtools.scenario.call-reconnecting',
   'call-unrated': 'devtools.scenario.call-unrated',

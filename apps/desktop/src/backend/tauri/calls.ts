@@ -9,10 +9,11 @@ import type {
   CallMuteArgs,
   CallRefArgs,
   CallTransferArgs,
+  CallTransferRequestArgs,
   WireCall,
 } from './callContract';
 import { parseCommandError } from './contract';
-import type { RequestCommand } from './contract';
+import type { CommandErrorCode, RequestCommand } from './contract';
 
 export type CallActionName =
   | 'placeCall'
@@ -27,6 +28,8 @@ export type CallActionName =
   | 'transferTalkFirst'
   | 'completeTransfer'
   | 'cancelTransfer'
+  | 'acceptTransferRequest'
+  | 'rejectTransferRequest'
   | 'setDoNotDisturb';
 
 export type CallActions = Pick<BackendActions, CallActionName>;
@@ -46,7 +49,15 @@ type CallArgs =
   | CallDtmfArgs
   | CallMuteArgs
   | CallTransferArgs
+  | CallTransferRequestArgs
   | CallConsultArgs;
+
+const TARGET_COMMANDS: readonly RequestCommand[] = [
+  'call_dial',
+  'call_transfer_blind',
+  'call_consult_start',
+];
+const SILENT_REFUSALS: readonly CommandErrorCode[] = ['cancelled', 'busy'];
 
 const KEYPAD = /^[0-9*#A-D]$/;
 
@@ -105,6 +116,12 @@ export class CallCommands {
       },
       cancelTransfer: () => {
         this.consult('call_consult_cancel');
+      },
+      acceptTransferRequest: (transferId) => {
+        this.once(`request:${transferId}`, 'call_transfer_request_accept', { transferId });
+      },
+      rejectTransferRequest: (transferId) => {
+        this.once(`request:${transferId}`, 'call_transfer_request_reject', { transferId });
       },
       setDoNotDisturb: (enabled) => {
         this.once('dnd', 'call_set_dnd', { enabled });
@@ -200,17 +217,22 @@ export class CallCommands {
       },
       (error: unknown) => {
         if (epoch === this.epoch) {
-          this.refused(error);
+          this.refused(command, error);
         }
         finish(false);
       },
     );
   }
 
-  private refused(error: unknown): void {
+  private refused(command: RequestCommand, error: unknown): void {
     const code = parseCommandError(error) ?? 'failed';
-    if (code !== 'cancelled') {
-      this.host.report({ code: 'command-failed', detail: code });
+    if (SILENT_REFUSALS.includes(code)) {
+      return;
     }
+    if (code === 'invalid_argument' && TARGET_COMMANDS.includes(command)) {
+      this.host.report({ code: 'invalid-target', detail: null });
+      return;
+    }
+    this.host.report({ code: 'command-failed', detail: code });
   }
 }
