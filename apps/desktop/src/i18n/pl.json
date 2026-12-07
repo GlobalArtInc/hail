@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail nie może zachować logowania na tym Macu",
   "app.secret_store.login_keychain.body": "Hail przechowuje dane logowania w pęku kluczy logowania na potrzeby programowania. macOS może po każdej kompilacji ponownie pytać o dostęp.",
   "app.secret_store.login_keychain.title": "Używany jest pęk kluczy deweloperski",
-  "app.secret_store.reason": "Powód: {reason}",
   "app.settings.accounts.add": "Dodaj konto osobiste",
   "app.settings.accounts.add.hint": "Dowolny dostawca SIP lub centrala telefoniczna. Poproś dostawcę o te dane.",
   "app.settings.accounts.add_submit": "Dodaj i zarejestruj",

@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "HailはこのMacにサインイン情報を保存できません",
   "app.secret_store.login_keychain.body": "開発用に、Hailはサインイン情報をログインKeychainに保存します。macOSが、再ビルドのたびにアクセスの許可を求める場合があります。",
   "app.secret_store.login_keychain.title": "開発用Keychainを使用中",
-  "app.secret_store.reason": "理由: {reason}",
   "app.settings.accounts.add": "個人アカウントを追加",
   "app.settings.accounts.add.hint": "任意のSIPプロバイダーまたは電話交換機が使えます。これらの情報は、プロバイダーに確認してください。",
   "app.settings.accounts.add_submit": "追加して登録",

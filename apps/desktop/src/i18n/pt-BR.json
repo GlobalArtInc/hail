@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "O Hail não pode guardar seu login neste Mac",
   "app.secret_store.login_keychain.body": "O Hail guarda seu login no Keychain de login para desenvolvimento. O macOS pode pedir acesso novamente a cada recompilação.",
   "app.secret_store.login_keychain.title": "Keychain de desenvolvimento em uso",
-  "app.secret_store.reason": "Motivo: {reason}",
   "app.settings.accounts.add": "Adicionar conta pessoal",
   "app.settings.accounts.add.hint": "Qualquer provedor SIP ou PABX. Peça estes dados ao seu provedor.",
   "app.settings.accounts.add_submit": "Adicionar e registrar",

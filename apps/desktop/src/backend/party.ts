@@ -12,10 +12,6 @@ export function partyFromNumber(number: string): Party {
   return { name: null, number: number.trim(), extension: null };
 }
 
-export function partyLabel(party: Party): string {
-  return party.name ?? party.number;
-}
-
 export function matchesQuery(contact: Contact, query: string): boolean {
   const needle = query.trim().toLocaleLowerCase();
   if (needle === '') {
@@ -43,4 +39,12 @@ export function displayNumber(number: string): string {
   const at = address.lastIndexOf('@');
   const user = at === -1 ? '' : address.slice(0, at);
   return user === '' ? address : user;
+}
+
+export function partyLabel(party: Party): string {
+  return party.name ?? displayNumber(party.number);
+}
+
+export function partyTitle(party: Party): string {
+  return party.name === null ? party.number : `${party.name} (${party.number})`;
 }

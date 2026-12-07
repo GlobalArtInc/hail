@@ -1,6 +1,16 @@
 import { useSnapshot } from '../backend/react';
 import { Banner } from '../design';
 import { useT } from '../i18n/react';
+import type { TranslationKey } from '../i18n';
+
+const REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
+  missing_entitlement: 'app.secret_store.reason.missing_entitlement',
+  no_keychain: 'app.secret_store.reason.no_keychain',
+  no_session_bus: 'app.secret_store.reason.no_session_bus',
+  no_secret_service: 'app.secret_store.reason.no_secret_service',
+  no_default_collection: 'app.secret_store.reason.no_default_collection',
+  unsupported_platform: 'app.secret_store.reason.unsupported_platform',
+};
 
 export function SecretStoreBanner() {
   const t = useT();
@@ -24,7 +34,9 @@ export function SecretStoreBanner() {
         {store.reason === null ? null : (
           <>
             {' '}
-            <span className="mono">{t('app.secret_store.reason', { reason: store.reason })}</span>
+            <span title={store.reason}>
+              {t(REASON_KEYS[store.reason] ?? 'app.secret_store.reason.unknown')}
+            </span>
           </>
         )}
       </Banner>

@@ -676,9 +676,6 @@
 .ctl-end:hover .ctl-btn {
   background: var(--color-danger-solid-hover);
 }
-.compact .ctl-end {
-  grid-column: 2;
-}
 .compact .call-focus {
   padding: var(--space-3) var(--space-4);
 }
@@ -1241,11 +1238,6 @@
   color: var(--color-text-2);
   border-bottom: 1px solid var(--color-border);
 }
-.compact .dial {
-  grid-template-columns: 1fr;
-  padding: var(--space-4);
-  gap: var(--space-3);
-}
 .compact .keypad {
   grid-template-columns: repeat(3, 68px);
   gap: var(--space-2) var(--space-5);
@@ -1253,8 +1245,4 @@
 .compact .key {
   width: 68px;
   height: 68px;
-}
-.compact .ctls {
-  grid-template-columns: repeat(3, 84px);
-  gap: var(--space-3) var(--space-4);
 }

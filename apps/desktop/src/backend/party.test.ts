@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayNumber } from './party';
+import { displayNumber, partyLabel, partyTitle } from './party';
 
 describe('displayNumber', () => {
   it.each([
@@ -9,7 +9,24 @@ describe('displayNumber', () => {
     ['sip:pbx.example.org', 'pbx.example.org'],
     ['+15550142', '+15550142'],
     ['201', '201'],
+    ['sip:+381658108951@sip.kompaas.tech', '+381658108951'],
+    ['sip:@pbx.example.org', '@pbx.example.org'],
   ])('shows %s as %s', (peer, shown) => {
     expect(displayNumber(peer)).toBe(shown);
+  });
+});
+
+describe('party text', () => {
+  const unnamed = { name: null, number: 'sip:+381658108951@sip.kompaas.tech', extension: null };
+  const named = { ...unnamed, name: 'Ana Ribeiro' };
+
+  it('labels a party by its name, or by its number without the SIP address', () => {
+    expect(partyLabel(named)).toBe('Ana Ribeiro');
+    expect(partyLabel(unnamed)).toBe('+381658108951');
+  });
+
+  it('keeps the whole address for the hint', () => {
+    expect(partyTitle(unnamed)).toBe('sip:+381658108951@sip.kompaas.tech');
+    expect(partyTitle(named)).toBe('Ana Ribeiro (sip:+381658108951@sip.kompaas.tech)');
   });
 });

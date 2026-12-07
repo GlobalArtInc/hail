@@ -1,0 +1,235 @@
+.pane {
+  container-type: inline-size;
+  container-name: pane;
+}
+
+.dial {
+  grid-template-columns: minmax(280px, 1fr) 280px;
+}
+
+.dial-left > * {
+  min-width: 0;
+}
+
+.dial-from label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.dial-from .popup {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dial-from .popup-select select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.dial-number {
+  container-type: inline-size;
+  container-name: dial-number;
+}
+
+.dial-number input {
+  text-overflow: ellipsis;
+}
+
+.dial-number .btn {
+  flex: none;
+}
+
+.keypad,
+.keypad-actions {
+  flex: none;
+}
+
+.person-main > div,
+.rec > div:not(.row) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rec > .row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.person strong,
+.person-main > div > span,
+.rec strong,
+.rec > div > span,
+.line-card strong,
+.line-card > div > span,
+.consult-bar strong,
+.consult-bar > div > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person > .btn,
+.person > .row,
+.person-main > .avatar {
+  flex: none;
+}
+
+.person .tail {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rec .when {
+  white-space: nowrap;
+}
+
+.consult-bar {
+  flex-wrap: wrap;
+}
+
+.consult-bar > div {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.consult-bar > .btn {
+  flex: none;
+}
+
+.call-name,
+.call-sub {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.incoming-top > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.incoming-name,
+.incoming-num {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.incoming-label span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.incoming-actions .btn {
+  min-width: 0;
+}
+
+.dir-detail h2,
+.dir-detail .muted,
+.dir-numbers strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.dir-numbers li > div {
+  min-width: 0;
+}
+
+.fav strong,
+.fav > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.win-bar .win-title {
+  flex: none;
+}
+
+.input-search-compact {
+  flex: 0 1 300px;
+  min-width: 0;
+}
+
+.input-search-compact .input {
+  text-overflow: ellipsis;
+}
+
+.compact-toolbar .input-search-compact {
+  flex: 1;
+}
+
+@container dial-number (max-width: 359px) {
+  .dial-number input {
+    font-size: var(--text-title-1);
+  }
+}
+
+@container dial-number (max-width: 299px) {
+  .dial-number input {
+    font-size: var(--text-title-2);
+  }
+}
+
+@container pane (max-width: 659px) {
+  .dial {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: start;
+    gap: var(--space-4);
+    height: auto;
+    min-height: 100%;
+    padding: var(--space-4);
+  }
+
+  .dial > :last-child {
+    justify-self: center;
+    padding-bottom: var(--space-2);
+  }
+
+  .lines {
+    flex-direction: column;
+  }
+
+  .ctls {
+    grid-template-columns: repeat(3, 84px);
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .ctl-end {
+    grid-column: 2;
+  }
+
+  .dir-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 1fr) auto;
+  }
+
+  .dir-list {
+    border-right: 0;
+  }
+
+  .dir-detail {
+    max-height: 45%;
+    padding: var(--space-4);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .dir-detail .avatar-xl {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .prefs-split {
+    grid-template-rows: fit-content(40%) minmax(0, 1fr);
+  }
+
+  .prefs-list {
+    max-height: none;
+  }
+}

@@ -1,10 +1,10 @@
 import { useActions, useSnapshot } from '../../backend/react';
-import { displayNumber } from '../../backend/party';
+import { displayNumber, partyLabel } from '../../backend/party';
 import type { Call } from '../../backend/types';
 import { Button, Icon } from '../../design';
 import { useT } from '../../i18n/react';
 import { useActionGuard } from '../useActionGuard';
-import { blindStage, partyName, stageText } from './callText';
+import { blindStage, stageText } from './callText';
 
 interface RequestBarProps {
   readonly call: Call;
@@ -24,7 +24,7 @@ function RequestBar({ call }: RequestBarProps) {
       <div>
         <strong>
           {t('app.transfer.request.title', {
-            name: partyName(call.party),
+            name: partyLabel(call.party),
             target: displayNumber(request.target),
           })}
         </strong>
@@ -67,7 +67,7 @@ function ConsultBar() {
   if (transfer === null || consult === undefined) {
     return null;
   }
-  const target = partyName(consult.party);
+  const target = partyLabel(consult.party);
   const connected = consult.phase === 'talking';
   return (
     <div className="consult-bar" role="group" aria-label={t('app.transfer.consult.label')}>
@@ -122,7 +122,7 @@ export function TransferBars() {
             <div key={call.id} className="consult-bar">
               <Icon name="transfer" />
               <div>
-                <strong>{t('app.transfer.blind.title', { name: partyName(call.party) })}</strong>
+                <strong>{t('app.transfer.blind.title', { name: partyLabel(call.party) })}</strong>
                 <span>{stageText(stage, t)}</span>
               </div>
             </div>

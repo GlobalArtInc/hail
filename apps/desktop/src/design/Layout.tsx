@@ -38,6 +38,7 @@ interface ListRowProps {
   readonly avatar: string | null;
   readonly title: ReactNode;
   readonly subtitle: ReactNode;
+  readonly hint?: string | undefined;
   readonly tail?: ReactNode;
   readonly action?: ReactNode;
   readonly onSelect?: (() => void) | undefined;
@@ -167,6 +168,7 @@ export function ListRow({
   avatar,
   title,
   subtitle,
+  hint,
   tail,
   action,
   onSelect,
@@ -189,7 +191,7 @@ export function ListRow({
         onKeyDown={handleKey}
       >
         <Avatar name={avatar} />
-        <div>
+        <div title={hint}>
           <strong>{title}</strong>
           <span>{subtitle}</span>
         </div>

@@ -1,5 +1,4 @@
-import type { Call, Party, TransferStage } from '../../backend/types';
-import { displayNumber } from '../../backend/party';
+import type { Call, TransferStage } from '../../backend/types';
 import { formatDuration } from '../../i18n';
 import type { Locale, Translate, TranslationKey } from '../../i18n';
 
@@ -9,10 +8,6 @@ const STAGE_KEYS: Readonly<Record<TransferStage, TranslationKey>> = {
   ringing: 'app.transfer.stage.ringing',
   succeeded: 'app.transfer.stage.succeeded',
 };
-
-export function partyName(party: Party): string {
-  return party.name ?? displayNumber(party.number);
-}
 
 export function blindStage(call: Call): TransferStage | null {
   return call.transfer.kind === 'blind' ? call.transfer.stage : null;
