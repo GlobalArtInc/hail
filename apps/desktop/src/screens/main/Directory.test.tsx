@@ -207,6 +207,27 @@ describe('directory results', () => {
 });
 
 describe('directory problems', () => {
+  it('ignores a late failure of an older query', async () => {
+    const user = userEvent.setup();
+    const first = deferred<DirectorySearchResult>();
+    renderApp('ready', '#/directory', (backend) => {
+      vi.spyOn(backend, 'searchDirectory')
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValue(found([person('u2', 'Newer Hit')]));
+    });
+    const field = screen.getByRole('searchbox', SEARCH);
+    await user.type(field, 'ol');
+    await screen.findByText('Searching');
+    await user.type(field, 'd');
+    await screen.findByRole('option', { name: /Newer Hit/ });
+    await act(async () => {
+      first.reject('failed');
+      await first.promise.catch(() => undefined);
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Newer Hit/ })).toBeInTheDocument();
+  });
+
   it('counts the wait down on rate limiting, keeps the field usable and allows a retry at zero', async () => {
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
     let search = vi.fn();
@@ -275,12 +296,14 @@ describe('directory problems', () => {
   });
 
   it('does not search while offline', async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
     let search = vi.fn();
     renderApp('offline', '#/directory', (backend) => {
+      answering()(backend);
       search = vi.spyOn(backend, 'searchDirectory');
     });
-    await user.type(screen.getByRole('searchbox', SEARCH), 'ann');
+    type('ann');
+    await settle(1000);
     expect(screen.getByText('Directory needs a connection')).toBeInTheDocument();
     expect(search).not.toHaveBeenCalled();
   });
