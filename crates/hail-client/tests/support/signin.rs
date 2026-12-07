@@ -36,6 +36,7 @@ pub struct Fake {
     replies: Mutex<VecDeque<(u16, Value, Option<u64>)>>,
     pub answers: Mutex<Vec<Form>>,
     held: watch::Sender<bool>,
+    profile_held: watch::Sender<bool>,
     pub discovered: AtomicUsize,
     pub revoked: AtomicBool,
     pub revokes: AtomicUsize,
@@ -191,6 +192,8 @@ async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
 }
 
 async fn guarded_profile(State(fake): State<Arc<Fake>>) -> Response {
+    let mut held = fake.profile_held.subscribe();
+    let _ = held.wait_for(|held| !held).await;
     if fake.revoked.load(Ordering::SeqCst) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -214,6 +217,7 @@ impl SigninServer {
             replies: Mutex::new(replies.into()),
             answers: Mutex::new(Vec::new()),
             held: watch::Sender::new(false),
+            profile_held: watch::Sender::new(false),
             discovered: AtomicUsize::new(0),
             revoked: AtomicBool::new(false),
             revokes: AtomicUsize::new(0),
@@ -242,6 +246,10 @@ impl SigninServer {
 
     pub fn hold_discovery(&self, held: bool) {
         self.fake.held.send_replace(held);
+    }
+
+    pub fn hold_profile(&self, held: bool) {
+        self.fake.profile_held.send_replace(held);
     }
 
     pub fn push(&self, reply: (u16, Value, Option<u64>)) {
