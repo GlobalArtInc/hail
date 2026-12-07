@@ -341,6 +341,13 @@ is `explicit_port` when the server has a port, `srv` when SRV records were used 
 `resolution.naptr` lists the transports NAPTR offers, for information. Nothing the remote server sends is
 passed on except status codes: no reason phrase, no header, no body.
 
+The check describes the SIP server, not what the apps' engine makes of it. `registrar`,
+`outbound_proxy` and `register` are not part of the request, so a saved server is checked at its
+domain even when it registers elsewhere, through an outbound proxy or not at all. The stage 1 apps
+refuse a line whose server has `ca_pins` or a `registrar` or does not register, and do not apply
+`allow_self_signed` yet, while the check judges certificates by both fields. An `ok` for such a server
+does not mean the apps can use it; the gap closes when the apps apply these fields.
+
 `effective_transport` is the transport the apps use: the configured one, and `tls` for `auto`. `overall`
 is `ok` when that transport answers `REGISTER` with `401` or `407` (over TLS with a certificate the
 settings accept) and nothing else is wrong; `degraded` when it does with a warning (a registrar that
@@ -1398,4 +1405,11 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
     again. Loopback, unspecified, private, CGNAT, link-local (with `169.254.169.254`), unique-local,
     multicast, broadcast, documentation and reserved ranges, IPv4-mapped and NAT64 forms of them and
     tunnel prefixes are refused unless `[admin] sip_check_allow_private` is set. Limits: 6 a minute per
-    administrator, 2 at once per organisation, 15 seconds per check (SERVER §6.2).
+    administrator, 2 at once per organisation, 15 seconds per check (SERVER §6.2). A target the guard
+    refused still shows the address the server's resolver returned, so the administrator sees why it was
+    refused (split-horizon DNS that hands out a private address, for one); in exchange an administrator
+    learns what the server's resolver answers for names they choose. The audit holds no address.
+    Accepted residual risk: the targets and their ports come from SRV records of a domain the
+    administrator may control, so one check reaches up to 32 public address and port pairs of their
+    choice, and `refused`, `timeout` and `invalid_response` tell an open port from a closed one. The
+    guard keeps internal networks out, only status codes come back, and the limits bound the rate.
