@@ -25,6 +25,18 @@ const PLATFORM: Platform = Platform::Linux;
 
 pub type StoreChoice = fn() -> Result<SecretStoreChoice, UnknownSecretStore>;
 
+#[cfg(all(feature = "mas", feature = "preview-keychain"))]
+compile_error!("a store build (mas) never keeps secrets in the login keychain (preview-keychain)");
+
+#[cfg(feature = "mas")]
+const SYSTEM_STORE_CHOICE: StoreChoice = store_build_choice;
+
+#[cfg(all(not(feature = "mas"), not(feature = "preview-keychain")))]
+const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
+
+#[cfg(all(not(feature = "mas"), feature = "preview-keychain"))]
+const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_preferring_login_keychain;
+
 #[derive(Debug)]
 pub enum LaunchError {
     SecretStore(UnknownSecretStore),
@@ -71,17 +83,8 @@ fn store_build_choice() -> Result<SecretStoreChoice, UnknownSecretStore> {
 }
 
 impl Launcher {
-    #[cfg(not(feature = "mas"))]
     pub fn system() -> Launcher {
-        Launcher::new(
-            ClientDeps::system(),
-            SecretStoreChoice::from_env_in_debug_builds,
-        )
-    }
-
-    #[cfg(feature = "mas")]
-    pub fn system() -> Launcher {
-        Launcher::new(ClientDeps::system(), store_build_choice)
+        Launcher::new(ClientDeps::system(), SYSTEM_STORE_CHOICE)
     }
 
     pub fn new(deps: ClientDeps, choice: StoreChoice) -> Launcher {
@@ -99,31 +102,5 @@ impl Launcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use hail_core::secrets::SecretStoreChoice;
-
-    use super::{Launcher, StoreChoice};
-
-    #[cfg(feature = "mas")]
-    #[test]
-    fn the_store_build_always_asks_for_the_system_keychain() {
-        let choice = Launcher::system().choice;
-        assert!(std::ptr::fn_addr_eq(
-            choice,
-            super::store_build_choice as StoreChoice
-        ));
-        assert_eq!(choice(), Ok(SecretStoreChoice::Auto));
-    }
-
-    #[cfg(not(feature = "mas"))]
-    #[test]
-    fn the_system_launcher_reads_the_store_variable_only_in_debug_builds() {
-        let debug_only: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
-        let always: StoreChoice = SecretStoreChoice::from_env;
-        assert!(
-            !std::ptr::fn_addr_eq(debug_only, always),
-            "the two store choices must stay distinguishable"
-        );
-        assert!(std::ptr::fn_addr_eq(Launcher::system().choice, debug_only));
-    }
-}
+#[path = "launch_tests.rs"]
+mod tests;

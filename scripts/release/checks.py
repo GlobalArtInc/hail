@@ -10,6 +10,7 @@ from pathlib import Path
 import artifacts
 import entitlements
 import mas
+import preview
 import testflight_rules
 import workflow_rules
 from entitlements import ROOT, ReleaseError
@@ -120,10 +121,15 @@ def all_problems() -> list[str]:
         )
     except (OSError, ValueError, ReleaseError) as error:
         problems.append(f"mas entitlements: {error}")
-    conf = json.loads(artifacts.TAURI_CONF.read_text())
+    conf_text = artifacts.TAURI_CONF.read_text()
+    conf = json.loads(conf_text)
+    overlay_text = mas.OVERLAY.read_text()
     docs = DOCS.read_text() if DOCS.is_file() else ""
     problems.extend(tauri_conf_problems(conf, docs))
-    problems.extend(mas.overlay_problems(conf, json.loads(mas.OVERLAY.read_text())))
+    problems.extend(mas.overlay_problems(conf, json.loads(overlay_text)))
+    problems.extend(preview.tauri_conf_problems(conf_text))
+    problems.extend(preview.tauri_conf_problems(overlay_text))
+    problems.extend(preview.cargo_feature_problems(artifacts.CARGO_TOML.read_text()))
     scripts = {path.name: path.read_text() for path in sorted(SCRIPTS.glob("*.sh"))}
     problems.extend(workflow_rules.problems(WORKFLOW.read_text(), scripts))
     problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts, ci_name()))

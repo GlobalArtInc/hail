@@ -6,20 +6,32 @@ mode="${1:?$usage}"
 app="${2:?$usage}"
 out="${3:?$usage}"
 version="${4:?$usage}"
+here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hail-installers.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 case "$mode" in
   dry-run) ;;
-  release) : "${HAIL_KEYCHAIN:?}" "${HAIL_APP_IDENTITY:?}" "${HAIL_INSTALLER_IDENTITY:?}" ;;
+  release)
+    python3 "$here/release_tool.py" refuse-preview "$app"
+    : "${HAIL_KEYCHAIN:?}" "${HAIL_APP_IDENTITY:?}" "${HAIL_INSTALLER_IDENTITY:?}"
+    ;;
   *)
     echo "installers: unknown mode $mode" >&2
     exit 1
     ;;
 esac
 
-dmg="$out/Hail_${version}_universal.dmg"
-pkg="$out/Hail_${version}_universal.pkg"
+kind="$(python3 "$here/release_tool.py" build-kind "$app")"
+if [ "$kind" = preview ]; then
+  name=Hail-preview
+  suffix=-preview
+else
+  name=Hail
+  suffix=""
+fi
+dmg="$out/Hail_${version}_universal${suffix}.dmg"
+pkg="$out/Hail_${version}_universal${suffix}.pkg"
 for file in "$dmg" "$pkg"; do
   if [ -e "$file" ]; then
     echo "installers: $file already exists" >&2
@@ -28,13 +40,13 @@ for file in "$dmg" "$pkg"; do
 done
 
 mkdir "$work/dmg"
-ditto "$app" "$work/dmg/Hail.app"
+ditto "$app" "$work/dmg/$name.app"
 ln -s /Applications "$work/dmg/Applications"
 hdiutil create -volname Hail -srcfolder "$work/dmg" -fs HFS+ -format UDZO -ov "$work/Hail.dmg"
 mv "$work/Hail.dmg" "$dmg"
 
 mkdir "$work/root"
-ditto "$app" "$work/root/Hail.app"
+ditto "$app" "$work/root/$name.app"
 pkgbuild --analyze --root "$work/root" "$work/component.plist"
 plutil -replace 0.BundleIsRelocatable -bool NO "$work/component.plist"
 pkgbuild --root "$work/root" --component-plist "$work/component.plist" \
@@ -48,4 +60,4 @@ if [ "$mode" = release ]; then
 else
   productbuild --package "$work/component.pkg" "$pkg"
 fi
-echo "installers: $dmg and $pkg ($mode)"
+echo "installers: $dmg and $pkg ($mode, $kind build)"

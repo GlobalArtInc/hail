@@ -12,6 +12,7 @@ import { formatDecimal, formatUnit } from './format';
 
 interface CallSectionProps {
   readonly call: Call;
+  readonly partyName: string;
   readonly accountLabel: string;
   readonly stats: ReportedCallStats | null;
   readonly lossSeries: readonly number[];
@@ -142,6 +143,7 @@ function measured(
 
 export function CallSection({
   call,
+  partyName,
   accountLabel,
   stats,
   lossSeries,
@@ -158,9 +160,7 @@ export function CallSection({
     <>
       <div className="row">
         <div className="grow">
-          <h2 className="section-title">
-            {t('app.diag.call_with', { name: call.party.name ?? call.party.number })}
-          </h2>
+          <h2 className="section-title">{t('app.diag.call_with', { name: partyName })}</h2>
           <p className="hint">
             {formatDuration(call.elapsedSeconds, locale)} {'·'} {accountLabel}
           </p>

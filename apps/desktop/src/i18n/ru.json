@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail не может сохранить ваш вход на этом Mac",
   "app.secret_store.login_keychain.body": "Для разработки Hail хранит ваш вход в связке ключей для входа. macOS может снова запрашивать доступ после каждой пересборки.",
   "app.secret_store.login_keychain.title": "Используется связка ключей для разработки",
-  "app.secret_store.reason": "Причина: {reason}",
   "app.settings.accounts.add": "Добавить личный аккаунт",
   "app.settings.accounts.add.hint": "Любой провайдер SIP или АТС. Эти данные можно узнать у провайдера.",
   "app.settings.accounts.add_submit": "Добавить и зарегистрировать",

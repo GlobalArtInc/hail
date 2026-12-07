@@ -267,7 +267,10 @@ backend at start; callers show it (`hail-cli` in its JSON, the desktop app as a 
   an unknown status) stays in use, and its errors reach the caller on each call.
 - **`LoginKeychain` (development, macOS).** Only an explicit choice by the user:
   `hail-cli --secret-store login-keychain` or `HAIL_SECRET_STORE=login-keychain`; the desktop app reads
-  the variable only in debug builds (`cfg(debug_assertions)`) and release builds ignore it. The choice
+  the variable only in debug builds (`cfg(debug_assertions)`) and release builds ignore it. The one
+  exception is the owner's preview build (Cargo feature `preview-keychain`, off by default, never
+  released, refused by every signing and notarisation script; RELEASE.md section 9): it defaults to the
+  login keychain and reads the variable in every profile. The choice
   is taken from the user's input only, never in answer to an error. Items go to the file-based login
   keychain under a separate service, `dev.globalart.hail.dev`, so development items never mix with
   release ones and `security delete-generic-password -s dev.globalart.hail.dev`, repeated until it finds

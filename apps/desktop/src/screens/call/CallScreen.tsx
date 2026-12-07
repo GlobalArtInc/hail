@@ -1,6 +1,6 @@
 import { useState } from 'react';
+import { displayNumber, partyLabel, partyTitle } from '../../backend/party';
 import { useSnapshot } from '../../backend/react';
-import { displayNumber } from '../../backend/party';
 import type { QualityLevel } from '../../backend/types';
 import { Avatar, Banner, Chip, EmptyState, LiveRegion, QualityBars, Spinner } from '../../design';
 import { formatDuration } from '../../i18n';
@@ -13,7 +13,6 @@ import { DtmfPad } from './DtmfPad';
 import { LineCards } from './LineCards';
 import { TransferBars } from './TransferBars';
 import { TransferSheet } from './TransferSheet';
-import { partyName } from './callText';
 
 const QUALITY_KEYS: Readonly<Record<QualityLevel, TranslationKey>> = {
   good: 'app.quality.good',
@@ -78,7 +77,9 @@ export function CallScreen() {
       <TransferBars />
       <div className="call-focus">
         {keypadOpen ? null : <Avatar name={focused.party.name} size="lg" />}
-        <h2 className="call-name">{partyName(focused.party)}</h2>
+        <h2 className="call-name" title={partyTitle(focused.party)}>
+          {partyLabel(focused.party)}
+        </h2>
         <p className="call-sub">{t('app.call.via', { number, account: account?.label ?? '' })}</p>
         <p className="call-timer" role="timer">
           {ringing

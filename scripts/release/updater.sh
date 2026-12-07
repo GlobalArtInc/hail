@@ -9,6 +9,7 @@ prefix="${4:?$usage}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 : "${TAURI_SIGNING_PRIVATE_KEY:?}"
+python3 "$here/release_tool.py" refuse-preview "$app"
 unset TAURI_SIGNING_PRIVATE_KEY_PATH TAURI_PRIVATE_KEY TAURI_PRIVATE_KEY_PATH TAURI_PRIVATE_KEY_PASSWORD
 work="$(mktemp -d "${TMPDIR:-/tmp}/hail-updater.XXXXXX")"
 trap 'rm -rf "$work"' EXIT

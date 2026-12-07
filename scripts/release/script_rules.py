@@ -12,10 +12,13 @@ CONTENT_READER = re.compile(
     r"\b(?:cat|tee|base64|xxd|od|hexdump|openssl|strings|head|tail|less|more|dd|grep|sed|awk|cut|tr"
     r"|cp|mv|ditto|ln|tar|zip|curl|scp|rsync|python3?|perl|ruby|node)\b|<"
 )
+REFUSE_PREVIEW = 'python3 "$here/release_tool.py" refuse-preview'
 REQUIRED = {
     "verify.sh": (
         None,
         (
+            'if [ "$mode" = release ]; then',
+            f'  {REFUSE_PREVIEW} "$app"',
             'codesign --verify --deep --strict --verbose=2 "$app"',
             'hdiutil verify "$dmg"',
             'pkgutil --expand "$pkg" "$work/expanded"',
@@ -37,6 +40,7 @@ REQUIRED = {
     "sign-app.sh release": (
         "release",
         (
+            f'    {REFUSE_PREVIEW} "$app"',
             '    codesign --force --options runtime --timestamp --entitlements "$work/entitlements.plist" \\',
         ),
     ),
@@ -52,13 +56,20 @@ REQUIRED = {
     "notarize.sh": (
         None,
         (
+            f'    {REFUSE_PREVIEW} "$file"',
+            'python3 "$here/release_tool.py" decode-secret NOTARY_API_KEY_P8 "$work/key.p8"',
             'xcrun stapler staple "$file"',
             'xcrun stapler validate "$file"',
         ),
     ),
+    "installers.sh release": (
+        "release",
+        (f'    {REFUSE_PREVIEW} "$app"',),
+    ),
     "updater.sh": (
         None,
         (
+            f'{REFUSE_PREVIEW} "$app"',
             '(cd "$root/apps/desktop" && pnpm tauri signer sign --app-version "$version" "$archive" > /dev/null)',
             'python3 "$here/release_tool.py" minisign-files "$archive.sig" "$work"',
             'minisign -V -q -p "$work/updater.pub" -x "$work/updater.minisig" -m "$archive"',

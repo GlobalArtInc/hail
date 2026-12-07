@@ -49,7 +49,24 @@ fn features() -> Vec<String> {
 
 #[test]
 fn the_store_feature_is_off_by_default_and_pulls_in_nothing() {
-    assert_eq!(features(), ["default = []", "mas = []"]);
+    assert_eq!(
+        features(),
+        ["default = []", "mas = []", "preview-keychain = []"]
+    );
+}
+
+#[test]
+fn a_store_build_with_the_preview_keychain_does_not_compile() {
+    let launch = fs::read_to_string(root().join("src/launch.rs")).expect("launch.rs");
+    let lines: Vec<&str> = launch.lines().collect();
+    let guard = lines
+        .iter()
+        .position(|line| *line == r#"#[cfg(all(feature = "mas", feature = "preview-keychain"))]"#)
+        .expect("launch.rs refuses mas together with preview-keychain");
+    assert!(lines[guard + 1].starts_with("compile_error!("));
+    assert!(launch.contains(
+        "#[cfg(feature = \"mas\")]\nconst SYSTEM_STORE_CHOICE: StoreChoice = store_build_choice;\n"
+    ));
 }
 
 #[test]

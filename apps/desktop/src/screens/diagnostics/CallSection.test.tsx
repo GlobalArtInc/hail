@@ -34,6 +34,7 @@ function show(stats: ReportedCallStats, options: ShowOptions = {}) {
   return render(
     <CallSection
       call={makeCall('call-1', MARCUS, SALES_LINE_ID)}
+      partyName="Marcus Chen"
       accountLabel="Sales line"
       stats={stats}
       lossSeries={options.loss ?? []}

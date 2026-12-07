@@ -19,6 +19,7 @@ case "$mode" in
     codesign --force --options runtime --entitlements "$work/entitlements.plist" --sign - "$app"
     ;;
   release)
+    python3 "$here/release_tool.py" refuse-preview "$app"
     : "${HAIL_KEYCHAIN:?}" "${HAIL_TEAM_ID:?}" "${HAIL_APP_IDENTITY:?}" "${HAIL_PROFILE:?}"
     python3 "$here/release_tool.py" entitlements release "$work/entitlements.plist" --team-id "$HAIL_TEAM_ID"
     cp "$HAIL_PROFILE" "$app/Contents/embedded.provisionprofile"

@@ -1,5 +1,5 @@
 import { useActions, useSnapshot } from '../../backend/react';
-import { displayNumber } from '../../backend/party';
+import { displayNumber, partyTitle } from '../../backend/party';
 import type { IncomingCall } from '../../backend/types';
 import { Avatar, Button, DevBadge, Icon } from '../../design';
 import { useT } from '../../i18n/react';
@@ -43,10 +43,10 @@ function IncomingCard({ call, accountLabel, onCall, devMode }: IncomingCardProps
             <span>{t('app.incoming.to', { account: accountLabel })}</span>
             {devMode ? <DevBadge /> : null}
           </span>
-          <h2 className="incoming-name" id={`${call.id}-name`}>
+          <h2 className="incoming-name" id={`${call.id}-name`} title={partyTitle(call.party)}>
             {name}
           </h2>
-          <span className="incoming-num" id={`${call.id}-detail`}>
+          <span className="incoming-num" id={`${call.id}-detail`} title={call.party.number}>
             {detail}
           </span>
         </div>

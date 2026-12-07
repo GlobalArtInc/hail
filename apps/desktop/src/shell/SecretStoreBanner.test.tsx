@@ -40,7 +40,18 @@ describe('secret store banner', () => {
     renderWith('#/signin', EPHEMERAL, 'needs-sign-in');
     expect(screen.getByText("Hail can't keep your sign-in on this Mac")).toBeInTheDocument();
     expect(screen.getByText(/sign in again every time Hail starts/)).toBeInTheDocument();
-    expect(screen.getByText('Reason: missing_entitlement')).toBeInTheDocument();
+    const reason = screen.getByText(
+      'This build is not signed with a Developer ID and cannot use the Keychain.',
+    );
+    expect(reason).toHaveAttribute('title', 'missing_entitlement');
+    expect(screen.queryByText(/missing_entitlement/)).toBeNull();
+  });
+
+  it('explains an unknown reason in general words and keeps its code in the hint only', () => {
+    renderWith('#/signin', { ...EPHEMERAL, reason: 'brand_new_failure' }, 'needs-sign-in');
+    const general = screen.getByText('The system secret store is not available.');
+    expect(general).toHaveAttribute('title', 'brand_new_failure');
+    expect(screen.queryByText(/brand_new_failure/)).toBeNull();
   });
 
   it('treats a memory store like an ephemeral one without a reason', () => {

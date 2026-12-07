@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail ne može da zadrži vašu prijavu na ovom Mac-u",
   "app.secret_store.login_keychain.body": "Hail čuva vašu prijavu u Keychain-u prijave radi razvoja. macOS može ponovo da traži pristup posle svake izgradnje.",
   "app.secret_store.login_keychain.title": "Koristi se razvojni Keychain",
-  "app.secret_store.reason": "Razlog: {reason}",
   "app.settings.accounts.add": "Dodaj lični nalog",
   "app.settings.accounts.add.hint": "Bilo koji SIP provajder ili telefonska centrala. Podatke zatražite od svog provajdera.",
   "app.settings.accounts.add_submit": "Dodaj i registruj",

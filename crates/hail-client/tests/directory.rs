@@ -241,5 +241,5 @@ async fn search_text_stays_out_of_the_log() {
     client.shutdown().await;
     let log = String::from_utf8(captured().0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("directory page"), "{log}");
-    assert!(!log.contains("7731"), "{log}");
+    assert!(!log.contains("zq-marker"), "{log}");
 }

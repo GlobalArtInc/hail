@@ -6,8 +6,14 @@ mode="${1:?$usage}"
 app="${2:?$usage}"
 dmg="${3:?$usage}"
 pkg="${4:?$usage}"
+here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hail-verify.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+
+if [ "$mode" = release ]; then
+  python3 "$here/release_tool.py" refuse-preview "$app"
+fi
+kind="$(python3 "$here/release_tool.py" build-kind "$app")"
 
 codesign --verify --deep --strict --verbose=2 "$app"
 hdiutil verify "$dmg"
@@ -21,6 +27,9 @@ fi
 case "$mode" in
   dry-run)
     echo "verify: dry run, the bundle is ad-hoc signed; Gatekeeper and notarisation checks skipped"
+    if [ "$kind" = preview ]; then
+      echo "verify: PREVIEW build, secrets default to the login keychain; not for release"
+    fi
     ;;
   release)
     spctl --assess --type execute --verbose=4 "$app"
@@ -37,4 +46,4 @@ case "$mode" in
     exit 1
     ;;
 esac
-echo "verify: $mode checks passed"
+echo "verify: $mode checks passed ($kind build)"

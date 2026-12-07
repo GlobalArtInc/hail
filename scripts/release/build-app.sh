@@ -3,16 +3,36 @@ set -euo pipefail
 
 out="${1:?usage: build-app.sh <output directory>}"
 target="${HAIL_RELEASE_TARGET:-universal-apple-darwin}"
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
 tauri_dir="$root/apps/desktop/src-tauri"
 
-if [ -e "$out/Hail.app" ]; then
-  echo "build-app: $out/Hail.app already exists" >&2
+case "${HAIL_PREVIEW_KEYCHAIN:-}" in
+  "" | 0)
+    kind=release
+    name=Hail.app
+    ;;
+  1)
+    kind=preview
+    name=Hail-preview.app
+    ;;
+  *)
+    echo "build-app: HAIL_PREVIEW_KEYCHAIN must be 1, 0 or unset" >&2
+    exit 1
+    ;;
+esac
+
+if [ -e "$out/$name" ]; then
+  echo "build-app: $out/$name already exists" >&2
   exit 1
 fi
 mkdir -p "$out"
 
-(cd "$root/apps/desktop" && pnpm tauri build --ci --no-sign --bundles app --target "$target")
+build=(pnpm tauri build --ci --no-sign --bundles app --target "$target")
+if [ "$kind" = preview ]; then
+  build+=(--features preview-keychain)
+fi
+(cd "$root/apps/desktop" && "${build[@]}")
 
 target_dir="$(cd "$tauri_dir" && cargo metadata --format-version 1 --no-deps --locked \
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
@@ -21,5 +41,15 @@ if [ ! -d "$app" ]; then
   echo "build-app: no bundle at $app" >&2
   exit 1
 fi
-ditto "$app" "$out/Hail.app"
-echo "build-app: $out/Hail.app ($target)"
+ditto "$app" "$out/$name"
+built="$(python3 "$here/release_tool.py" build-kind "$out/$name")"
+if [ "$built" != "$kind" ]; then
+  rm -rf "${out:?}/$name"
+  echo "build-app: asked for a $kind build but the bundle is a $built build; removed it" >&2
+  exit 1
+fi
+if [ "$kind" = preview ]; then
+  echo "build-app: $out/$name ($target) is a PREVIEW build: secrets default to the login keychain; not for release"
+else
+  echo "build-app: $out/$name ($target)"
+fi

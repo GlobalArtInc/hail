@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail ne peut pas conserver votre connexion sur ce Mac",
   "app.secret_store.login_keychain.body": "Hail conserve votre connexion dans le trousseau de session pour le développement. macOS peut redemander l'accès après chaque recompilation.",
   "app.secret_store.login_keychain.title": "Trousseau de développement utilisé",
-  "app.secret_store.reason": "Raison : {reason}",
   "app.settings.accounts.add": "Ajouter un compte personnel",
   "app.settings.accounts.add.hint": "Tout fournisseur SIP ou PABX. Demandez ces informations à votre fournisseur.",
   "app.settings.accounts.add_submit": "Ajouter et enregistrer",

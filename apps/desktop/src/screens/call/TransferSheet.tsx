@@ -1,12 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
-import { matchesQuery, partyFromContact, partyFromNumber } from '../../backend/party';
+import { matchesQuery, partyFromContact, partyFromNumber, partyLabel } from '../../backend/party';
 import type { Call, Contact, Party } from '../../backend/types';
 import { Button, Highlight, Icon, ListRow, SearchField, Sheet } from '../../design';
 import { useT } from '../../i18n/react';
 import { useActionGuard } from '../useActionGuard';
-import { partyName } from './callText';
 
 interface TransferSheetProps {
   readonly call: Call;
@@ -83,7 +82,7 @@ export function TransferSheet({ call, onClose }: TransferSheetProps) {
 
   return (
     <Sheet
-      title={t('app.transfer.title', { name: partyName(call.party) })}
+      title={t('app.transfer.title', { name: partyLabel(call.party) })}
       description={t('app.transfer.subtitle')}
       onClose={onClose}
       onSubmit={talkFirst}
