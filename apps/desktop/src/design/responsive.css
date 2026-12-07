@@ -178,7 +178,7 @@
 @container pane (max-width: 659px) {
   .dial {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
+    grid-auto-rows: auto;
     align-content: start;
     gap: var(--space-4);
     height: auto;
@@ -186,9 +186,18 @@
     padding: var(--space-4);
   }
 
+  .dial-left {
+    display: contents;
+  }
+
   .dial > :last-child {
     justify-self: center;
+    order: 1;
     padding-bottom: var(--space-2);
+  }
+
+  .dial .suggest {
+    order: 2;
   }
 
   .lines {

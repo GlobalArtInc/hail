@@ -50,6 +50,13 @@ describe('responsive layout rules', () => {
     expect(bodyOf('.pane')).toContain('container-type: inline-size');
   });
 
+  it('lifts the keypad above the suggestions in the narrow pane', () => {
+    const narrow = containerBody('pane (max-width: 659px)');
+    expect(narrow).toMatch(/\.dial-left \{\s*display: contents;/);
+    expect(narrow).toMatch(/\.dial > :last-child \{[^}]*order: 1;/);
+    expect(narrow).toMatch(/\.dial \.suggest \{\s*order: 2;/);
+  });
+
   it('never sets the number field below the minimum data size', () => {
     for (const query of ['dial-number (max-width: 359px)', 'dial-number (max-width: 299px)']) {
       expect(containerBody(query)).toMatch(/font-size: var\(--text-title-[12]\)/);
