@@ -83,6 +83,23 @@ describe('diagnostics over the Tauri bridge', () => {
     expect(backend.getSnapshot().error).toBeNull();
   });
 
+  it('forgets the previous saved file when a new export starts', async () => {
+    bridge.invoke.mockResolvedValueOnce(SAVED);
+    const backend = await exported();
+    bridge.invoke.mockRejectedValueOnce('already_exists');
+
+    backend.actions.exportDiagnostics();
+    expect(backend.getSnapshot().diagnostics).toMatchObject({
+      exportStatus: 'running',
+      lastExport: null,
+    });
+    await vi.waitFor(() => {
+      expect(backend.getSnapshot().diagnostics.exportStatus).toBe('already-exists');
+    });
+
+    expect(backend.getSnapshot().diagnostics.lastExport).toBeNull();
+  });
+
   it('refuses an answer that carries more than the summary', async () => {
     bridge.invoke.mockResolvedValue({ ...SAVED, path: '/Users/someone/Desktop/hail.tar' });
     const backend = await exported();

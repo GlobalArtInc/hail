@@ -206,7 +206,7 @@ export class TauriBackend implements HailBackend {
     if (this.snapshot.diagnostics.exportStatus === 'running') {
       return;
     }
-    this.commitDiagnostics({ exportStatus: 'running' });
+    this.commitDiagnostics({ exportStatus: 'running', lastExport: null });
     this.commitDiagnostics(await exportDiagnostics());
   }
 
