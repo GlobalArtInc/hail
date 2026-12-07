@@ -65,6 +65,10 @@ export interface CallTransferArgs {
   readonly target: string;
 }
 
+export interface CallTransferRequestArgs {
+  readonly transferId: string;
+}
+
 export interface CallConsultArgs {
   readonly callId: string;
   readonly accountId: string;

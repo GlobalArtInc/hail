@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import { useActions, useSnapshot } from '../backend/react';
+import { useSnapshot } from '../backend/react';
 import { DevBanner, Icon, IconButton, StatusDot } from '../design';
 import { useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
 import type { RouteName } from '../router/route';
+import { DoNotDisturb } from './DoNotDisturb';
 import { Sidebar } from './Sidebar';
 import { StatusBanners } from './StatusBanners';
 import { RevokedSheet } from './RevokedSheet';
@@ -23,21 +24,11 @@ interface MainFrameProps {
 export function MainFrame({ route, title, toolbar, children, paneClass }: MainFrameProps) {
   const t = useT();
   const snapshot = useSnapshot();
-  const actions = useActions();
   const navigate = useNavigate();
   const compact = useCompact();
   const staged = useStagedSections();
   const registered = snapshot.accounts.filter((account) => account.status === 'registered').length;
-  const dnd = (
-    <IconButton
-      icon="bell-off"
-      label={t('app.dnd')}
-      aria-pressed={snapshot.settings.doNotDisturb}
-      onClick={() => {
-        actions.setDoNotDisturb(!snapshot.settings.doNotDisturb);
-      }}
-    />
-  );
+  const dnd = <DoNotDisturb />;
   const paneClassName = `pane${paneClass === undefined ? '' : ` ${paneClass}`}`;
 
   return (

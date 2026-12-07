@@ -12,6 +12,7 @@ import { IncomingStack } from './screens/incoming/IncomingStack';
 import { IncomingWindow } from './screens/incoming/IncomingWindow';
 import { Dialer } from './screens/main/Dialer';
 import { Directory } from './screens/main/Directory';
+import { DialPrefillProvider } from './screens/main/prefill';
 import { Favourites } from './screens/main/Favourites';
 import { Recents } from './screens/main/Recents';
 import { Voicemail } from './screens/main/Voicemail';
@@ -147,7 +148,9 @@ function Routes() {
   const showSignIn = route === 'signin' || (signingIn && !OPEN_ROUTES.includes(route));
   return (
     <div className="app">
-      <Screen route={showSignIn ? 'signin' : route} />
+      <DialPrefillProvider active={!showSignIn}>
+        <Screen route={showSignIn ? 'signin' : route} />
+      </DialPrefillProvider>
       {backend.kind === 'mock' && !showSignIn ? (
         <div className="incoming-overlay">
           <IncomingStack />

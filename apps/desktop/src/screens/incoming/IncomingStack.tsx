@@ -1,7 +1,9 @@
 import { useActions, useSnapshot } from '../../backend/react';
+import { displayNumber } from '../../backend/party';
 import type { IncomingCall } from '../../backend/types';
 import { Avatar, Button, DevBadge, Icon } from '../../design';
 import { useT } from '../../i18n/react';
+import { useActionGuard } from '../useActionGuard';
 
 interface IncomingCardProps {
   readonly call: IncomingCall;
@@ -10,15 +12,21 @@ interface IncomingCardProps {
   readonly devMode: boolean;
 }
 
+interface IncomingStackProps {
+  readonly standalone?: boolean | undefined;
+}
+
 function IncomingCard({ call, accountLabel, onCall, devMode }: IncomingCardProps) {
   const t = useT();
   const actions = useActions();
-  const name = call.party.name ?? call.party.number;
+  const guard = useActionGuard(call.id);
+  const number = displayNumber(call.party.number);
+  const name = call.party.name ?? number;
   const detail =
     call.party.name === null
       ? t('app.incoming.unknown')
       : call.party.extension === null
-        ? call.party.number
+        ? number
         : t('app.directory.ext', { ext: call.party.extension });
   return (
     <section
@@ -47,8 +55,11 @@ function IncomingCard({ call, accountLabel, onCall, devMode }: IncomingCardProps
         <Button
           variant="danger"
           icon="phone-off"
+          disabled={guard.busy}
           onClick={() => {
-            actions.decline(call.id);
+            guard.run(() => {
+              actions.decline(call.id);
+            });
           }}
         >
           {t('app.incoming.decline')}
@@ -56,8 +67,11 @@ function IncomingCard({ call, accountLabel, onCall, devMode }: IncomingCardProps
         <Button
           variant="success"
           icon={onCall ? 'pause' : 'phone'}
+          disabled={guard.busy}
           onClick={() => {
-            actions.answer(call.id);
+            guard.run(() => {
+              actions.answer(call.id);
+            });
           }}
         >
           {onCall ? t('app.incoming.hold_answer') : t('app.incoming.answer')}
@@ -67,21 +81,24 @@ function IncomingCard({ call, accountLabel, onCall, devMode }: IncomingCardProps
   );
 }
 
-export function IncomingStack() {
+export function IncomingStack({ standalone = false }: IncomingStackProps) {
+  const t = useT();
   const snapshot = useSnapshot();
   if (snapshot.incoming.length === 0) {
     return null;
   }
   return (
-    <div className="incoming-stack">
+    <div className="incoming-stack" role="group" aria-label={t('app.incoming.list')}>
       {snapshot.incoming.map((call) => (
         <IncomingCard
           key={call.id}
           call={call}
           accountLabel={
-            snapshot.accounts.find((account) => account.id === call.accountId)?.label ?? ''
+            call.accountLabel ??
+            snapshot.accounts.find((account) => account.id === call.accountId)?.label ??
+            ''
           }
-          onCall={snapshot.calls.length > 0}
+          onCall={snapshot.calls.length > 0 || (standalone && call.waiting === true)}
           devMode={snapshot.devMode}
         />
       ))}

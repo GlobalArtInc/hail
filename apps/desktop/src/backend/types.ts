@@ -18,6 +18,8 @@ export type QualityLevel = 'good' | 'fair' | 'poor';
 export type CallDirection = 'incoming' | 'outgoing';
 export type CallOutcome = 'answered' | 'missed' | 'no-answer' | 'rejected';
 export type CallPhase = 'ringing' | 'talking' | 'held' | 'consult-waiting';
+export type TransferKind = 'none' | 'blind' | 'consulting' | 'attended';
+export type TransferStage = 'requested' | 'trying' | 'ringing' | 'succeeded';
 export type DirectoryStatus = 'ready' | 'loading' | 'error';
 export type AudioPermission = 'granted' | 'denied';
 export type AudioTest = 'idle' | 'tone' | 'ring';
@@ -152,12 +154,28 @@ export interface DirectorySupersededResult {
 export type DirectorySearchResult =
   DirectoryPageResult | DirectoryWaitResult | DirectorySupersededResult;
 
+export interface CallTransfer {
+  readonly kind: TransferKind;
+  readonly stage: TransferStage | null;
+}
+
+export interface TransferRequest {
+  readonly id: string;
+  readonly target: string;
+}
+
 export interface Call {
   readonly id: string;
+  readonly line: number;
   readonly party: Party;
   readonly accountId: string;
   readonly direction: CallDirection;
   readonly phase: CallPhase;
+  readonly holdPending: boolean;
+  readonly remoteHold: boolean;
+  readonly ending: boolean;
+  readonly transfer: CallTransfer;
+  readonly transferRequest: TransferRequest | null;
   readonly elapsedSeconds: number;
   readonly heldSeconds: number;
   readonly muted: boolean;
@@ -343,7 +361,8 @@ export type BackendErrorCode =
   | 'not-available'
   | 'invalid-account'
   | 'personal-accounts-off'
-  | 'account-unavailable';
+  | 'account-unavailable'
+  | 'invalid-target';
 
 export interface BackendError {
   readonly code: BackendErrorCode;
@@ -412,6 +431,8 @@ export interface BackendActions {
   transferTalkFirst: (callId: string, target: Party) => void;
   completeTransfer: () => void;
   cancelTransfer: () => void;
+  acceptTransferRequest: (transferId: string) => void;
+  rejectTransferRequest: (transferId: string) => void;
   toggleFavourite: (contactId: string) => void;
   clearHistory: () => void;
   retryDirectory: () => void;

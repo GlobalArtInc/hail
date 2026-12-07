@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ErrorBanner } from '../../shell/ErrorBanner';
 import { IncomingStack } from './IncomingStack';
 
 export function IncomingWindow() {
@@ -10,7 +11,8 @@ export function IncomingWindow() {
   }, []);
   return (
     <div className="incoming-window">
-      <IncomingStack />
+      <ErrorBanner />
+      <IncomingStack standalone />
     </div>
   );
 }

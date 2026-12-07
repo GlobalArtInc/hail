@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
+  DIALER_PREFILL_EVENT_NAME,
   DIALER_TAKE_PREFILL_COMMAND,
   TRAY_SET_STATE_COMMAND,
   WINDOW_HIDE_INCOMING_COMMAND,
@@ -58,4 +60,10 @@ export async function takeDialPrefill(): Promise<PrefillResult> {
   }
   const prefill = parseDialPrefill(taken);
   return prefill === null ? { ok: false, code: 'failed' } : { ok: true, prefill };
+}
+
+export async function onDialPrefill(hint: () => void): Promise<() => void> {
+  return listen<unknown>(DIALER_PREFILL_EVENT_NAME, () => {
+    hint();
+  });
 }

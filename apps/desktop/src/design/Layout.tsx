@@ -59,6 +59,7 @@ interface LevelMeterProps {
 interface KeypadKeyProps {
   readonly digit: string;
   readonly letters: string;
+  readonly disabled?: boolean | undefined;
   readonly onPress: (digit: string) => void;
 }
 
@@ -250,11 +251,12 @@ export function LevelMeter({ label, percent, segments = 16 }: LevelMeterProps) {
   );
 }
 
-export function KeypadKey({ digit, letters, onPress }: KeypadKeyProps) {
+export function KeypadKey({ digit, letters, disabled, onPress }: KeypadKeyProps) {
   return (
     <button
       type="button"
       className="key"
+      disabled={disabled}
       onClick={() => {
         onPress(digit);
       }}
