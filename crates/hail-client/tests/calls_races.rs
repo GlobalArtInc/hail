@@ -243,3 +243,20 @@ async fn an_engine_mute_report_waits_for_the_mute_in_flight() {
     assert_eq!(muted, Ok(json!(null)));
     assert!(call(&phone.current().await, &id).unwrap().muted);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_left_incoming_is_answered_once_and_no_longer_declined() {
+    let mut phone = Phone::start().await;
+    let id = phone.ring(7, "sip:300@pbx.example").await;
+    assert_eq!(phone.on("call_answer", &id).await, Ok(json!(null)));
+    assert_eq!(phone.on("call_answer", &id).await, Ok(json!(null)));
+    assert_eq!(phone.on("call_decline", &id).await, Err(ErrorCode::Refused));
+    phone.state(7, EngineCallState::Established);
+    phone
+        .wait(|state| call(state, &id).is_some_and(|call| call.phase == CallPhaseWire::Established))
+        .await;
+    for cmd in ["call_answer", "call_decline"] {
+        assert_eq!(phone.on(cmd, &id).await, Err(ErrorCode::Refused), "{cmd}");
+    }
+    assert_eq!(phone.ops(), [CallOp::Answer(EngineCall::new(7))]);
+}
