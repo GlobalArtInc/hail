@@ -1,0 +1,43 @@
+{
+  "rev": 15,
+  "slice": "signIn",
+  "type": "slice",
+  "value": {
+    "address": "alice@example.org",
+    "busy": true,
+    "challenge": {
+      "error": null,
+      "fields": [
+        {
+          "kind": "text",
+          "label": "Email",
+          "name": "username",
+          "options": null,
+          "required": true
+        },
+        {
+          "kind": "secret",
+          "label": "Password",
+          "name": "password",
+          "options": null,
+          "required": true
+        }
+      ],
+      "message": "Enter the code from your app",
+      "stepId": "step-2"
+    },
+    "domain": "hail.example.org",
+    "failure": "unavailable",
+    "methods": [
+      {
+        "id": "password",
+        "kind": "challenge",
+        "label": "Password"
+      }
+    ],
+    "organisation": "Example Org",
+    "requiredVersion": null,
+    "retryAfterSecs": 42,
+    "step": "challenge"
+  }
+}

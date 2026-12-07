@@ -7,6 +7,7 @@ use hail_proto::discovery::Issuer;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::task::Id;
+use tokio::time::Instant;
 
 use super::signin::{Challenge, Lockout, Outcome, Phase, methods};
 use super::signin_view::{discovery_failure, signin_failure};
@@ -16,7 +17,8 @@ use crate::session;
 use crate::wire::SignInFailure;
 
 const DEFAULT_RETRY: Duration = Duration::from_secs(10);
-const MAX_RETRY: Duration = Duration::from_secs(300);
+pub(super) const MAX_RETRY_SECS: u32 = 300;
+const MAX_RETRY: Duration = Duration::from_secs(MAX_RETRY_SECS as u64);
 
 enum Next {
     Now(Result<Value, ErrorCode>),
@@ -102,7 +104,7 @@ impl Actor {
             && challenge
                 .lockout
                 .as_ref()
-                .is_some_and(|lockout| lockout.0.id() == id)
+                .is_some_and(|lockout| lockout.task.id() == id)
         {
             challenge.lockout = None;
         }
@@ -199,11 +201,12 @@ impl Actor {
     }
 
     fn lock_for(&mut self, retry_after: Option<Duration>) -> Lockout {
-        let wait = retry_after.unwrap_or(DEFAULT_RETRY).min(MAX_RETRY);
-        Lockout(self.work.spawn(async move {
-            tokio::time::sleep(wait).await;
+        let until = Instant::now() + retry_after.unwrap_or(DEFAULT_RETRY).min(MAX_RETRY);
+        let task = self.work.spawn(async move {
+            tokio::time::sleep_until(until).await;
             Work::Unlocked
-        }))
+        });
+        Lockout { task, until }
     }
 
     fn signed_in(&mut self, address: String, server: Server, session: Session) -> Next {

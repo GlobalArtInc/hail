@@ -6,7 +6,9 @@ use hail_client::ErrorCode;
 use hail_client::wire::{Message, Slice};
 use serde_json::Value;
 
-use support::sample::{accounts, challenge_sign_in, first_run_state, sample_state};
+use support::sample::{
+    accounts, challenge_sign_in, first_run_state, locked_sign_in, sample_state, timed_out_sign_in,
+};
 
 const CODES: [ErrorCode; 11] = [
     ErrorCode::Failed,
@@ -51,6 +53,20 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             json(Message::Slice {
                 rev: 14,
                 slice: Box::new(Slice::SignIn(challenge_sign_in())),
+            }),
+        ),
+        (
+            "slice-sign-in-locked.json",
+            json(Message::Slice {
+                rev: 15,
+                slice: Box::new(Slice::SignIn(locked_sign_in())),
+            }),
+        ),
+        (
+            "slice-sign-in-timed-out.json",
+            json(Message::Slice {
+                rev: 16,
+                slice: Box::new(Slice::SignIn(timed_out_sign_in())),
             }),
         ),
         ("error-codes.json", serde_json::to_value(CODES).unwrap()),

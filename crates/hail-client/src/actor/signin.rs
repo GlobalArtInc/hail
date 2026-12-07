@@ -8,6 +8,7 @@ use hail_core::auth::{
 use hail_proto::Secret;
 use serde_json::Value;
 use tokio::task::{AbortHandle, Id};
+use tokio::time::Instant;
 
 use super::signin_view::{browser_url_allowed, signin_failure};
 use super::{Actor, Reply, SessionState, Work};
@@ -19,11 +20,14 @@ const MAX_ADDRESS_BYTES: usize = 512;
 const MAX_VALUES: usize = 16;
 const MAX_VALUE_BYTES: usize = 1024;
 
-pub(super) struct Lockout(pub(super) AbortHandle);
+pub(super) struct Lockout {
+    pub(super) task: AbortHandle,
+    pub(super) until: Instant,
+}
 
 impl Drop for Lockout {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
 }
 
@@ -98,6 +102,13 @@ impl Flow {
     pub(super) fn busy(&self) -> bool {
         self.running.is_some()
             || matches!(&self.phase, Phase::Challenge(challenge) if challenge.lockout.is_some())
+    }
+
+    pub(super) fn locked_until(&self) -> Option<Instant> {
+        match &self.phase {
+            Phase::Challenge(challenge) => challenge.lockout.as_ref().map(|lockout| lockout.until),
+            _ => None,
+        }
     }
 
     pub(super) fn in_provisioning(&self) -> bool {
