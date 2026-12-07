@@ -2435,7 +2435,7 @@ Packages:
 - crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
-- crate serde_json 1.0.154
+- crate serde_json 1.0.157
 - crate serde_urlencoded 0.7.1; authors: Anthony Ramine
 - crate syn 2.0.119; authors: David Tolnay
 - crate syn 3.0.10; authors: David Tolnay
@@ -9764,7 +9764,7 @@ Packages:
 - crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
-- crate serde_json 1.0.154
+- crate serde_json 1.0.157
 - crate syn 2.0.119; authors: David Tolnay
 - crate syn 3.0.10; authors: David Tolnay
 - crate thiserror 2.0.21; authors: David Tolnay

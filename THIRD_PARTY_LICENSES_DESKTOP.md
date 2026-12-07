@@ -3690,7 +3690,7 @@ Packages:
 - crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.29.1; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
-- crate serde_json 1.0.154
+- crate serde_json 1.0.157
 - crate serde_repr 0.1.21; authors: David Tolnay
 - crate serde_urlencoded 0.7.1; authors: Anthony Ramine
 - crate syn 2.0.119; authors: David Tolnay
@@ -13909,7 +13909,7 @@ Packages:
 - crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.29.1; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
-- crate serde_json 1.0.154
+- crate serde_json 1.0.157
 - crate serde_repr 0.1.21; authors: David Tolnay
 - crate servo_arc 0.5.0; authors: The Servo Project Developers
 - crate syn 2.0.119; authors: David Tolnay
