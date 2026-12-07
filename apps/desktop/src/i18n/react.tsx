@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { createTranslate, resolveLocale } from './index';
 import type { Locale, LocalePreference, Translate } from './index';
@@ -20,6 +20,9 @@ export function I18nProvider({ preference, children }: I18nProviderProps) {
     const locale = resolveLocale(preference, navigator.languages);
     return { locale, t: createTranslate(locale) };
   }, [preference]);
+  useEffect(() => {
+    document.documentElement.lang = value.locale;
+  }, [value.locale]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
