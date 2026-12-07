@@ -19,6 +19,7 @@ import {
   makeCall,
   makeIncoming,
 } from './fixtures';
+import { callLong, incomingLong, longText } from './longText';
 
 export type ScenarioBuilder = (base: AppSnapshot) => AppSnapshot;
 
@@ -130,6 +131,9 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     contacts: base.contacts.map((entry) => ({ ...entry, favourite: false })),
   }),
   full: (base) => ({ ...base, contacts: CONTACTS, accounts: DEFAULT_ACCOUNTS }),
+  'long-text': longText,
+  'call-long': callLong,
+  'incoming-long': incomingLong,
   'about-current': (base) => ({ ...base, update: UPDATE }),
   'about-checking': (base) => ({ ...base, update: { ...UPDATE, status: 'checking' } }),
   'about-available': (base) => ({
