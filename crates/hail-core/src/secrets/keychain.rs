@@ -85,7 +85,11 @@ pub(crate) fn login() -> Arc<dyn SecretStore> {
 }
 
 fn data_protection_store() -> KeychainStore {
-    KeychainStore::new(SERVICE, Location::DataProtection).in_group(own_access_group())
+    data_protection_store_in(own_access_group)
+}
+
+fn data_protection_store_in(group: impl FnOnce() -> Option<String>) -> KeychainStore {
+    KeychainStore::new(SERVICE, Location::DataProtection).in_group(group())
 }
 
 fn login_store() -> KeychainStore {

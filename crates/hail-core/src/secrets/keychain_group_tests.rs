@@ -29,7 +29,7 @@ fn queries(store: &KeychainStore) -> Vec<Vec<(CFString, CFType)>> {
 
 #[test]
 fn every_data_protection_query_names_the_access_group_of_the_signature() {
-    let store = data_protection_store().in_group(Some(GROUP.to_owned()));
+    let store = data_protection_store_in(|| Some(GROUP.to_owned()));
     for pairs in queries(&store) {
         assert_eq!(group_in(&pairs), Some(CFString::new(GROUP).into_CFType()));
     }
@@ -39,6 +39,7 @@ fn every_data_protection_query_names_the_access_group_of_the_signature() {
 fn without_the_entitlement_or_outside_the_data_protection_keychain_no_group_is_named() {
     for store in [
         data_protection_store(),
+        data_protection_store_in(|| None),
         login_store().in_group(Some(GROUP.to_owned())),
     ] {
         for pairs in queries(&store) {
