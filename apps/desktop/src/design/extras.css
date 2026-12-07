@@ -607,3 +607,21 @@ html.incoming-route body {
     text-align: left;
   }
 }
+
+.metric strong.metric-missing {
+  color: var(--color-text-2);
+  font-size: var(--text-data);
+  font-weight: var(--weight-regular);
+}
+
+@media (max-width: 640px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

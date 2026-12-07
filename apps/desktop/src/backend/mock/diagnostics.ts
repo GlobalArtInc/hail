@@ -1,4 +1,10 @@
-import type { AppSnapshot, CallStats, DiagnosticsState, QualityLevel } from '../types';
+import type {
+  AppSnapshot,
+  CallStats,
+  DiagnosticsState,
+  QualityLevel,
+  ReportedCallStats,
+} from '../types';
 
 const SERIES_LENGTH = 60;
 const RENEW_MINUTES: readonly number[] = [52, 31, 9];
@@ -61,6 +67,24 @@ function callStats(snapshot: AppSnapshot, tick: number): CallStats | null {
   };
 }
 
+function reported(stats: CallStats): ReportedCallStats {
+  return {
+    codec: stats.codec,
+    packetsSent: null,
+    packetsReceived: null,
+    packetsLost: null,
+    lossPercent: stats.lossPercent,
+    jitterMs: stats.jitterMs,
+    rttMs: stats.rttMs,
+    mos: stats.mos,
+    path: stats.path,
+    signalling: 'tls',
+    mediaEncryption: 'sdes-srtp',
+    localAddress: stats.localAddress,
+    remoteAddress: stats.remoteAddress,
+  };
+}
+
 export function deriveDiagnostics(snapshot: AppSnapshot, tick: number): DiagnosticsState {
   const stats = callStats(snapshot, tick);
   const call = snapshot.calls.find((entry) => entry.id === snapshot.focusedCallId);
@@ -68,6 +92,7 @@ export function deriveDiagnostics(snapshot: AppSnapshot, tick: number): Diagnost
   return {
     ...snapshot.diagnostics,
     call: stats,
+    reported: stats === null || call === undefined ? {} : { [call.id]: reported(stats) },
     registrations: snapshot.accounts.map((account, index) => ({
       accountId: account.id,
       label: account.label,
