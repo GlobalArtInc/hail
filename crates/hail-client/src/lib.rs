@@ -14,8 +14,8 @@ pub use config::{ClientConfig, ClientDeps, OpenAudio, OpenSecretStore};
 pub use error::{ErrorCode, StartError};
 pub use request::{
     AccountRef, AudioRoleArg, AudioSelect, CallConsultStart, CallDial, CallDtmf, CallRef,
-    CallSetMute, CallTransferBlind, DirectorySearch, HistoryPage, ManualInput, ManualUpdate,
-    Request, SigninAnswer, SigninChooseMethod, SigninDiscover, Toggle, TransferRef,
+    CallSetMute, CallTransferBlind, DirectorySearch, ExportTarget, HistoryPage, ManualInput,
+    ManualUpdate, Request, SigninAnswer, SigninChooseMethod, SigninDiscover, Toggle, TransferRef,
 };
 pub use secret_text::SecretText;
 pub use session::SESSION_ISSUER_SETTING;

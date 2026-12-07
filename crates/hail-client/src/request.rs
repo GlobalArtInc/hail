@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use hail_core::accounts::ManualAccountInput;
 use hail_proto::profile::{Srtp, Transport};
@@ -51,6 +52,8 @@ pub enum Request {
     DiagnosticsSetTrace(Toggle),
     #[serde(deserialize_with = "no_args")]
     DiagnosticsExport,
+    #[serde(skip)]
+    DiagnosticsExportTo(ExportTarget),
     HistoryPage(HistoryPage),
     HistoryDelete(AccountRef),
     #[serde(deserialize_with = "no_args")]
@@ -225,6 +228,21 @@ pub struct AudioSelect {
     pub device: String,
 }
 
+#[derive(Debug)]
+pub struct ExportTarget {
+    pub(crate) path: PathBuf,
+    pub(crate) app_version: String,
+}
+
+impl ExportTarget {
+    pub fn new(path: PathBuf, app_version: impl Into<String>) -> ExportTarget {
+        ExportTarget {
+            path,
+            app_version: app_version.into(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryPage {
@@ -296,6 +314,20 @@ mod tests {
             let refused =
                 serde_json::from_value::<Request>(json!({ "cmd": "accounts_retry", "args": args }));
             assert!(refused.is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn an_export_destination_never_comes_from_the_caller() {
+        for request in [
+            json!({ "cmd": "diagnostics_export_to", "args": { "path": "/tmp/x.tar" } }),
+            json!({ "cmd": "diagnostics_export", "args": { "path": "/tmp/x.tar" } }),
+            json!({ "cmd": "DiagnosticsExportTo", "args": ["/tmp/x.tar", "1"] }),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(request.clone()).is_err(),
+                "{request}"
+            );
         }
     }
 

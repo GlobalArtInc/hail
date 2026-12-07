@@ -1,5 +1,8 @@
 mod convert;
 mod dispatch;
+mod export;
+#[cfg(test)]
+mod export_tests;
 mod publish;
 mod restore;
 mod session_end;

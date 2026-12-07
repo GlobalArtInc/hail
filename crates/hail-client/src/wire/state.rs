@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use hail_proto::profile::{Srtp, Transport};
 use serde::Serialize;
 
+use crate::wire::diagnostics::CallStatsWire;
 use crate::wire::signin::SignInWire;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -161,10 +162,7 @@ pub struct TraceWire {
     pub expires_at_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum CallStatsWire {}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DiagnosticsWire {
     pub trace: TraceWire,
     pub stats: BTreeMap<String, CallStatsWire>,
