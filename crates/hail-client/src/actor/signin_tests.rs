@@ -6,14 +6,20 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use hail_core::auth::{ChallengeProgress, SecretKey, SecretKind, SecretStore, Session};
+use hail_core::auth::{
+    ChallengeProgress, SecretKey, SecretKind, SecretStore, SecretStoreError, Session,
+};
+use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use super::session_end::end_signed_in;
 use super::signin::Outcome;
 use super::tests::{Harness, WAIT};
 use super::{SessionState, Work};
+use crate::error::ErrorCode;
+use crate::session::{self, Stored};
 use crate::wire::ServerWire;
 
 struct Fake {
@@ -117,5 +123,56 @@ async fn a_cancelled_sign_in_that_finished_is_signed_out_unless_a_session_runs()
     assert!(matches!(joined, Ok(Work::Ended)));
     assert_eq!(fake.revokes.load(Ordering::SeqCst), 1);
     assert!(harness.secrets.load(&key).unwrap().is_none());
+    harness.stop().await;
+}
+
+struct Locked;
+
+impl SecretStore for Locked {
+    fn load(&self, _: &SecretKey) -> Result<Option<Secret>, SecretStoreError> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &SecretKey, _: &Secret) -> Result<(), SecretStoreError> {
+        Ok(())
+    }
+
+    fn delete(&self, _: &SecretKey) -> Result<(), SecretStoreError> {
+        Err(SecretStoreError::Locked)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_out_that_cannot_delete_the_token_keeps_the_stored_session() {
+    let harness = Harness::start().await;
+    let settings = harness.actor.core.settings();
+    let issuer: Issuer = "https://hail.example".parse().unwrap();
+    session::remember(&settings, &issuer).await;
+
+    let failed = end_signed_in(None, settings.clone(), Arc::new(Locked), issuer.clone()).await;
+    assert!(matches!(
+        failed,
+        Work::SignedOut {
+            outcome: Err(ErrorCode::Failed),
+            kept: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        session::stored(&settings).await,
+        Stored::Issuer(stored) if stored == issuer
+    ));
+
+    let store: Arc<dyn SecretStore> = harness.secrets.clone();
+    let ended = end_signed_in(None, settings.clone(), store, issuer).await;
+    assert!(matches!(
+        ended,
+        Work::SignedOut {
+            outcome: Ok(_),
+            kept: false,
+            ..
+        }
+    ));
+    assert!(matches!(session::stored(&settings).await, Stored::None));
     harness.stop().await;
 }

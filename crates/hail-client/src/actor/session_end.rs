@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use hail_core::PlainSettings;
 use hail_core::auth::{AuthError, SecretStore};
 use hail_core::provisioning::{Provisioning, ProvisioningError, ProvisioningStatus};
 use hail_proto::discovery::Issuer;
@@ -55,6 +56,24 @@ async fn end_provisioning(
     }
 }
 
+pub(super) async fn end_signed_in(
+    provisioning: Option<Arc<Provisioning>>,
+    settings: PlainSettings,
+    secrets: Arc<dyn SecretStore>,
+    issuer: Issuer,
+) -> Work {
+    let ending = end_provisioning(provisioning, secrets, issuer).await;
+    let kept = ending.outcome.is_err();
+    if !kept {
+        session::forget(&settings).await;
+    }
+    Work::SignedOut {
+        outcome: ending.outcome,
+        standalone: ending.standalone,
+        kept,
+    }
+}
+
 async fn locally(secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Ending {
     Ending {
         outcome: session::delete_token(secrets, issuer)
@@ -103,15 +122,10 @@ impl Actor {
                 let provisioning = self.provisioning.take();
                 let settings = self.core.settings();
                 let secrets = Arc::clone(&self.secrets);
-                self.queue(Some(reply), async move {
-                    let ending = end_provisioning(provisioning, secrets, issuer).await;
-                    session::forget(&settings).await;
-                    Work::SignedOut {
-                        outcome: ending.outcome,
-                        standalone: ending.standalone,
-                        kept: false,
-                    }
-                });
+                self.queue(
+                    Some(reply),
+                    end_signed_in(provisioning, settings, secrets, issuer),
+                );
                 self.refresh();
             }
         }
