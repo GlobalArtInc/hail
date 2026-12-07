@@ -22,6 +22,7 @@ pub use client::{AuthClient, AuthConfig, AuthDeps, CallbackPages, Transport};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use discovery::{Availability, MethodChoice, Server, SignInFlow, WELL_KNOWN_PATH};
 pub use error::{AuthError, CallbackError, TransportKind};
+pub use http::is_loopback;
 pub use secrets::{
     MemorySecretStore, SecretKey, SecretKind, SecretStore, SecretStoreError, StoreUnavailable,
 };

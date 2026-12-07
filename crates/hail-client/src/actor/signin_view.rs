@@ -1,9 +1,9 @@
-use std::net::IpAddr;
-
-use hail_core::auth::{AuthError, Availability, Server, SignInFlow, StepPrompt, TransportKind};
+use hail_core::auth::{
+    AuthError, Availability, Server, SignInFlow, StepPrompt, TransportKind, is_loopback,
+};
 use hail_proto::auth::{ChallengeField, FieldKind as ProtoFieldKind, OAuthErrorCode};
 use hail_proto::discovery::Issuer;
-use url::{Host, Url};
+use url::Url;
 
 use super::signin::{Flow, Phase};
 use crate::wire::{
@@ -169,12 +169,7 @@ pub(super) fn signin_failure(error: &AuthError) -> SignInFailure {
 pub(super) fn browser_url_allowed(url: &Url, issuer: &Issuer) -> bool {
     let secure = match url.scheme() {
         "https" => true,
-        "http" => match url.host() {
-            Some(Host::Domain(name)) => name == "localhost",
-            Some(Host::Ipv4(address)) => IpAddr::V4(address).is_loopback(),
-            Some(Host::Ipv6(address)) => IpAddr::V6(address).is_loopback(),
-            None => false,
-        },
+        "http" => is_loopback(url),
         _ => false,
     };
     secure
