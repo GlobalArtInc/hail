@@ -17,6 +17,16 @@ interface ChallengeInputProps {
   readonly onChange: (value: string) => void;
 }
 
+function withoutSecrets(
+  values: Readonly<Record<string, string>>,
+  fields: readonly ChallengeField[],
+): Readonly<Record<string, string>> {
+  const secret = new Set(
+    fields.filter((field) => field.kind === 'secret').map((field) => field.name),
+  );
+  return Object.fromEntries(Object.entries(values).filter(([name]) => !secret.has(name)));
+}
+
 function ChallengeInput({ field, value, invalid, autoFocus, onChange }: ChallengeInputProps) {
   if (field.kind === 'secret') {
     return (
@@ -58,6 +68,7 @@ export function ChallengeForm({ signIn }: ChallengeFormProps) {
   const submit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     actions.submitChallenge(values);
+    setValues((current) => withoutSecrets(current, fields));
   };
   return (
     <>

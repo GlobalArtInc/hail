@@ -12,6 +12,9 @@ export const SIGN_IN_START: SignInState = {
   requiredVersion: null,
   provisioningDone: 0,
   acceptedAccounts: 0,
+  failure: null,
+  busy: false,
+  retryAtMs: null,
 };
 
 export function emptySnapshot(): AppSnapshot {

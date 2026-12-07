@@ -4,7 +4,11 @@ import type {
   AccountStatus,
   AppSnapshot,
   ChallengeFieldKind,
+  SecretStoreBackend,
+  SecretStoreKind,
+  SecretStoreState,
   SessionKind,
+  SignInFailure,
   SignInState,
   SignInStep,
 } from '../types';
@@ -14,6 +18,7 @@ import type {
   WireAccountStatus,
   WireFieldKind,
   WireRole,
+  WireSecretStore,
   WireServer,
   WireSessionKind,
   WireSignIn,
@@ -22,6 +27,7 @@ import type {
 } from './contract';
 
 const DEFAULT_DEVICE = 'default';
+const MS_PER_SECOND = 1000;
 
 const SESSION_KINDS: Readonly<Record<WireSessionKind, SessionKind>> = {
   none: 'needs-sign-in',
@@ -36,10 +42,20 @@ const ACCOUNT_KINDS: Readonly<Record<WireAccountKind, AccountKind>> = {
 
 const ACCOUNT_STATUSES: Readonly<Record<WireAccountStatus, AccountStatus>> = {
   registered: 'registered',
-  registering: 'waiting-network',
+  registering: 'registering',
   failed: 'failed',
   waiting_network: 'waiting-network',
   off_by_policy: 'off-by-policy',
+};
+
+const FAILURES: Readonly<Record<WireSignInFailure, SignInFailure>> = {
+  not_found: 'not-found',
+  tls: 'tls',
+  offline: 'offline',
+  needs_update: 'needs-update',
+  unavailable: 'unavailable',
+  rejected: 'rejected',
+  timed_out: 'timed-out',
 };
 
 const FAILURE_STEPS: Readonly<Record<WireSignInFailure, SignInStep>> = {
@@ -48,14 +64,23 @@ const FAILURE_STEPS: Readonly<Record<WireSignInFailure, SignInStep>> = {
   offline: 'offline',
   needs_update: 'update',
   unavailable: 'offline',
-  rejected: 'notfound',
+  rejected: 'address',
+  timed_out: 'address',
 };
 
 const FIELD_KINDS: Readonly<Record<WireFieldKind, ChallengeFieldKind>> = {
   text: 'text',
   secret: 'secret',
   otp: 'code',
-  choice: 'text',
+  choice: 'choice',
+};
+
+const SECRET_STORES: Readonly<Record<SecretStoreBackend, SecretStoreKind>> = {
+  data_protection_keychain: 'system',
+  secret_service: 'system',
+  login_keychain: 'login-keychain',
+  memory: 'ephemeral',
+  ephemeral: 'ephemeral',
 };
 
 function account(wire: WireAccount, server: WireServer | null): Account {
@@ -87,7 +112,7 @@ function signInStep(wire: WireSignIn): SignInStep {
   }
 }
 
-function signIn(wire: WireSignIn): SignInState {
+function signIn(wire: WireSignIn, receivedAtMs: number): SignInState {
   return {
     step: signInStep(wire),
     address: wire.address,
@@ -104,31 +129,41 @@ function signIn(wire: WireSignIn): SignInState {
               name: field.name,
               label: field.label,
               kind: FIELD_KINDS[field.kind],
+              required: field.required,
+              options: field.options,
             })),
           },
     serverMessage: wire.challenge?.error?.message ?? null,
     requiredVersion: wire.requiredVersion,
     provisioningDone: 0,
     acceptedAccounts: 0,
+    failure: wire.failure === null ? null : FAILURES[wire.failure],
+    busy: wire.busy,
+    retryAtMs:
+      wire.retryAfterSecs === null ? null : receivedAtMs + wire.retryAfterSecs * MS_PER_SECOND,
   };
+}
+
+function secretStore(wire: WireSecretStore): SecretStoreState {
+  return { kind: SECRET_STORES[wire.backend], backend: wire.backend, reason: wire.reason };
 }
 
 function device(role: WireRole): string {
   return role.active ?? (role.choice === DEFAULT_DEVICE ? '' : role.choice);
 }
 
-export function applyWire(previous: AppSnapshot, wire: WireState): AppSnapshot {
+export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: number): AppSnapshot {
   const server = wire.session.server;
   return {
     ...previous,
     core: wire.core,
-    secretStore: wire.secretStore,
+    secretStore: secretStore(wire.secretStore),
     session: SESSION_KINDS[wire.session.kind],
     revoked: wire.session.revoked,
     devMode: server?.devMode ?? false,
     server: wire.session.reachable ? 'reachable' : 'unreachable',
     accounts: wire.accounts.map((entry) => account(entry, server)),
-    signIn: signIn(wire.signIn),
+    signIn: signIn(wire.signIn, signInAtMs),
     audio: {
       ...previous.audio,
       inputs: wire.audio.inputs,

@@ -34,6 +34,7 @@ import type {
   WireTrace,
   WireTransport,
 } from './contract';
+import { MAX_RETRY_AFTER_SECS } from './contract';
 
 type Parse<T> = (value: unknown) => T;
 type Fields = Readonly<Record<string, unknown>>;
@@ -66,6 +67,18 @@ function flag(value: unknown): boolean {
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fail();
+}
+
+function retrySeconds(value: unknown): number | null {
+  if (value === undefined) {
+    return null;
+  }
+  return typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= MAX_RETRY_AFTER_SECS
+    ? value
+    : fail();
 }
 
 function nullable<T>(parse: Parse<T>): Parse<T | null> {
@@ -107,6 +120,7 @@ const signInFailure = oneOf<WireSignInFailure>([
   'needs_update',
   'unavailable',
   'rejected',
+  'timed_out',
 ]);
 const accountKind = oneOf<WireAccountKind>(['provisioned', 'manual']);
 const accountStatus = oneOf<WireAccountStatus>([
@@ -193,6 +207,7 @@ function signIn(value: unknown): WireSignIn {
     failure: nullable(signInFailure)(source.failure),
     requiredVersion: nullable(text)(source.requiredVersion),
     busy: flag(source.busy),
+    retryAfterSecs: retrySeconds(source.retryAfterSecs),
   };
 }
 

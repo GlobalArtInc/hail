@@ -143,7 +143,9 @@ export interface WireChallenge {
 }
 
 export type WireSignInFailure =
-  'not_found' | 'tls' | 'offline' | 'needs_update' | 'unavailable' | 'rejected';
+  'not_found' | 'tls' | 'offline' | 'needs_update' | 'unavailable' | 'rejected' | 'timed_out';
+
+export const MAX_RETRY_AFTER_SECS = 300;
 
 export interface WireSignIn {
   readonly step: WireSignInStep;
@@ -155,6 +157,7 @@ export interface WireSignIn {
   readonly failure: WireSignInFailure | null;
   readonly requiredVersion: string | null;
   readonly busy: boolean;
+  readonly retryAfterSecs: number | null;
 }
 
 export type WireAccountKind = 'provisioned' | 'manual';

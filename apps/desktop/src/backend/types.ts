@@ -7,7 +7,13 @@ export type SessionKind = 'needs-sign-in' | 'signed-in' | 'personal-only';
 export type CoreStatus = 'stopped' | 'starting' | 'running' | 'failed';
 export type AccountKind = 'provisioned' | 'personal';
 export type AccountStatus =
-  'registered' | 'failed' | 'waiting-network' | 'needs-update' | 'paused' | 'off-by-policy';
+  | 'registered'
+  | 'registering'
+  | 'failed'
+  | 'waiting-network'
+  | 'needs-update'
+  | 'paused'
+  | 'off-by-policy';
 export type TransportKind = 'tls';
 export type EncryptionMode = 'required';
 export type QualityLevel = 'good' | 'fair' | 'poor';
@@ -37,7 +43,9 @@ export type SignInStep =
   | 'browser'
   | 'provisioning';
 export type SignInMethodKind = 'challenge' | 'browser' | 'unsupported';
-export type ChallengeFieldKind = 'text' | 'secret' | 'code';
+export type ChallengeFieldKind = 'text' | 'secret' | 'code' | 'choice';
+export type SignInFailure =
+  'not-found' | 'tls' | 'offline' | 'needs-update' | 'unavailable' | 'rejected' | 'timed-out';
 
 export interface UserProfile {
   readonly name: string;
@@ -186,10 +194,17 @@ export interface SignInMethod {
   readonly kind: SignInMethodKind;
 }
 
+export interface ChallengeOption {
+  readonly value: string;
+  readonly label: string;
+}
+
 export interface ChallengeField {
   readonly name: string;
   readonly label: string;
   readonly kind: ChallengeFieldKind;
+  readonly required: boolean;
+  readonly options: readonly ChallengeOption[] | null;
 }
 
 export interface ChallengeForm {
@@ -209,6 +224,9 @@ export interface SignInState {
   readonly requiredVersion: string | null;
   readonly provisioningDone: number;
   readonly acceptedAccounts: number;
+  readonly failure: SignInFailure | null;
+  readonly busy: boolean;
+  readonly retryAtMs: number | null;
 }
 
 export interface SettingsState {
@@ -225,13 +243,17 @@ export interface CoreState {
 export type SecretStoreBackend =
   'data_protection_keychain' | 'secret_service' | 'login_keychain' | 'memory' | 'ephemeral';
 
+export type SecretStoreKind = 'system' | 'login-keychain' | 'ephemeral';
+
 export interface SecretStoreState {
+  readonly kind: SecretStoreKind;
   readonly backend: SecretStoreBackend;
   readonly reason: string | null;
 }
 
 export type BackendErrorCode =
   | 'core-failed'
+  | 'command-failed'
   | 'core-event-invalid'
   | 'not-available'
   | 'invalid-account'
