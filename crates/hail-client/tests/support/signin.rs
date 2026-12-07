@@ -20,7 +20,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use url::{Url, form_urlencoded};
 
-use super::server::{REFRESH_TOKEN, credentials, profile};
+use super::server::{REFRESH_TOKEN, credentials, profile_with};
 use super::{request, until};
 
 pub const PASSWORD: &str = "challenge-pass-3141";
@@ -41,6 +41,7 @@ pub struct Fake {
     pub revoked: AtomicBool,
     pub revokes: AtomicUsize,
     pub exchanged: AtomicUsize,
+    pub manual_accounts: Mutex<&'static str>,
 }
 
 pub struct SigninServer {
@@ -197,7 +198,8 @@ async fn guarded_profile(State(fake): State<Arc<Fake>>) -> Response {
     if fake.revoked.load(Ordering::SeqCst) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    profile().await.into_response()
+    let manual_accounts = *fake.manual_accounts.lock().unwrap();
+    axum::Json(profile_with(manual_accounts)).into_response()
 }
 
 async fn guarded_credentials(State(fake): State<Arc<Fake>>, id: Path<String>) -> Response {
@@ -222,6 +224,7 @@ impl SigninServer {
             revoked: AtomicBool::new(false),
             revokes: AtomicUsize::new(0),
             exchanged: AtomicUsize::new(0),
+            manual_accounts: Mutex::new("allow"),
         });
         let app = Router::new()
             .route("/.well-known/hail", get(document))
