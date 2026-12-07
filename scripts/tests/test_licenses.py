@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -49,6 +50,19 @@ class FallbackSourceTest(unittest.TestCase):
     def test_source_on_a_branch_is_refused(self):
         with self.assertRaises(GEN.Failure):
             self.load("https://github.com/o/r/blob/main/LICENSE")
+
+
+class GeneratedFilesTest(unittest.TestCase):
+    def test_licence_files_are_marked_generated(self):
+        outputs = [profile["output"] for profile in GEN.PROFILES.values()]
+        result = subprocess.run(
+            ["git", "check-attr", "linguist-generated", "--"] + outputs,
+            cwd=GEN.ROOT,
+            stdout=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), [f"{output}: linguist-generated: set" for output in outputs])
 
 
 if __name__ == "__main__":
