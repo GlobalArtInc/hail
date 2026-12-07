@@ -1,7 +1,6 @@
 import type { CoreStatus } from '../types';
 import type {
   CoreStatusPayload,
-  DiagnosticsExportPayload,
   IncomingCallPayload,
   IncomingMessage,
   SecretBackend,
@@ -10,18 +9,14 @@ import type {
   WireAccountKind,
   WireAccountStatus,
   WireAudio,
-  WireCallStats,
   WireChallenge,
   WireChoiceOption,
   WireDevice,
-  WireDiagnostics,
   WireField,
   WireFieldKind,
   WireHistory,
   WireManualDetails,
   WireManualPolicy,
-  WireMediaEncryption,
-  WireMediaPath,
   WireMethod,
   WireMethodKind,
   WireRole,
@@ -30,64 +25,16 @@ import type {
   WireSession,
   WireSessionKind,
   WireSignIn,
-  WireSignalling,
   WireSignInFailure,
   WireSignInStep,
   WireSrtp,
   WireState,
   WireStepError,
-  WireTrace,
   WireTransport,
 } from './contract';
-
-type Parse<T> = (value: unknown) => T;
-type Fields = Readonly<Record<string, unknown>>;
-
-class WireError extends Error {}
-
-function fail(): never {
-  throw new WireError('unexpected value in a stream message');
-}
-
-function isFields(value: unknown): value is Fields {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function fields(value: unknown): Fields {
-  return isFields(value) ? value : fail();
-}
-
-function isList(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value);
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : fail();
-}
-
-function flag(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : fail();
-}
-
-function count(value: unknown): number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fail();
-}
-
-function real(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fail();
-}
-
-function nullable<T>(parse: Parse<T>): Parse<T | null> {
-  return (value) => (value === null ? null : parse(value));
-}
-
-function list<T>(parse: Parse<T>): Parse<readonly T[]> {
-  return (value) => (isList(value) ? value.map((item) => parse(item)) : fail());
-}
-
-function oneOf<T extends string>(options: readonly T[]): Parse<T> {
-  return (value) => options.find((option) => option === value) ?? fail();
-}
+import { count, fail, fields, flag, guarded, isList, list, nullable, oneOf, text } from './parse';
+import type { Parse } from './parse';
+import { diagnostics } from './wireDiagnostics';
 
 const coreStatus = oneOf<CoreStatus>(['stopped', 'starting', 'running', 'failed']);
 const secretBackend = oneOf<SecretBackend>([
@@ -128,9 +75,6 @@ const accountStatus = oneOf<WireAccountStatus>([
 const transport = oneOf<WireTransport>(['auto', 'udp', 'tcp', 'tls']);
 const srtp = oneOf<WireSrtp>(['off', 'optional', 'required']);
 const manualPolicy = oneOf<WireManualPolicy>(['allow', 'deny', 'allow_domains']);
-const mediaPath = oneOf<WireMediaPath>(['direct', 'relayed']);
-const signalling = oneOf<WireSignalling>(['tls', 'unencrypted']);
-const mediaEncryption = oneOf<WireMediaEncryption>(['none', 'sdes_srtp', 'dtls_srtp']);
 
 function core(value: unknown): CoreStatusPayload {
   const source = fields(value);
@@ -257,53 +201,6 @@ function audio(value: unknown): WireAudio {
   };
 }
 
-function trace(value: unknown): WireTrace {
-  const source = fields(value);
-  return { on: flag(source.on), expiresAtMs: nullable(count)(source.expiresAtMs) };
-}
-
-function callStats(value: unknown): WireCallStats {
-  const source = fields(value);
-  return {
-    codec: nullable(text)(source.codec),
-    packetsSent: nullable(count)(source.packetsSent),
-    packetsReceived: nullable(count)(source.packetsReceived),
-    packetsLost: nullable(count)(source.packetsLost),
-    lossPercent: nullable(real)(source.lossPercent),
-    jitterMs: nullable(real)(source.jitterMs),
-    roundTripMs: nullable(real)(source.roundTripMs),
-    estimatedMos: nullable(real)(source.estimatedMos),
-    mediaPath: nullable(mediaPath)(source.mediaPath),
-    signalling: nullable(signalling)(source.signalling),
-    mediaEncryption: nullable(mediaEncryption)(source.mediaEncryption),
-    localAddress: nullable(text)(source.localAddress),
-    remoteAddress: nullable(text)(source.remoteAddress),
-  };
-}
-
-function statsByCall(value: unknown): Readonly<Record<string, WireCallStats>> {
-  return Object.fromEntries(
-    Object.entries(fields(value)).map(([callId, stats]) => [callId, callStats(stats)]),
-  );
-}
-
-function diagnostics(value: unknown): WireDiagnostics {
-  const source = fields(value);
-  return { trace: trace(source.trace), stats: statsByCall(source.stats) };
-}
-
-function exportResult(value: unknown): DiagnosticsExportPayload {
-  const source = fields(value);
-  if (Object.keys(source).length !== 3) {
-    fail();
-  }
-  return {
-    fileName: text(source.fileName),
-    bytes: count(source.bytes),
-    logsTruncated: flag(source.logsTruncated),
-  };
-}
-
 function history(value: unknown): WireHistory {
   const source = fields(value);
   return { rev: count(source.rev), seenUntilMs: count(source.seenUntilMs) };
@@ -384,25 +281,10 @@ function incoming(value: unknown): IncomingMessage {
   return { type: 'incoming', rev: count(source.rev), calls: list(incomingCall)(source.calls) };
 }
 
-function guarded<T>(parse: Parse<T>, value: unknown): T | null {
-  try {
-    return parse(value);
-  } catch (error) {
-    if (error instanceof WireError) {
-      return null;
-    }
-    throw error;
-  }
-}
-
 export function parseStreamMessage(value: unknown): StreamMessage | null {
   return guarded(message, value);
 }
 
 export function parseIncomingMessage(value: unknown): IncomingMessage | null {
   return guarded(incoming, value);
-}
-
-export function parseExportResult(value: unknown): DiagnosticsExportPayload | null {
-  return guarded(exportResult, value);
 }

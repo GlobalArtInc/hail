@@ -13,7 +13,7 @@ import type {
   WireMediaEncryption,
   WireMediaPath,
 } from './contract';
-import { parseExportResult } from './wire';
+import { parseExportResult } from './wireDiagnostics';
 
 export type ExportPatch = Partial<Pick<DiagnosticsState, 'exportStatus' | 'lastExport'>>;
 
