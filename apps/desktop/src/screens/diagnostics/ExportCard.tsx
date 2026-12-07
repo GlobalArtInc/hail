@@ -28,9 +28,7 @@ export function ExportCard() {
           busy={running}
           disabled={!coreReady}
           onClick={() => {
-            if (!running) {
-              actions.exportDiagnostics();
-            }
+            actions.exportDiagnostics();
           }}
         >
           {running ? t('app.diag.export.running') : t('app.diag.export')}
