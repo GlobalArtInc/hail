@@ -86,7 +86,9 @@ export function Dialer() {
 
   const callNumber = () => {
     const active = suggestions[activeIndex];
-    if (active !== undefined) {
+    if (linked.prefill !== null && number === linked.prefill.target) {
+      callParty(partyFromNumber(linked.prefill.target));
+    } else if (active !== undefined) {
       callParty(active.party);
     } else if (query !== '') {
       callParty(partyFromNumber(query));

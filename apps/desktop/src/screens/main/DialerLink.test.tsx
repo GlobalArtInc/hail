@@ -62,6 +62,24 @@ describe('dialer filled from a dial link', () => {
     expect(screen.queryByText('Number from a link')).not.toBeInTheDocument();
   });
 
+  it('dials the number of the link even when a contact matches it', async () => {
+    const user = userEvent.setup();
+    native.take.mockResolvedValue(link('+15550142'));
+    const [first] = baseSnapshot().contacts;
+    const contact = { ...first!, extension: '3012', mobile: '+15550142' };
+    const backend = open(snapshotWith([], { contacts: [contact] }), '#/keypad');
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', NUMBER)).toHaveValue('+15550142');
+    });
+    expect(screen.getByRole('listbox', { name: 'Matches' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Call' }));
+    expect(backend.call('placeCall').mock.calls[0]?.[1]).toEqual({
+      name: null,
+      number: '+15550142',
+      extension: null,
+    });
+  });
+
   it('takes a link that arrives later and replaces the earlier one', async () => {
     const backend = open(snapshotWith([]), '#/keypad');
     await waitFor(() => {
