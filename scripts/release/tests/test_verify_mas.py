@@ -83,6 +83,7 @@ def info():
 
 class VerifyMasTest(unittest.TestCase):
     def setUp(self):
+        self.umask = os.umask(0o022)
         self.tmp = Path(tempfile.mkdtemp(prefix="hail-verify-mas-test."))
         self.fake = self.tmp / "fake"
         self.bin = self.tmp / "bin"
@@ -115,6 +116,7 @@ class VerifyMasTest(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
+        os.umask(self.umask)
 
     def write_plist(self, path, data):
         with open(path, "wb") as handle:
@@ -164,10 +166,55 @@ class VerifyMasTest(unittest.TestCase):
         self.assert_refused("missing key com.apple.security.inherit")
 
     def test_the_updater_is_refused(self):
-        self.binary(b"prefix tauri-plugin-updater suffix")
-        self.assert_refused("updater marker 'tauri-plugin-updater'")
-        self.binary(b"icons/icon.icnsupdaterpubkey")
-        self.assert_refused("updater marker 'updaterpubkey'")
+        for marker in (
+            "tauri-plugin-updater",
+            "tauri_plugin_updater",
+            "plugin:updater",
+            "updaterpubkey",
+            "latest.json",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk",
+        ):
+            with self.subTest(marker=marker):
+                self.binary(b"prefix " + marker.encode() + b" suffix")
+                self.assert_refused(f"updater marker '{marker}'")
+
+    def test_an_updater_key_in_the_bundle_is_refused(self):
+        for key, message in (
+            ("SUFeedURL", "SUFeedURL must not be set"),
+            ("SUPublicEDKey", "SUPublicEDKey must not be set"),
+            ("SUPublicDSAKeyFile", "SUPublicDSAKeyFile must not be set"),
+            ("ITSEncryptionExportComplianceCode", "ITSEncryptionExportComplianceCode must not be set"),
+            ("HailUpdaterEndpoint", "HailUpdaterEndpoint configures an updater"),
+        ):
+            with self.subTest(key=key):
+                data = info()
+                data[key] = "x"
+                self.write_plist(self.app / "Contents" / "Info.plist", data)
+                self.assert_refused(message)
+
+    def test_a_bundle_without_the_microphone_text_or_the_category_is_refused(self):
+        data = info()
+        del data["NSMicrophoneUsageDescription"]
+        self.write_plist(self.app / "Contents" / "Info.plist", data)
+        self.assert_refused("NSMicrophoneUsageDescription is missing")
+        data = info()
+        data["LSApplicationCategoryType"] = "public.app-category.games"
+        self.write_plist(self.app / "Contents" / "Info.plist", data)
+        self.assert_refused("LSApplicationCategoryType must be")
+
+    def test_a_file_or_folder_that_others_cannot_read_is_refused(self):
+        contents = self.app / "Contents"
+        for path, mode, restore in (
+            (contents / "embedded.provisionprofile", 0o600, 0o644),
+            (contents / "MacOS", 0o700, 0o755),
+            (contents / "MacOS" / "hail-desktop", 0o744, 0o755),
+        ):
+            with self.subTest(path=path.name):
+                path.chmod(mode)
+                try:
+                    self.assert_refused(f"{path} has mode")
+                finally:
+                    path.chmod(restore)
 
     def test_an_encryption_declaration_in_the_bundle_is_refused(self):
         data = info()
@@ -220,10 +267,14 @@ class VerifyMasTest(unittest.TestCase):
                 self.assert_refused(f"{key} must be")
 
     def test_a_package_with_another_component_is_refused(self):
-        (self.fake / "PackageInfo").write_text(
-            '<pkg-info identifier="dev.globalart.other" install-location="/Applications"/>\n'
-        )
-        self.assert_refused("one component dev.globalart.hail")
+        for package_info in (
+            '<pkg-info identifier="dev.globalart.other" install-location="/Applications"/>',
+            '<pkg-info identifier="devXglobalart.hail" install-location="/Applications"/>',
+            '<pkg-info identifier="dev.globalart.hail" install-location="/Users/Shared"/>',
+        ):
+            with self.subTest(package_info=package_info):
+                (self.fake / "PackageInfo").write_text(package_info + "\n")
+                self.assert_refused("one component dev.globalart.hail")
 
     def test_a_package_from_another_installer_certificate_is_refused(self):
         (self.fake / "pkg-signature").write_text(f"   1. Developer ID Installer: Nobody ({TEAM})\n")

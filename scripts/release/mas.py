@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 import entitlements
@@ -179,6 +180,23 @@ def architecture_problems(archs: str) -> list[str]:
     return []
 
 
+def _unreadable(path: Path) -> str | None:
+    mode = os.lstat(path).st_mode
+    if stat.S_ISLNK(mode):
+        return None
+    wanted = 0o555 if stat.S_ISDIR(mode) or mode & stat.S_IXUSR else 0o444
+    if mode & wanted != wanted:
+        return f"bundle: {path} has mode {stat.filemode(mode)}, everyone must be able to read it"
+    return None
+
+
+def mode_problems(app: Path) -> list[str]:
+    paths = [app]
+    for directory, directories, files in os.walk(app, followlinks=False):
+        paths.extend(Path(directory) / name for name in sorted(directories + files))
+    return [problem for problem in map(_unreadable, paths) if problem]
+
+
 def app_problems(
     facts: Path,
     app: Path,
@@ -217,6 +235,7 @@ def app_problems(
     minimum = conf["bundle"]["macOS"]["minimumSystemVersion"]
     problems.extend(info_problems(entitlements.load(app / "Contents" / "Info.plist"), version, build, minimum))
     problems.extend(architecture_problems((facts / "archs.txt").read_text()))
+    problems.extend(mode_problems(app))
     for binary in sorted((app / "Contents" / "MacOS").iterdir()):
         problems.extend(binary_problems(binary.read_bytes()))
     return problems

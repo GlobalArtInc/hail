@@ -51,7 +51,7 @@ cleanup() {
 
 mkdir -m 700 "$dir"
 trap cleanup EXIT
-umask 077
+umask 022
 
 python3 "$here/release_tool.py" decode-secret MAS_PROVISIONING_PROFILE "$dir/embedded.provisionprofile"
 profile="$dir/embedded.provisionprofile"
@@ -116,6 +116,7 @@ python3 "$here/release_tool.py" profile-certificate "$dir/profile.plist" "${sign
 python3 "$here/release_tool.py" mas-entitlements app "$dir/app.entitlements" --team-id "$team_id"
 python3 "$here/release_tool.py" mas-entitlements helper "$dir/helper.entitlements"
 cp "$profile" "$app/Contents/embedded.provisionprofile"
+chmod 644 "$app/Contents/embedded.provisionprofile"
 while IFS= read -r -d '' helper; do
   codesign --force --options runtime --timestamp --entitlements "$dir/helper.entitlements" \
     --keychain "$keychain" --sign "${signer%% *}" "$helper"

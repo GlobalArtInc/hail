@@ -35,8 +35,8 @@ fi
 pkgutil --expand "$pkg" "$work/expanded"
 infos=("$work"/expanded/*.pkg/PackageInfo)
 if [ "${#infos[@]}" -ne 1 ] || [ ! -f "${infos[0]}" ] \
-  || ! grep -q 'identifier="dev.globalart.hail"' "${infos[0]}" \
-  || ! grep -q 'install-location="/Applications"' "${infos[0]}"; then
+  || ! grep -qF 'identifier="dev.globalart.hail"' "${infos[0]}" \
+  || ! grep -qF 'install-location="/Applications"' "${infos[0]}"; then
   echo "verify-mas: the package must hold one component dev.globalart.hail for /Applications" >&2
   exit 1
 fi

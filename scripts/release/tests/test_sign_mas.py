@@ -6,11 +6,17 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 RELEASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RELEASE))
+
+import entitlements
+import mas
+
 TEAM = "ABCDE12345"
 APPLE_CERTIFICATE = re.compile(r'"(https://www\.apple\.com/\S+/([A-Za-z0-9-]+\.cer)) ([0-9a-f]{64})"')
 FAKE_SECURITY = """#!/usr/bin/env bash
@@ -58,13 +64,19 @@ case "$1" in
     done
     echo "$identity $1" >> "$FAKE/codesign.log"
     case "$1" in
-      *.app) cp "$entitlements" "$FAKE/signed-app.plist" ;;
+      *.app)
+        cp "$entitlements" "$FAKE/signed-app.plist"
+        mkdir -p "$1/Contents/_CodeSignature"
+        printf seal > "$1/Contents/_CodeSignature/CodeResources"
+        ;;
+      *) cp "$entitlements" "$FAKE/signed-${1##*/}.plist" ;;
     esac
     ;;
 esac
 """
 FAKE_PRODUCTBUILD = """#!/usr/bin/env bash
 set -euo pipefail
+printf '%s\\n' "$@" > "$FAKE/productbuild-arguments"
 while [ "$#" -gt 1 ]; do
   if [ "$1" = --sign ]; then
     echo "$2" > "$FAKE/installer"
@@ -145,8 +157,17 @@ class SignMasTest(FakeTools):
         super().setUp()
         script = (RELEASE / "sign-mas.sh").read_text()
         pinned = APPLE_CERTIFICATE.findall(script)
-        self.assertIn("AppleWWDRCAG3.cer", [name for _, name, _ in pinned])
-        self.assertIn("AppleIncRootCertificate.cer", [name for _, name, _ in pinned])
+        self.assertEqual(
+            sorted(name for _, name, _ in pinned),
+            [
+                "AppleIncRootCertificate.cer",
+                "AppleRootCA-G3.cer",
+                "AppleWWDRCAG3.cer",
+                "AppleWWDRCAG4.cer",
+                "AppleWWDRCAG5.cer",
+                "AppleWWDRCAG6.cer",
+            ],
+        )
         for url, name, digest in pinned:
             content = f"certificate {name}".encode()
             (self.fake / "certificates" / name).write_bytes(content)
@@ -159,6 +180,8 @@ class SignMasTest(FakeTools):
         (self.release / "sign-mas.sh").chmod(0o755)
         self.app = self.tmp / "Hail.app"
         (self.app / "Contents" / "MacOS").mkdir(parents=True)
+        for directory in (self.app, self.app / "Contents", self.app / "Contents" / "MacOS"):
+            directory.chmod(0o755)
         (self.app / "Contents" / "MacOS" / "hail-desktop").write_bytes(b"hail-desktop")
         (self.app / "Contents" / "MacOS" / "hail-desktop").chmod(0o755)
         self.identities(
@@ -170,7 +193,7 @@ class SignMasTest(FakeTools):
         (self.fake / "identities-codesigning").write_text(codesigning)
         (self.fake / "identities-basic").write_text(basic)
 
-    def sign(self, certificates=(b"distribution",)):
+    def sign(self, certificates=(b"distribution",), umask=0o022):
         profile = base64.b64encode(plistlib.dumps(store_profile(list(certificates)))).decode()
         env = self.env(
             APPLE_TEAM_ID=TEAM,
@@ -180,7 +203,7 @@ class SignMasTest(FakeTools):
             MAS_INSTALLER_CERT_P12="AAAA",
         )
         command = [str(self.release / "sign-mas.sh"), str(self.app), str(self.tmp / "dist"), "0.1.0"]
-        return subprocess.run(command, capture_output=True, text=True, env=env)
+        return subprocess.run(command, capture_output=True, text=True, env=env, umask=umask)
 
     def assert_nothing_signed(self, result, message):
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -200,6 +223,24 @@ class SignMasTest(FakeTools):
         )
         self.assertFalse((self.runner / "hail-mas-signing").exists())
         self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+        self.assertIn("--timestamp", (self.fake / "productbuild-arguments").read_text().splitlines())
+
+    def test_a_helper_is_signed_before_the_app_with_the_inherited_sandbox(self):
+        helper = self.app / "Contents" / "MacOS" / "helper"
+        helper.write_bytes(b"helper")
+        helper.chmod(0o755)
+        result = self.sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        signer = hashlib.sha1(b"distribution").hexdigest().upper()
+        self.assertEqual(self.calls("codesign"), [f"{signer} {helper}", f"{signer} {self.app}"])
+        with open(self.fake / "signed-helper.plist", "rb") as handle:
+            self.assertEqual(plistlib.load(handle), entitlements.HELPER_EXPECTED)
+
+    def test_everyone_can_read_the_signed_bundle_whatever_the_umask_of_the_runner(self):
+        result = self.sign(umask=0o077)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.app / "Contents" / "_CodeSignature" / "CodeResources").is_file())
+        self.assertEqual(mas.mode_problems(self.app), [])
 
     def test_a_certificate_that_does_not_match_its_pinned_hash_stops_before_the_keychain(self):
         (self.fake / "certificates" / "AppleWWDRCAG4.cer").write_bytes(b"another certificate")
