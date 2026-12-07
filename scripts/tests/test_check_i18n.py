@@ -80,6 +80,20 @@ class CatalogueCheckTest(unittest.TestCase):
         self.assertEqual(problems(translation, "ja"), ([], ["test/ja: 2 keys not translated yet, English is shown"]))
 
 
+class DirectoryCheckTest(unittest.TestCase):
+    def test_a_missing_language_file_is_an_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "en.json").write_text(json.dumps(SOURCE), encoding="utf-8")
+            for tag in CHECK.PLURALS:
+                if tag != "pl":
+                    translation = {"a.count": "{count, plural, one {#} few {#} many {#} other {#}}"}
+                    (folder / f"{tag}.json").write_text(json.dumps(translation), encoding="utf-8")
+            errors, _ = CHECK.check_directory("test", folder)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("pl.json", errors[0])
+
+
 class RepositoryTest(unittest.TestCase):
     def test_the_shipped_catalogues_pass(self):
         self.assertEqual(CHECK.main(), 0)

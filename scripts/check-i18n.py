@@ -161,10 +161,14 @@ def check_directory(name, directory):
         source = load(directory / f'{SOURCE_TAG}.json')
     except (OSError, ValueError) as error:
         return [f'{name}: cannot read the English source: {error}'], warnings
-    tags = sorted(path.stem for path in directory.glob('*.json') if path.stem != SOURCE_TAG)
+    shipped = {path.stem for path in directory.glob('*.json') if path.stem != SOURCE_TAG}
+    tags = sorted(shipped | set(PLURALS))
     for tag in tags:
         if tag not in PLURALS:
             errors.append(f'{name}: {tag}.json is not a known language tag')
+            continue
+        if tag not in shipped:
+            errors.append(f'{name}: {tag}.json is missing')
             continue
         found, noted = check_catalogue(name, directory, source, tag)
         errors.extend(found)
