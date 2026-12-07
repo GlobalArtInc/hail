@@ -197,6 +197,34 @@ class VerifyMasTest(unittest.TestCase):
         self.assertIn("CFBundleVersion must be '42'", result.stderr)
         self.assertIn("architectures ['arm64']", result.stderr)
 
+    def test_a_signature_not_from_apple_distribution_is_refused(self):
+        (self.fake / "details.txt").write_text(
+            f"Authority=Developer ID Application: Nobody ({TEAM})\nTeamIdentifier={TEAM}\n"
+        )
+        self.assert_refused("not signed by an Apple Distribution certificate")
+        (self.fake / "details.txt").write_text(
+            f"Signature=adhoc\nAuthority=Apple Distribution: Nobody ({TEAM})\nTeamIdentifier={TEAM}\n"
+        )
+        self.assert_refused("signature: ad-hoc")
+
+    def test_another_bundle_id_version_or_minimum_system_is_refused(self):
+        for key, value in (
+            ("CFBundleIdentifier", "dev.globalart.other"),
+            ("CFBundleShortVersionString", "0.2.0"),
+            ("LSMinimumSystemVersion", "13.0"),
+        ):
+            with self.subTest(key=key):
+                data = info()
+                data[key] = value
+                self.write_plist(self.app / "Contents" / "Info.plist", data)
+                self.assert_refused(f"{key} must be")
+
+    def test_a_package_with_another_component_is_refused(self):
+        (self.fake / "PackageInfo").write_text(
+            '<pkg-info identifier="dev.globalart.other" install-location="/Applications"/>\n'
+        )
+        self.assert_refused("one component dev.globalart.hail")
+
     def test_a_package_from_another_installer_certificate_is_refused(self):
         (self.fake / "pkg-signature").write_text(f"   1. Developer ID Installer: Nobody ({TEAM})\n")
         self.assert_refused("store installer certificate")
