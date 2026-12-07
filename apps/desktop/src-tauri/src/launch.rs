@@ -25,6 +25,12 @@ const PLATFORM: Platform = Platform::Linux;
 
 pub type StoreChoice = fn() -> Result<SecretStoreChoice, UnknownSecretStore>;
 
+#[cfg(not(feature = "preview-keychain"))]
+const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
+
+#[cfg(feature = "preview-keychain")]
+const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_preferring_login_keychain;
+
 #[derive(Debug)]
 pub enum LaunchError {
     SecretStore(UnknownSecretStore),
@@ -67,10 +73,7 @@ pub fn auth_config() -> AuthConfig {
 
 impl Launcher {
     pub fn system() -> Launcher {
-        Launcher::new(
-            ClientDeps::system(),
-            SecretStoreChoice::from_env_in_debug_builds,
-        )
+        Launcher::new(ClientDeps::system(), SYSTEM_STORE_CHOICE)
     }
 
     pub fn new(deps: ClientDeps, choice: StoreChoice) -> Launcher {
@@ -88,19 +91,5 @@ impl Launcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use hail_core::secrets::SecretStoreChoice;
-
-    use super::{Launcher, StoreChoice};
-
-    #[test]
-    fn the_system_launcher_reads_the_store_variable_only_in_debug_builds() {
-        let debug_only: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
-        let always: StoreChoice = SecretStoreChoice::from_env;
-        assert!(
-            !std::ptr::fn_addr_eq(debug_only, always),
-            "the two store choices must stay distinguishable"
-        );
-        assert!(std::ptr::fn_addr_eq(Launcher::system().choice, debug_only));
-    }
-}
+#[path = "launch_tests.rs"]
+mod tests;

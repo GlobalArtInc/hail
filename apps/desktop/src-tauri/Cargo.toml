@@ -17,6 +17,9 @@ path = "src/lib.rs"
 name = "hail-desktop"
 path = "src/main.rs"
 
+[features]
+preview-keychain = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
