@@ -81,7 +81,7 @@ impl Actor {
             Request::SigninSkip => self.skip(reply),
             Request::SessionSignOut => self.sign_out(reply),
             Request::SessionAckRevoked => self.ack_revoked(reply),
-            Request::CallDial(_)
+            request @ (Request::CallDial(_)
             | Request::CallAnswer(_)
             | Request::CallDecline(_)
             | Request::CallHangup(_)
@@ -95,8 +95,8 @@ impl Actor {
             | Request::CallConsultCancel(_)
             | Request::CallTransferRequestAccept(_)
             | Request::CallTransferRequestReject(_)
-            | Request::CallSetDnd(_)
-            | Request::DiagnosticsSetTrace(_)
+            | Request::CallSetDnd(_)) => self.call_request(request, reply),
+            Request::DiagnosticsSetTrace(_)
             | Request::DiagnosticsExport
             | Request::HistoryPage(_)
             | Request::HistoryDelete(_)

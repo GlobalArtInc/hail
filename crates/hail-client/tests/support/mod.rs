@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod calls;
 pub mod engine;
 pub mod sample;
 pub mod server;

@@ -1,9 +1,10 @@
 use hail_client::wire::{
-    AccountKind, AccountStatusWire, AccountWire, AudioWire, ChallengeWire, ChoiceOptionWire,
-    CoreStatus, CoreWire, DeviceWire, DiagnosticsWire, FieldKind, FieldWire, HistoryWire,
-    ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire, SecretBackendWire,
-    SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInStep, SignInWire, StepErrorWire,
-    WireState,
+    AccountKind, AccountStatusWire, AccountWire, AudioWire, CallDirectionWire, CallMediaWire,
+    CallPhaseWire, CallWire, ChallengeWire, ChoiceOptionWire, CoreStatus, CoreWire, DeviceWire,
+    DiagnosticsWire, FieldKind, FieldWire, HistoryWire, ManualDetailsWire, ManualPolicyWire,
+    MethodKind, MethodWire, RoleWire, SecretBackendWire, SecretStoreWire, ServerWire, SessionKind,
+    SessionWire, SignInStep, SignInWire, StepErrorWire, TransferKindWire, TransferRequestWire,
+    TransferWire, WireState,
 };
 use hail_proto::profile::{Srtp, Transport};
 
@@ -182,4 +183,52 @@ pub fn challenge_sign_in() -> SignInWire {
         required_version: None,
         busy: true,
     }
+}
+
+pub fn calls() -> Vec<CallWire> {
+    let held = CallWire {
+        id: text("4"),
+        line: 0,
+        account_id: text("line-1"),
+        direction: CallDirectionWire::Outgoing,
+        peer: text("sip:201@pbx.example.org"),
+        display_name: None,
+        phase: CallPhaseWire::Established,
+        media: CallMediaWire::Held,
+        remote_hold: false,
+        muted: true,
+        ending: false,
+        started_at_ms: 1_767_268_800_000,
+        answered_at_ms: Some(1_767_268_805_000),
+        transfer: TransferWire {
+            kind: TransferKindWire::Consulting,
+            stage: None,
+            consult_id: Some(text("5")),
+        },
+        consult_for: None,
+        transfer_request: Some(TransferRequestWire {
+            id: text("2"),
+            target: text("sip:204@pbx.example.org"),
+        }),
+    };
+    let consult = CallWire {
+        id: text("5"),
+        line: 1,
+        peer: text("sip:203@pbx.example.org"),
+        display_name: Some(text("Front desk")),
+        phase: CallPhaseWire::Ringing,
+        media: CallMediaWire::Live,
+        muted: false,
+        started_at_ms: 1_767_268_830_000,
+        answered_at_ms: None,
+        transfer: TransferWire {
+            kind: TransferKindWire::None,
+            stage: None,
+            consult_id: None,
+        },
+        consult_for: Some(text("4")),
+        transfer_request: None,
+        ..held.clone()
+    };
+    vec![held, consult]
 }

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use hail_core::accounts::{ManualAccounts, ManualConfig};
 use hail_core::auth::{
-    AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, SecretStore, Transport,
+    AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, SecretStore, SystemClock,
+    Transport,
 };
 use hail_core::provisioning::ProvisioningConfig;
 use hail_core::secrets::Backend;
@@ -104,6 +105,7 @@ impl Harness {
             provisioning_config: ProvisioningConfig::default(),
             engine_failed: true,
             health: watch::Sender::new(Health::Degraded),
+            clock: Arc::new(SystemClock),
         });
         Harness {
             actor,

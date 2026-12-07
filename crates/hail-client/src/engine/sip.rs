@@ -6,9 +6,10 @@ use hail_sip::{
     EventStream, RegistrationFailure, RegistrationState, SipEngine, StopReason,
 };
 
+use super::sip_calls::{self, CallIds};
 use super::{
-    EngineAccount, EngineSignal, EngineView, LineRegistration, PortFuture, RegistrationFault,
-    SignalFuture, SipEvents, SipPort, StartedEngine, StopFuture,
+    CallFuture, CallOp, EngineAccount, EngineSignal, EngineView, LineRegistration, PortFuture,
+    RegistrationFault, SignalFuture, SipEvents, SipPort, StartedEngine, StopFuture,
 };
 
 #[derive(Default)]
@@ -63,22 +64,26 @@ impl IdMap {
 struct SipEnginePort {
     engine: SipEngine,
     ids: Arc<IdMap>,
+    calls: Arc<CallIds>,
 }
 
 struct SipEngineEvents {
     events: EventStream,
     ids: Arc<IdMap>,
+    calls: Arc<CallIds>,
 }
 
 pub fn start_sip_engine(config: EngineConfig) -> Result<StartedEngine, EngineError> {
     let (engine, events) = SipEngine::start(config)?;
     let ids = Arc::new(IdMap::default());
+    let calls = Arc::new(CallIds::default());
     Ok(StartedEngine {
         port: Arc::new(SipEnginePort {
             engine,
             ids: Arc::clone(&ids),
+            calls: Arc::clone(&calls),
         }),
-        events: Box::new(SipEngineEvents { events, ids }),
+        events: Box::new(SipEngineEvents { events, ids, calls }),
     })
 }
 
@@ -138,7 +143,11 @@ impl SipPort for SipEnginePort {
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
         Box::pin(async move {
             let snapshot = self.engine.snapshot()?.await?;
+            let (calls, transfers) =
+                sip_calls::view(&snapshot, &self.calls, |account| self.ids.handle(account));
             Ok(EngineView {
+                calls,
+                transfers,
                 accounts: snapshot
                     .accounts
                     .iter()
@@ -151,6 +160,14 @@ impl SipPort for SipEnginePort {
                     .collect(),
             })
         })
+    }
+
+    fn submit(&self, op: CallOp) -> CallFuture {
+        let account = match &op {
+            CallOp::Dial { account, .. } => self.ids.engine(*account),
+            _ => Err(EngineError::UnknownAccount),
+        };
+        sip_calls::submit(&self.engine, &self.calls, op, account)
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -180,7 +197,8 @@ impl SipEvents for SipEngineEvents {
                 EngineEvent::EngineStopped { reason } => EngineSignal::Stopped {
                     requested: reason == StopReason::Requested,
                 },
-                _ => EngineSignal::Other,
+                other => sip_calls::signal(other, &self.calls, |account| self.ids.handle(account))
+                    .unwrap_or(EngineSignal::Other),
             })
         })
     }

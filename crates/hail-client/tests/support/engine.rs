@@ -2,9 +2,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hail_client::engine::{
-    EngineAccount, EngineSignal, EngineView, LineRegistration, PortFuture, SignalFuture, SipEvents,
-    SipPort, StartEngine, StartedEngine, StopFuture,
+    CallFuture, CallOp, CallView, EngineAccount, EngineSignal, EngineView, LineRegistration,
+    PortFuture, SignalFuture, SipEvents, SipPort, StartEngine, StartedEngine, StopFuture,
+    TransferView,
 };
+use hail_core::call_model::EngineCall;
 use hail_sip::{AccountConfig, AudioDevice, AudioRole, EngineError};
 use tokio::sync::{mpsc, watch};
 
@@ -21,6 +23,11 @@ pub struct FakePort {
     pub snapshots: AtomicU64,
     pub stopped: AtomicBool,
     pub hold: watch::Sender<bool>,
+    pub ops: Mutex<Vec<CallOp>>,
+    pub refuse: Mutex<Option<EngineError>>,
+    pub calls: Mutex<Vec<CallView>>,
+    pub transfers: Mutex<Vec<TransferView>>,
+    next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
 
@@ -31,6 +38,14 @@ impl FakePort {
 
     pub fn panic_events(&self) {
         let _ = self.signals.send(FakeSignal::Panic);
+    }
+
+    pub fn ops(&self) -> Vec<CallOp> {
+        self.ops.lock().unwrap().clone()
+    }
+
+    pub fn refuse_next(&self, error: EngineError) {
+        *self.refuse.lock().unwrap() = Some(error);
     }
 }
 
@@ -86,8 +101,23 @@ impl SipPort for FakePort {
                     .iter()
                     .map(|(account, _)| (*account, Some(LineRegistration::Registered)))
                     .collect(),
+                calls: self.calls.lock().unwrap().clone(),
+                transfers: self.transfers.lock().unwrap().clone(),
             })
         })
+    }
+
+    fn submit(&self, op: CallOp) -> CallFuture {
+        let creates = matches!(op, CallOp::Dial { .. } | CallOp::AcceptTransfer(_));
+        self.ops.lock().unwrap().push(op);
+        let outcome = match self.refuse.lock().unwrap().take() {
+            Some(error) => Err(error),
+            None if creates => Ok(Some(EngineCall::new(
+                self.next_call.fetch_add(1, Ordering::SeqCst) + 1,
+            ))),
+            None => Ok(None),
+        };
+        Box::pin(std::future::ready(outcome))
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -122,6 +152,11 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         snapshots: AtomicU64::new(0),
         stopped: AtomicBool::new(false),
         hold: watch::Sender::new(false),
+        ops: Mutex::new(Vec::new()),
+        refuse: Mutex::new(None),
+        calls: Mutex::new(Vec::new()),
+        transfers: Mutex::new(Vec::new()),
+        next_call: AtomicU64::new(100),
         signals,
     });
     let events = Mutex::new(Some(FakeEvents { receiver }));

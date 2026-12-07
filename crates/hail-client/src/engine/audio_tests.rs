@@ -4,7 +4,9 @@ use hail_core::audio::{AudioRole, AudioRouteSink, RouteError, RouteTarget};
 use hail_sip::{AccountConfig, AudioDevice, AudioRole as EngineRole, EngineError};
 
 use super::EngineAudioSink;
-use crate::engine::{EngineAccount, EngineView, PortFuture, SipPort, StopFuture};
+use crate::engine::{
+    CallFuture, CallOp, EngineAccount, EngineView, PortFuture, SipPort, StopFuture, refused,
+};
 
 struct RoutePort {
     routes: Mutex<Vec<(EngineRole, AudioDevice)>>,
@@ -34,6 +36,10 @@ impl SipPort for RoutePort {
 
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
         Box::pin(async { Err(EngineError::Stopped) })
+    }
+
+    fn submit(&self, _: CallOp) -> CallFuture {
+        refused(EngineError::Stopped)
     }
 
     fn shutdown(&self) -> StopFuture {

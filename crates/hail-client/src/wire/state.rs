@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use hail_proto::profile::{Srtp, Transport};
 use serde::Serialize;
 
+use crate::wire::calls::CallWire;
 use crate::wire::signin::SignInWire;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -128,9 +129,6 @@ pub enum ManualPolicyWire {
     Deny,
     AllowDomains,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum CallWire {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeviceWire {
