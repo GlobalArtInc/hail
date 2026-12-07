@@ -3,7 +3,15 @@ import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import manifest from './package.json' with { type: 'json' };
-import { bakedBackend } from './src/backend-switch';
+
+type Backend = 'mock' | 'tauri';
+
+function bakedBackend(): Backend {
+  if (process.env.TAURI_ENV_PLATFORM !== undefined) {
+    return 'tauri';
+  }
+  return process.env.VITE_BACKEND === 'mock' ? 'mock' : 'tauri';
+}
 
 const DEV_ENTRY = fileURLToPath(new URL('./src/dev/entry.ts', import.meta.url));
 const DEV_ENTRY_STUB = [
@@ -23,7 +31,7 @@ function withoutDevTools(): Plugin {
 }
 
 export default defineConfig(({ command }) => {
-  const backend = bakedBackend(process.env);
+  const backend = bakedBackend();
   return {
     base: './',
     plugins: [react(), ...(command === 'build' && backend !== 'mock' ? [withoutDevTools()] : [])],

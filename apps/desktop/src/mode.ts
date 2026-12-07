@@ -1,5 +1,8 @@
 import type { BackendKind } from './backend/types';
-import { selectBackend } from './backend-switch';
+
+export function selectBackend(value: string | undefined): BackendKind {
+  return value === 'mock' ? 'mock' : 'tauri';
+}
 
 export const BACKEND_KIND: BackendKind = selectBackend(import.meta.env.VITE_BACKEND);
 
