@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use hail_client::engine::{
-    EngineAccount, EngineView, PortFuture, SignalFuture, SipEvents, SipPort, StartedEngine,
-    StopFuture,
+    CallFuture, CallOp, EngineAccount, EngineSignal, EngineView, PortFuture, SignalFuture,
+    SipEvents, SipPort, StartedEngine, StopFuture,
 };
 use hail_client::wire::WireState;
 use hail_client::{ClientDeps, Request};
@@ -56,6 +56,10 @@ impl SipPort for FakePort {
         Box::pin(async { Ok(EngineView::default()) })
     }
 
+    fn submit(&self, _: CallOp) -> CallFuture {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(async {})
     }
@@ -66,6 +70,19 @@ struct QuietEngine;
 impl SipEvents for QuietEngine {
     fn recv(&mut self) -> SignalFuture<'_> {
         Box::pin(std::future::pending())
+    }
+}
+
+struct SignalledEngine(async_mpsc::UnboundedReceiver<EngineSignal>);
+
+impl SipEvents for SignalledEngine {
+    fn recv(&mut self) -> SignalFuture<'_> {
+        Box::pin(async move {
+            match self.0.recv().await {
+                Some(signal) => Some(signal),
+                None => std::future::pending().await,
+            }
+        })
     }
 }
 
@@ -169,6 +186,33 @@ pub fn bridge_with(dir: &ScratchDir, panel: Arc<dyn Panel>, derive: Derive) -> S
         panel,
         derive,
     ))
+}
+
+pub fn signalled_bridge(
+    dir: &ScratchDir,
+) -> (SharedBridge, async_mpsc::UnboundedSender<EngineSignal>) {
+    let (signals, receiver) = async_mpsc::unbounded_channel();
+    let receiver = Mutex::new(Some(receiver));
+    let mut deps = deps(Arc::default());
+    deps.engine = Arc::new(move |_| {
+        let events = receiver
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or(EngineError::AlreadyRunning)?;
+        Ok(StartedEngine {
+            port: Arc::new(FakePort {
+                next: AtomicU64::new(0),
+            }),
+            events: Box::new(SignalledEngine(events)),
+        })
+    });
+    let bridge = Arc::new(Bridge::new(
+        Some(dir.path().to_path_buf()),
+        Launcher::new(deps, memory),
+        Arc::new(RecordingPanel::default()),
+    ));
+    (bridge, signals)
 }
 
 pub fn bridge(dir: &ScratchDir) -> SharedBridge {

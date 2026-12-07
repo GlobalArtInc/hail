@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use hail_client::engine::EngineSignal;
+use hail_core::call_model::{AccountRef, EngineCall, EngineInput};
 use serde_json::{Value, json};
 use tauri::test::{MockRuntime, mock_builder};
 use tauri::{App, Manager};
@@ -9,7 +11,7 @@ use crate::bridge::{Bridge, StopOutcome};
 use crate::commands::SharedBridge;
 use crate::links::SharedPrefill;
 use crate::requests::ROUTES;
-use crate::test_client::{self, RecordingPanel, ring_accounts};
+use crate::test_client::{self, RecordingPanel};
 use crate::test_support::{ScratchDir, invoke, window};
 use crate::{context, invoke_handler};
 
@@ -126,7 +128,7 @@ fn the_main_window_reaches_its_commands() {
 #[test]
 fn the_incoming_window_may_only_answer_or_decline_a_ringing_call() {
     let dir = ScratchDir::new("acl-incoming");
-    let bridge = test_client::bridge_with(&dir, Arc::new(RecordingPanel::default()), ring_accounts);
+    let (bridge, signals) = test_client::signalled_bridge(&dir);
     let app = app(Arc::clone(&bridge));
     let main = window(&app, "main");
     let incoming = window(&app, "incoming");
@@ -152,14 +154,39 @@ fn the_incoming_window_may_only_answer_or_decline_a_ringing_call() {
         invoke(&incoming, "incoming_subscribe", args("incoming_subscribe")),
         Ok(Value::Null)
     );
+    for engine in [1, 2] {
+        signals
+            .send(EngineSignal::Call(EngineInput::IncomingCall {
+                call: EngineCall::new(engine),
+                account: AccountRef::new(1),
+                peer: format!("sip:30{engine}@pbx.example"),
+                display_name: None,
+            }))
+            .unwrap();
+    }
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(STOP, async {
+            while !(bridge.ringing("1").await == Ok(true) && bridge.ringing("2").await == Ok(true))
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the calls did not ring");
+    });
+    assert_eq!(
+        invoke(&incoming, "call_answer", json!({ "callId": "1" })),
+        Ok(Value::Null),
+        "call_answer on a ringing call reaches the client"
+    );
+    assert_eq!(
+        invoke(&incoming, "call_decline", json!({ "callId": "2" })),
+        Ok(Value::Null),
+        "call_decline on a ringing call reaches the client"
+    );
     for command in ["call_answer", "call_decline"] {
         assert_eq!(
             invoke(&incoming, command, json!({ "callId": "1" })),
-            Err(json!("unavailable")),
-            "{command} on a ringing call reaches the client"
-        );
-        assert_eq!(
-            invoke(&incoming, command, json!({ "callId": "2" })),
             Err(json!("not_found")),
             "{command} on a call that is not ringing"
         );

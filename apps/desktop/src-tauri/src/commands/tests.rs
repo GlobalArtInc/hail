@@ -83,7 +83,7 @@ fn commands_check_the_window_label_even_without_an_acl() {
     );
     assert_eq!(
         invoke(&main, "call_hangup", json!({ "callId": "1" })),
-        Err(json!("unavailable"))
+        Err(json!("not_found"))
     );
     assert_eq!(
         invoke(&main, "call_hangup", json!({ "callId": "x" })),
