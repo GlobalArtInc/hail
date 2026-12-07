@@ -309,6 +309,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "Bu hesap kullanılamıyor",
   "error.core_event_invalid.body": "Gördükleriniz güncel olmayabilir. Bu tekrar ederse Hail'i yeniden başlatın ve Ayarlar'dan tanılama bilgilerini dışa aktarın.",
   "error.core_event_invalid.title": "Hail, çekirdeğinden beklenmeyen bir ileti aldı",
   "error.core_failed.body": "Hail'i yeniden başlatın. Bu tekrar ederse Ayarlar'dan tanılama bilgilerini dışa aktarın.",

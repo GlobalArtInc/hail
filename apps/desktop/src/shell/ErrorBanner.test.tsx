@@ -40,6 +40,7 @@ const CODES: readonly BackendErrorCode[] = [
   'not-available',
   'invalid-account',
   'personal-accounts-off',
+  'account-unavailable',
 ];
 
 function backendWithError(code: BackendErrorCode): HailBackend {

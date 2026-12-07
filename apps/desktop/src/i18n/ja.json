@@ -309,6 +309,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "このアカウントは使用できません",
   "error.core_event_invalid.body": "表示内容が古い可能性があります。繰り返し発生する場合は、Hailを再起動し、設定から診断情報を書き出してください。",
   "error.core_event_invalid.title": "Hailがコアから予期しないメッセージを受信しました",
   "error.core_failed.body": "Hailを再起動してください。繰り返し発生する場合は、設定から診断情報を書き出してください。",

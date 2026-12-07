@@ -309,6 +309,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "Dieses Konto ist nicht verfügbar",
   "error.core_event_invalid.body": "Die Anzeige ist möglicherweise veraltet. Wenn das weiterhin passiert, starten Sie Hail neu und exportieren Sie die Diagnose unter Einstellungen.",
   "error.core_event_invalid.title": "Hail hat eine unerwartete Nachricht von seinem Kern erhalten",
   "error.core_failed.body": "Starten Sie Hail neu. Wenn das weiterhin passiert, exportieren Sie die Diagnose unter Einstellungen.",

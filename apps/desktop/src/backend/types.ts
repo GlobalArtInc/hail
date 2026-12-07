@@ -171,6 +171,8 @@ export interface IncomingCall {
   readonly id: string;
   readonly party: Party;
   readonly accountId: string;
+  readonly accountLabel?: string;
+  readonly waiting?: boolean;
 }
 
 export interface TransferConsult {
@@ -340,7 +342,8 @@ export type BackendErrorCode =
   | 'core-event-invalid'
   | 'not-available'
   | 'invalid-account'
-  | 'personal-accounts-off';
+  | 'personal-accounts-off'
+  | 'account-unavailable';
 
 export interface BackendError {
   readonly code: BackendErrorCode;

@@ -1,5 +1,5 @@
 import { useActions, useSnapshot } from '../../backend/react';
-import type { Account, AppSnapshot, Party } from '../../backend/types';
+import type { AppSnapshot, Party } from '../../backend/types';
 import { callBlock, defaultAccount } from '../../shell/status';
 
 export interface CallTarget {
@@ -7,30 +7,23 @@ export interface CallTarget {
   call(party: Party, accountId?: string): void;
 }
 
-export function callingAccount(
+function callingAccountId(
   snapshot: AppSnapshot,
   accountId: string | undefined,
-): Account | undefined {
-  const own =
-    accountId === undefined
-      ? undefined
-      : snapshot.accounts.find(
-          (account) => account.id === accountId && account.status === 'registered',
-        );
-  return own ?? defaultAccount(snapshot);
+): string | undefined {
+  return accountId ?? defaultAccount(snapshot)?.id;
 }
 
 export function useCallTarget(): CallTarget {
   const snapshot = useSnapshot();
   const actions = useActions();
-  const callable = (accountId?: string) =>
-    callBlock(snapshot, callingAccount(snapshot, accountId)) === null;
+  const callable = () => callBlock(snapshot, defaultAccount(snapshot)) === null;
   return {
     callable,
     call: (party, accountId) => {
-      const account = callingAccount(snapshot, accountId);
-      if (account !== undefined && callBlock(snapshot, account) === null) {
-        actions.placeCall(account.id, party);
+      const chosen = callingAccountId(snapshot, accountId);
+      if (chosen !== undefined && callable()) {
+        actions.placeCall(chosen, party);
       }
     },
   };
