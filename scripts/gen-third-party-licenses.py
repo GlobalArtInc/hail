@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import third_party_crates
+
 ROOT = Path(__file__).resolve().parent.parent
 FALLBACKS = ROOT / "third_party" / "license-fallbacks.tsv"
 TEXT_FILE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|UNLICENSE|COPYRIGHT)", re.IGNORECASE)
@@ -25,6 +27,7 @@ PROFILES = {
             "administrator console bundle embedded in it"
         ),
         "manifest": "crates/hail-server/Cargo.toml",
+        "package": "hail-server",
         "features": ["console-embed"],
         "platforms": ["x86_64-unknown-linux-gnu"],
         "npm": "console",
@@ -38,6 +41,7 @@ PROFILES = {
             "and `x86_64-apple-darwin`) and the npm packages of the desktop frontend"
         ),
         "manifest": "apps/desktop/src-tauri/Cargo.toml",
+        "package": "hail-desktop",
         "features": [],
         "platforms": ["aarch64-apple-darwin", "x86_64-apple-darwin"],
         "npm": "apps/desktop",
@@ -98,60 +102,59 @@ def skipped(name):
     return name.lower().endswith(SKIPPED_SUFFIXES)
 
 
-def load_fallbacks():
+def load_fallbacks(path=FALLBACKS):
     table = {}
-    lines = FALLBACKS.read_text().splitlines() if FALLBACKS.exists() else []
+    lines = path.read_text().splitlines() if path.exists() else []
     for number, line in enumerate(lines, 1):
         fields = line.split("\t")
         if number == 1:
             continue
         if len(fields) != 3 or not all(fields):
-            raise Failure(f"{FALLBACKS.name}: line {number} needs name, file and source")
+            raise Failure(f"{path.name}: line {number} needs name, file and source")
         table.setdefault(fields[0], []).append(ROOT / "third_party" / "license-texts" / fields[1])
     return table
 
 
 def rust_packages(profile):
     manifest = ROOT / profile["manifest"]
-    found = {}
-    for platform in profile["platforms"]:
-        command = [
-            "cargo",
-            "metadata",
-            "--format-version",
-            "1",
-            "--locked",
-            "--manifest-path",
-            str(manifest),
-            "--filter-platform",
-            platform,
-        ]
-        if profile["features"]:
-            command += ["--features", ",".join(profile["features"])]
-        metadata = json.loads(run(command, ROOT))
-        packages = {package["id"]: package for package in metadata["packages"]}
-        nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-        root = metadata["resolve"]["root"]
-        if root is None:
-            raise Failure(f"{manifest} is not a package manifest")
-        seen = set()
-        pending = [root]
-        while pending:
-            current = pending.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            for dependency in nodes[current]["deps"]:
-                if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
-                    pending.append(dependency["pkg"])
-        for identifier in seen:
-            package = packages[identifier]
-            if package["source"] is None:
-                continue
-            if not package["source"].startswith("registry+"):
-                raise Failure(f"{package['name']} {package['version']} has source {package['source']}")
-            key = (package["name"], package["version"])
-            found[key] = {
+    metadata = json.loads(
+        run(
+            [
+                "cargo",
+                "metadata",
+                "--format-version",
+                "1",
+                "--locked",
+                "--all-features",
+                "--manifest-path",
+                str(manifest),
+            ],
+            ROOT,
+        )
+    )
+    by_id = {}
+    for package in metadata["packages"]:
+        key = (package["name"], package["version"])
+        if key in by_id:
+            raise Failure(f"{package['name']} {package['version']} comes from more than one source")
+        by_id[key] = package
+    try:
+        identifiers = third_party_crates.crate_ids(
+            manifest, profile["package"], profile["features"], profile["platforms"], ROOT
+        )
+    except third_party_crates.GraphFailure as failure:
+        raise Failure(str(failure))
+    found = []
+    for key in sorted(identifiers):
+        package = by_id.get(key)
+        if package is None:
+            raise Failure(f"cargo tree lists {key[0]} {key[1]}, which cargo metadata does not know")
+        if package["source"] is None:
+            continue
+        if not package["source"].startswith("registry+"):
+            raise Failure(f"{package['name']} {package['version']} has source {package['source']}")
+        found.append(
+            {
                 "kind": "crate",
                 "name": package["name"],
                 "version": package["version"],
@@ -159,7 +162,8 @@ def rust_packages(profile):
                 "declared": package.get("license") or "see licence files",
                 "directory": Path(package["manifest_path"]).parent,
             }
-    return list(found.values())
+        )
+    return found
 
 
 def npm_authors(directory):
@@ -238,8 +242,11 @@ def render(profile, fallbacks, used):
     lines += [
         "This file is generated by `scripts/gen-third-party-licenses.py`; do not edit it by hand.",
         f"It reproduces the licence and notice files of the third-party packages in {profile['scope']}.",
-        "The list is the dependency graph of the build as locked in `Cargo.lock` and `pnpm-lock.yaml`,",
-        "without development and build-only dependencies.",
+        "The Rust crates are those `cargo tree --edges normal` lists for this package alone, with the features",
+        "and targets above and the build host taken to be the target, as locked in `Cargo.lock`; the npm",
+        "packages are the production packages in `pnpm-lock.yaml`. Development dependencies and the",
+        "dependencies of build scripts are left out; procedural macros and their dependencies, which run only",
+        "while building, are included.",
     ]
     if profile["native"]:
         lines += [
@@ -320,8 +327,9 @@ def main():
         sys.exit(1)
 
 
-try:
-    main()
-except Failure as failure:
-    print(failure, file=sys.stderr)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        main()
+    except Failure as failure:
+        print(failure, file=sys.stderr)
+        sys.exit(1)

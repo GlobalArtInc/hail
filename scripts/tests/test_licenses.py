@@ -1,0 +1,39 @@
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+
+import third_party_crates
+
+SPEC = importlib.util.spec_from_file_location("gen_licenses", SCRIPTS / "gen-third-party-licenses.py")
+GEN = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GEN)
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "graph"
+
+
+def crate_names(platform):
+    found = third_party_crates.crate_ids(FIXTURE / "app" / "Cargo.toml", "app", [], [platform], GEN.ROOT)
+    return {name for name, _ in found}
+
+
+class CrateGraphTest(unittest.TestCase):
+    def test_features_enabled_by_other_workspace_members_stay_out(self):
+        names = crate_names("x86_64-unknown-linux-gnu")
+        self.assertIn("memchr", names)
+        self.assertNotIn("log", names)
+
+    def test_procedural_macros_resolve_with_the_target_as_host(self):
+        cases = {"x86_64-unknown-linux-gnu": ("ryu", "itoa"), "aarch64-apple-darwin": ("itoa", "ryu")}
+        for platform, (present, absent) in cases.items():
+            with self.subTest(platform=platform):
+                names = crate_names(platform)
+                self.assertIn(present, names)
+                self.assertNotIn(absent, names)
+
+
+if __name__ == "__main__":
+    unittest.main()
