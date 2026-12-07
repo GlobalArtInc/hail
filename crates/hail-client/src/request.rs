@@ -319,16 +319,29 @@ mod tests {
 
     #[test]
     fn an_export_destination_never_comes_from_the_caller() {
-        for request in [
-            json!({ "cmd": "diagnostics_export_to", "args": { "path": "/tmp/x.tar" } }),
-            json!({ "cmd": "diagnostics_export", "args": { "path": "/tmp/x.tar" } }),
-            json!({ "cmd": "DiagnosticsExportTo", "args": ["/tmp/x.tar", "1"] }),
+        let complete_args = [
+            json!({ "path": "/tmp/x.tar", "app_version": "1" }),
+            json!({ "path": "/tmp/x.tar", "appVersion": "1" }),
+            json!(["/tmp/x.tar", "1"]),
+        ];
+        for cmd in [
+            "diagnostics_export_to",
+            "diagnosticsExportTo",
+            "DiagnosticsExportTo",
         ] {
-            assert!(
-                serde_json::from_value::<Request>(request.clone()).is_err(),
-                "{request}"
-            );
+            for args in &complete_args {
+                let request = json!({ "cmd": cmd, "args": args });
+                let error = serde_json::from_value::<Request>(request.clone())
+                    .expect_err(&request.to_string())
+                    .to_string();
+                assert!(error.contains("unknown variant"), "{request}: {error}");
+            }
         }
+        let refused = serde_json::from_value::<Request>(json!({
+            "cmd": "diagnostics_export",
+            "args": { "path": "/tmp/x.tar", "app_version": "1" }
+        }));
+        assert!(refused.is_err());
     }
 
     #[test]

@@ -65,6 +65,22 @@ async fn an_export_answers_the_file_name_size_and_truncation_only() {
     harness.stop().await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_can_read_or_write_the_bundle_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut harness = Harness::start().await;
+    let out = Out::new();
+    let path = out.join("hail-diagnostics-20261207-101600.tar");
+
+    export(&mut harness, &path).await.unwrap();
+
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    harness.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_existing_file_or_symlink_at_the_name_is_never_overwritten() {
     let mut harness = Harness::start().await;
