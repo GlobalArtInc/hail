@@ -3,10 +3,8 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import en from './en.json';
-import ru from './ru.json';
 import { formatMessage, placeholderNames } from './format';
-import { catalogues, messages, t } from './index';
-import { setLocale } from './locale';
+import { messages, t } from './index';
 import type { MessageKey } from './index';
 
 const SOURCE_ROOT = resolve(process.cwd(), 'src');
@@ -159,48 +157,5 @@ describe('message keys in the sources', () => {
       (key) => !used.has(key) && !(key in mockup),
     );
     expect(orphans).toEqual([]);
-  });
-});
-
-describe('Russian catalogue', () => {
-  const enKeys = Object.keys(en).sort();
-
-  it('has exactly the keys of the English catalogue', () => {
-    expect(Object.keys(ru).sort()).toEqual(enKeys);
-  });
-
-  it('uses the same placeholders as the English text for every key', () => {
-    const mismatched = enKeys.filter((key) => {
-      const english = [...placeholderNames(en[key as MessageKey])].sort();
-      const russian = [...placeholderNames(ru[key as MessageKey])].sort();
-      return english.join() !== russian.join();
-    });
-    expect(mismatched).toEqual([]);
-  });
-
-  it('is translated: no text equals the English one except names and units', () => {
-    const same = enKeys.filter((key) => en[key as MessageKey] === ru[key as MessageKey]);
-    expect(same.length).toBeLessThan(30);
-    expect(ru['console.users.title']).not.toBe(en['console.users.title']);
-  });
-
-  it('formats every message with its placeholders supplied, for every plural form', () => {
-    setLocale('ru');
-    for (const [key, message] of Object.entries(catalogues.ru)) {
-      for (const count of [0, 1, 2, 5, 21, 1.5]) {
-        const params = Object.fromEntries(placeholderNames(message).map((name) => [name, count]));
-        expect(() => formatMessage(message, params), key).not.toThrow();
-      }
-    }
-  });
-
-  it('chooses Russian plural forms and switches back with the locale', () => {
-    setLocale('ru');
-    expect(t('console.users.count', { count: 1 })).toBe('1 пользователь');
-    expect(t('console.users.count', { count: 3 })).toBe('3 пользователя');
-    expect(t('console.users.count', { count: 12 })).toBe('12 пользователей');
-    expect(t('console.users.count', { count: 22 })).toBe('22 пользователя');
-    setLocale('en');
-    expect(t('console.users.count', { count: 3 })).toBe('3 users');
   });
 });

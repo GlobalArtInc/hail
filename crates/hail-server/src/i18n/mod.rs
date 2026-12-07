@@ -1,4 +1,6 @@
 mod catalog;
+#[cfg(test)]
+mod coverage;
 mod keys;
 mod negotiate;
 
@@ -17,15 +19,48 @@ pub enum Locale {
     #[default]
     En,
     Ru,
+    SrLatn,
+    De,
+    Es,
+    Fr,
+    PtBr,
+    It,
+    Pl,
+    Ja,
+    ZhCn,
+    Tr,
 }
 
 impl Locale {
-    pub const ALL: [Locale; 2] = [Locale::En, Locale::Ru];
+    pub const ALL: [Locale; 12] = [
+        Locale::En,
+        Locale::Ru,
+        Locale::SrLatn,
+        Locale::De,
+        Locale::Es,
+        Locale::Fr,
+        Locale::PtBr,
+        Locale::It,
+        Locale::Pl,
+        Locale::Ja,
+        Locale::ZhCn,
+        Locale::Tr,
+    ];
 
     pub fn tag(self) -> &'static str {
         match self {
             Locale::En => "en",
             Locale::Ru => "ru",
+            Locale::SrLatn => "sr-Latn",
+            Locale::De => "de",
+            Locale::Es => "es",
+            Locale::Fr => "fr",
+            Locale::PtBr => "pt-BR",
+            Locale::It => "it",
+            Locale::Pl => "pl",
+            Locale::Ja => "ja",
+            Locale::ZhCn => "zh-CN",
+            Locale::Tr => "tr",
         }
     }
 
@@ -33,17 +68,24 @@ impl Locale {
         HeaderValue::from_static(self.tag())
     }
 
-    fn index(self) -> usize {
-        match self {
-            Locale::En => 0,
-            Locale::Ru => 1,
-        }
+    pub(super) fn index(self) -> usize {
+        self as usize
     }
 
     fn source(self) -> &'static str {
         match self {
             Locale::En => include_str!("../../locales/en.json"),
             Locale::Ru => include_str!("../../locales/ru.json"),
+            Locale::SrLatn => include_str!("../../locales/sr-Latn.json"),
+            Locale::De => include_str!("../../locales/de.json"),
+            Locale::Es => include_str!("../../locales/es.json"),
+            Locale::Fr => include_str!("../../locales/fr.json"),
+            Locale::PtBr => include_str!("../../locales/pt-BR.json"),
+            Locale::It => include_str!("../../locales/it.json"),
+            Locale::Pl => include_str!("../../locales/pl.json"),
+            Locale::Ja => include_str!("../../locales/ja.json"),
+            Locale::ZhCn => include_str!("../../locales/zh-CN.json"),
+            Locale::Tr => include_str!("../../locales/tr.json"),
         }
     }
 
@@ -136,24 +178,8 @@ mod tests {
     fn the_locales_answer_with_their_own_texts() {
         assert_eq!(render(Locale::En, Key::FieldPassword, &[]), "Password");
         assert_eq!(render(Locale::Ru, Key::FieldPassword, &[]), "Пароль");
-        for key in Key::ALL {
-            if matches!(key, Key::ClientUnknown) {
-                continue;
-            }
-            assert_ne!(
-                render(
-                    Locale::En,
-                    *key,
-                    &[("client", "x"), ("min", "1"), ("max", "2")]
-                ),
-                render(
-                    Locale::Ru,
-                    *key,
-                    &[("client", "x"), ("min", "1"), ("max", "2")]
-                ),
-                "{key:?} is not translated"
-            );
-        }
+        assert_eq!(render(Locale::De, Key::FieldPassword, &[]), "Passwort");
+        assert_eq!(render(Locale::ZhCn, Key::FieldPassword, &[]), "密码");
     }
 
     #[test]
@@ -178,6 +204,10 @@ mod tests {
         assert_eq!(
             Locale::from_headers(&headers(&["en;q=0.1", "ru;q=0.8"])),
             Locale::Ru
+        );
+        assert_eq!(
+            Locale::from_headers(&headers(&["pt-PT,pt;q=0.9", "en;q=0.1"])),
+            Locale::PtBr
         );
     }
 

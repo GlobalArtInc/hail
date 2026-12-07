@@ -4,7 +4,7 @@ const MAX_RANGES: usize = 32;
 const MAX_WEIGHT: u16 = 1000;
 
 struct Range<'a> {
-    primary: &'a str,
+    language: &'a str,
     weight: u16,
 }
 
@@ -63,10 +63,34 @@ fn parse_range(entry: &str) -> Option<Range<'_>> {
             weight(value)?
         }
     };
-    Some(Range {
-        primary: language.split('-').next().unwrap_or(language),
-        weight,
-    })
+    Some(Range { language, weight })
+}
+
+const SIMPLIFIED_CHINESE_REGIONS: [&str; 2] = ["cn", "sg"];
+
+fn chinese(subtags: &[&str]) -> Option<Locale> {
+    let has = |wanted: &str| subtags.iter().any(|part| part.eq_ignore_ascii_case(wanted));
+    match subtags.first() {
+        None => Some(Locale::ZhCn),
+        Some(_) if has("hans") => Some(Locale::ZhCn),
+        Some(region) => SIMPLIFIED_CHINESE_REGIONS
+            .iter()
+            .any(|simplified| region.eq_ignore_ascii_case(simplified))
+            .then_some(Locale::ZhCn),
+    }
+}
+
+fn locale_of(language: &str) -> Option<Locale> {
+    let mut parts = language.split('-');
+    let primary = parts.next()?.to_ascii_lowercase();
+    match primary.as_str() {
+        "sr" => Some(Locale::SrLatn),
+        "pt" => Some(Locale::PtBr),
+        "zh" => chinese(&parts.collect::<Vec<_>>()),
+        other => Locale::ALL
+            .into_iter()
+            .find(|locale| locale.tag().eq_ignore_ascii_case(other)),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -96,7 +120,7 @@ pub fn negotiate(header: &str) -> Locale {
         .filter_map(|entry| parse_range(entry.trim()))
         .take(MAX_RANGES);
     for (position, range) in ranges.enumerate() {
-        let named = range.primary != "*";
+        let named = range.language != "*";
         let preference = Preference {
             weight: range.weight,
             named,
@@ -106,10 +130,8 @@ pub fn negotiate(header: &str) -> Locale {
             keep_better(&mut wildcard, preference);
             continue;
         }
-        for (slot, locale) in explicit.iter_mut().zip(Locale::ALL) {
-            if range.primary.eq_ignore_ascii_case(locale.tag()) {
-                keep_better(slot, preference);
-            }
+        if let Some(locale) = locale_of(range.language) {
+            keep_better(&mut explicit[locale.index()], preference);
         }
     }
     let mut chosen: Option<(Locale, Preference)> = None;
@@ -141,12 +163,12 @@ mod tests {
         assert_eq!(negotiate("ru-RU"), Locale::Ru);
         assert_eq!(negotiate("RU-ru, en;q=0.5"), Locale::Ru);
         assert_eq!(negotiate("en-GB,ru;q=0.4"), Locale::En);
-        assert_eq!(negotiate("fr-CA, ru-Latn-RU;q=0.3"), Locale::Ru);
+        assert_eq!(negotiate("nl-BE, ru-Latn-RU;q=0.3"), Locale::Ru);
     }
 
     #[test]
     fn unsupported_empty_or_refused_lists_fall_back_to_english() {
-        assert_eq!(negotiate("fr, de;q=0.5"), Locale::En);
+        assert_eq!(negotiate("nl, ar;q=0.5"), Locale::En);
         assert_eq!(negotiate(""), Locale::En);
         assert_eq!(negotiate("*"), Locale::En);
         assert_eq!(negotiate("ru;q=0"), Locale::En);
@@ -157,7 +179,7 @@ mod tests {
     fn an_explicit_refusal_beats_the_wildcard() {
         assert_eq!(negotiate("en;q=0, *;q=0.5"), Locale::Ru);
         assert_eq!(negotiate("*;q=0.5, ru;q=0"), Locale::En);
-        assert_eq!(negotiate("fr, *;q=0.1, ru;q=0.2"), Locale::Ru);
+        assert_eq!(negotiate("nl, *;q=0.1, ru;q=0.2"), Locale::Ru);
     }
 
     #[test]
@@ -182,8 +204,59 @@ mod tests {
 
     #[test]
     fn the_range_count_is_bounded() {
-        let filler = "fr, ".repeat(MAX_RANGES);
+        let filler = "nl, ".repeat(MAX_RANGES);
         assert_eq!(negotiate(&format!("{filler}ru")), Locale::En);
+    }
+
+    #[test]
+    fn every_language_is_chosen_by_its_base_tag() {
+        for (language, expected) in [
+            ("en-US", Locale::En),
+            ("RU-ru", Locale::Ru),
+            ("de-AT", Locale::De),
+            ("es-MX", Locale::Es),
+            ("fr-CA", Locale::Fr),
+            ("it", Locale::It),
+            ("pl-PL", Locale::Pl),
+            ("ja-JP", Locale::Ja),
+            ("tr", Locale::Tr),
+        ] {
+            assert_eq!(negotiate(language), expected, "{language}");
+        }
+    }
+
+    #[test]
+    fn serbian_portuguese_and_chinese_map_to_their_catalogs() {
+        for (language, expected) in [
+            ("sr", Locale::SrLatn),
+            ("sr-RS", Locale::SrLatn),
+            ("sr-Cyrl-RS", Locale::SrLatn),
+            ("SR-latn", Locale::SrLatn),
+            ("pt", Locale::PtBr),
+            ("pt-PT", Locale::PtBr),
+            ("pt-br", Locale::PtBr),
+            ("zh", Locale::ZhCn),
+            ("zh-CN", Locale::ZhCn),
+            ("zh-cn", Locale::ZhCn),
+            ("zh-SG", Locale::ZhCn),
+            ("zh-Hans", Locale::ZhCn),
+            ("zh-Hans-HK", Locale::ZhCn),
+            ("zh-TW", Locale::En),
+            ("zh-HK", Locale::En),
+            ("zh-Hant", Locale::En),
+            ("zh-Hant-CN", Locale::En),
+        ] {
+            assert_eq!(negotiate(language), expected, "{language}");
+        }
+        assert_eq!(negotiate("zh-TW, pt-PT;q=0.5"), Locale::PtBr);
+    }
+
+    #[test]
+    fn a_zero_weight_refuses_a_mapped_language_too() {
+        assert_eq!(negotiate("sr;q=0"), Locale::En);
+        assert_eq!(negotiate("pt-PT;q=0, de;q=0.1"), Locale::De);
+        assert_eq!(negotiate("zh-CN;q=0, ja;q=0.1"), Locale::Ja);
+        assert_eq!(negotiate("en;q=0, ru;q=0, *;q=0.5"), Locale::SrLatn);
     }
 
     #[test]

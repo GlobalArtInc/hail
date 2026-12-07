@@ -57,6 +57,7 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm licenses:check
+python3 scripts/check-i18n.py
 ```
 
 Licence texts and notices (needs the Rust toolchain and `pnpm install --frozen-lockfile`):

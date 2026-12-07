@@ -1,16 +1,15 @@
-import en from './en.json';
+import { CATALOGS, ENGLISH } from './catalogs';
+import type { Locale, Messages, TranslationKey } from './catalogs';
+import { languageToLocale } from './match';
 
-export type TranslationKey = keyof typeof en;
-export type Locale = 'en';
+export type { Locale, Messages, TranslationKey } from './catalogs';
+export { LOCALE_NAMES, SUPPORTED_LOCALES } from './catalogs';
+export { languageToLocale } from './match';
 export type LocalePreference = 'system' | Locale;
 export type TranslateParams = Readonly<Record<string, string | number>>;
 export type Translate = (key: TranslationKey, params?: TranslateParams) => string;
-export type Messages = Readonly<Record<TranslationKey, string>>;
 
 export const DEFAULT_LOCALE: Locale = 'en';
-export const SUPPORTED_LOCALES: readonly Locale[] = ['en'];
-
-const catalogs: Readonly<Record<Locale, Messages>> = { en };
 
 export function resolveLocale(
   preference: LocalePreference,
@@ -20,9 +19,8 @@ export function resolveLocale(
     return preference;
   }
   for (const language of systemLanguages) {
-    const base = language.toLowerCase().split('-')[0];
-    const match = SUPPORTED_LOCALES.find((locale) => locale === base);
-    if (match !== undefined) {
+    const match = languageToLocale(language);
+    if (match !== null) {
       return match;
     }
   }
@@ -117,16 +115,36 @@ export function formatMessage(template: string, params: TranslateParams, locale:
   return output;
 }
 
+export function lookupMessage(
+  catalogue: Messages,
+  key: TranslationKey,
+  params: TranslateParams,
+  locale: Locale,
+): string {
+  const text = catalogue[key];
+  if (text !== undefined) {
+    return formatMessage(text, params, locale);
+  }
+  return Object.hasOwn(ENGLISH, key) ? formatMessage(ENGLISH[key], params, 'en') : key;
+}
+
+export function translateMessage(
+  key: TranslationKey,
+  params: TranslateParams,
+  locale: Locale,
+): string {
+  return lookupMessage(CATALOGS[locale], key, params, locale);
+}
+
 export function createTranslate(locale: Locale): Translate {
-  const messages = catalogs[locale];
-  return (key, params = {}) => formatMessage(messages[key], params, locale);
+  return (key, params = {}) => translateMessage(key, params, locale);
 }
 
 export function formatDuration(totalSeconds: number, locale: Locale): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   const digits = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2, useGrouping: false });
-  return formatMessage(
-    catalogs[locale]['common.duration'],
+  return translateMessage(
+    'common.duration',
     { minutes: digits.format(Math.floor(seconds / 60)), seconds: digits.format(seconds % 60) },
     locale,
   );

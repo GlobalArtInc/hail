@@ -131,6 +131,9 @@ jobs:
       - name: licenses
         if: steps.packages.outputs.present == 'true'
         run: node scripts/check-npm-licenses.mjs
+      - name: interface catalogues
+        if: steps.packages.outputs.present == 'true'
+        run: python3 scripts/check-i18n.py
       - name: console build
         if: steps.packages.outputs.present == 'true'
         run: pnpm --filter @hail/console build
@@ -163,7 +166,7 @@ jobs:
           node-version: 24
       - name: install
         run: pnpm install --frozen-lockfile
-      - name: licence generator tests
+      - name: licence generator and interface catalogue checker tests
         run: python3 -m unittest discover -s scripts/tests
       - name: licence texts of the server image and the desktop app
         run: scripts/gen-third-party-licenses.py --check

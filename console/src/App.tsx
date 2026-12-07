@@ -3,6 +3,7 @@ import { Route, RouterProvider, createBrowserRouter, createRoutesFromElements } 
 import type { AdminApi } from './api/adminApi';
 import { ApiProvider } from './app/ApiProvider';
 import { LocaleProvider } from './app/LocaleProvider';
+import type { PreparedLocale } from './app/LocaleProvider';
 import { routerBasename } from './app/config';
 import { NotFoundPage, RedirectIfSignedIn, RequireSession } from './app/Guards';
 import { RouteError } from './app/RouteError';
@@ -51,16 +52,17 @@ export const appRoutes = createRoutesFromElements(
 
 export interface AppProps {
   api: AdminApi;
+  initialLocale?: PreparedLocale | undefined;
 }
 
-export function App({ api }: AppProps) {
+export function App({ api, initialLocale }: AppProps) {
   const [router] = useState(() => createBrowserRouter(appRoutes, { basename: routerBasename }));
   return (
     <ApiProvider api={api}>
       <ThemeProvider>
         <ToastProvider>
           <SessionProvider>
-            <LocaleProvider>
+            <LocaleProvider initial={initialLocale}>
               <RouterProvider router={router} />
             </LocaleProvider>
           </SessionProvider>

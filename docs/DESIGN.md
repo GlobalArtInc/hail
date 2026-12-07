@@ -11,6 +11,7 @@ OpenSIPS, hosted PBXs). Hail is not a PBX and not a hosted service.
   decisions.
 - `SERVER.md`: server, authentication, provisioning, push, deployment.
 - `ROADMAP.md`: stages, slicing, test strategy, app-store publication.
+- `I18N.md`: interface languages, catalogues, fallback, how to add a key or a language.
 
 ## 1. System overview
 

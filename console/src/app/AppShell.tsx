@@ -10,8 +10,7 @@ import type { MenuItem } from '../components/MenuButton';
 import { useToast } from '../components/Toast';
 import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
-import type { Locale } from '../i18n';
-import { useLocale } from './LocaleProvider';
+import { LanguageDialog } from './LanguageDialog';
 import { useSession, useSessionContext } from './SessionProvider';
 import { useTheme } from './ThemeProvider';
 import { brandName, devPanelEnabled } from './config';
@@ -83,14 +82,12 @@ const APPEARANCE_ICON: Record<'system' | 'light' | 'dark', IconName> = {
   dark: 'moon',
 };
 
-const OTHER_LOCALE: Record<Locale, Locale> = { en: 'ru', ru: 'en' };
-
 function UserMenu() {
   const session = useSession();
   const { signOut, expire } = useSessionContext();
   const toast = useToast();
   const { theme, cycle } = useTheme();
-  const { locale, choose } = useLocale();
+  const [languageOpen, setLanguageOpen] = useState(false);
   const navigate = useNavigate();
   const items: MenuItem[] = [
     {
@@ -104,7 +101,7 @@ function UserMenu() {
       label: t('console.user_menu.language'),
       icon: 'globe',
       onSelect: () => {
-        choose(OTHER_LOCALE[locale]);
+        setLanguageOpen(true);
       },
     },
     {
@@ -131,27 +128,36 @@ function UserMenu() {
     },
   ];
   return (
-    <MenuButton
-      label={t('console.user_menu.label')}
-      triggerLabel={`${session.admin.display_name} · ${t('console.user_menu.label')}`}
-      wrapperClassName="user-menu"
-      triggerClassName="user-menu-button"
-      trigger={
-        <>
-          <Avatar name={session.admin.display_name} />
-          <span className="user-name">{session.admin.display_name}</span>
-          <Icon name="chevron-down" size="sm" />
-        </>
-      }
-      header={
-        <p className="menu-meta">
-          {t('console.user_menu.signed_in_as', { email: session.admin.email })}
-          <br />
-          {t('console.roles.admin')}
-        </p>
-      }
-      items={items}
-    />
+    <>
+      {languageOpen ? (
+        <LanguageDialog
+          onClose={() => {
+            setLanguageOpen(false);
+          }}
+        />
+      ) : null}
+      <MenuButton
+        label={t('console.user_menu.label')}
+        triggerLabel={`${session.admin.display_name} · ${t('console.user_menu.label')}`}
+        wrapperClassName="user-menu"
+        triggerClassName="user-menu-button"
+        trigger={
+          <>
+            <Avatar name={session.admin.display_name} />
+            <span className="user-name">{session.admin.display_name}</span>
+            <Icon name="chevron-down" size="sm" />
+          </>
+        }
+        header={
+          <p className="menu-meta">
+            {t('console.user_menu.signed_in_as', { email: session.admin.email })}
+            <br />
+            {t('console.roles.admin')}
+          </p>
+        }
+        items={items}
+      />
+    </>
   );
 }
 
