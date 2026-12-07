@@ -27,6 +27,7 @@ case "$1" in
   list-keychains)
     if [ "${4:-}" = -s ]; then
       shift 4
+      echo "set $*" >> "$FAKE/history.log"
       printf '%s\\n' "$@" > "$FAKE/search-list"
     else
       sed 's/.*/    "&"/' "$FAKE/search-list"
@@ -40,6 +41,7 @@ case "$1" in
     if [ -n "${FAKE_DELETE_FAILS:-}" ]; then
       exit 1
     fi
+    echo "delete $2" >> "$FAKE/history.log"
     rm -f "$2"
     grep -vxF "$2" "$FAKE/search-list" > "$FAKE/search-list.new" || true
     mv "$FAKE/search-list.new" "$FAKE/search-list"
@@ -54,14 +56,23 @@ case "$1" in
   --verify) exit 0 ;;
   -d) cat "$FAKE/signed-app.plist" ;;
   *)
-    entitlements="" identity=""
+    entitlements="" identity="" keychain=""
     while [ "$#" -gt 1 ]; do
       case "$1" in
         --entitlements) entitlements="$2"; shift ;;
         --sign) identity="$2"; shift ;;
+        --keychain) keychain="$2"; shift ;;
       esac
       shift
     done
+    if grep -qxF "$keychain" "$FAKE/search-list"; then
+      echo "codesign listed" >> "$FAKE/listed.log"
+    else
+      echo "codesign unlisted" >> "$FAKE/listed.log"
+    fi
+    if [ -n "${FAKE_CODESIGN_FAILS:-}" ]; then
+      exit 1
+    fi
     echo "$identity $1" >> "$FAKE/codesign.log"
     case "$1" in
       *.app)
@@ -80,6 +91,13 @@ printf '%s\\n' "$@" > "$FAKE/productbuild-arguments"
 while [ "$#" -gt 1 ]; do
   if [ "$1" = --sign ]; then
     echo "$2" > "$FAKE/installer"
+  fi
+  if [ "$1" = --keychain ]; then
+    if grep -qxF "$2" "$FAKE/search-list"; then
+      echo "productbuild listed" >> "$FAKE/listed.log"
+    else
+      echo "productbuild unlisted" >> "$FAKE/listed.log"
+    fi
   fi
   shift
 done
@@ -143,7 +161,7 @@ class FakeTools(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def env(self, **extra):
-        env = {key: value for key, value in os.environ.items() if key != "GITHUB_ACTIONS"}
+        env = {key: value for key, value in os.environ.items() if key not in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT")}
         env.update(PATH=f"{self.bin}:{env['PATH']}", FAKE=str(self.fake), RUNNER_TEMP=str(self.runner), **extra)
         return env
 
@@ -193,7 +211,7 @@ class SignMasTest(FakeTools):
         (self.fake / "identities-codesigning").write_text(codesigning)
         (self.fake / "identities-basic").write_text(basic)
 
-    def sign(self, certificates=(b"distribution",), umask=0o022):
+    def sign(self, certificates=(b"distribution",), umask=0o022, **extra):
         profile = base64.b64encode(plistlib.dumps(store_profile(list(certificates)))).decode()
         env = self.env(
             APPLE_TEAM_ID=TEAM,
@@ -201,6 +219,7 @@ class SignMasTest(FakeTools):
             MAS_PROVISIONING_PROFILE=profile,
             MAS_APP_CERT_P12="AAAA",
             MAS_INSTALLER_CERT_P12="AAAA",
+            **extra,
         )
         command = [str(self.release / "sign-mas.sh"), str(self.app), str(self.tmp / "dist"), "0.1.0"]
         return subprocess.run(command, capture_output=True, text=True, env=env, umask=umask)
@@ -265,6 +284,57 @@ class SignMasTest(FakeTools):
         result = self.sign(certificates=[b"older distribution"])
         self.assert_nothing_signed(result, "the Apple Distribution certificate is not in the profile")
         self.assertEqual(self.calls("codesign"), [])
+
+    def unsign(self):
+        shutil.rmtree(self.tmp / "dist", ignore_errors=True)
+        shutil.rmtree(self.app / "Contents" / "_CodeSignature", ignore_errors=True)
+        (self.app / "Contents" / "embedded.provisionprofile").unlink(missing_ok=True)
+        for name in ("history.log", "listed.log", "codesign.log"):
+            (self.fake / name).unlink(missing_ok=True)
+
+    def keychain_sets(self):
+        keychain = str(self.runner / "hail-mas-signing" / "signing.keychain-db")
+        return [line for line in self.calls("history") if line.startswith("set ") and keychain in line.split()]
+
+    def test_on_a_hosted_runner_the_keychain_leads_the_search_list_while_signing_and_leaves_it_before_deletion(self):
+        keychain = str(self.runner / "hail-mas-signing" / "signing.keychain-db")
+        result = self.sign(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("listed"), ["codesign listed", "productbuild listed"])
+        self.assertEqual(self.keychain_sets(), [f"set {keychain} {' '.join(self.search_list)}"])
+        history = self.calls("history")
+        restore = f"set {' '.join(self.search_list)}"
+        self.assertEqual(history[-2:], [restore, f"delete {keychain}"])
+        self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+        self.assertFalse((self.runner / "hail-mas-signing").exists())
+
+    def test_on_a_hosted_runner_the_search_list_is_restored_whatever_the_outcome(self):
+        for failure in ({}, {"FAKE_CODESIGN_FAILS": "1"}):
+            with self.subTest(failure=failure):
+                self.unsign()
+                result = self.sign(
+                    GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", FAKE_DELETE_FAILS="1", **failure
+                )
+                self.assertEqual(result.returncode != 0, bool(failure), result.stderr)
+                self.assertTrue(self.keychain_sets())
+                self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+                self.assertFalse((self.runner / "hail-mas-signing").exists())
+
+    def test_outside_a_hosted_runner_the_keychain_never_joins_the_search_list(self):
+        for environment in (
+            {},
+            {"GITHUB_ACTIONS": "true"},
+            {"RUNNER_ENVIRONMENT": "github-hosted"},
+            {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"},
+            {"GITHUB_ACTIONS": "false", "RUNNER_ENVIRONMENT": "github-hosted"},
+        ):
+            with self.subTest(environment=environment):
+                self.unsign()
+                result = self.sign(**environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.keychain_sets(), [])
+                self.assertEqual(set(self.calls("listed")), {"codesign unlisted", "productbuild unlisted"})
+                self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
 
 
 class MasCleanupTest(FakeTools):

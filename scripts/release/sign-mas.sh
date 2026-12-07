@@ -31,6 +31,11 @@ for path in "$dir" "$pkg"; do
     exit 1
   fi
 done
+hosted=""
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+  hosted=1
+fi
+listed=""
 
 read_search_list() {
   local line
@@ -43,10 +48,21 @@ read_search_list() {
 }
 
 cleanup() {
+  local restored=1
+  if [ -n "$listed" ]; then
+    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""
+    if [ "$(read_search_list)" != "$searched" ]; then
+      restored=""
+    fi
+  fi
   if [ -e "$keychain" ]; then
     security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2
   fi
   rm -rf "$dir"
+  if [ -z "$restored" ]; then
+    echo "sign-mas: the keychain search list was not restored" >&2
+    exit 1
+  fi
 }
 
 mkdir -m 700 "$dir"
@@ -67,16 +83,18 @@ for entry in "${apple_certificates[@]}"; do
 done
 
 searched="$(read_search_list)"
+previous=()
+while IFS= read -r line; do
+  if [ -n "$line" ]; then
+    previous+=("$line")
+  fi
+done <<< "$searched"
 password="$(openssl rand -hex 32)"
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
   echo "::add-mask::$password"
 fi
 security create-keychain -p "$password" "$keychain"
 if [ "$(read_search_list)" != "$searched" ]; then
-  previous=()
-  while IFS= read -r line; do
-    [ -n "$line" ] && previous+=("$line")
-  done <<< "$searched"
   security list-keychains -d user -s ${previous[@]+"${previous[@]}"}
 fi
 if read_search_list | grep -qxF "$keychain"; then
@@ -97,6 +115,14 @@ security import "$dir/installer.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASS
 rm -f "$dir/installer.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
 unset password
+if [ -n "$hosted" ]; then
+  listed=1
+  security list-keychains -d user -s "$keychain" ${previous[@]+"${previous[@]}"}
+  if [ "$(read_search_list)" != "$(printf '%s\n' "$keychain" ${previous[@]+"${previous[@]}"})" ]; then
+    echo "sign-mas: on a hosted runner the temporary keychain must lead the search list" >&2
+    exit 1
+  fi
+fi
 
 identity() {
   local policy="$1" kinds="$2" found
