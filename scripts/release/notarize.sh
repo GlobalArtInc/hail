@@ -7,9 +7,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hail-notary.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-python3 "$here/release_tool.py" decode-secret NOTARY_API_KEY_P8 "$work/key.p8"
 case "$file" in
   *.app)
+    python3 "$here/release_tool.py" refuse-preview "$file"
     ditto -c -k --keepParent "$file" "$work/submission.zip"
     submission="$work/submission.zip"
     ;;
@@ -20,6 +20,7 @@ case "$file" in
     ;;
 esac
 
+python3 "$here/release_tool.py" decode-secret NOTARY_API_KEY_P8 "$work/key.p8"
 submitted=0
 xcrun notarytool submit "$submission" --key "$work/key.p8" --key-id "$NOTARY_API_KEY_ID" \
   --issuer "$NOTARY_API_ISSUER_ID" --wait --timeout 1h --output-format json \

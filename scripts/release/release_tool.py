@@ -10,6 +10,7 @@ from pathlib import Path
 
 import artifacts
 import entitlements
+import preview
 from entitlements import ReleaseError
 
 
@@ -75,6 +76,14 @@ def command_manifest(args) -> None:
         handle.write("\n")
 
 
+def command_build_kind(args) -> None:
+    print(preview.build_kind(Path(args.app)))
+
+
+def command_refuse_preview(args) -> None:
+    preview.refuse_preview(Path(args.app))
+
+
 def command_notary_status(args) -> None:
     with open(args.result) as handle:
         submission, status = artifacts.notary_status(json.load(handle))
@@ -129,6 +138,14 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--url", required=True)
     sub.add_argument("--out", required=True)
     sub.set_defaults(run=command_manifest)
+
+    sub = commands.add_parser("build-kind")
+    sub.add_argument("app")
+    sub.set_defaults(run=command_build_kind)
+
+    sub = commands.add_parser("refuse-preview")
+    sub.add_argument("app")
+    sub.set_defaults(run=command_refuse_preview)
 
     sub = commands.add_parser("notary-status")
     sub.add_argument("result")
