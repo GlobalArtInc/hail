@@ -37,6 +37,9 @@ describe('stream message parser', () => {
     expect(accounts?.type === 'slice' && accounts.patch.accounts?.[1]?.manual?.port).toBe(5061);
     const signIn = parseStreamMessage(fixture('slice-sign-in'));
     expect(signIn?.type === 'slice' && signIn.patch.signIn?.challenge?.fields.length).toBe(4);
+    const calls = parseStreamMessage(fixture('slice-calls'));
+    expect(calls).toMatchObject({ type: 'slice', rev: 15 });
+    expect(calls?.type === 'slice' && calls.patch.calls?.length).toBe(2);
   });
 
   it('reads the seconds left of a locked step only from 1 to 300 and a timed-out wait', () => {
