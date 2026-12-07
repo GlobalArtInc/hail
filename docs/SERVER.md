@@ -600,6 +600,58 @@ are Hail's own. Phases are expressed as ROADMAP stages.
 | Up to 3 devices; unregister allowed 14 days after first use | policy `max_devices`, `device_unregister_cooldown_days` | Stage 3 | Licence enforcement in the reference product; optional in Hail, default off |
 | "Restart or re-login to apply changes" | none | Stage 1 | Hail applies profile changes live through `profile_changed` |
 
+### 6.2 SIP server check
+
+The console asks the server to check a SIP server (ADMIN-API §2.5, decision 24): what each transport
+answers and which one the apps will use. The apps register straight with the PBX, so a server that
+answers the apps' transport with `403` while another transport works (the case that started this check:
+`auto` means TLS in the apps, and the PBX refused TLS while Zoiper worked over UDP) is otherwise
+invisible to the administrator. The crate `hail-sipcheck` does the work; it has no SIP stack and no
+native code.
+
+- **Resolution.** With a port: the A and AAAA records of the domain, nothing else. Without: SRV for
+  `_sip._udp`, `_sip._tcp` and `_sips._tcp`, and NAPTR for information only; a transport without SRV
+  records uses the domain on 5060 (UDP, TCP) or 5061 (TLS). Names are looked up as absolute names, so no
+  search domain applies. At most 8 host and port pairs, taken in turn from each transport in SRV order,
+  and 4 addresses each; resolution stops after 5 seconds. SRV targets that are not plain host names and
+  port 0 are dropped. An IPv4 literal domain is used as it is.
+- **Guard.** Every address is checked once, after resolution and before any packet: loopback,
+  unspecified and `0.0.0.0/8`, RFC 1918, CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16` (the cloud
+  metadata address included), `192.0.0.0/24`, benchmarking `198.18.0.0/15`, documentation ranges,
+  multicast, `240.0.0.0/4` with the broadcast address, IPv6 `::/64` (IPv4-compatible forms included),
+  `100::/64`, `2001::/23`, `2001:db8::/32`, `2002::/16`, `3fff::/20`, `fc00::/7`, `fe80::/9`, `ff00::/8`
+  and `64:ff9b:1::/48`; IPv4-mapped and NAT64 (`64:ff9b::/96`) addresses are judged by the IPv4 address
+  inside. A refused address is reported as `blocked_by_guard` and never contacted. The connection goes
+  to the address that was checked; the name is not resolved again, so DNS rebinding cannot move it.
+  `[admin] sip_check_allow_private` switches the guard off for lab installations (§10).
+- **Requests.** Per address and transport: `OPTIONS sip:<domain>`, then a `REGISTER sip:<domain>` from
+  `hail-check-<8 random hex digits>@<domain>` with a Contact for that user and `Expires: 0`, never `*`,
+  and no credentials, so even a misconfigured registrar keeps no binding. UDP sends each request once
+  and repeats it after 500 ms and 1 s more, waiting 3 s in all; TCP connects within 3 s and waits 3 s
+  per answer; TLS connects and completes the handshake within 4 s, each request on its own connection.
+  Up to 8 addresses are checked at once and a whole check ends within 15 s. An answer must be at most
+  8 KiB, start with a valid status line and carry the Via branch, Call-ID and CSeq of the request, or it
+  is `invalid_response`; `1xx` answers are skipped. Only the status code is kept: no reason phrase, no
+  header such as `Server`, no body.
+- **Classes.** `REGISTER`: `401` and `407` are `challenge` (a live registrar), `2xx` is `open_registrar`
+  (it accepted a registration without a password), `403` is `forbidden` (also a refused transport),
+  `404` is `unknown_user`, `5xx` is `server_error`, the rest is `other`. `OPTIONS`: `2xx` is `alive`.
+- **TLS.** A verifier wrapped around the rustls web PKI checks with the system roots (rustls native
+  certificates; the server image has the Debian CA bundle) records a verdict and lets the handshake go
+  on, so the SIP answer is still seen: `valid`, `name_mismatch`, `expired`, `not_yet_valid`,
+  `untrusted_issuer`, `self_signed`, `pin_mismatch` or `handshake_failed`. The certificate must name the
+  SIP domain (RFC 5922), also behind SRV. With `ca_pins` the system roots are not used: the chain must
+  lead to a presented certificate whose key matches a pin, or the leaf itself must match; a pinned CA
+  certificate that merely travels in the chain proves nothing. `accepted_by_policy` is true for `valid`,
+  and for `self_signed` when `allow_self_signed` is set. Handshake signatures are still verified.
+- **Result.** The apps use the configured transport, and TLS for `auto` (the client maps `auto` to TLS
+  and offers SRTP only over TLS).
+  `overall`, `advice` and their rules are in ADMIN-API §2.5.
+- **Limits and audit.** 6 checks per administrator in any 60 seconds (`[admin] sip_check_per_minute`)
+  and 2 at once per organisation, kept in the memory of each replica: with N replicas the limits are N
+  times larger and a restart clears them. A started check runs in its own task, so a console that
+  disconnects does not stop it before it is audited as `sip_server.checked` with codes and counts only.
+
 ### S-ADR-4. SIP credentials
 
 **Decision.** Three credential modes per account; the admin chooses per SIP server.
@@ -901,6 +953,13 @@ up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Con
   it); otherwise a superuser runs `create extension pg_trgm` in that database before the first start.
   The search uses GIN trigram indexes; GIN keeps recent inserts in a pending list that autovacuum
   merges, so a bulk import is searched fastest after `vacuum analyze`.
+- **SIP server checks.** `[admin] sip_check_per_minute` (default 6, 1 to 60,
+  `HAIL_ADMIN_SIP_CHECK_PER_MINUTE`) and `[admin] sip_check_allow_private` (default false,
+  `HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE`, `true` or `false`, also `1` or `0`). Warning: with
+  `sip_check_allow_private` an administrator can make the server send SIP requests to loopback, the
+  cloud metadata address and every private network the server reaches, which is server-side request
+  forgery by design; set it only on a lab installation whose PBX lives on a private network, and the
+  server logs a warning at start while it is on (§6.2).
 - **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
   Every replica deletes older audit events once an hour. Stored idempotent admin responses live for
   24 hours; each idempotent creation deletes up to 100 expired ones before it stores its own. The
@@ -929,7 +988,8 @@ up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Con
 - Every query scoped by `org_id` through one repository layer that cannot be called without a scope
   (S-ADR-7); per-role authorisation matrix tests on every admin route.
 - Outbound fetches configured by admins (OIDC issuers, CardDAV, LDAP, push relay URL) go through an
-  SSRF guard that blocks loopback, link-local and metadata addresses unless explicitly allowed.
+  SSRF guard that blocks loopback, link-local and metadata addresses unless explicitly allowed. The SIP
+  server check has its own guard over every resolved address (§6.2).
 - LDAP filter values escaped; OIDC `iss`, `aud`, `nonce`, `exp` and signature validated; JWKS cached
   with rotation.
 - `cargo deny` (advisories, licences with the no-GPL-linking allow-list from DESIGN ADR-2),

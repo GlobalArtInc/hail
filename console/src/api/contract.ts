@@ -301,6 +301,106 @@ export interface SipServerRef {
   domain: string;
 }
 
+export interface SipServerCheckRequest {
+  domain: string;
+  port: number | null;
+  transport: Transport;
+  srtp: Srtp;
+  allow_self_signed: boolean;
+  ca_pins: string[];
+}
+
+export type SipCheckTransport = 'udp' | 'tcp' | 'tls';
+export type SipCheckResolutionMethod = 'explicit_port' | 'srv' | 'address';
+export type SipCheckResolutionError = 'not_found' | 'timeout' | 'failed';
+
+export interface SipCheckResolution {
+  method: SipCheckResolutionMethod;
+  error: SipCheckResolutionError | null;
+  naptr: SipCheckTransport[];
+}
+
+export type SipProbeOutcome =
+  | 'answered'
+  | 'timeout'
+  | 'refused'
+  | 'unreachable'
+  | 'tls_failed'
+  | 'blocked_by_guard'
+  | 'invalid_response';
+
+export type SipProbeClass =
+  | 'alive'
+  | 'challenge'
+  | 'open_registrar'
+  | 'forbidden'
+  | 'unknown_user'
+  | 'server_error'
+  | 'other';
+
+export interface SipProbe {
+  outcome: SipProbeOutcome;
+  status: number | null;
+  class: SipProbeClass | null;
+}
+
+export type SipTlsVerdict =
+  | 'valid'
+  | 'name_mismatch'
+  | 'expired'
+  | 'not_yet_valid'
+  | 'untrusted_issuer'
+  | 'self_signed'
+  | 'pin_mismatch'
+  | 'handshake_failed';
+
+export interface SipCheckTls {
+  verdict: SipTlsVerdict;
+  accepted_by_policy: boolean;
+}
+
+export interface SipCheckTarget {
+  transport: SipCheckTransport;
+  host: string;
+  address: string;
+  port: number;
+  options: SipProbe;
+  register: SipProbe;
+  tls: SipCheckTls | null;
+  round_trip_ms: number | null;
+}
+
+export type SipCheckAdviceCode =
+  | 'dns_failure'
+  | 'guard_blocked'
+  | 'no_target_answers'
+  | 'effective_transport_rejected'
+  | 'effective_transport_unreachable'
+  | 'srtp_requires_tls'
+  | 'tls_name_mismatch'
+  | 'tls_untrusted_issuer'
+  | 'tls_certificate_expired'
+  | 'open_registrar'
+  | 'all_ok';
+
+export interface SipCheckAdvice {
+  code: SipCheckAdviceCode;
+  transports: SipCheckTransport[];
+}
+
+export type SipCheckOverall = 'ok' | 'degraded' | 'failed';
+
+export interface SipServerCheck {
+  checked_at: Timestamp;
+  domain: string;
+  effective_transport: SipCheckTransport;
+  srtp: Srtp;
+  resolution: SipCheckResolution;
+  targets: SipCheckTarget[];
+  advice: SipCheckAdvice[];
+  overall: SipCheckOverall;
+}
+
 export interface AssigneeUser {
   type: 'user';
   id: Id;
