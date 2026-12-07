@@ -9,6 +9,8 @@ import {
   keyToneRequest,
   renderTone,
   ringbackRequest,
+  ringtoneRequest,
+  waitingToneRequest,
 } from './tones';
 
 const SAMPLE_RATE = 8000;
@@ -74,7 +76,50 @@ describe('ringback schedule', () => {
   });
 });
 
+describe('ringtone schedule', () => {
+  it('is a 523 and 659 Hz double ring, 400 on, 200 off, 400 on, then 2000 off, repeated', () => {
+    const request = ringtoneRequest();
+    expect(request.frequencies).toEqual([523, 659]);
+    expect(request.schedule).toEqual({
+      onMs: 400,
+      offMs: 200,
+      repeat: true,
+      after: [{ onMs: 400, offMs: 2000 }],
+    });
+    expect(request.fadeMs).toBe(15);
+    expect(request.gain).toBeGreaterThan(0.1);
+    expect(request.gain).toBeLessThanOrEqual(0.18);
+  });
+
+  it('is a short 440 Hz beep every eight seconds for a waiting call', () => {
+    const request = waitingToneRequest();
+    expect(request.frequencies).toEqual([440]);
+    expect(request.schedule).toEqual({ onMs: 300, offMs: 7700, repeat: true });
+    expect(request.gain).toBe(0.12);
+  });
+});
+
 describe('rendered samples', () => {
+  it('lays the two ring bursts and the long pause on the timeline, quiet outside the bursts', () => {
+    const samples = renderTone(ringtoneRequest(), SAMPLE_RATE);
+    const at = (ms: number) => Math.round((ms * SAMPLE_RATE) / 1000);
+    expect(samples).toHaveLength(at(3000));
+    expect(peak(samples.subarray(at(0), at(400)))).toBeGreaterThan(0.1);
+    expect(peak(samples.subarray(at(400), at(600)))).toBe(0);
+    expect(peak(samples.subarray(at(600), at(1000)))).toBeGreaterThan(0.1);
+    expect(peak(samples.subarray(at(1000), at(3000)))).toBe(0);
+    expect(peak(samples)).toBeLessThanOrEqual(0.18 + 1e-6);
+    expect(samples[at(600)]).toBeCloseTo(0, 6);
+    expect(samples[at(1000) - 1]).toBeCloseTo(0, 6);
+  });
+
+  it('keeps the two rings alike and never above the ceiling even when asked for more', () => {
+    const samples = renderTone({ ...ringtoneRequest(), gain: 1 }, SAMPLE_RATE);
+    const at = (ms: number) => Math.round((ms * SAMPLE_RATE) / 1000);
+    expect(peak(samples)).toBeLessThanOrEqual(MAX_TONE_GAIN + 1e-6);
+    expect(samples.subarray(at(0), at(400))).toEqual(samples.subarray(at(600), at(1000)));
+  });
+
   it('fills one cycle, silent in the pause, never above the gain ceiling', () => {
     for (const region of ['europe', 'us'] as const) {
       const request = ringbackRequest(region);

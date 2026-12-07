@@ -3,13 +3,18 @@ export type RingbackRegion = 'europe' | 'us';
 export interface SoundPreferences {
   readonly keyTones: boolean;
   readonly ringback: boolean;
+  readonly ringtone: boolean;
   readonly region: RingbackRegion;
 }
 
-export interface ToneSchedule {
+export interface ToneBurst {
   readonly onMs: number;
   readonly offMs: number;
+}
+
+export interface ToneSchedule extends ToneBurst {
   readonly repeat: boolean;
+  readonly after?: readonly ToneBurst[];
 }
 
 export interface ToneRequest {

@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import type { RenderResult } from '@testing-library/react';
 import { App } from '../App';
 import { ToneOutputProvider } from '../audio/react';
 import type { ToneHandle, ToneOutput, ToneRequest } from '../audio/types';
@@ -55,16 +56,17 @@ export class FakeToneOutput implements ToneOutput {
 interface TonedApp {
   readonly backend: FakeBackend;
   readonly tones: FakeToneOutput;
+  readonly view: RenderResult;
 }
 
 export function openToned(snapshot: AppSnapshot, hash: string): TonedApp {
   window.location.hash = hash;
   const backend = new FakeBackend(snapshot);
   const tones = new FakeToneOutput();
-  render(
+  const view = render(
     <ToneOutputProvider output={tones}>
       <App backend={backend} showDevTools={false} />
     </ToneOutputProvider>,
   );
-  return { backend, tones };
+  return { backend, tones, view };
 }

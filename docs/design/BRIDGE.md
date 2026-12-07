@@ -100,11 +100,22 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
   wire `phase` of an outgoing call reaches the UI as `Call.signalling`: `calling`, `ringing` (`ringing` on the
   wire) or `early-media` (`early_media`), and `null` for incoming and established calls.
 - Ringback plays while an outgoing call is `ringing`, no call is `early-media` and no call is being talked on;
-  it stops at once on `early-media`, answer, hang-up and unmount. The incoming-call window plays nothing.
-- WebAudio plays on the system default output: the Hail output device setting does not apply to these sounds.
-  The exact device and the incoming-call melody are done in the core later.
-- The three switches (key tones, ringback, ringback region) are webview preferences in `localStorage`, like the
-  language and the theme; they are not in `WireState`.
+  it stops at once on `early-media`, answer, hang-up and unmount. The main window plays no incoming melody.
+- The incoming melody plays only in the incoming-call window: a 523 + 659 Hz double ring (two 400 ms bursts
+  with a 200 ms gap, then 2000 ms of silence, gain 0.18, 15 ms fades), repeated while the list `incoming` has a
+  call, one melody however many calls ring. It stops with a 30 ms fade when the list empties (answer, decline,
+  cancel by the caller) and when the window goes away. It is silent when the ringtone switch is off or
+  `settings.doNotDisturb` is on (the core refuses calls in do not disturb, so the incoming channel, which does
+  not carry that flag, never lists them). The window reads the switch when it starts to play, so a change in
+  the settings applies from the next call.
+- When another call is established (`talking` or `held` in `calls`, which the incoming window's snapshot does
+  not carry) or every listed call is marked `waiting` by the core, a 440 Hz call-waiting beep (300 ms every
+  8 s, gain 0.12) plays instead of the melody. The same switch turns it off.
+- WebAudio plays on the system default output: the Hail output device setting does not apply to these sounds,
+  including the incoming melody. Choosing the exact device is done in the core later.
+- The four switches (key tones, ringback, ringtone, ringback region) are webview preferences in `localStorage`
+  under `hail-desktop-sounds`, shared by the windows of one origin, like the language and the theme; they are
+  not in `WireState`.
 
 ## 4. Stream messages, order, resync
 

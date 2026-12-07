@@ -14,10 +14,11 @@ function show() {
 }
 
 describe('call sounds settings', () => {
-  it('offer both switches on and the European ringback by default', () => {
+  it('offer the three switches on and the European ringback by default', () => {
     show();
     expect(screen.getByRole('switch', { name: 'Key tones' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Ringback tone' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Ringtone' })).toBeChecked();
     const region = screen.getByLabelText('Ringback tone style');
     expect(region).toHaveValue('europe');
     expect(
@@ -34,10 +35,19 @@ describe('call sounds settings', () => {
     show();
     await user.click(screen.getByRole('switch', { name: 'Key tones' }));
     await user.selectOptions(screen.getByLabelText('Ringback tone style'), 'us');
-    expect(getSoundPreferences()).toEqual({ keyTones: false, ringback: true, region: 'us' });
+    expect(getSoundPreferences()).toEqual({
+      keyTones: false,
+      ringback: true,
+      ringtone: true,
+      region: 'us',
+    });
     await user.click(screen.getByRole('switch', { name: 'Ringback tone' }));
     expect(getSoundPreferences().ringback).toBe(false);
     expect(screen.getByLabelText('Ringback tone style')).toBeDisabled();
+    await user.click(screen.getByRole('switch', { name: 'Ringtone' }));
+    expect(getSoundPreferences().ringtone).toBe(false);
+    expect(screen.getByRole('switch', { name: 'Ringtone' })).not.toBeChecked();
+    expect(window.localStorage.getItem('hail-desktop-sounds')).toContain('"ringtone":false');
   });
 
   it('can be reached and used from the keyboard', async () => {

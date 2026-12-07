@@ -22,6 +22,7 @@ import { AudioTab } from './screens/settings/AudioTab';
 import { LanguageTab } from './screens/settings/LanguageTab';
 import { SignInScreen } from './screens/signin/SignInScreen';
 import { CallSounds } from './shell/CallSounds';
+import { IncomingSounds } from './shell/IncomingSounds';
 import { useStagedSections } from './shell/stage';
 import { ThemeProvider } from './theme/ThemeProvider';
 
@@ -143,7 +144,12 @@ function Routes() {
   }, [navigate, staged]);
 
   if (route === 'incoming') {
-    return <IncomingWindow />;
+    return (
+      <>
+        <IncomingSounds />
+        <IncomingWindow />
+      </>
+    );
   }
   const signingIn = snapshot.session === 'needs-sign-in' || snapshot.signIn.step === 'provisioning';
   const showSignIn = route === 'signin' || (signingIn && !OPEN_ROUTES.includes(route));
