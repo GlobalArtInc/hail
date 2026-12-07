@@ -130,7 +130,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `manual_update` | `{ id, input: ManualInput }` | null | M | password optional (kept when absent) |
 | `manual_delete` | `{ id }` | null | M | |
 | `call_dial` | `{ accountId, target }` | `{ callId }` | M | target ≤ 256 bytes, no control chars; client turns digits into a URI on the account's domain, `sip:`/`tel:` through the D6 parser |
-| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found` |
+| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found`; a call that left that phase after the bridge check but still exists is `refused` by the actor |
 | `call_hangup`, `call_hold`, `call_resume` | `{ callId }` | null | M | |
 | `call_set_mute` | `{ callId, muted }` | null | M | executor state + engine command (C17), not the reducer |
 | `call_dtmf` | `{ callId, digits }` | null | M | `[0-9*#A-D]`, ≤ `MAX_DTMF_DIGITS` |
@@ -251,9 +251,12 @@ Implementation notes (C16):
   Mute needs a call the engine knows that is not ringing and not ending, else `refused`.
 - After `EventsSkipped` the engine snapshot is compared with every call the actor has not touched since it
   asked for the snapshot: a call missing from it ends (`Terminated`, history reason `other`), an established
-  call takes the engine's hold state, an outgoing call its setup phase, a ringing call the model does not know
-  (and has not seen end lately) is fed as incoming, transfer requests are added or withdrawn and mute flags
-  copied. Then one `snapshot` is sent.
+  call takes the engine's hold state (a pending hold or resume completes once the engine reports it and stays
+  pending while the engine still shows the old state), an outgoing call its setup phase, a ringing call the
+  model does not know (and has not seen end lately) is fed as incoming, transfer requests are added or withdrawn
+  and mute flags copied. Then one `snapshot` is sent. The engine snapshot carries no display name, so a call
+  adopted from it has none; its own `IncomingCall` event, if still queued, is ignored because the model already
+  knows the call, so the incoming window and the history show only the number for that call.
 - History: on `CallEnded` the executor records the call (start: when it entered the model; connected: when it
   was first established; end: the client clock) through the queue that also runs manual requests and
   sign-out, so a record queued before a sign-out is wiped by it. A provisioned call is dropped when, at its
@@ -265,7 +268,8 @@ Implementation notes (C16):
 - The incoming window's list is derived by the bridge from `calls` in phase `incoming` that are not ending:
   `callId`, `name` (display name), `number` (peer), `accountLabel` (label of the call's account) and `waiting`
   (another call exists, as in CALL-MODEL.md). Answer and decline from that window are still checked against
-  the bridge's list; in the actor they go through the reducer, which accepts them only for a ringing call.
+  the bridge's list; in the actor they go through the reducer, which accepts them only for a ringing call and
+  answers `refused` for a call that left phase `incoming` in between (`not_found` if it has ended).
 - Not yet: stream notices, and calls that are live when the app exits (the actor stops before the engine, so
   they are not recorded).
 
