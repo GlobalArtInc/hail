@@ -109,7 +109,10 @@ async fn a_new_search_supersedes_the_one_in_flight() {
         async move { client.execute(search(SLOW)).await }
     });
     tokio::time::timeout(WAIT, arrived).await.unwrap();
-    let newer = client.execute(search("bob")).await.unwrap();
+    let newer = tokio::time::timeout(WAIT, client.execute(search("bob")))
+        .await
+        .expect("the newer search waited for the older one")
+        .unwrap();
     assert_eq!(newer["status"], "ok");
     let older = tokio::time::timeout(WAIT, slow).await.unwrap().unwrap();
     assert_eq!(older, Ok(json!({ "status": "superseded" })));
