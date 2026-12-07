@@ -16,7 +16,7 @@ function locked(patch: Partial<SignInState>): Partial<SignInState> {
     step: 'challenge',
     domain: 'hail.corp.example',
     organisation: 'Corp',
-    challenge: { intro: null, fields: FIELDS },
+    challenge: { stepId: 'credentials', intro: null, fields: FIELDS },
     failure: 'unavailable',
     ...patch,
   };
@@ -87,6 +87,13 @@ describe('wait after a temporarily unavailable server', () => {
     renderLocked({ retryAtMs: NOW + 2000, busy: true });
     expect(screen.getByRole('button', { name: 'Other sign-in methods' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Use a different server' })).toBeEnabled();
+  });
+
+  it('counts from the time the wait arrives, not from when the form opened', () => {
+    const backend = renderLocked({ failure: null, busy: false });
+    pass(120_000);
+    backend.show(signInSnapshot(locked({ retryAtMs: NOW + 125_000, busy: false })));
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 5 s.');
   });
 
   it('does not announce each second to a screen reader', () => {

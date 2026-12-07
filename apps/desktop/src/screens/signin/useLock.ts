@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 const TICK_MS = 1000;
 const MS_PER_SECOND = 1000;
@@ -14,18 +14,17 @@ export function secondsUntil(deadlineMs: number, nowMs: number): number {
 
 export function useLock(retryAtMs: number | null): Lock {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (retryAtMs === null) {
       return undefined;
     }
     const tick = () => {
       setNowMs(Date.now());
     };
-    const first = setTimeout(tick, 0);
+    tick();
     const end = setTimeout(tick, Math.max(0, retryAtMs - Date.now()));
     const timer = setInterval(tick, TICK_MS);
     return () => {
-      clearTimeout(first);
       clearTimeout(end);
       clearInterval(timer);
     };
