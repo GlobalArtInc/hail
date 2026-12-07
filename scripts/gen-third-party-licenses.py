@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+import argparse
+import difflib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FALLBACKS = ROOT / "third_party" / "license-fallbacks.tsv"
+TEXT_FILE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|UNLICENSE|COPYRIGHT)", re.IGNORECASE)
+SKIPPED_SUFFIXES = (".rs", ".toml", ".json", ".yml", ".yaml", ".sh", ".py")
+FENCE_RUN = re.compile(r"~{4,}")
+
+PROFILES = {
+    "server": {
+        "output": "THIRD_PARTY_LICENSES_SERVER.md",
+        "title": "Third-party licences of the Hail server image",
+        "scope": (
+            "the `hail-server` binary as built into the container image "
+            "(`--features console-embed`, target `x86_64-unknown-linux-gnu`) and the "
+            "administrator console bundle embedded in it"
+        ),
+        "manifest": "crates/hail-server/Cargo.toml",
+        "features": ["console-embed"],
+        "platforms": ["x86_64-unknown-linux-gnu"],
+        "npm": "console",
+        "native": False,
+    },
+    "desktop": {
+        "output": "THIRD_PARTY_LICENSES_DESKTOP.md",
+        "title": "Third-party licences of the Hail desktop app",
+        "scope": (
+            "the Rust crates of `apps/desktop/src-tauri` (targets `aarch64-apple-darwin` "
+            "and `x86_64-apple-darwin`) and the npm packages of the desktop frontend"
+        ),
+        "manifest": "apps/desktop/src-tauri/Cargo.toml",
+        "features": [],
+        "platforms": ["aarch64-apple-darwin", "x86_64-apple-darwin"],
+        "npm": "apps/desktop",
+        "native": True,
+    },
+}
+
+
+class Failure(Exception):
+    pass
+
+
+def run(command, cwd):
+    result = subprocess.run(
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    if result.returncode != 0:
+        raise Failure(f"{' '.join(command)} failed in {cwd}:\n{result.stderr.strip()}")
+    return result.stdout
+
+
+def clean_authors(values):
+    names = []
+    for value in values:
+        name = re.sub(r"\s*<[^>]*>", "", str(value)).strip()
+        if name and name not in names:
+            names.append(name)
+    return ", ".join(names)
+
+
+def read_text(path):
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Failure(f"{path} is not UTF-8: {error}")
+    if "\x00" in text:
+        raise Failure(f"{path} contains a NUL byte")
+    text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    return "\n".join(lines).strip("\n")
+
+
+def text_files(directory):
+    found = []
+    for entry in sorted(os.scandir(directory), key=lambda item: item.name):
+        if not TEXT_FILE.match(entry.name):
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            for folder, _, names in sorted(os.walk(entry.path)):
+                found += [Path(folder) / name for name in sorted(names) if not skipped(name)]
+        elif entry.is_file(follow_symlinks=True) and not skipped(entry.name):
+            found.append(Path(entry.path))
+    return found
+
+
+def skipped(name):
+    return name.lower().endswith(SKIPPED_SUFFIXES)
+
+
+def load_fallbacks():
+    table = {}
+    lines = FALLBACKS.read_text().splitlines() if FALLBACKS.exists() else []
+    for number, line in enumerate(lines, 1):
+        fields = line.split("\t")
+        if number == 1:
+            continue
+        if len(fields) != 3 or not all(fields):
+            raise Failure(f"{FALLBACKS.name}: line {number} needs name, file and source")
+        table.setdefault(fields[0], []).append(ROOT / "third_party" / "license-texts" / fields[1])
+    return table
+
+
+def rust_packages(profile):
+    manifest = ROOT / profile["manifest"]
+    found = {}
+    for platform in profile["platforms"]:
+        command = [
+            "cargo",
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--manifest-path",
+            str(manifest),
+            "--filter-platform",
+            platform,
+        ]
+        if profile["features"]:
+            command += ["--features", ",".join(profile["features"])]
+        metadata = json.loads(run(command, ROOT))
+        packages = {package["id"]: package for package in metadata["packages"]}
+        nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+        root = metadata["resolve"]["root"]
+        if root is None:
+            raise Failure(f"{manifest} is not a package manifest")
+        seen = set()
+        pending = [root]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            for dependency in nodes[current]["deps"]:
+                if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                    pending.append(dependency["pkg"])
+        for identifier in seen:
+            package = packages[identifier]
+            if package["source"] is None:
+                continue
+            if not package["source"].startswith("registry+"):
+                raise Failure(f"{package['name']} {package['version']} has source {package['source']}")
+            key = (package["name"], package["version"])
+            found[key] = {
+                "kind": "crate",
+                "name": package["name"],
+                "version": package["version"],
+                "authors": clean_authors(package.get("authors") or []),
+                "declared": package.get("license") or "see licence files",
+                "directory": Path(package["manifest_path"]).parent,
+            }
+    return list(found.values())
+
+
+def npm_authors(directory):
+    manifest = json.loads((directory / "package.json").read_text())
+    values = []
+    author = manifest.get("author")
+    if isinstance(author, dict):
+        values.append(author.get("name", ""))
+    elif author:
+        values.append(author)
+    return clean_authors(values)
+
+
+def npm_packages(profile):
+    directory = ROOT / profile["npm"]
+    report = json.loads(run(["pnpm", "licenses", "list", "--prod", "--json"], directory))
+    found = []
+    for declared, packages in report.items():
+        for package in packages:
+            versions = package["versions"]
+            paths = package["paths"]
+            if len(versions) != len(paths):
+                raise Failure(f"{package['name']}: pnpm reports different counts of versions and paths")
+            for version, path in zip(versions, paths):
+                found.append(
+                    {
+                        "kind": "npm",
+                        "name": package["name"],
+                        "version": version,
+                        "authors": npm_authors(Path(path)),
+                        "declared": declared,
+                        "directory": Path(path),
+                    }
+                )
+    return found
+
+
+def attach_texts(packages, fallbacks, used):
+    missing = []
+    for package in packages:
+        files = text_files(package["directory"])
+        if package["kind"] == "crate" and package["name"] in fallbacks:
+            if files:
+                raise Failure(
+                    f"{package['name']} ships licence files; remove it from {FALLBACKS.name}"
+                )
+            files = fallbacks[package["name"]]
+            used.add(package["name"])
+        if not files:
+            missing.append(f"{package['kind']} {package['name']} {package['version']}")
+            continue
+        package["texts"] = sorted({read_text(path) for path in files})
+        if any(text == "" for text in package["texts"]):
+            raise Failure(f"{package['name']} {package['version']} has an empty licence file")
+    if missing:
+        raise Failure(
+            "no licence file for: " + ", ".join(sorted(missing)) + f"; add a text to {FALLBACKS.name}"
+        )
+
+
+def fence_for(text):
+    longest = max((len(run_) for run_ in FENCE_RUN.findall(text)), default=0)
+    return "~" * max(4, longest + 1)
+
+
+def render(profile, fallbacks, used):
+    crates = rust_packages(profile)
+    npm = npm_packages(profile)
+    packages = crates + npm
+    attach_texts(packages, fallbacks, used)
+    groups = {}
+    for package in packages:
+        for text in package["texts"]:
+            groups.setdefault(text, []).append(package)
+    lines = [f"# {profile['title']}", ""]
+    lines += [
+        "This file is generated by `scripts/gen-third-party-licenses.py`; do not edit it by hand.",
+        f"It reproduces the licence and notice files of the third-party packages in {profile['scope']}.",
+        "The list is the dependency graph of the build as locked in `Cargo.lock` and `pnpm-lock.yaml`,",
+        "without development and build-only dependencies.",
+    ]
+    if profile["native"]:
+        lines += [
+            "The native components linked by `hail-core` (baresip, libre, Opus, libg722, OpenSSL) are",
+            "listed in `THIRD_PARTY_NOTICES.md`.",
+        ]
+    lines += [
+        "",
+        f"Contents: {len(crates)} Rust crates, {len(npm)} npm packages, {len(groups)} distinct licence texts.",
+        "A package that ships several licence files appears under each of them.",
+    ]
+    ordered = sorted(groups)
+    for index, text in enumerate(ordered, 1):
+        members = sorted(groups[text], key=lambda item: (item["kind"], item["name"], item["version"]))
+        declared = sorted({member["declared"] for member in members})
+        fence = fence_for(text)
+        lines += ["", f"## Licence text {index}", ""]
+        lines += [f"Declared as: {', '.join(declared)}", "", "Packages:", ""]
+        for member in members:
+            entry = f"- {member['kind']} {member['name']} {member['version']}"
+            if member["authors"]:
+                entry += f"; authors: {member['authors']}"
+            lines.append(entry)
+        lines += ["", f"{fence} text", text, fence]
+    return "\n".join(lines) + "\n"
+
+
+def write_atomically(path, content):
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate the third-party licence files.")
+    parser.add_argument("--check", action="store_true", help="fail if a file is out of date")
+    parser.add_argument("profiles", nargs="*", metavar="{server,desktop}")
+    arguments = parser.parse_args()
+    unknown = [name for name in arguments.profiles if name not in PROFILES]
+    if unknown:
+        parser.error(f"unknown profile: {', '.join(unknown)}")
+    selected = arguments.profiles or sorted(PROFILES)
+    stale = False
+    fallbacks = load_fallbacks()
+    used = set()
+    for name in selected:
+        profile = PROFILES[name]
+        output = ROOT / profile["output"]
+        content = render(profile, fallbacks, used)
+        if not arguments.check:
+            write_atomically(output, content)
+            continue
+        current = output.read_text(encoding="utf-8") if output.exists() else ""
+        if current != content:
+            stale = True
+            print(
+                f"{profile['output']} is out of date; run scripts/gen-third-party-licenses.py {name}",
+                file=sys.stderr,
+            )
+            diff = difflib.unified_diff(
+                current.splitlines(), content.splitlines(), "committed", "generated", lineterm="", n=0
+            )
+            for number, line in enumerate(diff):
+                if number >= 40:
+                    print("...", file=sys.stderr)
+                    break
+                print(line, file=sys.stderr)
+    unused = sorted(set(fallbacks) - used)
+    if unused and selected == sorted(PROFILES):
+        raise Failure(f"{FALLBACKS.name} lists packages that are not in any build: {', '.join(unused)}")
+    if stale:
+        sys.exit(1)
+
+
+try:
+    main()
+except Failure as failure:
+    print(failure, file=sys.stderr)
+    sys.exit(1)

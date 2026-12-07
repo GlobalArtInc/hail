@@ -91,6 +91,17 @@ check_console_asset() {
     [ "$(header_value "$work/asset.headers" content-type)" = "$expected_type" ] || fail "$asset is not served as $expected_type"
 }
 
+check_licenses() {
+    local status
+    status="$(curl --silent --max-time 10 --dump-header "$work/licenses.headers" --output "$work/licenses.txt" --write-out '%{http_code}' "$base/console/licenses.txt" || true)"
+    [ "$status" = "200" ] || fail "GET /console/licenses.txt answered ${status:-none}"
+    [ "$(header_value "$work/licenses.headers" content-type)" = "text/plain; charset=utf-8" ] || fail "/console/licenses.txt is not served as text/plain"
+    grep -q '^# Third-party licences of the Hail server image$' "$work/licenses.txt" || fail "/console/licenses.txt is not the licence file of the server image"
+    grep -q '^- npm react ' "$work/licenses.txt" || fail "/console/licenses.txt does not list the console packages"
+    grep -q '^- crate axum ' "$work/licenses.txt" || fail "/console/licenses.txt does not list the server crates"
+    echo "smoke: the licence texts are served at /console/licenses.txt"
+}
+
 sign_in_with_curl() {
     local password new_password verifier challenge session code status
     password="$(tr -d '\r\n' <"$password_file")"
@@ -125,6 +136,7 @@ jq -e --arg issuer "$base" '.issuer == $issuer' "$work/discovery.json" >/dev/nul
 echo "smoke: discovery answers 200"
 
 check_console
+check_licenses
 
 sign_in_with_curl
 

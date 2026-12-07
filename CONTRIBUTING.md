@@ -29,6 +29,8 @@ Commit messages, code, documentation and everything else in git are in English.
 - Dependencies must be under an allowed licence: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
   Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD. GPL, LGPL, AGPL, SSPL and BUSL are rejected
   by CI.
+- A change of `Cargo.lock`, `apps/desktop/src-tauri/Cargo.lock` or `pnpm-lock.yaml` that changes what
+  is shipped needs the licence files regenerated with `scripts/gen-third-party-licenses.py`.
 
 ## Containers
 
@@ -55,6 +57,13 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm licenses:check
+```
+
+Licence texts and notices (needs the Rust toolchain and `pnpm install --frozen-lockfile`):
+
+```
+scripts/gen-third-party-licenses.py --check
+scripts/gen-third-party-notices.sh --check
 ```
 
 Commit sign-off:

@@ -14,6 +14,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY --from=console /src/console/dist ./console/dist
+COPY THIRD_PARTY_LICENSES_SERVER.md ./console/dist/licenses.txt
 RUN cargo build --release --locked -p hail-server --features console-embed
 
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
@@ -23,6 +24,7 @@ LABEL org.opencontainers.image.title="hail-server" \
       org.opencontainers.image.licenses="MIT"
 
 COPY --from=build /src/target/release/hail-server /usr/local/bin/hail-server
+COPY --chown=0:0 --chmod=0444 LICENSE THIRD_PARTY_LICENSES_SERVER.md /usr/share/doc/hail/
 
 ENV HAIL_SERVER_LISTEN=0.0.0.0:8080 \
     HAIL_SERVER_METRICS_LISTEN=0.0.0.0:9090
