@@ -28,7 +28,7 @@ const FOREIGN: Party = {
   extension: null,
 };
 const LONG_EXTENSION: Party = {
-  name: 'Customer Success and Onboarding Desk',
+  name: 'Customer_Success_and_Onboarding_Desk_Amsterdam_Team',
   number: '4410',
   extension: '4410',
 };

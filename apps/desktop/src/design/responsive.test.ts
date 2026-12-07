@@ -46,7 +46,7 @@ describe('responsive layout rules', () => {
 
   it('puts the keypad under the number when the pane is narrower than both columns', () => {
     const narrow = containerBody('pane (max-width: 659px)');
-    expect(narrow).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(narrow).toMatch(/\.dial \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
     expect(bodyOf('.pane')).toContain('container-type: inline-size');
   });
 
