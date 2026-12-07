@@ -83,11 +83,11 @@ async fn sign_out_wipes_the_lines_the_secrets_and_the_stored_session() {
     );
     let state = until(&mut run.stream, &mut run.mirror, |state| {
         state.session.kind == SessionKind::PersonalOnly
+            && provisioned(state) == 0
+            && state.manual_policy == ManualPolicyWire::Allow
     })
     .await;
     assert_eq!(state.session.server, None);
-    assert_eq!(provisioned(&state), 0);
-    assert_eq!(state.manual_policy, ManualPolicyWire::Allow);
     assert_eq!(secrets(&run.rig.store, server.issuer()), (false, false));
     assert_eq!(server.fake.revokes.load(Ordering::SeqCst), 1);
     assert!(run.rig.port.registered.lock().unwrap().is_empty());
@@ -116,12 +116,11 @@ async fn a_revocation_while_running_wipes_and_waits_for_an_acknowledgement() {
 
     server.fake.revoked.store(true, Ordering::SeqCst);
     let state = until(&mut run.stream, &mut run.mirror, |state| {
-        state.session.revoked
+        state.session.revoked && provisioned(state) == 0
     })
     .await;
     assert_eq!(state.session.kind, SessionKind::SignedIn);
     assert_eq!(state.session.server.as_ref().unwrap().domain, "127.0.0.1");
-    assert_eq!(provisioned(&state), 0);
     assert_eq!(secrets(&run.rig.store, server.issuer()), (false, false));
     assert!(run.rig.port.registered.lock().unwrap().is_empty());
     assert_eq!(
@@ -139,10 +138,10 @@ async fn a_revocation_while_running_wipes_and_waits_for_an_acknowledgement() {
     );
     let state = until(&mut run.stream, &mut run.mirror, |state| {
         state.session.kind == SessionKind::PersonalOnly
+            && state.manual_policy == ManualPolicyWire::Allow
     })
     .await;
     assert!(!state.session.revoked);
-    assert_eq!(state.manual_policy, ManualPolicyWire::Allow);
     assert_eq!(
         run.client.execute(bare("session_ack_revoked")).await,
         Err(ErrorCode::Refused)
@@ -169,12 +168,13 @@ async fn a_restart_restores_the_session_a_sign_in_stored() {
 
     let mut second = run(&dir, store, None).await;
     let state = until(&mut second.stream, &mut second.mirror, |state| {
-        state.session.server.is_some() && has_registered_line(state)
+        state.session.server.is_some()
+            && has_registered_line(state)
+            && state.manual_policy == ManualPolicyWire::Allow
     })
     .await;
     assert_eq!(state.session.kind, SessionKind::SignedIn);
     assert!(state.session.reachable);
-    assert_eq!(state.manual_policy, ManualPolicyWire::Allow);
     second.client.shutdown().await;
 }
 
