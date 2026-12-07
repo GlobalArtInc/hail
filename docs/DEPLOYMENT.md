@@ -227,7 +227,7 @@ The `.container` files carry the same hardening as the compose file; `scripts/ch
 
 Hail's own code is MIT. Hail modifies none of the components below and links none of them with GPL code of its own.
 
-**Rust dependencies of `hail-server`.** The image carries the Rust crates of the Linux build (`cargo tree -p hail-server -e normal --features console-embed --target x86_64-unknown-linux-gnu`, `Cargo.lock` as locked). The list is an upper bound: it includes proc macros and their helpers, which run at build time only, and leaves out the crates of other targets (Windows, WebAssembly, UEFI). `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD.
+**Rust dependencies of `hail-server`.** The image carries the Rust crates of the Linux build (`cargo tree -p hail-server -e normal --features console-embed --target x86_64-unknown-linux-gnu` on a Linux host, `Cargo.lock` as locked). The features other workspace members enable do not count, and the crates of other targets (Windows, WebAssembly, UEFI) are left out. The list is an upper bound only in one respect: it includes proc macros and their dependencies, which run at build time only. `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD.
 
 **Licence texts.** MIT, BSD and Apache-2.0 require the copyright notice and the licence text to travel with every copy. `THIRD_PARTY_LICENSES_SERVER.md` in the repository root holds them for every Rust crate and npm package of the server image: the licence and notice files of each package, grouped by identical text, each group with the list of packages (name, version, authors) it belongs to. The image carries it, with Hail's own `LICENSE`, as read-only root-owned files (mode 0444) in `/usr/share/doc/hail/`, and the server answers with the same text at `/console/licenses.txt` (plain text, no sign-in needed). Read it from a running installation with:
 
@@ -235,7 +235,7 @@ Hail's own code is MIT. Hail modifies none of the components below and links non
 curl --silent http://127.0.0.1:8080/console/licenses.txt
 ```
 
-The image build fails if the file is missing. A crate whose published archive has no licence file takes its text from `third_party/license-texts/`, listed with its upstream source in `third_party/license-fallbacks.tsv`.
+The image build fails if the file is missing. A crate whose published archive has no licence file takes its text from `third_party/license-texts/`, listed with its upstream source, pinned to a commit, in `third_party/license-fallbacks.tsv`.
 
 Regenerate the file after a change of `Cargo.lock` or `pnpm-lock.yaml`, with the toolchain and `pnpm install --frozen-lockfile` in place:
 
@@ -243,7 +243,7 @@ Regenerate the file after a change of `Cargo.lock` or `pnpm-lock.yaml`, with the
 scripts/gen-third-party-licenses.py
 ```
 
-It writes `THIRD_PARTY_LICENSES_SERVER.md` and `THIRD_PARTY_LICENSES_DESKTOP.md` (the desktop app, which is not part of the server image) and is deterministic: no dates, sorted, the same output on every machine. `scripts/gen-third-party-licenses.py --check` regenerates both in memory and fails if a file differs; the CI jobs `notices` and `deploy-smoke` run it and the file checks, and the smoke test fetches `/console/licenses.txt`. `cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license` counts the graph for all targets and the development dependencies as well, so its totals are higher.
+It writes `THIRD_PARTY_LICENSES_SERVER.md` and `THIRD_PARTY_LICENSES_DESKTOP.md` (the desktop app, which is not part of the server image) and is deterministic: no dates, sorted, the same output on every machine. The generator resolves the dependencies of build-time proc macros as if the build host were the target, so a Mac and the Linux CI runner produce the same file. `scripts/gen-third-party-licenses.py --check` regenerates both in memory and fails if a file differs; the CI job `notices` runs it. The CI job `deploy-smoke` checks that the image carries the file as a 0444 file in `/usr/share/doc/hail/`, and the smoke test fetches `/console/licenses.txt`. `cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license` counts the graph for all targets and the development dependencies as well, so its totals are higher.
 
 **Server image base.** `gcr.io/distroless/cc-debian12:nonroot`, pinned by digest in `Containerfile.server`. Source: https://github.com/GoogleContainerTools/distroless, packages from Debian 12 with sources at https://sources.debian.org/. The image carries these Debian packages, each with its licence text in `/usr/share/doc/<package>/copyright`:
 
