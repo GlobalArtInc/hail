@@ -170,22 +170,28 @@ Implementation notes (C15):
   `null` whatever the outcome; the outcome is in `signIn`. A browser `signin_choose_method` stays pending for
   the whole wait. `signin_back`, `signin_cancel`, `signin_restart` and `signin_skip` end a running step and
   answer its request with `cancelled`; during `provisioning` back, cancel and restart are `refused`.
-- `signin_discover` refuses an address `ServerAddress::parse` does not accept with `invalid_argument`. While it
-  resolves, `domain` is the host typed; after discovery it is the host of the issuer, which C6 has checked
-  against the origin the document came from, and `organisation` is the server's name. A discovery failure is
+- `signin_discover` refuses an address longer than 512 bytes as sent (before white space is trimmed) or one
+  `ServerAddress::parse` does not accept with `invalid_argument`; `signin_answer` refuses more than 16 values or
+  a value longer than 1024 bytes the same way, before anything is sent. While it resolves, `domain` is the host
+  typed; after discovery it is the host of the issuer, which C6 has checked against the origin the document
+  came from, so after a redirect or an SRV lookup it can differ from the host typed. `organisation` is the
+  server's name. A discovery failure is
   step `failed` with `failure`. Errors after discovery return to step `methods` with `failure`: a step this
   version cannot render is `needs_update`, a refused or ended challenge or browser callback `rejected`, a
   browser wait that times out or a browser that does not open `unavailable`. A wrong password stays on the
   step with the server's `error`; a network failure keeps the step with `failure` `offline` or `tls`.
 - A step answered with `temporarily_unavailable` keeps the step with `failure: "unavailable"` and
-  `busy: true` until the server's `Retry-After` (10 seconds without one, at most 5 minutes) has passed; an
-  answer before that is `busy`.
+  `busy: true` until the server's `Retry-After` (10 seconds without one, at most 5 minutes) has passed; as
+  for a running step, `signin_discover`, `signin_choose_method` and `signin_answer` before that are `busy`,
+  while back, cancel, restart and skip leave the step. The wire carries no time left.
 - The browser URL is built by C6 from the discovered server; the client opens it only when it is on the
   issuer's origin over `https` (or `http` on a loopback host). It never reaches the state.
 - After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
   is `signed_in` from the start of that step. The request resolves after `session.issuer` is written.
 - `session_sign_out` runs after the manual requests queued before it, wipes through `Provisioning::sign_out`
-  and removes `session.issuer`; the session then is `personal_only`. With an unrestored stored session it
+  and removes `session.issuer`; the session then is `personal_only`. When the refresh token cannot be deleted
+  the request is `failed`, `session.issuer` stays and the session is unrestored, so another sign-out deletes
+  it. With an unrestored stored session it
   deletes the stored refresh token and the setting on this device only; the provisioned passwords of that
   issuer stay until its next session wipes them. A revoked session stays `signed_in` with `revoked: true`
   (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
