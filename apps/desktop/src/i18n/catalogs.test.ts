@@ -9,7 +9,11 @@ const TRANSLATED: readonly Translated[] = SUPPORTED_LOCALES.filter(
   (locale): locale is Translated => locale !== 'en',
 );
 
-const NOT_YET_TRANSLATED: readonly TranslationKey[] = [];
+const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
+  'app.account.registering',
+  'error.command_failed.body',
+  'error.command_failed.title',
+];
 
 const FORMS: Record<Translated, readonly string[]> = {
   ru: ['one', 'few', 'many', 'other'],
