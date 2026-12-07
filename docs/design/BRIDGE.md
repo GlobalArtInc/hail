@@ -140,7 +140,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `call_transfer_request_accept`, `..._reject` | `{ transferId }` | null | M | |
 | `call_set_dnd` | `{ enabled }` | null | M | |
 | `audio_select` | `{ role: "capture"|"playback"|"ring", device: "default"|id }` | null | M | id must be in the current list |
-| `diagnostics_set_trace` | `{ enabled }` | null | M | UI confirms before enabling |
+| `diagnostics_set_trace` | `{ enabled }` | null | — | stage 3, with C18: no command, permission or switch until the SIP trace has a source |
 | `diagnostics_export` | — | `{ fileName, bytes, logsTruncated }` | M | Rust opens the save dialog; `cancelled`, `already_exists` |
 | `history_page` | `{ cursor?, search? }` | `{ entries, nextCursor }` | M | HISTORY.md limits |
 | `history_delete` | `{ id }` | null | M | |
@@ -230,8 +230,8 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 
 ## 6. Window rights
 
-- `capabilities/main.json`: every command above except `incoming_subscribe`; `core:event:allow-listen` stays
-  only for `hail://dialer-prefill`.
+- `capabilities/main.json`: every command above except `incoming_subscribe` and `diagnostics_set_trace` (stage
+  3); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
 - `capabilities/incoming.json`: `incoming_subscribe`, `call_answer`, `call_decline`, `window_hide_incoming`.
   Nothing else: no event listen, no window plugin, no dialog.
 - Each command repeats the label check in Rust (`require`); `call_answer`/`call_decline` from I also check
@@ -261,6 +261,26 @@ level meter, per-account ring preference, favourites, updates. They come with D4
   an await. A second sign-in request while one runs is `busy` (the UI also disables the control).
 
 ## 8. Diagnostics (D7)
+
+Implementation notes (D7 bridge):
+
+- `diagnostics_export` is a desktop command of its own, not a `routes!` entry. It checks the window and that
+  the arguments are empty, refuses with `busy` while another export (dialog included) runs, answers
+  `unavailable` before `core_start` without opening a dialog, then shows the save dialog on a blocking thread
+  (`blocking_save_file`, parent: the main window). A closed dialog is `cancelled`; a location that is not a
+  file path is `failed`. The chosen path goes to the client as `Request::DiagnosticsExportTo`, a variant that
+  never deserializes, so no caller can name a path; the client runs `Diagnostics::export_bundle` on its own
+  task. An existing file or symlink is `already_exists`, a relative path, `..` or a name without `.tar`
+  `invalid_argument`, a missing parent and every other failure `failed`.
+- The default name uses UTC. The bundle's `app_version` is the desktop version.
+- `tauri-plugin-dialog` is registered for its Rust API only. It injects a script that routes
+  `window.alert` and `window.confirm` to `plugin:dialog|message`, which no capability grants, so the webview
+  must not use them (the trace confirmation in stage 3 is an in-app dialog).
+- `diagnostics.stats` stays empty until C18. `CallStatsWire` adds `localAddress` and `remoteAddress` to
+  `CallStats`; every field is `null` when not reported. `trace` is always off in stage 1.
+- TS: `DiagnosticsState.reported` (per call id, nullable figures), `exportStatus` (`idle`, `running`,
+  `saved`, `already-exists`, `failed`; `cancelled` and `busy` return to `idle`) and `lastExport`
+  (`{ fileName, bytes, logsTruncated }`).
 
 - Stats: `CallStatsWire` mirrors `diagnostics::CallStats` (all fields nullable) plus media addresses. The engine
   reports nothing today; C18 adds RTCP and jitter-buffer figures at 1 Hz. Until then D7 shows "not reported"
@@ -307,7 +327,7 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 | D9 | Desktop bridge base: `Client` in Tauri state, `core_*` on it, `state_subscribe` channel, error codes, capabilities, ACL tests; TS `contract.ts` parsers and `TauriBackend` state mapping | C14 | coder-opus xhigh | S |
 | D2 | Sign-in commands with `SecretText`, TS actions, domain on every sign-in screen, both banners, `choice` field | D9, C15 | coder-opus (bridge), coder-pro (screens) | S |
 | D3 | Call and DTMF/transfer/mute commands, incoming channel and rights, Rust-driven panel; TS actions and screens | D9, C16 | coder-opus (bridge), coder-pro (screens) | S, C |
-| D7 | Diagnostics commands, dialog export, trace switch with confirmation; screen on nullable stats | D9, C11 | coder-opus (bridge), coder-pro (screen) | S |
+| D7 | Diagnostics commands, dialog export; screen on nullable stats (trace switch: stage 3, with C18) | D9, C11 | coder-opus (bridge), coder-pro (screen) | S |
 | C12 | `hail-cli run` over `Client::execute`, JSON lines, exit codes | C14, C15, C16 | coder-pro | — |
 
 Order: C14 ∥ C17 ∥ C18 → C15 ∥ D9 → C16 → D2, D3, D7 bridge parts (parallel, different command files) → their
