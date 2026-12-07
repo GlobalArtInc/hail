@@ -7,6 +7,7 @@ export const RINGBACK_REGIONS: readonly RingbackRegion[] = ['europe', 'us'];
 export const DEFAULT_SOUND_PREFERENCES: SoundPreferences = {
   keyTones: true,
   ringback: true,
+  ringtone: true,
   region: 'europe',
 };
 
@@ -46,6 +47,7 @@ function parse(raw: string | null): SoundPreferences {
   return {
     keyTones: flag(fields.keyTones, DEFAULT_SOUND_PREFERENCES.keyTones),
     ringback: flag(fields.ringback, DEFAULT_SOUND_PREFERENCES.ringback),
+    ringtone: flag(fields.ringtone, DEFAULT_SOUND_PREFERENCES.ringtone),
     region: region(fields.region),
   };
 }

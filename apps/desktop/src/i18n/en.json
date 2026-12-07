@@ -39,6 +39,7 @@
   "app.audio.sounds.region.europe": "Europe, Russia (425 Hz)",
   "app.audio.sounds.region.us": "United States (440+480 Hz)",
   "app.audio.sounds.ringback": "Ringback tone",
+  "app.audio.sounds.ringtone": "Ringtone",
   "app.audio.sounds.title": "Call sounds",
   "app.audio.speaker": "Speaker",
   "app.audio.stop": "Stop",

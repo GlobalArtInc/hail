@@ -48,6 +48,19 @@ export function SoundsSection() {
         <span />
       </div>
       <div className="audio-row">
+        <span className="label">{t('app.audio.sounds.ringtone')}</span>
+        <span>
+          <Switch
+            label={t('app.audio.sounds.ringtone')}
+            checked={preferences.ringtone}
+            onChange={(ringtone) => {
+              change({ ringtone });
+            }}
+          />
+        </span>
+        <span />
+      </div>
+      <div className="audio-row">
         <label className="label" htmlFor="sounds-region">
           {t('app.audio.sounds.region')}
         </label>

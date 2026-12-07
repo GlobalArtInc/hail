@@ -1,10 +1,12 @@
-import type { RingbackRegion, ToneHandle, ToneOutput, ToneRequest } from './types';
+import type { RingbackRegion, ToneBurst, ToneHandle, ToneOutput, ToneRequest } from './types';
 
 export const MAX_TONE_GAIN = 0.2;
 export const KEY_TONE_GAIN = 0.15;
 export const RINGBACK_GAIN = 0.12;
+export const RINGTONE_GAIN = 0.18;
 export const KEY_TONE_MS = 120;
 export const TONE_FADE_MS = 10;
+export const RINGTONE_FADE_MS = 15;
 export const MAX_KEY_TONES = 4;
 
 const DTMF_LOW_HZ: readonly number[] = [697, 770, 852, 941];
@@ -65,20 +67,41 @@ export function ringbackRequest(region: RingbackRegion): ToneRequest {
   }
 }
 
+export function ringtoneRequest(): ToneRequest {
+  return {
+    frequencies: [523, 659],
+    gain: RINGTONE_GAIN,
+    fadeMs: RINGTONE_FADE_MS,
+    schedule: {
+      onMs: 400,
+      offMs: 200,
+      repeat: true,
+      after: [{ onMs: 400, offMs: 2000 }],
+    },
+  };
+}
+
 export function renderTone(request: ToneRequest, sampleRate: number): Float32Array {
-  const { onMs, offMs } = request.schedule;
-  const total = Math.max(1, Math.round((sampleRate * (onMs + offMs)) / 1000));
-  const sounding = Math.min(total, Math.round((sampleRate * onMs) / 1000));
+  const { onMs, offMs, after = [] } = request.schedule;
+  const bursts: readonly ToneBurst[] = [{ onMs, offMs }, ...after];
+  const cycleMs = bursts.reduce((sum, burst) => sum + burst.onMs + burst.offMs, 0);
+  const total = Math.max(1, Math.round((sampleRate * cycleMs) / 1000));
   const fade = Math.max(1, Math.round((sampleRate * request.fadeMs) / 1000));
   const peak = Math.min(request.gain, MAX_TONE_GAIN) / Math.max(1, request.frequencies.length);
   const samples = new Float32Array(total);
-  for (let index = 0; index < sounding; index += 1) {
-    const envelope = Math.min(1, index / fade, (sounding - 1 - index) / fade);
-    let sum = 0;
-    for (const frequency of request.frequencies) {
-      sum += Math.sin((2 * Math.PI * frequency * index) / sampleRate);
+  let startMs = 0;
+  for (const burst of bursts) {
+    const first = Math.round((sampleRate * startMs) / 1000);
+    const sounding = Math.min(total - first, Math.round((sampleRate * burst.onMs) / 1000));
+    for (let index = 0; index < sounding; index += 1) {
+      const envelope = Math.min(1, index / fade, (sounding - 1 - index) / fade);
+      let sum = 0;
+      for (const frequency of request.frequencies) {
+        sum += Math.sin((2 * Math.PI * frequency * index) / sampleRate);
+      }
+      samples[first + index] = peak * envelope * sum;
     }
-    samples[index] = peak * envelope * sum;
+    startMs += burst.onMs + burst.offMs;
   }
   return samples;
 }

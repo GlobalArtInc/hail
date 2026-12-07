@@ -16,6 +16,7 @@ const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
   'app.audio.sounds.region.europe',
   'app.audio.sounds.region.us',
   'app.audio.sounds.ringback',
+  'app.audio.sounds.ringtone',
   'app.audio.sounds.title',
   'app.secret_store.reason.missing_entitlement',
   'app.secret_store.reason.no_default_collection',
