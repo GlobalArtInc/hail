@@ -8,7 +8,7 @@ import type {
 import { Banner } from '../../design';
 import { formatDuration } from '../../i18n';
 import type { Locale, Translate, TranslationKey } from '../../i18n';
-import { formatUnit } from './format';
+import { formatDecimal, formatUnit } from './format';
 
 interface CallSectionProps {
   readonly call: Call;
@@ -25,6 +25,13 @@ interface MetricProps {
   readonly value: string | null;
   readonly detail?: string | undefined;
   readonly warn?: boolean | undefined;
+  readonly t: Translate;
+}
+
+interface RowProps {
+  readonly label: string;
+  readonly value: string | null;
+  readonly mono?: boolean | undefined;
   readonly t: Translate;
 }
 
@@ -106,13 +113,6 @@ function Row({ label, value, mono, t }: RowProps) {
       </dd>
     </>
   );
-}
-
-interface RowProps {
-  readonly label: string;
-  readonly value: string | null;
-  readonly mono?: boolean | undefined;
-  readonly t: Translate;
 }
 
 function lookup<K extends string>(
@@ -197,7 +197,7 @@ export function CallSection({
         />
         <Metric
           label={t('app.diag.mos')}
-          value={mos === null ? null : mos.toFixed(1)}
+          value={mos === null ? null : formatDecimal(locale, mos, 1)}
           detail={t('app.diag.mos.range')}
           warn={mosWarn}
           t={t}

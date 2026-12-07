@@ -25,6 +25,13 @@ export function formatBytes(bytes: number, locale: Locale): string {
   }).format(value);
 }
 
+export function formatDecimal(locale: Locale, value: number, digits: number): string {
+  return new Intl.NumberFormat(locale, {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits,
+  }).format(value);
+}
+
 export function formatUnit(
   locale: Locale,
   value: number,
