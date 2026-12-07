@@ -236,6 +236,39 @@ impl Outlet for Recorder {
     }
 }
 
+pub struct Valve {
+    sender: async_mpsc::UnboundedSender<Value>,
+    gate: Mutex<Option<mpsc::Receiver<()>>>,
+    sends: AtomicU64,
+    delay: Duration,
+}
+
+pub fn valve(delay: Duration) -> (Box<dyn Outlet>, Stream, mpsc::Sender<()>) {
+    let (sender, receiver) = async_mpsc::unbounded_channel();
+    let (open, gate) = mpsc::channel();
+    let valve = Valve {
+        sender,
+        gate: Mutex::new(Some(gate)),
+        sends: AtomicU64::new(0),
+        delay,
+    };
+    (Box::new(valve), receiver, open)
+}
+
+impl Outlet for Valve {
+    fn send(&self, json: String) -> Result<(), OutletClosed> {
+        if self.sends.fetch_add(1, Ordering::SeqCst) > 0 {
+            let gate = self.gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                let _ = gate.recv();
+            }
+            std::thread::sleep(self.delay);
+        }
+        let value = serde_json::from_str(&json).expect("a stream message is JSON");
+        self.sender.send(value).map_err(|_| OutletClosed)
+    }
+}
+
 pub struct Closed;
 
 impl Outlet for Closed {

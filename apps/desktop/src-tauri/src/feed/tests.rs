@@ -222,3 +222,37 @@ async fn a_password_never_reaches_a_window() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_waits_for_a_message_queued_while_the_window_was_busy() {
+    let dir = ScratchDir::new("feed-busy");
+    let bridge = started(&dir).await;
+    let (outlet, mut stream, open) = test_client::valve(SLOW_WINDOW);
+    bridge.subscribe_state(outlet).await.unwrap();
+    let mut seen = Seen::default();
+    seen.apply(&sent_now(&mut stream));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(message) = stream.try_recv() {
+        seen.apply(&message);
+    }
+
+    let client = bridge.client().unwrap();
+    client.execute(select("headset")).await.unwrap();
+    let queued = {
+        let bridge = Arc::clone(&bridge);
+        tokio::spawn(async move {
+            bridge.execute(select("mic")).await.unwrap();
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    open.send(()).unwrap();
+    tokio::time::timeout(WAIT, queued).await.unwrap().unwrap();
+
+    let mut choices = Vec::new();
+    while let Ok(message) = stream.try_recv() {
+        seen.apply(&message);
+        choices.push(seen.state["audio"]["capture"]["choice"].clone());
+    }
+    assert_eq!(choices.last(), Some(&json!("mic")), "{choices:?}");
+    assert_eq!(bridge.close(STOP).await, StopOutcome::Clean);
+}

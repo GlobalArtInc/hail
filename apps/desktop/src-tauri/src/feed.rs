@@ -163,13 +163,13 @@ impl Pump {
         loop {
             let step = tokio::select! {
                 biased;
-                message = self.subscription.recv() => match message {
-                    Some(message) => self.forward(message).await,
-                    None => self.renew().await,
-                },
                 control = self.controls.recv() => match control {
                     Some(control) => self.control(control).await,
                     None => return,
+                },
+                message = self.subscription.recv() => match message {
+                    Some(message) => self.forward(message).await,
+                    None => self.renew().await,
                 },
             };
             if let Err(code) = step {
