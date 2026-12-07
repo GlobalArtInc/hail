@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 import type { AppSnapshot } from '../../backend/types';
 import { LOCALE_NAMES, SUPPORTED_LOCALES } from '../../i18n';
+import italian from '../../i18n/it.json';
 import { setLocalePreference } from '../../i18n/preference';
 import { stubBackend } from '../../test/stubBackend';
 
@@ -74,7 +75,9 @@ describe('language settings', () => {
     show('#/settings/language');
     await user.click(screen.getByRole('radio', { name: 'Italiano' }));
     expect(document.documentElement).toHaveAttribute('lang', 'it');
-    expect(screen.getByRole('status')).toHaveTextContent('could not be saved');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      italian['app.settings.language.not_saved'],
+    );
   });
 
   it('is reachable before sign-in', () => {
