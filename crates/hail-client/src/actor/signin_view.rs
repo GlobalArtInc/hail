@@ -3,16 +3,29 @@ use hail_core::auth::{
 };
 use hail_proto::auth::{ChallengeField, FieldKind as ProtoFieldKind, OAuthErrorCode};
 use hail_proto::discovery::Issuer;
+use tokio::time::Instant;
 use url::Url;
 
 use super::signin::{Flow, Phase};
+use super::signin_outcome::MAX_RETRY_SECS;
 use crate::wire::{
     ChallengeWire, ChoiceOptionWire, FieldKind, FieldWire, MethodKind, MethodWire, SignInFailure,
     SignInStep, SignInWire, StepErrorWire,
 };
 
+pub(super) fn seconds_left(until: Instant, now: Instant) -> u32 {
+    let left = until.saturating_duration_since(now);
+    let whole = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    u32::try_from(whole)
+        .unwrap_or(MAX_RETRY_SECS)
+        .clamp(1, MAX_RETRY_SECS)
+}
+
 pub(super) fn view(flow: &Flow) -> SignInWire {
     let busy = flow.busy();
+    let retry_after_secs = flow
+        .locked_until()
+        .map(|until| seconds_left(until, Instant::now()));
     let mut wire = match &flow.phase {
         Phase::Address => SignInWire::default(),
         Phase::Resolving { address, domain } => SignInWire {
@@ -55,6 +68,7 @@ pub(super) fn view(flow: &Flow) -> SignInWire {
         },
     };
     wire.busy = busy;
+    wire.retry_after_secs = retry_after_secs;
     wire
 }
 
@@ -162,6 +176,7 @@ pub(super) fn signin_failure(error: &AuthError) -> SignInFailure {
             ..
         } => SignInFailure::Unavailable,
         AuthError::OAuth { .. } | AuthError::Callback(_) => SignInFailure::Rejected,
+        AuthError::BrowserTimeout => SignInFailure::TimedOut,
         _ => SignInFailure::Unavailable,
     }
 }
@@ -180,6 +195,8 @@ pub(super) fn browser_url_allowed(url: &Url, issuer: &Issuer) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn allowed(url: &str, issuer: &str) -> bool {
@@ -241,5 +258,31 @@ mod tests {
             kind: TransportKind::Connect,
         };
         assert_eq!(discovery_failure(&offline), SignInFailure::Offline);
+    }
+
+    #[test]
+    fn a_browser_wait_that_times_out_differs_from_a_browser_that_does_not_open() {
+        assert_eq!(
+            signin_failure(&AuthError::BrowserTimeout),
+            SignInFailure::TimedOut
+        );
+        assert_eq!(
+            signin_failure(&AuthError::Browser("no opener".to_owned())),
+            SignInFailure::Unavailable
+        );
+    }
+
+    #[test]
+    fn the_time_left_is_whole_seconds_rounded_up_between_one_and_three_hundred() {
+        let now = Instant::now();
+        let left = |millis: u64| seconds_left(now + Duration::from_millis(millis), now);
+        assert_eq!(left(0), 1);
+        assert_eq!(seconds_left(now, now + Duration::from_secs(5)), 1);
+        assert_eq!(left(1), 1);
+        assert_eq!(left(1_000), 1);
+        assert_eq!(left(1_001), 2);
+        assert_eq!(left(299_999), 300);
+        assert_eq!(left(300_000), 300);
+        assert_eq!(left(86_400_000), 300);
     }
 }

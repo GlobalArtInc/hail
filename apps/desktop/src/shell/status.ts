@@ -6,6 +6,7 @@ export type RegistrationSummary = 'registered' | 'unregistered' | 'offline' | 'u
 
 export const ACCOUNT_STATUS_KEYS: Readonly<Record<AccountStatus, TranslationKey>> = {
   registered: 'app.account.registered',
+  registering: 'app.account.registering',
   failed: 'app.account.failed',
   'waiting-network': 'app.account.waiting_network',
   'needs-update': 'app.account.needs_update',
@@ -15,6 +16,7 @@ export const ACCOUNT_STATUS_KEYS: Readonly<Record<AccountStatus, TranslationKey>
 
 const ACCOUNT_DOT: Readonly<Record<AccountStatus, DotTone>> = {
   registered: 'success',
+  registering: 'ring',
   failed: 'danger',
   'waiting-network': 'ring',
   'needs-update': 'ring',

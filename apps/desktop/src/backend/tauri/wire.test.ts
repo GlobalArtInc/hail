@@ -39,6 +39,29 @@ describe('stream message parser', () => {
     expect(signIn?.type === 'slice' && signIn.patch.signIn?.challenge?.fields.length).toBe(4);
   });
 
+  it('reads the seconds left of a locked step only from 1 to 300 and a timed-out wait', () => {
+    const locked = parseStreamMessage(fixture('slice-sign-in-locked'));
+    expect(locked?.type === 'slice' && locked.patch.signIn?.retryAfterSecs).toBe(42);
+    const timedOut = parseStreamMessage(fixture('slice-sign-in-timed-out'));
+    expect(timedOut?.type === 'slice' && timedOut.patch.signIn).toMatchObject({
+      failure: 'timed_out',
+      retryAfterSecs: null,
+    });
+    const withSeconds = (seconds: unknown) =>
+      parseStreamMessage(
+        edited('slice-sign-in-locked', (slice) => {
+          part(slice, 'value').retryAfterSecs = seconds;
+        }),
+      );
+    for (const seconds of [1, 300]) {
+      const parsed = withSeconds(seconds);
+      expect(parsed?.type === 'slice' && parsed.patch.signIn?.retryAfterSecs).toBe(seconds);
+    }
+    for (const seconds of [0, -1, 301, 1.5, '42', null]) {
+      expect(withSeconds(seconds)).toBeNull();
+    }
+  });
+
   it('knows every error code of the client', () => {
     const codes = JSON.parse(
       readFileSync(join(FIXTURES, 'error-codes.json'), 'utf8'),

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use hail_client::wire::{Mirror, SignInFailure, SignInStep};
 use hail_client::{Client, ErrorCode};
-use hail_core::auth::{BrowserOpener, MemorySecretStore};
+use hail_core::auth::{BrowserOpenError, BrowserOpener, MemorySecretStore};
 use hail_core::secrets::Backend;
 use serde_json::Value;
 use url::Url;
@@ -156,7 +156,43 @@ async fn a_browser_wait_that_times_out_returns_to_the_methods() {
     .await;
     assert_eq!(state.sign_in.step, SignInStep::Methods);
     assert!(!state.sign_in.busy);
-    assert_eq!(state.sign_in.failure, Some(SignInFailure::Unavailable));
+    assert_eq!(state.sign_in.failure, Some(SignInFailure::TimedOut));
     assert_eq!(browser.opened.lock().unwrap().len(), 1);
+    client.shutdown().await;
+}
+
+struct NoOpener;
+
+impl BrowserOpener for NoOpener {
+    fn open(&self, _: &Url) -> Result<(), BrowserOpenError> {
+        Err(BrowserOpenError("no browser here".to_owned()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_does_not_open_returns_to_the_methods_as_unavailable() {
+    let server = SigninServer::start(Vec::new()).await;
+    let dir = TempDir::new();
+    let mut rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    rig.deps.browser = Arc::new(NoOpener);
+    let client = rig.start().await;
+    let mut stream = client.subscribe().await.unwrap();
+    let mut mirror = Mirror::new();
+    settled(&mut stream, &mut mirror).await;
+    assert_eq!(
+        client.execute(discover(server.issuer())).await,
+        Ok(Value::Null)
+    );
+    assert_eq!(client.execute(choose("sso")).await, Ok(Value::Null));
+    let state = until(&mut stream, &mut mirror, |state| {
+        state.sign_in.failure.is_some()
+    })
+    .await;
+    assert_eq!(state.sign_in.step, SignInStep::Methods);
+    assert_eq!(state.sign_in.failure, Some(SignInFailure::Unavailable));
     client.shutdown().await;
 }

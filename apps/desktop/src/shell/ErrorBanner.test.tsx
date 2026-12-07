@@ -23,6 +23,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'ma
 
 const CODES: readonly BackendErrorCode[] = [
   'core-failed',
+  'command-failed',
   'core-event-invalid',
   'not-available',
   'invalid-account',
@@ -90,12 +91,18 @@ describe('error banner', () => {
     expect(screen.getByRole('alert')).toHaveTextContent("That account can't be added");
   });
 
-  it('reports an unavailable sign-in action instead of doing nothing', async () => {
+  it('reports a refused sign-in action instead of doing nothing', async () => {
+    bridge.invoke.mockImplementation((command) =>
+      command === 'signin_discover'
+        ? Promise.reject(new Error('invalid_argument'))
+        : Promise.resolve({ status: 'running', dataDirReady: true }),
+    );
     window.location.hash = '#/signin';
     const user = userEvent.setup();
     render(<App backend={new TauriBackend('main')} showDevTools={false} />);
     await user.type(screen.getByLabelText('Server address or work e-mail'), 'ana@example.com');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent("This isn't available yet");
+    expect(await screen.findByText("That didn't work")).toBeInTheDocument();
+    expect(bridge.invoke).toHaveBeenCalledWith('signin_discover', { address: 'ana@example.com' });
   });
 });

@@ -28,22 +28,22 @@ export const SIGN_IN_METHODS: readonly SignInMethod[] = [
 export const PASSWORD_FORM: ChallengeForm = {
   intro: null,
   fields: [
-    { name: 'username', label: 'Username', kind: 'text' },
-    { name: 'password', label: 'Password', kind: 'secret' },
+    { name: 'username', label: 'Username', kind: 'text', required: true, options: null },
+    { name: 'password', label: 'Password', kind: 'secret', required: true, options: null },
   ],
 };
 
 export const CHANGE_FORM: ChallengeForm = {
   intro: 'Your administrator set a temporary password. Choose a new one.',
   fields: [
-    { name: 'new', label: 'New password', kind: 'secret' },
-    { name: 'repeat', label: 'Repeat new password', kind: 'secret' },
+    { name: 'new', label: 'New password', kind: 'secret', required: true, options: null },
+    { name: 'repeat', label: 'Repeat new password', kind: 'secret', required: true, options: null },
   ],
 };
 
 export const OTP_FORM: ChallengeForm = {
   intro: 'Enter the 6-digit code from your authenticator app.',
-  fields: [{ name: 'code', label: 'One-time code', kind: 'code' }],
+  fields: [{ name: 'code', label: 'One-time code', kind: 'code', required: true, options: null }],
 };
 
 const SERVER_ADDRESS = 'ana.ribeiro@example.com';

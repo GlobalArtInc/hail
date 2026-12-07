@@ -11,6 +11,7 @@ interface ErrorText {
 
 const ERROR_TEXT: Readonly<Record<BackendErrorCode, ErrorText>> = {
   'core-failed': { title: 'error.core_failed.title', body: 'error.core_failed.body' },
+  'command-failed': { title: 'error.command_failed.title', body: 'error.command_failed.body' },
   'core-event-invalid': {
     title: 'error.core_event_invalid.title',
     body: 'error.core_event_invalid.body',

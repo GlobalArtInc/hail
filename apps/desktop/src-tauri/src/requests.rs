@@ -130,4 +130,6 @@ async fn forward<R: Runtime>(
 }
 
 #[cfg(test)]
+mod signin_tests;
+#[cfg(test)]
 mod tests;

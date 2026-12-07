@@ -2,8 +2,8 @@ use hail_client::wire::{
     AccountKind, AccountStatusWire, AccountWire, AudioWire, ChallengeWire, ChoiceOptionWire,
     CoreStatus, CoreWire, DeviceWire, DiagnosticsWire, FieldKind, FieldWire, HistoryWire,
     ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire, SecretBackendWire,
-    SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInStep, SignInWire, StepErrorWire,
-    WireState,
+    SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInFailure, SignInStep, SignInWire,
+    StepErrorWire, WireState,
 };
 use hail_proto::profile::{Srtp, Transport};
 
@@ -181,5 +181,34 @@ pub fn challenge_sign_in() -> SignInWire {
         failure: None,
         required_version: None,
         busy: true,
+        retry_after_secs: None,
+    }
+}
+
+pub fn locked_sign_in() -> SignInWire {
+    let mut wire = challenge_sign_in();
+    if let Some(challenge) = wire.challenge.as_mut() {
+        challenge.error = None;
+        challenge.fields.truncate(2);
+    }
+    wire.methods.truncate(1);
+    wire.failure = Some(SignInFailure::Unavailable);
+    wire.retry_after_secs = Some(42);
+    wire
+}
+
+pub fn timed_out_sign_in() -> SignInWire {
+    SignInWire {
+        step: SignInStep::Methods,
+        address: text("alice@example.org"),
+        domain: Some(text("hail.example.org")),
+        organisation: Some(text("Example Org")),
+        methods: vec![MethodWire {
+            id: text("sso"),
+            label: text("Company SSO"),
+            kind: MethodKind::Browser,
+        }],
+        failure: Some(SignInFailure::TimedOut),
+        ..SignInWire::default()
     }
 }

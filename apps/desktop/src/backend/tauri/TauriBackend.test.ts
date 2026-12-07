@@ -89,7 +89,11 @@ describe('TauriBackend', () => {
     expect(bridge.invoke.mock.calls[0]).toEqual(['core_start']);
     const snapshot = backend.getSnapshot();
     expect(snapshot.core).toEqual(RUNNING);
-    expect(snapshot.secretStore).toEqual({ backend: 'login_keychain', reason: null });
+    expect(snapshot.secretStore).toEqual({
+      kind: 'login-keychain',
+      backend: 'login_keychain',
+      reason: null,
+    });
     expect(snapshot.session).toBe('signed-in');
     expect(snapshot.devMode).toBe(true);
     expect(snapshot.server).toBe('unreachable');
@@ -111,6 +115,7 @@ describe('TauriBackend', () => {
     const backend = new TauriBackend();
     await backend.start();
     expect(backend.getSnapshot().secretStore).toEqual({
+      kind: 'ephemeral',
       backend: 'ephemeral',
       reason: 'missing_entitlement',
     });

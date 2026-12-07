@@ -1,0 +1,22 @@
+{
+  "rev": 16,
+  "slice": "signIn",
+  "type": "slice",
+  "value": {
+    "address": "alice@example.org",
+    "busy": false,
+    "challenge": null,
+    "domain": "hail.example.org",
+    "failure": "timed_out",
+    "methods": [
+      {
+        "id": "sso",
+        "kind": "browser",
+        "label": "Company SSO"
+      }
+    ],
+    "organisation": "Example Org",
+    "requiredVersion": null,
+    "step": "methods"
+  }
+}

@@ -75,6 +75,7 @@ pub enum SignInFailure {
     NeedsUpdate,
     Unavailable,
     Rejected,
+    TimedOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,6 +90,8 @@ pub struct SignInWire {
     pub failure: Option<SignInFailure>,
     pub required_version: Option<String>,
     pub busy: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_secs: Option<u32>,
 }
 
 impl Default for SignInWire {
@@ -103,6 +106,7 @@ impl Default for SignInWire {
             failure: None,
             required_version: None,
             busy: false,
+            retry_after_secs: None,
         }
     }
 }

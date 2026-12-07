@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { InvokeArgs } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AppSnapshot,
@@ -15,11 +16,13 @@ import {
   parseCommandError,
   parseCoreStatus,
 } from './contract';
-import type { WireState } from './contract';
+import type { CommandErrorCode, RequestCommand, WireState } from './contract';
 import { applyWire } from './state';
 import { parseStreamMessage } from './wire';
 
 type ActionName = keyof BackendActions;
+
+const EXPECTED_ERRORS: ReadonlySet<CommandErrorCode> = new Set<CommandErrorCode>(['cancelled']);
 
 function describe(error: unknown): string {
   const code = parseCommandError(error);
@@ -39,6 +42,7 @@ export class TauriBackend implements HailBackend {
   private stream = 0;
   private lastRev: number | null = null;
   private wire: WireState | null = null;
+  private signInAtMs = 0;
   private readonly windowLabel: string | undefined;
 
   constructor(windowLabel?: string) {
@@ -47,15 +51,33 @@ export class TauriBackend implements HailBackend {
       this.commit({ error: { code: 'not-available', detail: name } });
     };
     this.actions = {
-      submitAddress: na('submitAddress'),
-      chooseSignInMethod: na('chooseSignInMethod'),
-      submitChallenge: na('submitChallenge'),
-      signInBack: na('signInBack'),
-      signInRestart: na('signInRestart'),
-      continueWithoutServer: na('continueWithoutServer'),
-      signOut: na('signOut'),
-      dismissRevoked: na('dismissRevoked'),
-      retryRegistration: na('retryRegistration'),
+      submitAddress: (address) => {
+        this.send('signin_discover', { address });
+      },
+      chooseSignInMethod: (methodId) => {
+        this.send('signin_choose_method', { methodId });
+      },
+      submitChallenge: (values) => {
+        this.answer(values);
+      },
+      signInBack: () => {
+        this.send('signin_back');
+      },
+      signInRestart: () => {
+        this.send('signin_restart');
+      },
+      continueWithoutServer: () => {
+        this.send('signin_skip');
+      },
+      signOut: () => {
+        this.send('session_sign_out');
+      },
+      dismissRevoked: () => {
+        this.send('session_ack_revoked');
+      },
+      retryRegistration: () => {
+        this.send('accounts_retry');
+      },
       placeCall: na('placeCall'),
       answer: na('answer'),
       decline: na('decline'),
@@ -179,6 +201,7 @@ export class TauriBackend implements HailBackend {
     }
     if (message.type === 'snapshot') {
       this.lastRev = message.rev;
+      this.signInAtMs = Date.now();
       this.show(message.state);
       return;
     }
@@ -188,14 +211,44 @@ export class TauriBackend implements HailBackend {
     }
     this.lastRev = message.rev;
     if (message.type === 'slice') {
+      if (message.patch.signIn !== undefined) {
+        this.signInAtMs = Date.now();
+      }
       this.show({ ...this.wire, ...message.patch });
     }
   }
 
   private show(wire: WireState): void {
     this.wire = wire;
-    this.snapshot = applyWire(this.snapshot, wire);
+    this.snapshot = applyWire(this.snapshot, wire, this.signInAtMs);
     this.notify();
+  }
+
+  private answer(values: Readonly<Record<string, string>>): void {
+    const challenge = this.wire?.signIn.challenge ?? null;
+    if (challenge === null) {
+      this.commit({ error: { code: 'command-failed', detail: 'refused' } });
+      return;
+    }
+    const names = new Set(challenge.fields.map((field) => field.name));
+    const answered = Object.fromEntries(Object.entries(values).filter(([name]) => names.has(name)));
+    this.send('signin_answer', { stepId: challenge.stepId, values: answered });
+  }
+
+  private send(command: RequestCommand, args?: InvokeArgs): void {
+    const generation = this.generation;
+    const sent = args === undefined ? invoke(command) : invoke(command, args);
+    sent.catch((error: unknown) => {
+      this.refused(generation, error);
+    });
+  }
+
+  private refused(generation: number, error: unknown): void {
+    const code = parseCommandError(error) ?? 'failed';
+    if (generation !== this.generation || EXPECTED_ERRORS.has(code)) {
+      return;
+    }
+    this.commit({ error: { code: 'command-failed', detail: code } });
   }
 
   private commit(patch: Partial<AppSnapshot>): void {
