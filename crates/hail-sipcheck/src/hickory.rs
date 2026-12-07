@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use hickory_resolver::TokioResolver;
+use hickory_resolver::config::LookupIpStrategy;
 use hickory_resolver::net::NetError;
 use hickory_resolver::proto::rr::{RData, RecordType};
 
@@ -13,7 +14,10 @@ pub struct SystemResolver {
 impl SystemResolver {
     pub fn from_system() -> SystemResolver {
         let inner = TokioResolver::builder_tokio()
-            .and_then(|builder| builder.build())
+            .and_then(|mut builder| {
+                builder.options_mut().ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
+                builder.build()
+            })
             .ok();
         SystemResolver { inner }
     }
