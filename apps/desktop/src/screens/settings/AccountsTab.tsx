@@ -243,7 +243,7 @@ export function AccountsTab() {
   const selected = accounts.find((account) => account.id === chosenId) ?? accounts[0] ?? null;
   const provisioned = accounts.filter((account) => account.kind === 'provisioned');
   const personal = accounts.filter((account) => account.kind === 'personal');
-  const signedIn = snapshot.session === 'signed-in' && snapshot.user !== null;
+  const signedIn = snapshot.session === 'signed-in';
   const policyDenied = !snapshot.settings.personalAccountsAllowed;
   const user = snapshot.user;
   const removable = selected !== null && selected.kind === 'personal';
@@ -372,12 +372,19 @@ export function AccountsTab() {
           ) : (
             <PersonalDetail key={selected.id} account={selected} />
           )}
-          {signedIn && user !== null ? (
+          {signedIn ? (
             <div className="banner banner-footer">
               <Icon name="user" />
               <div className="banner-body">
                 <span>
-                  {t('app.settings.accounts.signed_in', { server: user.server, user: user.email })}
+                  {user === null
+                    ? t('app.settings.accounts.signed_in_unknown')
+                    : user.email === ''
+                      ? t('app.settings.accounts.signed_in_server', { server: user.server })
+                      : t('app.settings.accounts.signed_in', {
+                          server: user.server,
+                          user: user.email,
+                        })}
                 </span>
               </div>
               <div className="actions">

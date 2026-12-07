@@ -1,6 +1,7 @@
 import { useActions, useSnapshot } from '../backend/react';
 import { Banner, Button, LiveRegion } from '../design';
 import { ErrorBanner } from './ErrorBanner';
+import { SecretStoreBanner } from './SecretStoreBanner';
 import { useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
 
@@ -15,6 +16,7 @@ export function StatusBanners() {
   return (
     <>
       <ErrorBanner />
+      <SecretStoreBanner />
       <LiveRegion>
         {snapshot.network === 'offline' ? (
           <div className="pane-banner">

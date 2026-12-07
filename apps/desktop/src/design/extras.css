@@ -545,3 +545,17 @@ html.incoming-route body {
   flex: 1;
   width: auto;
 }
+
+.signin .form-body {
+  display: grid;
+  gap: var(--space-4);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.choice {
+  display: grid;
+  gap: var(--space-2);
+}

@@ -107,9 +107,9 @@ export function Sidebar({ route }: SidebarProps) {
       <div className="side-user">
         {snapshot.user === null ? null : (
           <>
-            <Avatar name={snapshot.user.name} />
+            {snapshot.user.name === '' ? null : <Avatar name={snapshot.user.name} />}
             <div>
-              <strong>{snapshot.user.name}</strong>
+              {snapshot.user.name === '' ? null : <strong>{snapshot.user.name}</strong>}
               <span>{snapshot.user.server}</span>
             </div>
           </>

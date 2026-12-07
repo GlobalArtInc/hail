@@ -13,7 +13,11 @@ export function SignOutSheet({ organisation, onClose }: SignOutSheetProps) {
   return (
     <Sheet
       role="alertdialog"
-      title={t('app.settings.accounts.sign_out.title', { org: organisation })}
+      title={
+        organisation === ''
+          ? t('app.settings.accounts.sign_out.title_plain')
+          : t('app.settings.accounts.sign_out.title', { org: organisation })
+      }
       description={t('app.settings.accounts.sign_out.body')}
       onClose={onClose}
       footer={

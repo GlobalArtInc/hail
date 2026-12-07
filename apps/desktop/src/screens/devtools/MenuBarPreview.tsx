@@ -22,6 +22,7 @@ const VIEWS: Readonly<Record<RegistrationSummary, SummaryView>> = {
     headIcon: null,
     dot: 'success',
   },
+  registering: { icon: 'phone', head: 'app.status.registering', headIcon: null, dot: null },
   unregistered: { icon: 'phone', head: 'app.status.unregistered', headIcon: null, dot: 'danger' },
   offline: { icon: 'phone-crossed', head: 'app.status.offline', headIcon: 'wifi-off', dot: null },
   update: { icon: 'phone-dot', head: 'app.status.update', headIcon: 'triangle-alert', dot: null },

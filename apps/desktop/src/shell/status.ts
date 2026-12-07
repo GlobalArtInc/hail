@@ -2,7 +2,8 @@ import type { Account, AccountStatus, AppSnapshot } from '../backend/types';
 import type { DotTone } from '../design';
 import type { TranslationKey } from '../i18n';
 
-export type RegistrationSummary = 'registered' | 'unregistered' | 'offline' | 'update';
+export type RegistrationSummary =
+  'registered' | 'registering' | 'unregistered' | 'offline' | 'update';
 
 export const ACCOUNT_STATUS_KEYS: Readonly<Record<AccountStatus, TranslationKey>> = {
   registered: 'app.account.registered',
@@ -41,6 +42,9 @@ export function summarize(snapshot: AppSnapshot): RegistrationSummary {
   }
   if (snapshot.accounts.some((account) => account.status === 'failed')) {
     return 'unregistered';
+  }
+  if (snapshot.accounts.some((account) => account.status === 'registering')) {
+    return 'registering';
   }
   return 'registered';
 }
