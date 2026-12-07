@@ -288,6 +288,7 @@ export interface ChallengeField {
 }
 
 export interface ChallengeForm {
+  readonly stepId: string;
   readonly intro: string | null;
   readonly fields: readonly ChallengeField[];
 }

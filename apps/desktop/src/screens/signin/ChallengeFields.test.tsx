@@ -13,7 +13,12 @@ const TEAMS = [
   { value: 'support', label: 'Support' },
 ];
 
-const MANY = ['a', 'b', 'c', 'd', 'e'].map((value) => ({ value, label: `Office ${value}` }));
+function offices(count: number) {
+  return ['a', 'b', 'c', 'd', 'e'].slice(0, count).map((value) => ({
+    value,
+    label: `Office ${value}`,
+  }));
+}
 
 const FIELDS: readonly ChallengeField[] = [
   { name: 'username', label: 'Username', kind: 'text', required: true, options: null },
@@ -28,7 +33,7 @@ function state(patch: Partial<SignInState>, fields: readonly ChallengeField[] = 
     address: 'ana@corp.example',
     domain: 'hail.corp.example',
     organisation: 'Corp',
-    challenge: { intro: 'Welcome back', fields },
+    challenge: { stepId: 'credentials', intro: 'Welcome back', fields },
     ...patch,
   } satisfies Partial<SignInState>;
 }
@@ -48,8 +53,8 @@ describe('generic challenge form', () => {
     expect(group).toHaveAttribute('aria-required', 'true');
     expect(screen.getByRole('radio', { name: 'Sales' })).not.toBeChecked();
     const submit = screen.getByRole('button', { name: 'Sign in' });
-    await user.type(screen.getByLabelText('Username'), 'ana');
-    await user.type(screen.getByLabelText('Password'), SECRET);
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'ana' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: SECRET } });
     expect(submit).toBeDisabled();
     await user.click(screen.getByRole('radio', { name: 'Support' }));
     expect(submit).toBeEnabled();
@@ -62,16 +67,24 @@ describe('generic challenge form', () => {
     expect(screen.getByRole('radio', { name: 'Support' })).toBeChecked();
   });
 
-  it('draws a long choice as a select and rejects a value outside the options', async () => {
-    const user = userEvent.setup();
-    const backend = renderForm({}, [
-      { name: 'office', label: 'Office', kind: 'choice', required: true, options: MANY },
+  it.each([
+    [4, 'radiogroup'],
+    [5, 'combobox'],
+  ] as const)('draws a required choice of %i options as a required %s', (count, role) => {
+    renderForm({}, [
+      { name: 'office', label: 'Office', kind: 'choice', required: true, options: offices(count) },
     ]);
-    const select = screen.getByRole('combobox', { name: 'Office' });
+    expect(screen.getByRole(role, { name: 'Office' })).toHaveAttribute('aria-required', 'true');
+  });
+
+  it('sends the option chosen in a long choice', () => {
+    const backend = renderForm({}, [
+      { name: 'office', label: 'Office', kind: 'choice', required: true, options: offices(5) },
+    ]);
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
-    await user.selectOptions(select, 'Office c');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(backend.call('submitChallenge')).toHaveBeenCalledWith({ office: 'c' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Office' }), { target: { value: 'c' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(backend.call('submitChallenge')).toHaveBeenCalledExactlyOnceWith({ office: 'c' });
   });
 
   it('sends only what was typed and marks optional fields', async () => {
@@ -134,6 +147,49 @@ describe('generic challenge form', () => {
     expect(screen.queryByLabelText('Username')).toBeNull();
     expect(screen.getByLabelText('PIN')).toHaveValue('');
     expect(screen.getByText('Welcome back')).toBeInTheDocument();
+  });
+
+  it('starts empty when a new step asks for the same fields', () => {
+    const backend = renderForm();
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'ana' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Sales' }));
+    backend.show(
+      signInSnapshot(state({ challenge: { stepId: 'confirm', intro: null, fields: FIELDS } })),
+    );
+    expect(screen.getByLabelText('Username')).toHaveValue('');
+    expect(screen.getByRole('radio', { name: 'Sales' })).not.toBeChecked();
+  });
+
+  it('keeps no choice that the new options of the same step lack', () => {
+    const backend = renderForm();
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'ana' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Sales' }));
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    const other = FIELDS.map((field) =>
+      field.kind === 'choice' ? { ...field, options: [{ value: 'ops', label: 'Ops' }] } : field,
+    );
+    backend.show(signInSnapshot(state({}, other)));
+    expect(screen.getByRole('radio', { name: 'Ops' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+  });
+
+  it('puts the keyboard back in the password field after a wrong password', async () => {
+    const user = userEvent.setup();
+    const backend = renderForm({}, FIELDS.slice(0, 2));
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'ana' } });
+    await user.type(screen.getByLabelText('Password'), 'x{Enter}');
+    expect(backend.call('submitChallenge')).toHaveBeenCalledOnce();
+    backend.show(signInSnapshot(state({ busy: true }, FIELDS.slice(0, 2))));
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    backend.show(
+      signInSnapshot(
+        state({ step: 'challenge-error', serverMessage: 'Wrong.' }, FIELDS.slice(0, 2)),
+      ),
+    );
+    expect(screen.getByLabelText('Password')).toHaveFocus();
   });
 
   it('offers back to the methods and restart, and sends each once', async () => {

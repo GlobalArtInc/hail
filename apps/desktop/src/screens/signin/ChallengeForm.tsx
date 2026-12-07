@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useActions } from '../../backend/react';
 import type { ChallengeField, SignInState } from '../../backend/types';
@@ -38,6 +38,28 @@ function answered(values: Values): Values {
 
 function complete(values: Values, fields: readonly ChallengeField[]): boolean {
   return fields.every((field) => !field.required || (values[field.name] ?? '') !== '');
+}
+
+function focusTarget(form: HTMLFormElement): HTMLElement | null {
+  return (
+    form.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+    form.querySelector<HTMLElement>('input, select')
+  );
+}
+
+function useFocusAfterBlock(blocked: boolean) {
+  const form = useRef<HTMLFormElement>(null);
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    const element = form.current;
+    const active = document.activeElement;
+    const lost = active === null || active === document.body || element?.contains(active) === true;
+    if (wasBlocked.current && !blocked && element !== null && lost) {
+      focusTarget(element)?.focus();
+    }
+    wasBlocked.current = blocked;
+  }, [blocked]);
+  return form;
 }
 
 function ChallengeInput({ field, value, invalid, autoFocus, onChange }: ChallengeInputProps) {
@@ -83,6 +105,7 @@ export function ChallengeForm({ signIn }: ChallengeFormProps) {
   const t = useT();
   const actions = useActions();
   const { lock, blocked } = useBlocked(signIn);
+  const form = useFocusAfterBlock(blocked);
   const [values, setValues] = useState<Values>({});
   const fields = signIn.challenge?.fields ?? [];
   const intro = signIn.challenge?.intro ?? null;
@@ -118,7 +141,7 @@ export function ChallengeForm({ signIn }: ChallengeFormProps) {
           {signIn.serverMessage}
         </Banner>
       ) : null}
-      <form noValidate onSubmit={submit}>
+      <form ref={form} noValidate onSubmit={submit}>
         <fieldset className="form-body" disabled={blocked}>
           {fields.map((field, index) => (
             <ChallengeInput
@@ -178,7 +201,14 @@ export function ChallengeForm({ signIn }: ChallengeFormProps) {
   );
 }
 
+function fieldKey(field: ChallengeField): readonly string[] {
+  return [field.name, field.kind, ...(field.options ?? []).map((option) => option.value)];
+}
+
 export function challengeKey(signIn: SignInState): string {
-  const fields = signIn.challenge?.fields ?? [];
-  return fields.map((field) => `${field.name}:${field.kind}`).join('|');
+  const challenge = signIn.challenge;
+  if (challenge === null) {
+    return '';
+  }
+  return JSON.stringify([challenge.stepId, challenge.fields.map(fieldKey)]);
 }

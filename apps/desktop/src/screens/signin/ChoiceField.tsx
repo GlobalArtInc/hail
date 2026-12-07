@@ -56,6 +56,7 @@ export function ChoiceField({ field, value, onChange }: ChoiceFieldProps) {
       <Select
         id={id}
         value={value}
+        required={field.required}
         options={[{ value: '', label: t('app.signin.choose') }, ...options]}
         onChange={onChange}
       />

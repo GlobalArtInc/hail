@@ -42,6 +42,7 @@ describe('server domain on every sign-in screen', () => {
         ...FOUND,
         step: 'challenge',
         challenge: {
+          stepId: 'credentials',
           intro: null,
           fields: [{ name: 'user', label: 'User', kind: 'text', required: true, options: null }],
         },
@@ -141,6 +142,18 @@ describe('failure screens', () => {
     expect(screen.queryByText('No network connection')).toBeNull();
   });
 
+  it.each(['offline', 'unavailable'] as const)(
+    'turns the retry off on the %s screen while the core is busy',
+    async (failure) => {
+      const user = userEvent.setup();
+      const backend = renderSignIn({ ...FOUND, step: 'offline', failure, busy: true });
+      const retry = screen.getByRole('button', { name: 'Try again' });
+      expect(retry).toBeDisabled();
+      await user.click(retry);
+      expect(backend.call('submitAddress')).not.toHaveBeenCalled();
+    },
+  );
+
   it('names the missing network when offline', () => {
     renderSignIn({ ...FOUND, step: 'offline', failure: 'offline' });
     expect(screen.getByRole('alert')).toHaveTextContent('No network connection');
@@ -213,6 +226,17 @@ describe('provisioning', () => {
     expect(screen.getByText('Signed in')).toBeInTheDocument();
     expect(screen.getByText('Received 3 accounts')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('names one account in the singular', () => {
+    renderSignIn({ ...FOUND, step: 'provisioning', provisioningDone: 2, acceptedAccounts: 1 });
+    expect(screen.getByText('Received 1 account')).toBeInTheDocument();
+  });
+
+  it('shows no account line before any account arrived', () => {
+    renderSignIn({ ...FOUND, step: 'provisioning', provisioningDone: 1, acceptedAccounts: 0 });
+    expect(screen.getByText('Signed in')).toBeInTheDocument();
+    expect(screen.queryByText(/^Received/)).toBeNull();
   });
 });
 

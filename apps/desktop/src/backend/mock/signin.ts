@@ -26,6 +26,7 @@ export const SIGN_IN_METHODS: readonly SignInMethod[] = [
 ];
 
 export const PASSWORD_FORM: ChallengeForm = {
+  stepId: 'credentials',
   intro: null,
   fields: [
     { name: 'username', label: 'Username', kind: 'text', required: true, options: null },
@@ -34,6 +35,7 @@ export const PASSWORD_FORM: ChallengeForm = {
 };
 
 export const CHANGE_FORM: ChallengeForm = {
+  stepId: 'change',
   intro: 'Your administrator set a temporary password. Choose a new one.',
   fields: [
     { name: 'new', label: 'New password', kind: 'secret', required: true, options: null },
@@ -42,6 +44,7 @@ export const CHANGE_FORM: ChallengeForm = {
 };
 
 export const OTP_FORM: ChallengeForm = {
+  stepId: 'otp',
   intro: 'Enter the 6-digit code from your authenticator app.',
   fields: [{ name: 'code', label: 'One-time code', kind: 'code', required: true, options: null }],
 };

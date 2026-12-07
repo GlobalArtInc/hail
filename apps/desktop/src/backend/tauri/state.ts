@@ -142,6 +142,7 @@ function signIn(wire: WireSignIn, receivedAtMs: number, accepted: number): SignI
       wire.challenge === null
         ? null
         : {
+            stepId: wire.challenge.stepId,
             intro: wire.challenge.message,
             fields: wire.challenge.fields.map((field) => ({
               name: field.name,
