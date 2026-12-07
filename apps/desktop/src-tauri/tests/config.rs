@@ -79,22 +79,33 @@ fn no_dangerous_plugins_or_features_are_linked() {
     for plugin in FORBIDDEN_PLUGINS {
         assert!(!manifest.contains(plugin), "Cargo.toml links {plugin}");
     }
-    let tauri = manifest
+    let tauri: Vec<&str> = manifest
         .lines()
-        .find(|line| line.trim_start().starts_with("tauri = "))
-        .expect("tauri dependency");
-    assert!(
-        tauri.contains("default-features = false"),
-        "tauri default features are enabled"
+        .filter(|line| line.trim_start().starts_with("tauri = "))
+        .collect();
+    assert_eq!(
+        tauri.len(),
+        2,
+        "tauri is declared once per dependency table"
     );
-    for feature in [
-        "devtools",
-        "dynamic-acl",
-        "macos-private-api",
-        "protocol-asset",
-        "unstable",
-    ] {
-        assert!(!tauri.contains(feature), "tauri feature {feature} enabled");
+    for line in tauri {
+        assert!(
+            line.contains("default-features = false"),
+            "tauri default features are enabled: {line}"
+        );
+        for feature in [
+            "devtools",
+            "dynamic-acl",
+            "macos-private-api",
+            "protocol-asset",
+            "tracing",
+            "unstable",
+        ] {
+            assert!(
+                !line.contains(feature),
+                "tauri feature {feature} enabled: {line}"
+            );
+        }
     }
 }
 

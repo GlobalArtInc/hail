@@ -1,8 +1,13 @@
 use serde_json::{Value, json};
 
+use tauri::test::{mock_builder, mock_context, noop_assets};
+
 use super::*;
+use crate::logging;
 use crate::test_client;
-use crate::test_support::ScratchDir;
+use crate::test_support::{ScratchDir, window};
+
+const MARK: &str = "marker-4417";
 
 fn sample(command: &str) -> Value {
     match command {
@@ -138,4 +143,42 @@ fn the_incoming_window_can_only_answer_or_decline() {
             Err(ErrorCode::Unavailable)
         );
     });
+}
+
+#[test]
+fn refused_commands_never_log_their_arguments() {
+    let dir = ScratchDir::new("quiet-refusals");
+    let bridge = test_client::bridge(&dir);
+    let app = mock_builder()
+        .build(mock_context(noop_assets()))
+        .expect("mock app");
+    let main = window(&app, MAIN);
+    let rogue = window(&app, "rogue");
+    let marked = json!({
+        "label": MARK, "username": MARK, "domain": "pbx.example", "transport": "tls",
+        "srtp": "required", "password": MARK
+    });
+    let mut wrong_shape = marked.clone();
+    wrong_shape["extra"] = json!(MARK);
+    let (answers, logged) = logging::captured(|| {
+        tauri::async_runtime::block_on(async {
+            let mut answers = Vec::new();
+            for (window, args) in [(&rogue, marked), (&main, wrong_shape)] {
+                let body = InvokeBody::Json(args);
+                answers
+                    .push(forward(window.as_ref(), &bridge, route("manual_create"), &body).await);
+            }
+            answers
+        })
+    });
+    assert_eq!(
+        answers,
+        [Err(ErrorCode::Forbidden), Err(ErrorCode::InvalidArgument)]
+    );
+    assert!(logged.contains("window rogue is not allowed"), "{logged}");
+    assert!(
+        logged.contains("manual_create got arguments of the wrong shape"),
+        "{logged}"
+    );
+    assert!(!logged.contains(MARK), "{logged}");
 }

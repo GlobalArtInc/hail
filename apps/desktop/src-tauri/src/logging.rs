@@ -29,39 +29,47 @@ pub fn init() {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io;
-    use std::sync::{Arc, Mutex};
+#[derive(Default)]
+struct Memory(std::sync::Mutex<Vec<u8>>);
 
-    use hail_core::diagnostics::LogSink;
-
-    use super::subscriber;
-    use crate::error::report;
-
-    #[derive(Default)]
-    struct Memory(Mutex<Vec<u8>>);
-
-    impl LogSink for Memory {
-        fn write_record(&self, record: &[u8]) -> io::Result<()> {
-            self.0.lock().unwrap().extend_from_slice(record);
-            Ok(())
-        }
+#[cfg(test)]
+impl LogSink for Memory {
+    fn write_record(&self, record: &[u8]) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(record);
+        Ok(())
     }
+}
+
+#[cfg(test)]
+pub fn captured<T>(work: impl FnOnce() -> T) -> (T, String) {
+    let sink = Arc::new(Memory::default());
+    let result =
+        tracing::subscriber::with_default(subscriber(Arc::clone(&sink) as Arc<dyn LogSink>), work);
+    let logged = sink
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    (result, String::from_utf8_lossy(&logged).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured;
+    use crate::error::report;
 
     #[test]
     fn reports_go_through_the_redacting_writer() {
-        let sink = Arc::new(Memory::default());
-        tracing::subscriber::with_default(
-            subscriber(Arc::clone(&sink) as Arc<dyn LogSink>),
-            || {
-                report(
-                    "sign-in callback",
-                    &"https://hail.example/cb?code=XyZ123secret&state=abc",
-                );
-                tracing::debug!("debug records stay out of the log");
-            },
-        );
-        let logged = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let ((), logged) = captured(|| {
+            report(
+                "sign-in callback",
+                &"https://hail.example/cb?code=XyZ123secret&state=abc",
+            );
+            tracing::debug!("debug records stay out of the log");
+        });
         assert!(logged.contains("sign-in callback"), "{logged:?}");
         assert!(!logged.contains("XyZ123secret"), "{logged:?}");
         assert!(!logged.contains("debug records"), "{logged:?}");
