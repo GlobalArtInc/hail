@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hail_core::PlainSettings;
+use hail_core::Core;
 use hail_core::auth::{AuthError, SecretStore};
 use hail_core::provisioning::{Provisioning, ProvisioningError, ProvisioningStatus};
 use hail_proto::discovery::Issuer;
@@ -19,14 +19,15 @@ struct Ending {
 
 async fn end_provisioning(
     provisioning: Option<Arc<Provisioning>>,
+    core: &Core,
     secrets: Arc<dyn SecretStore>,
-    issuer: Issuer,
+    issuer: &Issuer,
 ) -> Ending {
     let Some(provisioning) = provisioning.and_then(|shared| Arc::try_unwrap(shared).ok()) else {
         tracing::error!(
             "the provisioning of the session is still shared; it ends on this device only"
         );
-        return locally(secrets, &issuer).await;
+        return locally(core, secrets, issuer).await;
     };
     let signed_out = provisioning.sign_out().await;
     let outcome = match signed_out {
@@ -47,7 +48,7 @@ async fn end_provisioning(
         }
         Err(error) => {
             tracing::warn!(%error, "provisioning stopped before the sign-out");
-            return locally(secrets, &issuer).await;
+            return locally(core, secrets, issuer).await;
         }
     };
     Ending {
@@ -58,14 +59,14 @@ async fn end_provisioning(
 
 pub(super) async fn end_signed_in(
     provisioning: Option<Arc<Provisioning>>,
-    settings: PlainSettings,
+    core: Arc<Core>,
     secrets: Arc<dyn SecretStore>,
     issuer: Issuer,
 ) -> Work {
-    let ending = end_provisioning(provisioning, secrets, issuer).await;
+    let ending = end_provisioning(provisioning, &core, secrets, &issuer).await;
     let kept = ending.outcome.is_err();
     if !kept {
-        session::forget(&settings).await;
+        session::forget(&core.settings()).await;
     }
     Work::SignedOut {
         outcome: ending.outcome,
@@ -74,9 +75,9 @@ pub(super) async fn end_signed_in(
     }
 }
 
-async fn locally(secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Ending {
+async fn locally(core: &Core, secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Ending {
     Ending {
-        outcome: session::delete_token(secrets, issuer)
+        outcome: session::end_offline(core, secrets, issuer)
             .await
             .map(|()| Value::Null)
             .map_err(|()| ErrorCode::Failed),
@@ -101,10 +102,10 @@ impl Actor {
                 self.answer(reply, Ok(Value::Null));
             }
             SessionState::Unrestored => {
-                let settings = self.core.settings();
+                let core = Arc::clone(&self.core);
                 let secrets = Arc::clone(&self.secrets);
                 self.queue(Some(reply), async move {
-                    let ended = session::end_stored(settings, secrets).await;
+                    let ended = session::end_stored(core, secrets).await;
                     Work::SignedOut {
                         kept: ended.is_err(),
                         outcome: ended.map(|()| Value::Null).map_err(|()| ErrorCode::Failed),
@@ -120,11 +121,11 @@ impl Actor {
                     self.signin.phase = Phase::Address;
                 }
                 let provisioning = self.provisioning.take();
-                let settings = self.core.settings();
+                let core = Arc::clone(&self.core);
                 let secrets = Arc::clone(&self.secrets);
                 self.queue(
                     Some(reply),
-                    end_signed_in(provisioning, settings, secrets, issuer),
+                    end_signed_in(provisioning, core, secrets, issuer),
                 );
                 self.refresh();
             }

@@ -55,6 +55,15 @@ fn auth_config() -> AuthConfig {
 
 impl Harness {
     pub(super) async fn start() -> Harness {
+        let store = Arc::new(MemorySecretStore::new());
+        let secrets: Arc<dyn SecretStore> = store.clone();
+        Harness::start_with(store, secrets).await
+    }
+
+    pub(super) async fn start_with(
+        store: Arc<MemorySecretStore>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Harness {
         let dir = std::env::temp_dir().join(format!(
             "hail-client-actor-{}-{}",
             std::process::id(),
@@ -66,8 +75,6 @@ impl Harness {
             .unwrap()
             .unwrap();
         let core = Arc::new(core);
-        let store = Arc::new(MemorySecretStore::new());
-        let secrets: Arc<dyn SecretStore> = store.clone();
         let deps = AuthDeps::system(Arc::clone(&secrets));
         let auth = tokio::task::spawn_blocking(move || AuthClient::new(auth_config(), deps))
             .await
@@ -112,7 +119,7 @@ impl Harness {
         answer.try_recv().unwrap()
     }
 
-    async fn drive(
+    pub(super) async fn drive(
         &mut self,
         mut answer: oneshot::Receiver<Result<Value, ErrorCode>>,
     ) -> Result<Value, ErrorCode> {

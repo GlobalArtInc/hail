@@ -1,14 +1,16 @@
+use std::future::Future;
 use std::time::Duration;
 
 use hail_core::auth::{AuthError, ChallengeProgress, ChallengeSignin, Server, Session};
 use hail_proto::auth::OAuthErrorCode;
 use hail_proto::discovery::Issuer;
 use serde_json::Value;
+use tokio::sync::oneshot;
 use tokio::task::Id;
 
 use super::signin::{Challenge, Lockout, Outcome, Phase, methods};
 use super::signin_view::{discovery_failure, signin_failure};
-use super::{Actor, SessionState, Work};
+use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
 use crate::session;
 use crate::wire::SignInFailure;
@@ -49,11 +51,38 @@ impl Actor {
             }
             Next::Remember(issuer) => {
                 let settings = self.core.settings();
-                self.spawn_bound(reply, async move {
-                    session::remember(&settings, &issuer).await;
-                    Ok(Value::Null)
+                let stored = issuer.clone();
+                self.keep_session(reply, issuer, async move {
+                    session::remember(&settings, &stored).await
                 });
             }
+        }
+    }
+
+    pub(super) fn keep_session(
+        &mut self,
+        reply: Reply,
+        issuer: Issuer,
+        remembered: impl Future<Output = Result<(), ()>> + Send + 'static,
+    ) {
+        self.queue(Some(reply), async move {
+            match remembered.await {
+                Ok(()) => Work::Answer(Ok(Value::Null)),
+                Err(()) => Work::Unremembered(issuer),
+            }
+        });
+    }
+
+    pub(super) fn unremembered(&mut self, id: Id, issuer: &Issuer) {
+        if matches!(&self.session, SessionState::SignedIn { issuer: running, .. } if running == issuer)
+        {
+            tracing::warn!("the new session could not be stored; it is signed out");
+            let (ended, _) = oneshot::channel();
+            self.sign_out(ended);
+        }
+        self.refresh();
+        if let Some(reply) = self.pending.remove(&id) {
+            let _ = reply.send(Err(ErrorCode::Failed));
         }
     }
 

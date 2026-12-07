@@ -9,12 +9,14 @@ use axum::routing::{get, post};
 use hail_core::auth::{
     ChallengeProgress, SecretKey, SecretKind, SecretStore, SecretStoreError, Session,
 };
+use hail_core::history::HistoryAccount;
 use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use super::session_end::end_signed_in;
+use super::session_end_tests::{calls, record};
 use super::signin::Outcome;
 use super::tests::{Harness, WAIT};
 use super::{SessionState, Work};
@@ -22,9 +24,9 @@ use crate::error::ErrorCode;
 use crate::session::{self, Stored};
 use crate::wire::ServerWire;
 
-struct Fake {
-    issuer: String,
-    revokes: AtomicUsize,
+pub(super) struct Fake {
+    pub(super) issuer: String,
+    pub(super) revokes: AtomicUsize,
 }
 
 async fn document(State(fake): State<Arc<Fake>>) -> axum::Json<Value> {
@@ -64,7 +66,7 @@ async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
     StatusCode::OK
 }
 
-async fn serve() -> Arc<Fake> {
+pub(super) async fn serve() -> Arc<Fake> {
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .unwrap();
@@ -84,7 +86,7 @@ async fn serve() -> Arc<Fake> {
     fake
 }
 
-async fn finished_sign_in(harness: &Harness, issuer: &str) -> Session {
+pub(super) async fn finished_sign_in(harness: &Harness, issuer: &str) -> Session {
     let server = harness.actor.auth.discover(issuer).await.unwrap();
     let mut signin = harness.actor.auth.challenge(&server, "local").unwrap();
     match signin.begin().await.unwrap() {
@@ -145,11 +147,12 @@ impl SecretStore for Locked {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_out_that_cannot_delete_the_token_keeps_the_stored_session() {
     let harness = Harness::start().await;
-    let settings = harness.actor.core.settings();
+    let core = Arc::clone(&harness.actor.core);
+    let settings = core.settings();
     let issuer: Issuer = "https://hail.example".parse().unwrap();
-    session::remember(&settings, &issuer).await;
+    session::remember(&settings, &issuer).await.unwrap();
 
-    let failed = end_signed_in(None, settings.clone(), Arc::new(Locked), issuer.clone()).await;
+    let failed = end_signed_in(None, Arc::clone(&core), Arc::new(Locked), issuer.clone()).await;
     assert!(matches!(
         failed,
         Work::SignedOut {
@@ -163,8 +166,14 @@ async fn a_sign_out_that_cannot_delete_the_token_keeps_the_stored_session() {
         Stored::Issuer(stored) if stored == issuer
     ));
 
+    record(
+        &harness,
+        1,
+        HistoryAccount::provisioned(issuer.as_str(), "first"),
+    )
+    .await;
     let store: Arc<dyn SecretStore> = harness.secrets.clone();
-    let ended = end_signed_in(None, settings.clone(), store, issuer).await;
+    let ended = end_signed_in(None, core, store, issuer).await;
     assert!(matches!(
         ended,
         Work::SignedOut {
@@ -174,5 +183,6 @@ async fn a_sign_out_that_cannot_delete_the_token_keeps_the_stored_session() {
         }
     ));
     assert!(matches!(session::stored(&settings).await, Stored::None));
+    assert!(calls(&harness).await.is_empty());
     harness.stop().await;
 }

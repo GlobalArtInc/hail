@@ -187,13 +187,17 @@ Implementation notes (C15):
 - The browser URL is built by C6 from the discovered server; the client opens it only when it is on the
   issuer's origin over `https` (or `http` on a loopback host). It never reaches the state.
 - After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
-  is `signed_in` from the start of that step. The request resolves after `session.issuer` is written.
+  is `signed_in` from the start of that step. The request resolves after `session.issuer` is written; when it
+  cannot be written the request is `failed` and the new session is signed out as by `session_sign_out`.
 - `session_sign_out` runs after the manual requests queued before it, wipes through `Provisioning::sign_out`
   and removes `session.issuer`; the session then is `personal_only`. When the refresh token cannot be deleted
   the request is `failed`, `session.issuer` stays and the session is unrestored, so another sign-out deletes
-  it. With an unrestored stored session it
-  deletes the stored refresh token and the setting on this device only; the provisioned passwords of that
-  issuer stay until its next session wipes them. A revoked session stays `signed_in` with `revoked: true`
+  it. With an unrestored stored session, or when the provisioning of the session has already stopped, the
+  client wipes the issuer's data on this device without the server (`wipe_without_session`, see
+  PROVISIONING.md), then deletes the stored refresh token and the setting; the server is not told. When a part
+  of that fails the request is `failed`, the setting stays and the session is unrestored. A stored session
+  whose refresh token is missing is wiped the same way when it is restored (at start or by `accounts_retry`)
+  and its setting removed; the session then is `none`. A revoked session stays `signed_in` with `revoked: true`
   (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
   `personal_only`. `signin_skip` makes it `personal_only` too; it is not stored.
 

@@ -16,9 +16,10 @@ impl Actor {
             Stored::None => self.standalone(),
             Stored::Unreadable => self.session = SessionState::Unrestored,
             Stored::Issuer(issuer) => {
+                let core = Arc::clone(&self.core);
                 let secrets = Arc::clone(&self.secrets);
                 let auth = self.auth.clone();
-                self.restoring(session::restore(issuer, secrets, auth));
+                self.restoring(session::restore(core, issuer, secrets, auth));
             }
         }
     }
@@ -28,10 +29,10 @@ impl Actor {
         if self.restore.is_some() {
             return;
         }
-        let settings = self.core.settings();
+        let core = Arc::clone(&self.core);
         let secrets = Arc::clone(&self.secrets);
         let auth = self.auth.clone();
-        self.restoring(session::reload(settings, secrets, auth));
+        self.restoring(session::reload(core, secrets, auth));
         self.refresh();
     }
 

@@ -3,6 +3,8 @@ mod dispatch;
 mod publish;
 mod restore;
 mod session_end;
+#[cfg(test)]
+mod session_end_tests;
 mod signin;
 mod signin_outcome;
 #[cfg(test)]
@@ -66,6 +68,7 @@ enum Work {
     Engine(u64, Result<EngineView, EngineError>),
     Bound,
     SignIn(Box<Outcome>),
+    Unremembered(Issuer),
     Unlocked,
     SignedOut {
         outcome: Result<Value, ErrorCode>,
@@ -261,6 +264,7 @@ impl Actor {
             }
             Ok((_, Work::Bound)) => self.refresh(),
             Ok((id, Work::SignIn(outcome))) => self.signin_done(id, *outcome),
+            Ok((id, Work::Unremembered(issuer))) => self.unremembered(id, &issuer),
             Ok((id, Work::Unlocked)) => self.unlocked(id),
             Ok((
                 id,
