@@ -132,6 +132,11 @@ def all_problems() -> list[str]:
     problems.extend(preview.cargo_feature_problems(artifacts.CARGO_TOML.read_text()))
     scripts = {path.name: path.read_text() for path in sorted(SCRIPTS.glob("*.sh"))}
     problems.extend(workflow_rules.problems(WORKFLOW.read_text(), scripts))
+    shared = {f"scripts/release/{name}": text for name, text in scripts.items() if name != "build-mas.sh"}
+    shared["apps/desktop/src-tauri/tauri.conf.json"] = conf_text
+    shared["apps/desktop/src-tauri/tauri.mas.conf.json"] = overlay_text
+    shared["apps/desktop/src-tauri/Info.plist"] = (mas.TAURI_DIR / "Info.plist").read_text()
+    problems.extend(mas.store_only_problems(shared))
     problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts, ci_name()))
     problems.extend(repository_problems(tracked_files()))
     return problems

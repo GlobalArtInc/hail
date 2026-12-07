@@ -78,6 +78,7 @@ def info():
         "LSMinimumSystemVersion": "14.0",
         "LSApplicationCategoryType": "public.app-category.business",
         "NSMicrophoneUsageDescription": "Hail uses the microphone during calls.",
+        "ITSAppUsesNonExemptEncryption": False,
     }
 
 
@@ -216,11 +217,18 @@ class VerifyMasTest(unittest.TestCase):
                 finally:
                     path.chmod(restore)
 
-    def test_an_encryption_declaration_in_the_bundle_is_refused(self):
-        data = info()
-        data["ITSAppUsesNonExemptEncryption"] = False
-        self.write_plist(self.app / "Contents" / "Info.plist", data)
-        self.assert_refused("ITSAppUsesNonExemptEncryption must not be set")
+    def test_the_encryption_declaration_must_be_the_boolean_false(self):
+        for label, change, message in (
+            ("missing", lambda data: data.pop("ITSAppUsesNonExemptEncryption"), "ITSAppUsesNonExemptEncryption is missing"),
+            ("true", lambda data: data.update(ITSAppUsesNonExemptEncryption=True), "must be the boolean false, found True"),
+            ("string", lambda data: data.update(ITSAppUsesNonExemptEncryption="NO"), "must be the boolean false, found 'NO'"),
+            ("zero", lambda data: data.update(ITSAppUsesNonExemptEncryption=0), "must be the boolean false, found 0"),
+        ):
+            with self.subTest(label=label):
+                data = info()
+                change(data)
+                self.write_plist(self.app / "Contents" / "Info.plist", data)
+                self.assert_refused(message)
 
     def test_a_build_without_the_profile_is_refused(self):
         (self.app / "Contents" / "embedded.provisionprofile").unlink()

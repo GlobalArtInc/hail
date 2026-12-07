@@ -49,6 +49,11 @@ class SecretKeyScanTest(unittest.TestCase):
         self.assertEqual(checks.repository_problems(checks.tracked_files()), [])
 
 
+class CommittedRepositoryTest(unittest.TestCase):
+    def test_the_release_configuration_has_no_problem(self):
+        self.assertEqual(checks.all_problems(), [])
+
+
 class TauriConfTest(unittest.TestCase):
     def test_the_committed_configuration_passes(self):
         self.assertEqual(checks.tauri_conf_problems(CONF, DOCS), [])
