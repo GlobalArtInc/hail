@@ -87,6 +87,15 @@ class ScriptRulesTest(unittest.TestCase):
             ("sign-mas.sh", "| shasum -a 256 -c -", "| cat"),
             ("sign-mas.sh", 'python3 "$here/release_tool.py" profile-certificate', "true"),
             ("upload-testflight.sh", "trap 'rm -rf \"$dir\"' EXIT\n", ""),
+            ("upload-testflight.sh", 'mkdir -m 700 "$dir"', 'mkdir "$dir"'),
+            ("upload-testflight.sh", "umask 077\n", ""),
+            ("sign-mas.sh", 'mkdir -m 700 "$dir"', 'mkdir "$dir"'),
+            ("sign-mas.sh", "-T /usr/bin/codesign", "-A"),
+            ("sign-mas.sh", "-T /usr/bin/productbuild", "-A"),
+            ("sign-mas.sh", '  echo "::add-mask::$password"\n', ""),
+            ("sign-mas.sh", "unset password\n", ""),
+            ("sign-mas.sh", '    security delete-keychain "$keychain" || echo', "    true || echo"),
+            ("sign-mas.sh", "/Applications --timestamp --keychain", "/Applications --keychain"),
         ):
             with self.subTest(script=script, old=old):
                 self.assertTrue(

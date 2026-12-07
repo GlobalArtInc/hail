@@ -77,6 +77,10 @@ class TestflightWorkflowTest(unittest.TestCase):
     def test_the_build_number_grows_with_the_run(self):
         self.assert_caught(replaced("RUN_NUMBER: ${{ github.run_number }}", "RUN_NUMBER: \"1\""))
         self.assert_caught(replaced('build-mas.sh "$RUNNER_TEMP/hail" "$HAIL_BUILD"', 'build-mas.sh "$RUNNER_TEMP/hail" 1'))
+        self.assert_caught(replaced('"${OFFSET_INPUT:-$OFFSET_VARIABLE}"', "0"))
+        self.assert_caught(replaced('"${OFFSET_INPUT:-$OFFSET_VARIABLE}"', '"$OFFSET_INPUT"'))
+        self.assert_caught(replaced("OFFSET_VARIABLE: ${{ vars.BUILD_NUMBER_OFFSET }}", "OFFSET_VARIABLE: \"\""))
+        self.assert_caught(replaced("OFFSET_INPUT: ${{ inputs.build_number_offset }}", "OFFSET_INPUT: \"\""))
 
     def test_every_run_from_ci_uploads_and_a_dry_run_never_does(self):
         self.assert_caught(
@@ -157,7 +161,11 @@ class PlanTest(unittest.TestCase):
             {"databaseId": 4, "displayTitle": f"TestFlight upload {'c' * 40}"},
             {"databaseId": 3, "displayTitle": f"TestFlight upload {BASE}"},
         ]
-        jobs = {"4": [{"name": "decide", "conclusion": "skipped"}], "3": [{"name": "decide", "conclusion": "success"}]}
+        jobs = {
+            "99": [{"name": "decide", "conclusion": "success"}],
+            "4": [{"name": "decide", "conclusion": "skipped"}],
+            "3": [{"name": "decide", "conclusion": "success"}],
+        }
         self.assertEqual(self.plan(runs, jobs, ["docs/x.md"]), (False, f"nothing that goes into the app changed since the last upload {BASE}"))
         self.assertTrue(self.plan(runs, jobs, ["apps/desktop/src-tauri/Cargo.toml"])[0])
 

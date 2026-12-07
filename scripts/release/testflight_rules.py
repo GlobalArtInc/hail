@@ -37,6 +37,12 @@ DECIDE_CONDITIONS = (
 )
 UPLOAD_CHOICE = "${{ github.event_name == 'workflow_run' || inputs.upload }}"
 RUN_NUMBER = "${{ github.run_number }}"
+NUMBERING_ENV = {
+    "RUN_NUMBER": RUN_NUMBER,
+    "OFFSET_INPUT": "${{ inputs.build_number_offset }}",
+    "OFFSET_VARIABLE": "${{ vars.BUILD_NUMBER_OFFSET }}",
+}
+NUMBERING_CALL = 'build-number "$RUN_NUMBER" "${OFFSET_INPUT:-$OFFSET_VARIABLE}"'
 BUILD_MARKERS = ("pnpm install", "build-mas.sh", "cargo ", "brew ")
 PINNED_ACTIONS = re.compile(
     r"(?:actions/checkout|actions/setup-node|actions/upload-artifact|pnpm/action-setup)@[0-9a-f]{40}"
@@ -193,6 +199,10 @@ def _testflight_problems(job) -> list[str]:
     numbering = [step for step in steps if 'build-number "$RUN_NUMBER"' in step.get("run", "")]
     if len(numbering) != 1 or (numbering[0].get("env") or {}).get("RUN_NUMBER") != RUN_NUMBER:
         found.append(f"{NAME}: the build number grows with github.run_number")
+    elif numbering[0].get("env") != NUMBERING_ENV or NUMBERING_CALL not in numbering[0].get("run", ""):
+        found.append(
+            f"{NAME}: the build number adds the build_number_offset input, or else the BUILD_NUMBER_OFFSET variable"
+        )
     for script in ("build-mas.sh", "verify-mas.sh", "upload-testflight.sh"):
         for line in "\n".join(runs).replace("\\\n", " ").splitlines():
             if script in line and '"$HAIL_BUILD"' not in line:
