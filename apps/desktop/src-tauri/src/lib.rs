@@ -15,6 +15,8 @@ mod requests;
 #[cfg(test)]
 mod test_client;
 #[cfg(test)]
+mod test_signalled;
+#[cfg(test)]
 mod test_support;
 mod tray;
 mod windows;

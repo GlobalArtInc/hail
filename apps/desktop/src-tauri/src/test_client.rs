@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use hail_client::engine::{
-    CallFuture, CallOp, EngineAccount, EngineSignal, EngineView, PortFuture, SignalFuture,
-    SipEvents, SipPort, StartedEngine, StopFuture,
+    CallFuture, CallOp, EngineAccount, EngineView, PortFuture, SignalFuture, SipEvents, SipPort,
+    StartedEngine, StopFuture,
 };
 use hail_client::wire::WireState;
 use hail_client::{ClientDeps, Request};
@@ -73,19 +73,6 @@ impl SipEvents for QuietEngine {
     }
 }
 
-struct SignalledEngine(async_mpsc::UnboundedReceiver<EngineSignal>);
-
-impl SipEvents for SignalledEngine {
-    fn recv(&mut self) -> SignalFuture<'_> {
-        Box::pin(async move {
-            match self.0.recv().await {
-                Some(signal) => Some(signal),
-                None => std::future::pending().await,
-            }
-        })
-    }
-}
-
 struct FakeAudio;
 
 impl AudioBackend for FakeAudio {
@@ -139,9 +126,7 @@ pub fn deps(seen: Arc<Mutex<Vec<SecretStoreChoice>>>) -> ClientDeps {
         }),
         engine: Arc::new(|_| {
             Ok(StartedEngine {
-                port: Arc::new(FakePort {
-                    next: AtomicU64::new(0),
-                }),
+                port: fake_port(),
                 events: Box::new(QuietEngine),
             })
         }),
@@ -152,7 +137,13 @@ pub fn deps(seen: Arc<Mutex<Vec<SecretStoreChoice>>>) -> ClientDeps {
     }
 }
 
-fn memory() -> Result<SecretStoreChoice, hail_core::secrets::UnknownSecretStore> {
+pub fn fake_port() -> Arc<dyn SipPort> {
+    Arc::new(FakePort {
+        next: AtomicU64::new(0),
+    })
+}
+
+pub fn memory() -> Result<SecretStoreChoice, hail_core::secrets::UnknownSecretStore> {
     Ok(SecretStoreChoice::Memory)
 }
 
@@ -186,33 +177,6 @@ pub fn bridge_with(dir: &ScratchDir, panel: Arc<dyn Panel>, derive: Derive) -> S
         panel,
         derive,
     ))
-}
-
-pub fn signalled_bridge(
-    dir: &ScratchDir,
-) -> (SharedBridge, async_mpsc::UnboundedSender<EngineSignal>) {
-    let (signals, receiver) = async_mpsc::unbounded_channel();
-    let receiver = Mutex::new(Some(receiver));
-    let mut deps = deps(Arc::default());
-    deps.engine = Arc::new(move |_| {
-        let events = receiver
-            .lock()
-            .unwrap()
-            .take()
-            .ok_or(EngineError::AlreadyRunning)?;
-        Ok(StartedEngine {
-            port: Arc::new(FakePort {
-                next: AtomicU64::new(0),
-            }),
-            events: Box::new(SignalledEngine(events)),
-        })
-    });
-    let bridge = Arc::new(Bridge::new(
-        Some(dir.path().to_path_buf()),
-        Launcher::new(deps, memory),
-        Arc::new(RecordingPanel::default()),
-    ));
-    (bridge, signals)
 }
 
 pub fn bridge(dir: &ScratchDir) -> SharedBridge {

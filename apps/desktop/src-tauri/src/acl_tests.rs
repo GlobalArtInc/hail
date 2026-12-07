@@ -12,6 +12,7 @@ use crate::commands::SharedBridge;
 use crate::links::SharedPrefill;
 use crate::requests::ROUTES;
 use crate::test_client::{self, RecordingPanel};
+use crate::test_signalled;
 use crate::test_support::{ScratchDir, invoke, window};
 use crate::{context, invoke_handler};
 
@@ -128,7 +129,7 @@ fn the_main_window_reaches_its_commands() {
 #[test]
 fn the_incoming_window_may_only_answer_or_decline_a_ringing_call() {
     let dir = ScratchDir::new("acl-incoming");
-    let (bridge, signals) = test_client::signalled_bridge(&dir);
+    let (bridge, signals) = test_signalled::signalled_bridge(&dir);
     let app = app(Arc::clone(&bridge));
     let main = window(&app, "main");
     let incoming = window(&app, "incoming");
