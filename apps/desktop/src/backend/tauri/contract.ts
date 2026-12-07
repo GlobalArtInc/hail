@@ -222,6 +222,60 @@ export interface WireHistory {
   readonly seenUntilMs: number;
 }
 
+export const HISTORY_PAGE_COMMAND = 'history_page';
+export const HISTORY_DELETE_COMMAND = 'history_delete';
+export const HISTORY_CLEAR_COMMAND = 'history_clear';
+export const HISTORY_MARK_SEEN_COMMAND = 'history_mark_seen';
+export const DIRECTORY_SEARCH_COMMAND = 'directory_search';
+
+export type WireHistoryKind = 'outgoing' | 'answered' | 'missed' | 'rejected';
+
+export interface WireHistoryEntry {
+  readonly id: string;
+  readonly kind: WireHistoryKind;
+  readonly peer: string;
+  readonly displayName: string | null;
+  readonly accountId: string;
+  readonly startedAtMs: number;
+  readonly durationMs: number;
+  readonly connected: boolean;
+  readonly reason: string;
+  readonly sipStatus: number | null;
+}
+
+export interface WireHistoryPage {
+  readonly entries: readonly WireHistoryEntry[];
+  readonly nextCursor: string | null;
+}
+
+export interface WireDirectoryEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly extensions: readonly string[];
+  readonly email: string | null;
+  readonly department: string | null;
+  readonly source: string;
+}
+
+export interface WireDirectoryPage {
+  readonly status: 'ok';
+  readonly entries: readonly WireDirectoryEntry[];
+  readonly nextCursor: string | null;
+}
+
+export type WireDirectoryWaitStatus = 'rate_limited' | 'unavailable';
+
+export interface WireDirectoryWait {
+  readonly status: WireDirectoryWaitStatus;
+  readonly retryAfterSecs: number | null;
+}
+
+export interface WireDirectorySuperseded {
+  readonly status: 'superseded';
+}
+
+export type WireDirectoryResult = WireDirectoryPage | WireDirectoryWait | WireDirectorySuperseded;
+
 export interface WireState {
   readonly core: CoreStatusPayload;
   readonly secretStore: WireSecretStore;

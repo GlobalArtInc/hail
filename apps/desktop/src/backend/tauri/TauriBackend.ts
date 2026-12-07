@@ -3,7 +3,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AppSnapshot,
   BackendActions,
+  DirectoryQuery,
+  DirectorySearchResult,
   HailBackend,
+  HistoryPageQuery,
+  HistoryPageResult,
   SnapshotListener,
   Unsubscribe,
 } from '../types';
@@ -16,6 +20,7 @@ import {
   parseCoreStatus,
 } from './contract';
 import type { WireState } from './contract';
+import { Queries } from './queries';
 import { applyWire } from './state';
 import { parseStreamMessage } from './wire';
 
@@ -40,6 +45,9 @@ export class TauriBackend implements HailBackend {
   private lastRev: number | null = null;
   private wire: WireState | null = null;
   private readonly windowLabel: string | undefined;
+  private readonly queries = new Queries((patch) => {
+    this.commit(patch);
+  });
 
   constructor(windowLabel?: string) {
     this.windowLabel = windowLabel;
@@ -69,9 +77,13 @@ export class TauriBackend implements HailBackend {
       completeTransfer: na('completeTransfer'),
       cancelTransfer: na('cancelTransfer'),
       toggleFavourite: na('toggleFavourite'),
-      clearHistory: na('clearHistory'),
+      clearHistory: () => {
+        this.run(this.queries.clearHistory());
+      },
       retryDirectory: na('retryDirectory'),
-      markHistorySeen: na('markHistorySeen'),
+      markHistorySeen: () => {
+        this.run(this.queries.markHistorySeen());
+      },
       setDoNotDisturb: na('setDoNotDisturb'),
       setAccountRing: na('setAccountRing'),
       addPersonalAccount: na('addPersonalAccount'),
@@ -137,7 +149,27 @@ export class TauriBackend implements HailBackend {
   stop(): Promise<void> {
     this.generation += 1;
     this.stream += 1;
+    this.queries.reset();
     return Promise.resolve();
+  }
+
+  historyPage(query: HistoryPageQuery): Promise<HistoryPageResult> {
+    return this.queries.historyPage(query);
+  }
+
+  deleteHistoryEntry(id: string): Promise<void> {
+    return this.queries.deleteHistoryEntry(id);
+  }
+
+  searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult> {
+    return this.queries.searchDirectory(query);
+  }
+
+  private run(work: Promise<void>): void {
+    const generation = this.generation;
+    work.catch((error: unknown) => {
+      this.fail(generation, error);
+    });
   }
 
   private async subscribeState(generation: number): Promise<void> {
@@ -180,6 +212,7 @@ export class TauriBackend implements HailBackend {
     if (message.type === 'snapshot') {
       this.lastRev = message.rev;
       this.show(message.state);
+      this.run(this.queries.follow(message.state.history, true));
       return;
     }
     if (last === null || this.wire === null || message.rev !== last + 1) {
@@ -189,6 +222,9 @@ export class TauriBackend implements HailBackend {
     this.lastRev = message.rev;
     if (message.type === 'slice') {
       this.show({ ...this.wire, ...message.patch });
+      if (message.patch.history !== undefined) {
+        this.run(this.queries.follow(message.patch.history, false));
+      }
     }
   }
 
