@@ -3,6 +3,7 @@ import type {
   AppSnapshot,
   Call,
   CallPhase,
+  CallSignalling,
   IncomingCall,
   QualityLevel,
   TransferConsult,
@@ -38,6 +39,24 @@ function phase(call: WireCall): CallPhase {
     return consulting(call) ? 'consult-waiting' : 'held';
   }
   return 'talking';
+}
+
+function signalling(call: WireCall): CallSignalling | null {
+  if (call.direction !== 'outgoing') {
+    return null;
+  }
+  switch (call.phase) {
+    case 'calling':
+      return 'calling';
+    case 'ringing':
+      return 'ringing';
+    case 'early_media':
+      return 'early-media';
+    case 'incoming':
+    case 'answering':
+    case 'established':
+      return null;
+  }
 }
 
 function quality(stats: WireCallStats | undefined): QualityLevel | null {
@@ -129,6 +148,7 @@ export class CallMirror {
       accountId: wire.accountId,
       direction: wire.direction,
       phase: mapped,
+      signalling: signalling(wire),
       holdPending: wire.media === 'hold_pending' || wire.media === 'resume_pending',
       remoteHold: wire.remoteHold,
       ending: wire.ending,

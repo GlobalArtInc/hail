@@ -1,4 +1,4 @@
-import type { AppSnapshot, DevScenario } from '../types';
+import type { AppSnapshot, CallSignalling, DevScenario } from '../types';
 import {
   CONTACTS,
   DEFAULT_ACCOUNTS,
@@ -29,6 +29,10 @@ function withCalls(base: AppSnapshot, calls: AppSnapshot['calls']): AppSnapshot 
 
 function marcusTalking() {
   return makeCall('call-marcus', MARCUS, SALES_LINE_ID, { elapsedSeconds: 252 });
+}
+
+function outgoingSetup(signalling: CallSignalling) {
+  return makeCall('call-marcus', MARCUS, SALES_LINE_ID, { phase: 'ringing', signalling });
 }
 
 function withAccountStatus(
@@ -75,8 +79,9 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     signIn: SIGN_IN_START,
   }),
   call: (base) => withCalls(base, [marcusTalking()]),
-  'call-ringing': (base) =>
-    withCalls(base, [makeCall('call-marcus', MARCUS, SALES_LINE_ID, { phase: 'ringing' })]),
+  'call-calling': (base) => withCalls(base, [outgoingSetup('calling')]),
+  'call-ringing': (base) => withCalls(base, [outgoingSetup('ringing')]),
+  'call-early-media': (base) => withCalls(base, [outgoingSetup('early-media')]),
   'call-two': (base) =>
     withCalls(base, [
       marcusTalking(),
@@ -166,7 +171,9 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'personal-denied', group: 'app' },
   { id: 'first-run', group: 'app' },
   { id: 'call', group: 'call' },
+  { id: 'call-calling', group: 'call' },
   { id: 'call-ringing', group: 'call' },
+  { id: 'call-early-media', group: 'call' },
   { id: 'call-two', group: 'call' },
   { id: 'call-transfer-request', group: 'call' },
   { id: 'call-insecure', group: 'call' },

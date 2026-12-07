@@ -18,6 +18,7 @@ export type QualityLevel = 'good' | 'fair' | 'poor';
 export type CallDirection = 'incoming' | 'outgoing';
 export type CallOutcome = 'answered' | 'missed' | 'no-answer' | 'rejected';
 export type CallPhase = 'ringing' | 'talking' | 'held' | 'consult-waiting';
+export type CallSignalling = 'calling' | 'ringing' | 'early-media';
 export type TransferKind = 'none' | 'blind' | 'consulting' | 'attended';
 export type TransferStage = 'requested' | 'trying' | 'ringing' | 'succeeded';
 export type DirectoryStatus = 'ready' | 'loading' | 'error';
@@ -171,6 +172,7 @@ export interface Call {
   readonly accountId: string;
   readonly direction: CallDirection;
   readonly phase: CallPhase;
+  readonly signalling: CallSignalling | null;
   readonly holdPending: boolean;
   readonly remoteHold: boolean;
   readonly ending: boolean;

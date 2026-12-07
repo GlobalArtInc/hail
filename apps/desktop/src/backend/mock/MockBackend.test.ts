@@ -33,6 +33,14 @@ describe('MockBackend calls', () => {
     await backend.stop();
   });
 
+  it('signals remote ringing while an outgoing call rings and nothing once it connects', () => {
+    const backend = new MockBackend('ready');
+    backend.actions.placeCall(SALES_LINE_ID, MARCUS);
+    expect(backend.getSnapshot().calls[0]?.signalling).toBe('ringing');
+    vi.advanceTimersByTime(1500);
+    expect(backend.getSnapshot().calls[0]?.signalling).toBeNull();
+  });
+
   it('holds the current call when a second one is placed and resumes the survivor', () => {
     const backend = new MockBackend('call');
     backend.actions.placeCall(SALES_LINE_ID, PRIYA);
@@ -177,6 +185,18 @@ describe('MockBackend scenarios', () => {
       backend.dev.applyScenario(scenario.id);
       expect(SCENARIO_KEYS[scenario.id]).toBeDefined();
     }
+  });
+
+  it.each([
+    ['call-calling', 'calling'],
+    ['call-ringing', 'ringing'],
+    ['call-early-media', 'early-media'],
+    ['call', null],
+    ['incoming', null],
+  ])('puts the %s scenario on the stage %s', (scenario, signalling) => {
+    const call = new MockBackend(scenario).getSnapshot().calls[0];
+    expect(call?.signalling ?? null).toBe(signalling);
+    expect(call?.direction ?? 'outgoing').toBe('outgoing');
   });
 
   it('labels every sign-in step and can jump to each', () => {
