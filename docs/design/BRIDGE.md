@@ -385,7 +385,9 @@ Implementation notes (D3-bridge):
   otherwise `talking`. `elapsedSeconds` counts from `answeredAtMs` against the webview clock, `heldSeconds`
   from when the webview first saw the call held; both are recomputed once a second while a call exists.
   `encrypted` is the reported media encryption when the stats carry one, else whether the account requires
-  SRTP; `quality` comes from the reported MOS and is `good` without one; `reconnecting` is always false.
+  SRTP; `quality` comes from the reported MOS and is `null` without one, and the call screen then shows no
+  quality indicator (live call stats come in stage 3, so this is every real call until then); `reconnecting` is
+  always false.
   `transfer` is the first call with a consultation whose leg is listed. The focus is UI-only: a call that
   appears takes it, a focused call keeps it, else the first talking call, else the first call.
 - `TauriBackend` actions: `placeCall` sends `call_dial` with `target` = the party's number, but only from an
@@ -401,18 +403,20 @@ Implementation notes (D3-bridge):
   digits typed while a `call_dtmf` runs are queued (at most `MAX_DTMF_DIGITS`) and sent together after it
   succeeds; characters outside the keypad are dropped; `dtmfSent` echoes what the core accepted. A refused
   command shows `command-failed` with the code (`not_found`, `refused`, `invalid_argument`, `unavailable`,
-  ...); `cancelled` stays silent. No action reads a command's result; the screens follow the state stream.
+  ...); `cancelled` stays silent. A refused `call_dtmf` echoes nothing and drops the digits queued behind it.
+  No action reads a command's result; the screens follow the state stream. Open (ROADMAP D3-open): whether
+  `not_found` from `call_answer`, `call_decline` and `call_hangup` for a call that has just ended stays silent.
 - The incoming window's `TauriBackend` never starts the core: it calls `incoming_subscribe`, fills `incoming`
   from the newest message (a lower `rev` is dropped) with an empty `accountId`, and its only call commands
   are `call_answer` and `call_decline`; Rust shows and hides the panel.
 - Calling back from history: `useCallTarget` passes the account of the entry to `placeCall` and never another
   one; the button is enabled while any account is registered and online, so an entry whose account is gone or
   not registered shows `account-unavailable` (title `error.account_unavailable.title`, body the keypad's
-  account reason) instead of calling.
+  account reason) instead of calling. `CallTarget.callable()` takes no account for that reason.
 - Not in the existing types, so not shown yet: a pending hold or resume, `remoteHold`, `ending`, the transfer
   kind and stage, a transfer requested by the far end (`transferRequest`; there is no action for
   `call_transfer_request_accept` or `_reject`) and the line number. Real calls against lab Asterisk are
-  manual checks.
+  manual checks. These items are tracked as ROADMAP D3-open.
 
 Implementation notes (D2-screens):
 
