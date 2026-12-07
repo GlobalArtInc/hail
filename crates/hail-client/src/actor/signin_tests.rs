@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
@@ -27,6 +28,7 @@ use crate::wire::ServerWire;
 pub(super) struct Fake {
     pub(super) issuer: String,
     pub(super) revokes: AtomicUsize,
+    pub(super) revoke_delay_ms: AtomicU64,
 }
 
 async fn document(State(fake): State<Arc<Fake>>) -> axum::Json<Value> {
@@ -63,6 +65,8 @@ async fn token() -> axum::Json<Value> {
 
 async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
     fake.revokes.fetch_add(1, Ordering::SeqCst);
+    let delay = fake.revoke_delay_ms.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(delay)).await;
     StatusCode::OK
 }
 
@@ -73,6 +77,7 @@ pub(super) async fn serve() -> Arc<Fake> {
     let fake = Arc::new(Fake {
         issuer: format!("http://{}", listener.local_addr().unwrap()),
         revokes: AtomicUsize::new(0),
+        revoke_delay_ms: AtomicU64::new(0),
     });
     let app = Router::new()
         .route("/.well-known/hail", get(document))

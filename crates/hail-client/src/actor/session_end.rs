@@ -153,6 +153,26 @@ impl Actor {
         }
     }
 
+    pub(super) async fn finish_sign_out(&mut self) {
+        if !matches!(self.session, SessionState::SigningOut(_)) {
+            return;
+        }
+        tracing::info!("the client finishes the sign-out before it stops");
+        let wait = self.stop_wait;
+        let finished = tokio::time::timeout(wait, async {
+            while matches!(self.session, SessionState::SigningOut(_)) {
+                let Some(joined) = self.work.join_next_with_id().await else {
+                    return;
+                };
+                self.finished(joined);
+            }
+        })
+        .await;
+        if finished.is_err() {
+            tracing::warn!("the sign-out did not finish in time; the client stops without it");
+        }
+    }
+
     pub(super) fn ack_revoked(&mut self, reply: Reply) {
         if matches!(self.session, SessionState::Revoked(_)) {
             self.session = SessionState::PersonalOnly;

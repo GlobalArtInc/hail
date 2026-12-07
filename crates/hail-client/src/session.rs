@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use hail_core::auth::{AuthClient, SecretKey, SecretKind, SecretStore, Server, Session};
 use hail_core::provisioning::wipe_without_session;
@@ -6,6 +7,7 @@ use hail_core::{Core, PlainSettings, SettingValue};
 use hail_proto::discovery::Issuer;
 
 pub const SESSION_ISSUER_SETTING: &str = "session.issuer";
+pub const SIGN_OUT_STOP_WAIT: Duration = Duration::from_secs(35);
 
 pub(crate) enum Stored {
     None,

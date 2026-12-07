@@ -18,4 +18,4 @@ pub use request::{
     Request, SigninAnswer, SigninChooseMethod, SigninDiscover, Toggle, TransferRef,
 };
 pub use secret_text::SecretText;
-pub use session::SESSION_ISSUER_SETTING;
+pub use session::{SESSION_ISSUER_SETTING, SIGN_OUT_STOP_WAIT};
