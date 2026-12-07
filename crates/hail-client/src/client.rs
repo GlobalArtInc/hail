@@ -142,6 +142,7 @@ impl Client {
             provisioning_config: provisioning,
             engine_failed,
             health: health_sender.clone(),
+            clock: Arc::clone(&deps.clock),
         });
         let (inbox, receiver) = mpsc::channel(INBOX);
         let runtime = core.runtime_handle().clone();

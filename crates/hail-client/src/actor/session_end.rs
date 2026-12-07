@@ -7,6 +7,7 @@ use hail_proto::discovery::Issuer;
 use serde_json::Value;
 use tokio::task::Id;
 
+use super::call_history::purge_after_wipe;
 use super::signin::Phase;
 use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
@@ -196,15 +197,18 @@ impl Actor {
         if !matches!(status, ProvisioningStatus::Revoked { .. }) {
             return;
         }
-        let SessionState::SignedIn { server, .. } = &self.session else {
+        let SessionState::SignedIn { server, issuer } = &self.session else {
             return;
         };
         tracing::info!("the server ended the session");
+        let issuer = issuer.clone();
         self.session = SessionState::Revoked(server.clone());
         self.provisioning = None;
         let settings = self.core.settings();
+        let history = self.core.history();
         self.queue(None, async move {
             session::forget(&settings).await;
+            purge_after_wipe(&history, &issuer).await;
             Work::Ended
         });
     }

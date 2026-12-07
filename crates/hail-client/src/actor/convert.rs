@@ -13,7 +13,7 @@ use crate::wire::{
     ManualDetailsWire, ManualPolicyWire, RoleWire, SecretBackendWire, SecretStoreWire,
 };
 
-const MANUAL_KEY_PREFIX: &str = "manual:";
+pub(super) const MANUAL_KEY_PREFIX: &str = "manual:";
 
 pub(crate) fn secret_store(backend: Backend) -> SecretStoreWire {
     let (backend, reason) = match backend {

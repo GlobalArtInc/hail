@@ -78,3 +78,42 @@ async fn the_count_limit_given_to_the_core_is_enforced() {
     assert_eq!(ids, [4, 3]);
     core.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_purge_removes_the_history_of_one_issuer_only() {
+    let dir = TempDir::new();
+    let core = Core::start(CoreConfig::new(dir.path())).unwrap();
+    let mut events = core.subscribe().unwrap();
+    assert_eq!(next(&mut events).await, Some(CoreEvent::Started));
+    let history = core.history();
+    let started = SystemTime::now() - Duration::from_secs(60);
+    let accounts = [
+        HistoryAccount::provisioned("https://hail.example", "first"),
+        HistoryAccount::provisioned("https://other.example", "first"),
+        HistoryAccount::manual("home"),
+    ];
+    for (call, account) in (1..).zip(accounts) {
+        let recorded = NewEntry {
+            account,
+            ..entry(call, started)
+        };
+        assert!(history.record(recorded).await.unwrap());
+        assert_eq!(next(&mut events).await, Some(CoreEvent::HistoryChanged));
+    }
+    assert_eq!(
+        history.purge_issuer("https://hail.example").await.unwrap(),
+        1
+    );
+    assert_eq!(next(&mut events).await, Some(CoreEvent::HistoryChanged));
+    assert_eq!(
+        history.purge_issuer("https://hail.example").await.unwrap(),
+        0
+    );
+    history.record(entry(4, started)).await.unwrap();
+    assert_eq!(next(&mut events).await, Some(CoreEvent::HistoryChanged));
+    let page = history.page(HistoryQuery::first(10)).await.unwrap();
+    let mut ids: Vec<u64> = page.entries.iter().map(|entry| entry.call_id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [2, 3, 4]);
+    core.shutdown().await.unwrap();
+}

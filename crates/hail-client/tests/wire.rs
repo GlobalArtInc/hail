@@ -9,7 +9,8 @@ use hail_core::diagnostics::{CallStats, MediaEncryption, MediaPath, SignallingSe
 use serde_json::Value;
 
 use support::sample::{
-    accounts, challenge_sign_in, first_run_state, locked_sign_in, sample_state, timed_out_sign_in,
+    accounts, calls, challenge_sign_in, first_run_state, locked_sign_in, sample_state,
+    timed_out_sign_in,
 };
 
 const CODES: [ErrorCode; 11] = [
@@ -100,6 +101,13 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             json(Message::Slice {
                 rev: 15,
                 slice: Box::new(Slice::Diagnostics(diagnostics())),
+            }),
+        ),
+        (
+            "slice-calls.json",
+            json(Message::Slice {
+                rev: 15,
+                slice: Box::new(Slice::Calls(calls())),
             }),
         ),
         ("error-codes.json", serde_json::to_value(CODES).unwrap()),

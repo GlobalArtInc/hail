@@ -1,0 +1,54 @@
+{
+  "rev": 15,
+  "slice": "calls",
+  "type": "slice",
+  "value": [
+    {
+      "accountId": "line-1",
+      "answeredAtMs": 1767268805000,
+      "consultFor": null,
+      "direction": "outgoing",
+      "displayName": null,
+      "ending": false,
+      "id": "4",
+      "line": 0,
+      "media": "held",
+      "muted": true,
+      "peer": "sip:201@pbx.example.org",
+      "phase": "established",
+      "remoteHold": false,
+      "startedAtMs": 1767268800000,
+      "transfer": {
+        "consultId": "5",
+        "kind": "consulting",
+        "stage": null
+      },
+      "transferRequest": {
+        "id": "2",
+        "target": "sip:204@pbx.example.org"
+      }
+    },
+    {
+      "accountId": "line-1",
+      "answeredAtMs": null,
+      "consultFor": "4",
+      "direction": "outgoing",
+      "displayName": "Front desk",
+      "ending": false,
+      "id": "5",
+      "line": 1,
+      "media": "live",
+      "muted": false,
+      "peer": "sip:203@pbx.example.org",
+      "phase": "ringing",
+      "remoteHold": false,
+      "startedAtMs": 1767268830000,
+      "transfer": {
+        "consultId": null,
+        "kind": "none",
+        "stage": null
+      },
+      "transferRequest": null
+    }
+  ]
+}

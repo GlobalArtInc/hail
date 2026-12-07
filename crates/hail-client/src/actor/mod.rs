@@ -1,3 +1,14 @@
+mod call_accounts;
+mod call_engine;
+mod call_history;
+#[cfg(test)]
+mod call_history_tests;
+mod call_reconcile;
+mod call_requests;
+mod call_target;
+mod calls;
+#[cfg(test)]
+mod calls_tests;
 mod convert;
 mod directory;
 mod dispatch;
@@ -28,7 +39,8 @@ use std::time::Duration;
 
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
-use hail_core::auth::{AuthClient, SecretStore};
+use hail_core::auth::{AuthClient, Clock, SecretStore};
+use hail_core::call_model::{EngineInput, Input as CallInput};
 use hail_core::directory::Directory;
 use hail_core::provisioning::{Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
@@ -47,6 +59,8 @@ use crate::error::ErrorCode;
 use crate::request::Request;
 use crate::session::{Restored, SIGN_OUT_STOP_WAIT, Stored};
 use crate::wire::{AudioWire, CoreStatus, CoreWire, DiagnosticsWire, ServerWire, WireState};
+use call_engine::Finished;
+use calls::Calls;
 pub use history::HISTORY_SEEN_SETTING;
 use history::HistoryMarks;
 use publish::Publisher;
@@ -76,7 +90,8 @@ pub(crate) enum Input {
 enum Work {
     Answer(Result<Value, ErrorCode>),
     Restored(Restored),
-    Engine(u64, Result<EngineView, EngineError>),
+    Engine(u64, u64, Result<EngineView, EngineError>),
+    Calls(Box<Finished>),
     Bound,
     SignIn(Box<Outcome>),
     Unremembered(Issuer),
@@ -113,6 +128,7 @@ pub(crate) struct Parts {
     pub(crate) provisioning_config: ProvisioningConfig,
     pub(crate) engine_failed: bool,
     pub(crate) health: watch::Sender<Health>,
+    pub(crate) clock: Arc<dyn Clock>,
 }
 
 pub(crate) struct Actor {
@@ -144,6 +160,8 @@ pub(crate) struct Actor {
     stop_wait: Duration,
     history_marks: Arc<HistoryMarks>,
     directory: Option<Directory>,
+    calls: Calls,
+    clock: Arc<dyn Clock>,
 }
 
 impl Actor {
@@ -177,6 +195,8 @@ impl Actor {
             stop_wait: SIGN_OUT_STOP_WAIT,
             history_marks: Arc::new(HistoryMarks::default()),
             directory: None,
+            calls: Calls::new(),
+            clock: parts.clock,
         }
     }
 
@@ -248,15 +268,22 @@ impl Actor {
             Some(EngineSignal::Skipped { .. }) => {
                 let port = Arc::clone(&self.port);
                 let mark = self.lines.mark();
+                let calls = self.calls.stamp;
                 self.work
-                    .spawn(async move { Work::Engine(mark, port.snapshot().await) });
+                    .spawn(async move { Work::Engine(mark, calls, port.snapshot().await) });
             }
-            Some(EngineSignal::Stopped { requested: false }) => {
-                self.fail("the SIP engine stopped");
+            Some(EngineSignal::Call(input)) => self.call_input(CallInput::Engine(input)),
+            Some(EngineSignal::Muted { call, muted }) => self.call_muted(call, muted),
+            Some(EngineSignal::Stopped { requested }) => {
+                self.call_input(CallInput::Engine(EngineInput::EngineStopped));
+                if !requested {
+                    self.fail("the SIP engine stopped");
+                }
             }
-            Some(EngineSignal::Stopped { requested: true } | EngineSignal::Other) => {}
+            Some(EngineSignal::Other) => {}
             None => {
                 self.engine_open = false;
+                self.call_input(CallInput::Engine(EngineInput::EngineStopped));
                 self.fail("the SIP engine event stream ended");
             }
         }
@@ -280,13 +307,17 @@ impl Actor {
                 }
             }
             Ok((_, Work::Restored(restored))) => self.restore_ended(Some(restored)),
-            Ok((_, Work::Engine(mark, view))) => {
+            Ok((_, Work::Engine(mark, calls, view))) => {
                 match view {
-                    Ok(view) => self.lines.reconcile(&view, mark),
+                    Ok(view) => {
+                        self.lines.reconcile(&view, mark);
+                        self.reconcile_calls(&view, calls);
+                    }
                     Err(error) => tracing::warn!(%error, "the engine snapshot failed"),
                 }
                 self.resync();
             }
+            Ok((id, Work::Calls(finished))) => self.calls_done(id, *finished),
             Ok((_, Work::Bound)) => self.refresh(),
             Ok((id, Work::SignIn(outcome))) => self.signin_done(id, *outcome),
             Ok((id, Work::Unremembered(issuer))) => self.unremembered(id, &issuer),
@@ -335,8 +366,8 @@ impl Actor {
             sign_in: signin_view::view(&self.signin),
             accounts: convert::accounts(&manual, &lines),
             manual_policy: convert::policy(&manual.access),
-            calls: Vec::new(),
-            do_not_disturb: false,
+            calls: self.calls.wire(),
+            do_not_disturb: self.calls.model.do_not_disturb(),
             audio: self
                 .audio
                 .as_ref()

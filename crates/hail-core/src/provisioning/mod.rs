@@ -199,6 +199,10 @@ impl Provisioning {
         self.shared.snapshot()
     }
 
+    pub fn is_ending(&self) -> bool {
+        self.shared.revocation().is_some()
+    }
+
     pub async fn sync_now(&self) -> Result<ProvisioningSnapshot, ProvisioningError> {
         let (reply, done) = oneshot::channel();
         self.commands

@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use super::*;
-use crate::engine::{PortFuture, StopFuture};
+use crate::engine::{CallFuture, CallOp, PortFuture, StopFuture, refused};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -65,6 +65,10 @@ impl SipPort for Port {
 
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
         Box::pin(async { Ok(EngineView::default()) })
+    }
+
+    fn submit(&self, _: CallOp) -> CallFuture {
+        refused(EngineError::Stopped)
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -172,6 +176,7 @@ async fn a_snapshot_resets_only_the_lines_nothing_was_heard_from_since_it_was_as
     lines.note(EngineAccount(1), LineRegistration::Registering);
     let view = EngineView {
         accounts: vec![(EngineAccount(1), Some(LineRegistration::Registered))],
+        ..EngineView::default()
     };
     lines.reconcile(&view, mark);
     let registration = |key: &str| lines.view().get(key).unwrap().registration;

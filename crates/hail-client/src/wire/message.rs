@@ -1,8 +1,9 @@
 use serde::Serialize;
 
+use crate::wire::calls::CallWire;
 use crate::wire::signin::SignInWire;
 use crate::wire::state::{
-    AccountWire, AudioWire, CallWire, CoreWire, DiagnosticsWire, HistoryWire, ManualPolicyWire,
+    AccountWire, AudioWire, CoreWire, DiagnosticsWire, HistoryWire, ManualPolicyWire,
     SecretStoreWire, SessionWire, WireState,
 };
 

@@ -1,3 +1,4 @@
+mod calls;
 mod diagnostics;
 mod lookup;
 mod message;
@@ -5,6 +6,10 @@ mod mirror;
 mod signin;
 mod state;
 
+pub use calls::{
+    CallDirectionWire, CallMediaWire, CallPhaseWire, CallWire, TransferKindWire,
+    TransferRequestWire, TransferStageWire, TransferWire,
+};
 pub use diagnostics::{
     CallStatsWire, ExportWire, MediaEncryptionWire, MediaPathWire, SignallingWire,
 };
@@ -19,8 +24,7 @@ pub use signin::{
     SignInStep, SignInWire, StepErrorWire,
 };
 pub use state::{
-    AccountKind, AccountStatusWire, AccountWire, AudioWire, CallWire, CoreStatus, CoreWire,
-    DEFAULT_ROLE, DeviceWire, DiagnosticsWire, HistoryWire, ManualDetailsWire, ManualPolicyWire,
-    RoleWire, SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, TraceWire,
-    WireState,
+    AccountKind, AccountStatusWire, AccountWire, AudioWire, CoreStatus, CoreWire, DEFAULT_ROLE,
+    DeviceWire, DiagnosticsWire, HistoryWire, ManualDetailsWire, ManualPolicyWire, RoleWire,
+    SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, TraceWire, WireState,
 };

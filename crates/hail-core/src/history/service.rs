@@ -193,6 +193,18 @@ impl History {
         }
         Ok(removed)
     }
+
+    pub async fn purge_issuer(&self, issuer: &str) -> Result<usize, HistoryError> {
+        let issuer = issuer.to_owned();
+        let removed = self
+            .store
+            .call(move |conn| Ok(db::purge_issuer(conn, &issuer)?))
+            .await?;
+        if removed > 0 {
+            self.bus.publish(CoreEvent::HistoryChanged);
+        }
+        Ok(removed)
+    }
 }
 
 fn normalise(text: &str) -> Result<String, HistoryError> {

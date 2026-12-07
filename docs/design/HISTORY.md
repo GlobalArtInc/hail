@@ -26,10 +26,10 @@
   entry that exists at both reads. `search` is a case-insensitive substring of the number or URI and the display name
   (at most 64 characters, no control characters, `%` and `_` are plain text). Runs of white space count as one space
   in both the query and the searchable copy of the number and name; the stored name is shown as it arrived.
-  `delete(id)` and `clear()` remove entries.
-- Events: `CoreEvent::HistoryChanged` after a kept new entry, a delete, a non-empty clear, a sign-out wipe and any
-  removal by the limits (in `record` or on a first page); it carries no data. A `record` that keeps nothing and removes
-  nothing publishes no event.
+  `delete(id)` and `clear()` remove entries; `purge_issuer(issuer)` removes the entries of one issuer.
+- Events: `CoreEvent::HistoryChanged` after a kept new entry, a delete, a non-empty clear or purge, a sign-out wipe
+  and any removal by the limits (in `record` or on a first page); it carries no data. A `record` that keeps nothing
+  and removes nothing publishes no event.
 - Privacy: numbers and names are stored in the database only. The only log line is at info level and carries the kind;
   `Debug` of entries, queries and cursors omits numbers, names and search text. Untrusted text from SIP is stripped of
   control characters and cut to 512 (peer), 256 (name) and 256 (account) characters.
@@ -42,8 +42,12 @@ the issuer in the same transaction as the profile cache. Manual accounts and row
 
 `History::record` does not know which issuers were wiped. A call that the wipe itself ends (its lines go first, so the
 end reason is `AccountRemoved`) and that is recorded after the wipe has finished would stay on the device until the next
-wipe. The executor (C12, D3) must close this gap: it either records the end before the wipe finishes or drops the
-record of an issuer whose session has ended, and its brief must state which as an acceptance criterion.
+wipe. The executor (C16) closes this gap in two steps. It writes the record of a provisioned call only while the
+session the call started in is the signed-in one and is not ending (`Provisioning::is_ending`, set before the wipe
+starts, and the status is neither `Revoked` nor `SignedOut`). When the client sees `Revoked` after a wipe the server
+caused, it purges the history of that issuer once more (`History::purge_issuer`) through the same queue that writes
+records, so a record queued before the revocation lands first and is removed by the purge. Rows of manual accounts
+and of other issuers stay.
 
 ## Directory client
 
@@ -66,7 +70,6 @@ record of an issuer whose session has ended, and its brief must state which as a
 
 ## Not covered yet
 
-- The executor that turns `CallEnded` into `record` (C12, D3), measures the timing and closes the sign-out gap above.
 - The directory result is not cached; there is no handling of the `directory_changed` event (not written by the server
   yet).
 - Calls refused by the model are not in the history.
