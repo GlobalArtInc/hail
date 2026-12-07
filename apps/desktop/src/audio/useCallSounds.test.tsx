@@ -42,13 +42,14 @@ describe('ringback of an outgoing call', () => {
     expect(tones.voices).toHaveLength(0);
   });
 
-  it('stays silent for an incoming call, a talking call and a call being ended', () => {
-    const { tones } = mount([
-      outgoing('ringing', { direction: 'incoming' }),
-      outgoing('ringing', { id: 'call-2', ending: true }),
-      outgoing(null, { id: 'call-3' }),
-    ]);
+  it('stays silent for an incoming call', () => {
+    const { tones } = mount([outgoing('ringing', { direction: 'incoming' })]);
     expect(tones.voices).toHaveLength(0);
+  });
+
+  it('stays silent for a call being ended and for a call with no setup stage', () => {
+    expect(mount([outgoing('ringing', { ending: true })]).tones.voices).toHaveLength(0);
+    expect(mount([outgoing(null, { phase: 'ringing' })]).tones.voices).toHaveLength(0);
   });
 
   it.each([
