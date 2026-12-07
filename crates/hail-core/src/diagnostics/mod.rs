@@ -9,6 +9,8 @@ mod tar;
 mod writer;
 
 #[cfg(test)]
+mod bundle_file_tests;
+#[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
 mod cancel_tests;
