@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -111,6 +112,32 @@ async fn a_window_that_stops_listening_is_dropped() {
     let (mut stream, _) = subscribed(&bridge).await;
     bridge.execute(select("headset")).await.unwrap();
     assert_eq!(sent_now(&mut stream)["slice"], "audio");
+    assert_eq!(bridge.close(STOP).await, StopOutcome::Clean);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_stops_listening_mid_stream_gets_nothing_more() {
+    let dir = ScratchDir::new("feed-gone");
+    let bridge = test_client::bridge_with(&dir, Arc::new(RecordingPanel::default()), ring_accounts);
+    bridge.start().await.unwrap();
+    let (state, state_sends) = test_client::flaky(1);
+    bridge.subscribe_state(state).await.unwrap();
+    let (incoming, incoming_sends) = test_client::flaky(1);
+    bridge.subscribe_incoming(incoming).await.unwrap();
+
+    let created = bridge.execute(manual_create()).await.unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    bridge.execute(select("headset")).await.unwrap();
+    bridge
+        .execute(test_client::request(
+            json!({ "cmd": "manual_delete", "args": { "id": id } }),
+        ))
+        .await
+        .unwrap();
+    bridge.execute(select("mic")).await.unwrap();
+
+    assert_eq!(state_sends.load(Ordering::SeqCst), 2);
+    assert_eq!(incoming_sends.load(Ordering::SeqCst), 2);
     assert_eq!(bridge.close(STOP).await, StopOutcome::Clean);
 }
 

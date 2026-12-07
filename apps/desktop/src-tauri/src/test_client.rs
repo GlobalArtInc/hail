@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -266,6 +266,30 @@ impl Outlet for Valve {
         }
         let value = serde_json::from_str(&json).expect("a stream message is JSON");
         self.sender.send(value).map_err(|_| OutletClosed)
+    }
+}
+
+pub struct Flaky {
+    accepted: usize,
+    sends: Arc<AtomicUsize>,
+}
+
+pub fn flaky(accepted: usize) -> (Box<dyn Outlet>, Arc<AtomicUsize>) {
+    let sends = Arc::new(AtomicUsize::new(0));
+    let outlet = Flaky {
+        accepted,
+        sends: Arc::clone(&sends),
+    };
+    (Box::new(outlet), sends)
+}
+
+impl Outlet for Flaky {
+    fn send(&self, _: String) -> Result<(), OutletClosed> {
+        if self.sends.fetch_add(1, Ordering::SeqCst) < self.accepted {
+            Ok(())
+        } else {
+            Err(OutletClosed)
+        }
     }
 }
 
