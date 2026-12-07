@@ -40,9 +40,12 @@ function phase(call: WireCall): CallPhase {
   return 'talking';
 }
 
-function quality(stats: WireCallStats | undefined): QualityLevel {
+function quality(stats: WireCallStats | undefined): QualityLevel | null {
   const mos = stats?.estimatedMos ?? null;
-  if (mos === null || mos >= GOOD_MOS) {
+  if (mos === null) {
+    return null;
+  }
+  if (mos >= GOOD_MOS) {
     return 'good';
   }
   return mos >= FAIR_MOS ? 'fair' : 'poor';

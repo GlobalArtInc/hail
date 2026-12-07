@@ -162,7 +162,7 @@ export interface Call {
   readonly heldSeconds: number;
   readonly muted: boolean;
   readonly encrypted: boolean;
-  readonly quality: QualityLevel;
+  readonly quality: QualityLevel | null;
   readonly reconnecting: boolean;
   readonly dtmfSent: string;
 }

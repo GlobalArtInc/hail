@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useActions, useSnapshot } from '../../backend/react';
-import type { Call } from '../../backend/types';
+import type { Call, QualityLevel } from '../../backend/types';
 import {
   Avatar,
   Banner,
@@ -53,7 +53,7 @@ const DTMF_KEYS: readonly KeySpec[] = [
 const DTMF_PATTERN = /^[0-9*#]$/;
 const MAX_LINES = 2;
 
-const QUALITY_KEYS: Readonly<Record<Call['quality'], TranslationKey>> = {
+const QUALITY_KEYS: Readonly<Record<QualityLevel, TranslationKey>> = {
   good: 'app.quality.good',
   fair: 'app.quality.fair',
   poor: 'app.quality.poor',
@@ -233,12 +233,13 @@ export function CallScreen() {
               <Spinner inline />
               {t('app.call.reconnecting')}
             </span>
-          ) : (
+          ) : null}
+          {!focused.reconnecting && focused.quality !== null ? (
             <a className="chip chip-link" href={hrefFor('diagnostics')}>
               <QualityBars level={focused.quality} />
               <span>{t('app.call.quality', { level: t(QUALITY_KEYS[focused.quality]) })}</span>
             </a>
-          )}
+          ) : null}
         </div>
       </div>
       {keypadOpen ? (

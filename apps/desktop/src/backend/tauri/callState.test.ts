@@ -3,7 +3,7 @@ import { emptySnapshot } from '../snapshot';
 import type { AppSnapshot } from '../types';
 import type { WireCall } from './callContract';
 import { CallMirror } from './callState';
-import type { WireState } from './contract';
+import type { WireCallStats, WireState } from './contract';
 
 const START = 1_767_268_800_000;
 
@@ -29,11 +29,32 @@ function wireCall(id: string, overrides: Partial<WireCall> = {}): WireCall {
   };
 }
 
-function state(calls: readonly WireCall[]): WireState {
+function state(
+  calls: readonly WireCall[],
+  stats: Readonly<Record<string, WireCallStats>> = {},
+): WireState {
   return {
     calls,
-    diagnostics: { trace: { on: false, expiresAtMs: null }, stats: {} },
+    diagnostics: { trace: { on: false, expiresAtMs: null }, stats },
   } as WireState;
+}
+
+function rated(estimatedMos: number): WireCallStats {
+  return {
+    codec: null,
+    packetsSent: null,
+    packetsReceived: null,
+    packetsLost: null,
+    lossPercent: null,
+    jitterMs: null,
+    roundTripMs: null,
+    estimatedMos,
+    mediaPath: null,
+    signalling: null,
+    mediaEncryption: null,
+    localAddress: null,
+    remoteAddress: null,
+  };
 }
 
 function base(): AppSnapshot {
@@ -141,6 +162,33 @@ describe('call state mapping', () => {
     expect(alone.focusedCallId).toBe('1');
     expect(alone.calls[0]?.phase).toBe('talking');
     expect(viewed(mirror, alone, [], START).focusedCallId).toBeNull();
+  });
+
+  it('rates the quality from the reported MOS and leaves it empty without one', () => {
+    const calls = ['1', '2', '3', '4'].map((id) => wireCall(id));
+    const stats = { '1': rated(4.0), '2': rated(3.6), '3': rated(3.59) };
+    const view = new CallMirror().view(base(), state(calls, stats), START);
+    expect(view.calls.map((call) => call.quality)).toEqual(['good', 'fair', 'poor', null]);
+  });
+
+  it('treats an attended transfer as a consultation and lists the calls by line', () => {
+    const view = viewed(
+      new CallMirror(),
+      base(),
+      [
+        wireCall('5', { consultFor: '4' }),
+        wireCall('4', {
+          media: 'held',
+          transfer: { kind: 'attended', stage: null, consultId: '5' },
+        }),
+      ],
+      START,
+    );
+    expect(view.calls.map((call) => [call.id, call.phase])).toEqual([
+      ['4', 'consult-waiting'],
+      ['5', 'talking'],
+    ]);
+    expect(view.transfer).toEqual({ originalCallId: '4', consultCallId: '5' });
   });
 
   it('keeps the sent digits per call and forgets them with the call', () => {
