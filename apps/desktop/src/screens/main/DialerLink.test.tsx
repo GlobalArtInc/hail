@@ -104,15 +104,22 @@ describe('dialer filled from a dial link', () => {
     expect(native.take).not.toHaveBeenCalled();
   });
 
-  it('does not pull the user away from a call', async () => {
+  it('does not pull the user away from a call and shows the link when the keypad opens', async () => {
     native.take.mockResolvedValue(link('+15550142'));
-    open(snapshotWith([talking('4')]), '#/call');
+    const backend = open(snapshotWith([talking('4')]), '#/call');
     await waitFor(() => {
       expect(native.take).toHaveBeenCalled();
     });
-    await Promise.resolve();
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
     expect(window.location.hash).toBe('#/call');
     expect(screen.getByRole('timer')).toBeInTheDocument();
+    backend.show({ calls: [], focusedCallId: null });
+    expect(await screen.findByRole('combobox', NUMBER)).toHaveValue('+15550142');
+    expect(backend.call('placeCall')).not.toHaveBeenCalled();
   });
 });
 
@@ -122,12 +129,13 @@ describe('dialer rules', () => {
     expect(screen.getByRole('button', { name: 'Call' })).toBeDisabled();
   });
 
-  it('keeps the call button off for an account that is not registered and says why', () => {
+  it('keeps the call button off for an account that is not registered and says why', async () => {
     const accounts = baseSnapshot().accounts.map((account) => ({
       ...account,
       status: 'failed' as const,
     }));
     open(snapshotWith([], { accounts }), '#/keypad');
+    await userEvent.setup().type(screen.getByRole('combobox', NUMBER), '5551234');
     const call = screen.getByRole('button', { name: 'Call' });
     expect(call).toBeDisabled();
     const reason = document.getElementById(call.getAttribute('aria-describedby') ?? '');

@@ -424,6 +424,44 @@ Implementation notes (D3-bridge):
   `call_transfer_request_accept` or `_reject`) and the line number. Real calls against lab Asterisk are
   manual checks. These items are tracked as ROADMAP D3-open.
 
+Implementation notes (D3-screens):
+
+- `Call` now carries `line`, `holdPending` (media `hold_pending` or `resume_pending`), `remoteHold`, `ending`,
+  `transfer` (`kind`, `stage`) and `transferRequest` (`id`, `target`), copied from the wire by `CallMirror`; the
+  phase mapping is unchanged. New actions `acceptTransferRequest` and `rejectTransferRequest` send
+  `call_transfer_request_accept` and `_reject` with the request id. A peer that is a `sip:` or `sips:` URI is
+  shown as its user part (`displayNumber`), or the host when there is none.
+- Call command refusals: `cancelled` and `busy` stay silent, `invalid_argument` of `call_dial`,
+  `call_transfer_blind` and `call_consult_start` becomes the error code `invalid-target`, which the error
+  banner never shows; the dialer and the transfer sheet show it under their field and clear it on the next
+  keystroke. Every other code is `command-failed` with the code as detail, and the banner names the reason
+  for `refused`, `not_found` and `unavailable`. `not_found` for a call that has just ended is shown, as
+  `refused` is (D3-open asked whether it should stay silent).
+- Repeated clicks: an action button is off from the click until the state it changes moves (its call, phase or
+  hold flag, the incoming list, the call count, the consultation, the DND flag), until `snapshot.error`
+  changes, or for `GUARD_RELEASE_MS` (3 s), whichever comes first. Actions return nothing, so the screens
+  cannot see a command end; the time limit is for commands that change nothing (`busy`, `cancelled`, an
+  idempotent hold). Keypad digits are never guarded; the backend queues them.
+- In-call keypad: digits go out only for a call that is `talking` and neither ending nor changing hold state;
+  typed digits are ignored with a modifier key held, so the `⌘1` to `⌘4` shortcuts do not dial.
+- Dial links: the main window takes `dialer_take_prefill` at start and after every `hail://dialer-prefill`
+  event, but only while the dialer can be shown (not on the sign-in screens) and only with the Tauri backend.
+  The dialer fills the number field with `target` and shows `display` for confirmation; nothing is dialled
+  until the user presses Call. While a call is live the link stays pending and the route does not change;
+  the dialer shows it when it opens. A link that cannot be taken shows a warning in the dialer.
+- Incoming window: a stack of cards, each with its own answer and decline; "Hold and answer" is shown when the
+  main window has a call or, in the incoming window, when the core marked the call `waiting`. The window never
+  moves the keyboard focus. It does not close itself: Rust hides the panel when the list empties, and the
+  cards disappear with the list. The window shows the error banner, since it has no other place for a refusal.
+- The call screen without a call (a route that outlives the call for a moment) shows an empty state with a
+  link to the keypad. A transfer started from the sheet keeps the sheet open until the state moves, so a
+  refused target can be shown in it. The consultation bar is shown whatever call has the focus; Complete is
+  off until the consultation leg is talking.
+- Known gaps: stream notices (`transfer_failed`, `call_ended`) are not handled yet, so a blind transfer that
+  fails only shows as its progress line disappearing; the main window shows no call-waiting card for the
+  Tauri backend (the panel does); line labels are 1-based (`line + 1`) on the assumption that the core's
+  lines start at 0; real calls against lab Asterisk and the panel above other applications are manual checks.
+
 Implementation notes (D2-screens):
 
 - The sign-in screens read only `signIn`, `secretStore` and `session` of the snapshot and keep no copy of the
