@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { prepareInitialLocale } from './app/LocaleProvider';
 import { createApi } from './app/createApi';
 import './design/index.css';
 
@@ -10,11 +11,11 @@ if (container === null) {
 }
 const root = createRoot(container);
 
-createApi().then(
-  (api) => {
+Promise.all([createApi(), prepareInitialLocale()]).then(
+  ([api, locale]) => {
     root.render(
       <StrictMode>
-        <App api={api} />
+        <App api={api} initialLocale={locale} />
       </StrictMode>,
     );
   },

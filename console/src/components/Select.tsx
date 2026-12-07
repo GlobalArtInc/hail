@@ -4,6 +4,7 @@ import { Field } from './Field';
 export interface SelectOption {
   value: string;
   label: string;
+  lang?: string | undefined;
 }
 
 export interface SelectProps extends Omit<ComponentPropsWithRef<'select'>, 'children'> {
@@ -44,7 +45,7 @@ export function Select({
           aria-invalid={ids.invalid ? 'true' : undefined}
         >
           {options.map((option) => (
-            <option key={option.value} value={option.value}>
+            <option key={option.value} value={option.value} lang={option.lang}>
               {option.label}
             </option>
           ))}
