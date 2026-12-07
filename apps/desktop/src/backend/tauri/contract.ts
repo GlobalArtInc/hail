@@ -272,6 +272,34 @@ export interface IncomingMessage {
   readonly calls: readonly IncomingCallPayload[];
 }
 
+export interface ManualInputArgs {
+  readonly label: string | null;
+  readonly displayName: string | null;
+  readonly username: string;
+  readonly authUser: string | null;
+  readonly domain: string;
+  readonly port: number | null;
+  readonly transport: WireTransport;
+  readonly srtp: WireSrtp;
+  readonly password?: string;
+}
+
+export interface ManualUpdateArgs {
+  readonly id: string;
+  readonly input: ManualInputArgs;
+}
+
+export interface AccountArgs {
+  readonly id: string;
+}
+
+export type WireAudioRole = 'capture' | 'playback' | 'ring';
+
+export interface AudioSelectArgs {
+  readonly role: WireAudioRole;
+  readonly device: string;
+}
+
 const STATUSES: readonly CoreStatus[] = ['stopped', 'starting', 'running', 'failed'];
 
 const COMMAND_ERROR_CODES: readonly CommandErrorCode[] = [

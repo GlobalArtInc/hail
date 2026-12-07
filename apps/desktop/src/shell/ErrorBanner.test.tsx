@@ -7,7 +7,7 @@ import { BackendProvider } from '../backend/react';
 import { MockBackend } from '../backend/mock/MockBackend';
 import { TauriBackend } from '../backend/tauri/TauriBackend';
 import { emptySnapshot } from '../backend/snapshot';
-import type { BackendErrorCode, HailBackend } from '../backend/types';
+import type { BackendErrorCode, HailBackend, PersonalAccountDraft } from '../backend/types';
 import { I18nProvider } from '../i18n/react';
 import { ErrorBanner } from './ErrorBanner';
 
@@ -20,6 +20,18 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: () => Promise.resolve(() => undefined),
 }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }));
+
+const INVALID_DRAFT: PersonalAccountDraft = {
+  label: null,
+  displayName: null,
+  username: 'nope',
+  authUser: null,
+  domain: '',
+  port: null,
+  transport: 'tls',
+  encryption: 'required',
+  password: '',
+};
 
 const CODES: readonly BackendErrorCode[] = [
   'core-failed',
@@ -76,7 +88,7 @@ describe('error banner', () => {
     render(<App backend={backend} showDevTools={false} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     act(() => {
-      backend.actions.addPersonalAccount({ address: 'nope', password: '' });
+      backend.actions.addPersonalAccount(INVALID_DRAFT);
     });
     expect(screen.getByRole('alert')).toHaveTextContent("That account can't be added");
   });
@@ -86,7 +98,7 @@ describe('error banner', () => {
     const backend = new MockBackend('first-run');
     render(<App backend={backend} showDevTools={false} />);
     act(() => {
-      backend.actions.addPersonalAccount({ address: 'nope', password: '' });
+      backend.actions.addPersonalAccount(INVALID_DRAFT);
     });
     expect(screen.getByRole('alert')).toHaveTextContent("That account can't be added");
   });

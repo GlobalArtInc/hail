@@ -119,17 +119,21 @@ async fn token() -> axum::Json<Value> {
 }
 
 pub async fn profile() -> axum::Json<Value> {
-    axum::Json(json!({
+    axum::Json(profile_with("allow"))
+}
+
+pub fn profile_with(manual_accounts: &str) -> Value {
+    json!({
         "schema_version": 1,
         "organisation": { "name": "Fake Org" },
-        "policy": { "offline_grace_days": 7, "manual_accounts": "allow" },
+        "policy": { "offline_grace_days": 7, "manual_accounts": manual_accounts },
         "accounts": [{
             "id": LINE_ID,
             "aor": LINE_AOR,
             "credential_mode": "static",
             "sip_server": { "id": "pbx", "domain": "pbx.example", "label": "PBX" }
         }]
-    }))
+    })
 }
 
 pub async fn credentials(Path(id): Path<String>) -> axum::Json<Value> {

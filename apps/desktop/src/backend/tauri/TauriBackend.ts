@@ -17,6 +17,7 @@ import {
   parseCoreStatus,
 } from './contract';
 import type { CommandErrorCode, RequestCommand, WireState } from './contract';
+import { settingsActions } from './settings';
 import { applyWire } from './state';
 import { parseStreamMessage } from './wire';
 
@@ -75,9 +76,6 @@ export class TauriBackend implements HailBackend {
       dismissRevoked: () => {
         this.send('session_ack_revoked');
       },
-      retryRegistration: () => {
-        this.send('accounts_retry');
-      },
       placeCall: na('placeCall'),
       answer: na('answer'),
       decline: na('decline'),
@@ -96,11 +94,6 @@ export class TauriBackend implements HailBackend {
       markHistorySeen: na('markHistorySeen'),
       setDoNotDisturb: na('setDoNotDisturb'),
       setAccountRing: na('setAccountRing'),
-      addPersonalAccount: na('addPersonalAccount'),
-      removeAccount: na('removeAccount'),
-      setAudioInput: na('setAudioInput'),
-      setAudioOutput: na('setAudioOutput'),
-      setAudioRinger: na('setAudioRinger'),
       setNoiseReduction: na('setNoiseReduction'),
       setAutoGain: na('setAutoGain'),
       playTest: na('playTest'),
@@ -111,6 +104,9 @@ export class TauriBackend implements HailBackend {
       dismissError: () => {
         this.commit({ error: null });
       },
+      ...settingsActions((error) => {
+        this.commit({ error });
+      }),
     };
   }
 

@@ -1,5 +1,4 @@
 import type {
-  Account,
   AppSnapshot,
   AudioTest,
   BackendActions,
@@ -15,6 +14,8 @@ import type {
   Unsubscribe,
 } from '../types';
 import { deriveDiagnostics } from './diagnostics';
+import { selectAudio } from './audio';
+import { createPersonal, updatePersonal } from './personal';
 import { DEFAULT_ACCOUNTS, MOCK_USER, SIGN_IN_START, makeCall } from './fixtures';
 import { SCENARIOS, buildScenario, hasScenario } from './scenarios';
 import {
@@ -33,7 +34,6 @@ const RESOLVE_MS = 600;
 const RING_MS = 1500;
 const PROVISION_MS = 700;
 const UPDATE_CHECK_MS = 1200;
-const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BROWSER_STEPS: readonly SignInStep[] = [
   'challenge',
   'challenge-error',
@@ -299,27 +299,30 @@ export class MockBackend implements HailBackend {
       this.commit({ error: { code: 'personal-accounts-off', detail: null } });
       return;
     }
-    if (!ADDRESS_PATTERN.test(draft.address.trim()) || draft.password === '') {
+    const account = createPersonal(this.nextId('acc'), draft, this.snapshot.nowMs);
+    if (account === null) {
       this.commit({ error: { code: 'invalid-account', detail: null } });
       return;
     }
-    const address = draft.address.trim();
-    const account: Account = {
-      id: this.nextId('acc'),
-      label: address.split('@')[0] ?? address,
-      address,
-      authUser: null,
-      kind: 'personal',
-      status: 'registered',
-      serverLabel: address.split('@')[1] ?? '',
-      transport: 'tls',
-      encryption: 'required',
-      registeredSinceMs: this.snapshot.nowMs,
-      ringEnabled: true,
-      extension: null,
-      proxy: null,
-    };
     this.commit({ accounts: [...this.snapshot.accounts, account] });
+  }
+
+  private changePersonal(accountId: string, draft: PersonalAccountDraft): void {
+    if (!this.snapshot.settings.personalAccountsAllowed) {
+      this.commit({ error: { code: 'personal-accounts-off', detail: null } });
+      return;
+    }
+    const current = this.snapshot.accounts.find(
+      (account) => account.id === accountId && account.kind === 'personal',
+    );
+    const changed = current === undefined ? null : updatePersonal(current, draft);
+    if (changed === null) {
+      this.commit({ error: { code: 'invalid-account', detail: null } });
+      return;
+    }
+    this.commit({
+      accounts: this.snapshot.accounts.map((account) => (account === current ? changed : account)),
+    });
   }
 
   private createActions(): BackendActions {
@@ -507,6 +510,9 @@ export class MockBackend implements HailBackend {
       addPersonalAccount: (draft) => {
         this.addPersonal(draft);
       },
+      updatePersonalAccount: (accountId, draft) => {
+        this.changePersonal(accountId, draft);
+      },
       removeAccount: (accountId) => {
         this.commit({
           accounts: this.snapshot.accounts.filter(
@@ -515,13 +521,13 @@ export class MockBackend implements HailBackend {
         });
       },
       setAudioInput: (deviceId) => {
-        this.commit({ audio: { ...this.snapshot.audio, inputId: deviceId } });
+        this.commit({ audio: selectAudio(this.snapshot.audio, 'input', deviceId) });
       },
       setAudioOutput: (deviceId) => {
-        this.commit({ audio: { ...this.snapshot.audio, outputId: deviceId } });
+        this.commit({ audio: selectAudio(this.snapshot.audio, 'output', deviceId) });
       },
       setAudioRinger: (deviceId) => {
-        this.commit({ audio: { ...this.snapshot.audio, ringerId: deviceId } });
+        this.commit({ audio: selectAudio(this.snapshot.audio, 'ringer', deviceId) });
       },
       setNoiseReduction: (enabled) => {
         this.commit({ audio: { ...this.snapshot.audio, noiseReduction: enabled } });

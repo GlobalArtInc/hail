@@ -13,6 +13,8 @@ mod links;
 mod logging;
 mod requests;
 #[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
 mod test_client;
 #[cfg(test)]
 mod test_support;

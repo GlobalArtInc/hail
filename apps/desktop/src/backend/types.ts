@@ -14,8 +14,8 @@ export type AccountStatus =
   | 'needs-update'
   | 'paused'
   | 'off-by-policy';
-export type TransportKind = 'tls';
-export type EncryptionMode = 'required';
+export type TransportKind = 'auto' | 'udp' | 'tcp' | 'tls';
+export type EncryptionMode = 'off' | 'optional' | 'required';
 export type QualityLevel = 'good' | 'fair' | 'poor';
 export type CallDirection = 'incoming' | 'outgoing';
 export type CallOutcome = 'answered' | 'missed' | 'no-answer';
@@ -68,6 +68,17 @@ export interface Account {
   readonly ringEnabled: boolean;
   readonly extension: string | null;
   readonly proxy: string | null;
+  readonly manual: PersonalAccountDetails | null;
+}
+
+export interface PersonalAccountDetails {
+  readonly displayName: string | null;
+  readonly username: string;
+  readonly authUser: string | null;
+  readonly domain: string;
+  readonly port: number | null;
+  readonly transport: TransportKind;
+  readonly encryption: EncryptionMode;
 }
 
 export interface Party {
@@ -130,12 +141,18 @@ export interface AudioDevice {
   readonly name: string;
 }
 
+export const DEFAULT_AUDIO_DEVICE = 'default';
+
 export interface AudioState {
+  readonly available: boolean;
   readonly inputs: readonly AudioDevice[];
   readonly outputs: readonly AudioDevice[];
   readonly inputId: string;
   readonly outputId: string;
   readonly ringerId: string;
+  readonly inputChoice: string;
+  readonly outputChoice: string;
+  readonly ringerChoice: string;
   readonly noiseReduction: boolean;
   readonly autoGain: boolean;
   readonly permission: AudioPermission;
@@ -293,7 +310,14 @@ export interface AppSnapshot {
 }
 
 export interface PersonalAccountDraft {
-  readonly address: string;
+  readonly label: string | null;
+  readonly displayName: string | null;
+  readonly username: string;
+  readonly authUser: string | null;
+  readonly domain: string;
+  readonly port: number | null;
+  readonly transport: TransportKind;
+  readonly encryption: EncryptionMode;
   readonly password: string;
 }
 
@@ -326,6 +350,7 @@ export interface BackendActions {
   setDoNotDisturb: (enabled: boolean) => void;
   setAccountRing: (accountId: string, enabled: boolean) => void;
   addPersonalAccount: (draft: PersonalAccountDraft) => void;
+  updatePersonalAccount: (accountId: string, draft: PersonalAccountDraft) => void;
   removeAccount: (accountId: string) => void;
   setAudioInput: (deviceId: string) => void;
   setAudioOutput: (deviceId: string) => void;

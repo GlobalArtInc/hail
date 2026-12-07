@@ -7,16 +7,19 @@ import type {
   SecretStoreBackend,
   SecretStoreKind,
   SecretStoreState,
+  PersonalAccountDetails,
   SessionKind,
   SignInFailure,
   SignInState,
   SignInStep,
 } from '../types';
+import { DEFAULT_AUDIO_DEVICE } from '../types';
 import type {
   WireAccount,
   WireAccountKind,
   WireAccountStatus,
   WireFieldKind,
+  WireManualDetails,
   WireRole,
   WireSecretStore,
   WireServer,
@@ -26,7 +29,6 @@ import type {
   WireState,
 } from './contract';
 
-const DEFAULT_DEVICE = 'default';
 const MS_PER_SECOND = 1000;
 
 const SESSION_KINDS: Readonly<Record<WireSessionKind, SessionKind>> = {
@@ -83,7 +85,20 @@ const SECRET_STORES: Readonly<Record<SecretStoreBackend, SecretStoreKind>> = {
   ephemeral: 'ephemeral',
 };
 
+function details(wire: WireManualDetails): PersonalAccountDetails {
+  return {
+    displayName: wire.displayName,
+    username: wire.username,
+    authUser: wire.authUser,
+    domain: wire.domain,
+    port: wire.port,
+    transport: wire.transport,
+    encryption: wire.srtp,
+  };
+}
+
 function account(wire: WireAccount, server: WireServer | null): Account {
+  const manual = wire.manual === null ? null : details(wire.manual);
   return {
     id: wire.id,
     label: wire.label,
@@ -92,12 +107,13 @@ function account(wire: WireAccount, server: WireServer | null): Account {
     kind: ACCOUNT_KINDS[wire.kind],
     status: ACCOUNT_STATUSES[wire.status],
     serverLabel: wire.manual?.domain ?? server?.domain ?? '',
-    transport: 'tls',
-    encryption: 'required',
+    transport: manual?.transport ?? 'tls',
+    encryption: manual?.encryption ?? 'required',
     registeredSinceMs: null,
     ringEnabled: true,
     extension: null,
     proxy: null,
+    manual,
   };
 }
 
@@ -149,7 +165,7 @@ function secretStore(wire: WireSecretStore): SecretStoreState {
 }
 
 function device(role: WireRole): string {
-  return role.active ?? (role.choice === DEFAULT_DEVICE ? '' : role.choice);
+  return role.active ?? (role.choice === DEFAULT_AUDIO_DEVICE ? '' : role.choice);
 }
 
 export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: number): AppSnapshot {
@@ -166,11 +182,15 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
     signIn: signIn(wire.signIn, signInAtMs),
     audio: {
       ...previous.audio,
+      available: wire.audio.available,
       inputs: wire.audio.inputs,
       outputs: wire.audio.outputs,
       inputId: device(wire.audio.capture),
       outputId: device(wire.audio.playback),
       ringerId: device(wire.audio.ring),
+      inputChoice: wire.audio.capture.choice,
+      outputChoice: wire.audio.playback.choice,
+      ringerChoice: wire.audio.ring.choice,
     },
     diagnostics: { ...previous.diagnostics, traceEnabled: wire.diagnostics.trace.on },
     settings: {

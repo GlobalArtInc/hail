@@ -252,6 +252,30 @@ Implementation notes (C15):
   token stays in the store, and valid on the server until it expires or the device is revoked, until a sign-in
   to the same issuer replaces it.
 
+Implementation notes (D4 bridge):
+
+- On top of the D9 limits the bridge refuses with `invalid_argument`, before the request is built: a
+  `manual_create` or `manual_update` input whose `label`, `displayName`, `username`, `authUser` or `domain`
+  holds a control character, or whose `password` is empty, longer than 256 bytes or holds a control
+  character; an `audio_select` `device` that is empty or holds a control character. Everything else about
+  the input is the core's rule (MANUAL-ACCOUNTS.md); a device that is not in the current list of its role
+  (an output for `capture`, an input for `playback` or `ring`) is `not_found`.
+- `TauriBackend`: `addPersonalAccount` sends `manual_create` with the password; `updatePersonalAccount` sends
+  `manual_update` without `password` when the field is empty, so the stored one is kept; `removeAccount`,
+  `retryRegistration` and `setAudioInput`/`setAudioOutput`/`setAudioRinger` (`"default"` or a device id) map
+  to `manual_delete`, `accounts_retry` and `audio_select` with role `capture`, `playback`, `ring`. Empty
+  optional fields go out as `null`. A refusal shows as an error: `invalid_argument` as `invalid-account`,
+  `refused` of a manual request as `personal-accounts-off`, any other code as `core-failed` with the code as
+  detail. `AudioState` carries `available` and the choice of each role (`inputChoice`, `outputChoice`,
+  `ringerChoice`: `"default"` or an id) next to the active device; `Account.manual` carries the details of a
+  manual account (no password) for the edit form.
+- Open for the D4 screens: an edit that changes `domain` or `port` without a password keeps the stored one
+  (MANUAL-ACCOUNTS.md), so it would be sent to the new host; the edit form must ask for the password again
+  when the domain or port changes. A device whose id is literally `default` cannot be chosen, since the wire
+  reserves `"default"`. A `refused` that is not the deny policy (the 32 account limit, an unrestored session,
+  a delete) and the codes `not_found`, `unavailable`, `failed` have no precise `BackendErrorCode` yet. That a
+  device change applies mid-call is a manual check until the call runner (C16) is in main.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 
