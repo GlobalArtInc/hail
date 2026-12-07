@@ -7,10 +7,11 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use super::SharedBridge;
 use crate::bridge::{CoreStatus, StopOutcome};
+use crate::export::{Exporter, SharedExporter};
 use crate::links::SharedPrefill;
 use crate::requests::ROUTES;
 use crate::test_client;
-use crate::test_support::{ScratchDir, invoke, window};
+use crate::test_support::{ClosedPicker, ScratchDir, invoke, window};
 use crate::windows::{INCOMING, MAIN};
 
 const STOP: Duration = Duration::from_secs(5);
@@ -34,6 +35,7 @@ fn commands_check_the_window_label_even_without_an_acl() {
         .expect("mock app");
     app.manage(Arc::clone(&bridge));
     app.manage::<SharedPrefill>(SharedPrefill::default());
+    app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(ClosedPicker))));
 
     let main_only = [
         "core_start",
@@ -41,6 +43,7 @@ fn commands_check_the_window_label_even_without_an_acl() {
         "state_subscribe",
         "tray_set_state",
         "dialer_take_prefill",
+        "diagnostics_export",
     ];
     let incoming = window(&app, INCOMING);
     let rogue = window(&app, "rogue");
@@ -80,6 +83,10 @@ fn commands_check_the_window_label_even_without_an_acl() {
     assert_eq!(
         invoke(&main, "core_start", json!({})),
         Ok(json!({"status": "running", "dataDirReady": true}))
+    );
+    assert_eq!(
+        invoke(&main, "diagnostics_export", json!({})),
+        Err(json!("cancelled"))
     );
     assert_eq!(
         invoke(&main, "call_hangup", json!({ "callId": "1" })),

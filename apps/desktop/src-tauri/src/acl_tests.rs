@@ -7,11 +7,11 @@ use tauri::{App, Manager};
 
 use crate::bridge::{Bridge, StopOutcome};
 use crate::commands::SharedBridge;
-use crate::export::{Exporter, Picked, SavePicker, SharedExporter};
+use crate::export::{Exporter, SharedExporter};
 use crate::links::SharedPrefill;
 use crate::requests::ROUTES;
 use crate::test_client::{self, RecordingPanel, ring_accounts};
-use crate::test_support::{ScratchDir, invoke, window};
+use crate::test_support::{ClosedPicker, ScratchDir, invoke, window};
 use crate::{context, invoke_handler};
 
 const STOP: Duration = Duration::from_secs(5);
@@ -37,14 +37,6 @@ const FILE_PLUGIN_COMMANDS: [&str; 6] = [
     "plugin:fs|exists",
 ];
 
-struct NeverPicked;
-
-impl SavePicker for NeverPicked {
-    fn pick(&self, _: &str) -> Picked {
-        Picked::Closed
-    }
-}
-
 const INCOMING_COMMANDS: [&str; 4] = [
     "incoming_subscribe",
     "call_answer",
@@ -60,7 +52,7 @@ fn app(bridge: SharedBridge) -> App<MockRuntime> {
         .expect("mock app");
     app.manage::<SharedBridge>(bridge);
     app.manage::<SharedPrefill>(SharedPrefill::default());
-    app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(NeverPicked))));
+    app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(ClosedPicker))));
     app
 }
 
