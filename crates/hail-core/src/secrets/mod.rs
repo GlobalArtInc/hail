@@ -1,5 +1,7 @@
 mod account;
 mod choice;
+#[cfg(target_os = "macos")]
+mod entitlement;
 #[cfg(target_os = "linux")]
 mod freedesktop;
 #[cfg(target_os = "macos")]

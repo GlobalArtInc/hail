@@ -4,12 +4,14 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import plistlib
 import sys
 from pathlib import Path
 
 import artifacts
 import entitlements
+import mas
 import preview
 from entitlements import ReleaseError
 
@@ -42,7 +44,71 @@ def command_profile(args) -> None:
 
 
 def command_profile_certificate(args) -> None:
-    entitlements.check_profile_certificate(entitlements.load(Path(args.plist)), args.sha1)
+    entitlements.check_profile_certificate(entitlements.load(Path(args.plist)), args.sha1, args.kind, args.secret)
+
+
+def command_mas_entitlements(args) -> None:
+    if args.kind == "app":
+        rendered = entitlements.render_mas(entitlements.load(entitlements.MAS_TEMPLATE), args.team_id)
+    else:
+        rendered = dict(entitlements.HELPER_EXPECTED)
+    with open(args.out, "xb") as handle:
+        plistlib.dump(rendered, handle)
+
+
+def command_mas_profile(args) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    team_id = entitlements.mas_profile_team(entitlements.load(Path(args.plist)), now)
+    if team_id != args.team_id:
+        raise ReleaseError(f"profile: team {team_id} is not APPLE_TEAM_ID {args.team_id}")
+    print(team_id)
+
+
+def command_mas_version(args) -> None:
+    print(mas.store_version(artifacts.app_version()))
+
+
+def command_build_number(args) -> None:
+    print(mas.build_number(args.run_number, args.offset))
+
+
+def command_check_upload(args) -> None:
+    names = ("ASC_KEY_ID", "ASC_ISSUER_ID", "APPLE_APP_ID", "APPLE_BUNDLE_ID")
+    problems = mas.upload_problems({name: os.environ.get(name, "") for name in names})
+    if problems:
+        raise ReleaseError("; ".join(problems))
+
+
+def command_decode_api_key(args) -> None:
+    mas.decode_api_key(Path(args.out_dir))
+
+
+def command_scrub(args) -> None:
+    sys.stdout.write(mas.scrub(sys.stdin.read(), args.names))
+
+
+def command_testflight_plan(args) -> None:
+    import testflight
+
+    build, reason = testflight.plan(args.sha, args.event, args.repo, args.run_id)
+    outputs = os.environ.get("GITHUB_OUTPUT")
+    if outputs:
+        with open(outputs, "a") as handle:
+            handle.write(f"sha={args.sha}\nbuild={'true' if build else 'false'}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as handle:
+            handle.write(f"TestFlight: {'building' if build else 'skipped'} {args.sha}: {reason}\n")
+    print(f"{'build' if build else 'skip'}: {reason}")
+
+
+def command_mas_verify(args) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    problems = mas.app_problems(Path(args.facts), Path(args.app), args.team_id, args.version, args.build, now)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        raise ReleaseError(f"{len(problems)} problem(s) in the store build")
 
 
 def command_same_plist(args) -> None:
@@ -114,7 +180,52 @@ def parser() -> argparse.ArgumentParser:
     sub = commands.add_parser("profile-certificate")
     sub.add_argument("plist")
     sub.add_argument("sha1")
+    sub.add_argument("--kind", default="Developer ID Application")
+    sub.add_argument("--secret", default="MACOS_PROVISIONING_PROFILE")
     sub.set_defaults(run=command_profile_certificate)
+
+    sub = commands.add_parser("mas-entitlements")
+    sub.add_argument("kind", choices=("app", "helper"))
+    sub.add_argument("out")
+    sub.add_argument("--team-id")
+    sub.set_defaults(run=command_mas_entitlements)
+
+    sub = commands.add_parser("mas-profile")
+    sub.add_argument("plist")
+    sub.add_argument("--team-id", required=True)
+    sub.set_defaults(run=command_mas_profile)
+
+    commands.add_parser("mas-version").set_defaults(run=command_mas_version)
+
+    sub = commands.add_parser("build-number")
+    sub.add_argument("run_number")
+    sub.add_argument("offset")
+    sub.set_defaults(run=command_build_number)
+
+    commands.add_parser("check-upload").set_defaults(run=command_check_upload)
+
+    sub = commands.add_parser("decode-api-key")
+    sub.add_argument("out_dir")
+    sub.set_defaults(run=command_decode_api_key)
+
+    sub = commands.add_parser("scrub")
+    sub.add_argument("names", nargs="+")
+    sub.set_defaults(run=command_scrub)
+
+    sub = commands.add_parser("testflight-plan")
+    sub.add_argument("--sha", required=True)
+    sub.add_argument("--event", required=True)
+    sub.add_argument("--repo", required=True)
+    sub.add_argument("--run-id", required=True, type=int)
+    sub.set_defaults(run=command_testflight_plan)
+
+    sub = commands.add_parser("mas-verify")
+    sub.add_argument("facts")
+    sub.add_argument("app")
+    sub.add_argument("--team-id", required=True)
+    sub.add_argument("--version", required=True)
+    sub.add_argument("--build", required=True)
+    sub.set_defaults(run=command_mas_verify)
 
     sub = commands.add_parser("same-plist")
     sub.add_argument("expected")

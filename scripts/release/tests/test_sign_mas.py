@@ -1,0 +1,295 @@
+import base64
+import datetime
+import hashlib
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RELEASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RELEASE))
+
+import entitlements
+import mas
+
+TEAM = "ABCDE12345"
+APPLE_CERTIFICATE = re.compile(r'"(https://www\.apple\.com/\S+/([A-Za-z0-9-]+\.cer)) ([0-9a-f]{64})"')
+FAKE_SECURITY = """#!/usr/bin/env bash
+set -euo pipefail
+echo "$1" >> "$FAKE/security.log"
+case "$1" in
+  cms) cp "$4" "$6" ;;
+  list-keychains)
+    if [ "${4:-}" = -s ]; then
+      shift 4
+      printf '%s\\n' "$@" > "$FAKE/search-list"
+    else
+      sed 's/.*/    "&"/' "$FAKE/search-list"
+    fi
+    ;;
+  create-keychain)
+    touch "$4"
+    echo "$4" >> "$FAKE/search-list"
+    ;;
+  delete-keychain)
+    if [ -n "${FAKE_DELETE_FAILS:-}" ]; then
+      exit 1
+    fi
+    rm -f "$2"
+    grep -vxF "$2" "$FAKE/search-list" > "$FAKE/search-list.new" || true
+    mv "$FAKE/search-list.new" "$FAKE/search-list"
+    ;;
+  find-identity) cat "$FAKE/identities-$4" ;;
+  *) ;;
+esac
+"""
+FAKE_CODESIGN = """#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  --verify) exit 0 ;;
+  -d) cat "$FAKE/signed-app.plist" ;;
+  *)
+    entitlements="" identity=""
+    while [ "$#" -gt 1 ]; do
+      case "$1" in
+        --entitlements) entitlements="$2"; shift ;;
+        --sign) identity="$2"; shift ;;
+      esac
+      shift
+    done
+    echo "$identity $1" >> "$FAKE/codesign.log"
+    case "$1" in
+      *.app)
+        cp "$entitlements" "$FAKE/signed-app.plist"
+        mkdir -p "$1/Contents/_CodeSignature"
+        printf seal > "$1/Contents/_CodeSignature/CodeResources"
+        ;;
+      *) cp "$entitlements" "$FAKE/signed-${1##*/}.plist" ;;
+    esac
+    ;;
+esac
+"""
+FAKE_PRODUCTBUILD = """#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$@" > "$FAKE/productbuild-arguments"
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = --sign ]; then
+    echo "$2" > "$FAKE/installer"
+  fi
+  shift
+done
+printf pkg > "$1"
+"""
+FAKE_CURL = """#!/usr/bin/env bash
+set -euo pipefail
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = -o ]; then
+    out="$2"
+  fi
+  shift
+done
+cp "$FAKE/certificates/${1##*/}" "$out"
+"""
+FAKE_PKGUTIL = """#!/usr/bin/env bash
+exit 0
+"""
+
+
+def identity_line(index, certificate, name, team=TEAM):
+    return f'  {index}) {hashlib.sha1(certificate).hexdigest().upper()} "{name} ({team})"\n'
+
+
+def store_profile(certificates):
+    return {
+        "TeamIdentifier": [TEAM],
+        "ApplicationIdentifierPrefix": [TEAM],
+        "Platform": ["OSX"],
+        "ExpirationDate": datetime.datetime(2099, 1, 1),
+        "DeveloperCertificates": certificates,
+        "Entitlements": {
+            "com.apple.application-identifier": f"{TEAM}.dev.globalart.hail",
+            "com.apple.developer.team-identifier": TEAM,
+            "keychain-access-groups": [f"{TEAM}.*"],
+        },
+    }
+
+
+class FakeTools(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hail-sign-mas-test."))
+        self.fake = self.tmp / "fake"
+        self.bin = self.tmp / "bin"
+        self.runner = self.tmp / "runner"
+        for directory in (self.fake / "certificates", self.bin, self.runner):
+            directory.mkdir(parents=True)
+        for name, body in (
+            ("security", FAKE_SECURITY),
+            ("codesign", FAKE_CODESIGN),
+            ("productbuild", FAKE_PRODUCTBUILD),
+            ("curl", FAKE_CURL),
+            ("pkgutil", FAKE_PKGUTIL),
+        ):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.search_list = ["/Users/runner/Library/Keychains/login.keychain-db"]
+        (self.fake / "search-list").write_text("\n".join(self.search_list) + "\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def env(self, **extra):
+        env = {key: value for key, value in os.environ.items() if key != "GITHUB_ACTIONS"}
+        env.update(PATH=f"{self.bin}:{env['PATH']}", FAKE=str(self.fake), RUNNER_TEMP=str(self.runner), **extra)
+        return env
+
+    def calls(self, tool):
+        path = self.fake / f"{tool}.log"
+        return path.read_text().splitlines() if path.exists() else []
+
+
+class SignMasTest(FakeTools):
+    def setUp(self):
+        super().setUp()
+        script = (RELEASE / "sign-mas.sh").read_text()
+        pinned = APPLE_CERTIFICATE.findall(script)
+        self.assertEqual(
+            sorted(name for _, name, _ in pinned),
+            [
+                "AppleIncRootCertificate.cer",
+                "AppleRootCA-G3.cer",
+                "AppleWWDRCAG3.cer",
+                "AppleWWDRCAG4.cer",
+                "AppleWWDRCAG5.cer",
+                "AppleWWDRCAG6.cer",
+            ],
+        )
+        for url, name, digest in pinned:
+            content = f"certificate {name}".encode()
+            (self.fake / "certificates" / name).write_bytes(content)
+            script = script.replace(f"{url} {digest}", f"{url} {hashlib.sha256(content).hexdigest()}", 1)
+        self.release = self.tmp / "release"
+        self.release.mkdir()
+        for path in RELEASE.glob("*.py"):
+            (self.release / path.name).symlink_to(path)
+        (self.release / "sign-mas.sh").write_text(script)
+        (self.release / "sign-mas.sh").chmod(0o755)
+        self.app = self.tmp / "Hail.app"
+        (self.app / "Contents" / "MacOS").mkdir(parents=True)
+        for directory in (self.app, self.app / "Contents", self.app / "Contents" / "MacOS"):
+            directory.chmod(0o755)
+        (self.app / "Contents" / "MacOS" / "hail-desktop").write_bytes(b"hail-desktop")
+        (self.app / "Contents" / "MacOS" / "hail-desktop").chmod(0o755)
+        self.identities(
+            identity_line(1, b"distribution", "Apple Distribution: Nobody"),
+            identity_line(1, b"installer", "3rd Party Mac Developer Installer: Nobody"),
+        )
+
+    def identities(self, codesigning, basic):
+        (self.fake / "identities-codesigning").write_text(codesigning)
+        (self.fake / "identities-basic").write_text(basic)
+
+    def sign(self, certificates=(b"distribution",), umask=0o022):
+        profile = base64.b64encode(plistlib.dumps(store_profile(list(certificates)))).decode()
+        env = self.env(
+            APPLE_TEAM_ID=TEAM,
+            MAS_CERT_PASSWORD="fake",
+            MAS_PROVISIONING_PROFILE=profile,
+            MAS_APP_CERT_P12="AAAA",
+            MAS_INSTALLER_CERT_P12="AAAA",
+        )
+        command = [str(self.release / "sign-mas.sh"), str(self.app), str(self.tmp / "dist"), "0.1.0"]
+        return subprocess.run(command, capture_output=True, text=True, env=env, umask=umask)
+
+    def assert_nothing_signed(self, result, message):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(message, result.stdout + result.stderr)
+        self.assertFalse((self.tmp / "dist").exists())
+        self.assertFalse((self.runner / "hail-mas-signing").exists())
+        self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+
+    def test_the_app_and_the_package_are_signed_with_the_identities_of_the_team(self):
+        result = self.sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.tmp / "dist" / "Hail_0.1.0_mas.pkg").is_file())
+        signer = hashlib.sha1(b"distribution").hexdigest().upper()
+        self.assertEqual(self.calls("codesign"), [f"{signer} {self.app}"])
+        self.assertEqual(
+            (self.fake / "installer").read_text().strip(), f"3rd Party Mac Developer Installer: Nobody ({TEAM})"
+        )
+        self.assertFalse((self.runner / "hail-mas-signing").exists())
+        self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+        self.assertIn("--timestamp", (self.fake / "productbuild-arguments").read_text().splitlines())
+
+    def test_a_helper_is_signed_before_the_app_with_the_inherited_sandbox(self):
+        helper = self.app / "Contents" / "MacOS" / "helper"
+        helper.write_bytes(b"helper")
+        helper.chmod(0o755)
+        result = self.sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        signer = hashlib.sha1(b"distribution").hexdigest().upper()
+        self.assertEqual(self.calls("codesign"), [f"{signer} {helper}", f"{signer} {self.app}"])
+        with open(self.fake / "signed-helper.plist", "rb") as handle:
+            self.assertEqual(plistlib.load(handle), entitlements.HELPER_EXPECTED)
+
+    def test_everyone_can_read_the_signed_bundle_whatever_the_umask_of_the_runner(self):
+        result = self.sign(umask=0o077)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.app / "Contents" / "_CodeSignature" / "CodeResources").is_file())
+        self.assertEqual(mas.mode_problems(self.app), [])
+
+    def test_a_certificate_that_does_not_match_its_pinned_hash_stops_before_the_keychain(self):
+        (self.fake / "certificates" / "AppleWWDRCAG4.cer").write_bytes(b"another certificate")
+        result = self.sign()
+        self.assert_nothing_signed(result, "FAILED")
+        self.assertNotIn("create-keychain", self.calls("security"))
+
+    def test_without_one_apple_distribution_identity_of_the_team_nothing_is_signed(self):
+        installer = identity_line(1, b"installer", "3rd Party Mac Developer Installer: Nobody")
+        for codesigning in (
+            "",
+            identity_line(1, b"distribution", "Apple Distribution: Other", team="ZZZZZ99999"),
+            identity_line(1, b"distribution", "Developer ID Application: Nobody"),
+        ):
+            with self.subTest(codesigning=codesigning):
+                self.identities(codesigning, installer)
+                result = self.sign()
+                self.assert_nothing_signed(result, 'expected one "Apple Distribution" identity')
+                self.assertEqual(self.calls("codesign"), [])
+
+    def test_a_profile_without_the_signing_certificate_stops_the_signing(self):
+        result = self.sign(certificates=[b"older distribution"])
+        self.assert_nothing_signed(result, "the Apple Distribution certificate is not in the profile")
+        self.assertEqual(self.calls("codesign"), [])
+
+
+class MasCleanupTest(FakeTools):
+    def cleanup(self, **extra):
+        keychain = self.runner / "hail-mas-signing" / "signing.keychain-db"
+        keychain.parent.mkdir()
+        keychain.write_text("keychain")
+        (self.runner / "hail-mas-upload" / "private_keys").mkdir(parents=True)
+        return subprocess.run([str(RELEASE / "mas-cleanup.sh")], capture_output=True, text=True, env=self.env(**extra))
+
+    def test_the_files_are_removed_even_when_security_cannot_delete_the_keychain(self):
+        result = self.cleanup(FAKE_DELETE_FAILS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not delete", result.stderr)
+        self.assertFalse((self.runner / "hail-mas-signing").exists())
+        self.assertFalse((self.runner / "hail-mas-upload").exists())
+
+    def test_a_keychain_left_in_the_search_list_fails_the_cleanup(self):
+        keychain = self.runner / "hail-mas-signing" / "signing.keychain-db"
+        (self.fake / "search-list").write_text(f"{keychain}\n")
+        result = self.cleanup(FAKE_DELETE_FAILS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still in the search list", result.stderr)
+        self.assertFalse((self.runner / "hail-mas-upload").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "category": "public.app-category.business",
+    "macOS": {
+      "entitlements": "macos/Hail.mas.entitlements"
+    }
+  },
+  "plugins": {
+    "updater": null
+  }
+}

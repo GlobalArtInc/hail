@@ -1,0 +1,164 @@
+name: testflight
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.upload && format('TestFlight check {0}', github.sha)
+  || format('TestFlight upload {0}', github.event.workflow_run.head_sha || github.sha) }}
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight; off builds, signs and validates only
+        type: boolean
+        default: true
+      build_number_offset:
+        description: Added to the run number to make the build number; empty takes BUILD_NUMBER_OFFSET of the environment
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  decide:
+    name: decide
+    if: >-
+      github.repository == 'GlobalArtInc/hail' && (
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether the app changed since the last upload
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/release/release_tool.py testflight-plan --sha "$SHA" --event "$EVENT" --repo "$REPOSITORY" --run-id "$RUN_ID"
+
+  testflight:
+    name: build, sign and upload
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
+    runs-on: macos-latest
+    environment: testflight
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the commit from main
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/main
+          git checkout --quiet --detach "$SHA"
+      - name: Install toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: Version and build number
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          OFFSET_INPUT: ${{ inputs.build_number_offset }}
+          OFFSET_VARIABLE: ${{ vars.BUILD_NUMBER_OFFSET }}
+        run: |
+          version="$(python3 scripts/release/release_tool.py mas-version)"
+          build="$(python3 scripts/release/release_tool.py build-number "$RUN_NUMBER" "${OFFSET_INPUT:-$OFFSET_VARIABLE}")"
+          echo "HAIL_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HAIL_BUILD=$build" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs" "$RUNNER_TEMP/dist"
+      - name: Build the app
+        run: scripts/release/build-mas.sh "$RUNNER_TEMP/hail" "$HAIL_BUILD"
+      - name: Sign and package
+        env:
+          MAS_APP_CERT_P12: ${{ secrets.MAS_APP_CERT_P12 }}
+          MAS_INSTALLER_CERT_P12: ${{ secrets.MAS_INSTALLER_CERT_P12 }}
+          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}
+          MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: scripts/release/sign-mas.sh "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$HAIL_VERSION"
+      - name: Verify
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          scripts/release/verify-mas.sh "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_mas.pkg" \
+            "$HAIL_VERSION" "$HAIL_BUILD" 2>&1 | tee "$RUNNER_TEMP/logs/verify.log"
+      - name: Validate and upload
+        id: upload
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_APP_ID: ${{ vars.APPLE_APP_ID }}
+          APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID }}
+          UPLOAD: ${{ github.event_name == 'workflow_run' || inputs.upload }}
+        run: |
+          pkg="$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_mas.pkg"
+          if [ "$UPLOAD" = true ]; then
+            scripts/release/upload-testflight.sh "$pkg" "$HAIL_VERSION" "$HAIL_BUILD" "$RUNNER_TEMP/logs"
+          else
+            scripts/release/upload-testflight.sh --dry-run "$pkg" "$HAIL_VERSION" "$HAIL_BUILD" "$RUNNER_TEMP/logs"
+          fi
+      - name: Remove the signing material
+        if: always()
+        run: scripts/release/mas-cleanup.sh
+      - name: Summary
+        if: always()
+        env:
+          UPLOAD: ${{ github.event_name == 'workflow_run' || inputs.upload }}
+          OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          {
+            echo "| Version | Build | Upload | Result |"
+            echo "|---|---|---|---|"
+            echo "| ${HAIL_VERSION:-unknown} | ${HAIL_BUILD:-unknown} | $UPLOAD | ${OUTCOME:-not run} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: testflight-logs
+          path: ${{ runner.temp }}/logs/
+          retention-days: 7
+          if-no-files-found: ignore

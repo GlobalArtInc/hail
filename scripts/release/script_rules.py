@@ -6,7 +6,7 @@ ENV_DUMP = re.compile(
     r"\bprintenv\b|\benv\b|\bdeclare\b|\btypeset\b|\bcompgen\b|\bps\b|\benviron\b|getenv|process\.env|\bENV\b"
     r"|\bexport\s*(?:-p\b|$|[;&|)])|(?:^|[;&|(]|\bthen|\bdo|\belse)\s*set\s*(?:$|[;&|)])"
 )
-DECODE = re.compile(r"release_tool\.py\"?\s+decode-secret\s+([A-Z0-9_]+)\s+(\S+)")
+DECODE = re.compile(r"release_tool\.py\"?\s+(?:decode-secret\s+([A-Z0-9_]+)|decode-api-key)\s+(\S+)")
 DECODED_PLACE = re.compile(r"\$(?:work|dir)/[A-Za-z0-9_.-]+")
 CONTENT_READER = re.compile(
     r"\b(?:cat|tee|base64|xxd|od|hexdump|openssl|strings|head|tail|less|more|dd|grep|sed|awk|cut|tr"
@@ -74,6 +74,72 @@ REQUIRED = {
             'python3 "$here/release_tool.py" minisign-files "$archive.sig" "$work"',
             'minisign -V -q -p "$work/updater.pub" -x "$work/updater.minisig" -m "$archive"',
             'python3 "$here/release_tool.py" manifest --version "$version" --signature "$archive.sig" \\',
+        ),
+    ),
+    "build-mas.sh": (
+        None,
+        (
+            "printf '{\"bundle\":{\"macOS\":{\"bundleVersion\":\"%s\"}}}\\n' \"$build\" > \"$work/build.json\"",
+            '(cd "$root/apps/desktop" && pnpm tauri build --ci --no-sign --bundles app --target "$target" --features mas \\',
+            '  --config "$tauri_dir/tauri.mas.conf.json" --config "$work/build.json")',
+        ),
+    ),
+    "sign-mas.sh": (
+        None,
+        (
+            f'{REFUSE_PREVIEW} "$app"',
+            '    security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2',
+            'mkdir -m 700 "$dir"',
+            "trap cleanup EXIT",
+            '  curl -fsSL --proto \'=https\' --tlsv1.2 --retry 3 -o "$certificate" "$url"',
+            '  printf \'%s  %s\\n\' "${entry##* }" "$certificate" | shasum -a 256 -c -',
+            '  echo "::add-mask::$password"',
+            "security create-keychain -p \"$password\" \"$keychain\"",
+            "if read_search_list | grep -qxF \"$keychain\"; then",
+            'security import "$dir/app.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/codesign',
+            'security import "$dir/installer.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/productbuild',
+            "unset password",
+            'python3 "$here/release_tool.py" profile-certificate "$dir/profile.plist" "${signer%% *}" \\',
+            'cp "$profile" "$app/Contents/embedded.provisionprofile"',
+            'chmod 644 "$app/Contents/embedded.provisionprofile"',
+            '  codesign --force --options runtime --timestamp --entitlements "$dir/helper.entitlements" \\',
+            'codesign --force --options runtime --timestamp --entitlements "$dir/app.entitlements" \\',
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            'python3 "$here/release_tool.py" same-plist "$dir/app.entitlements" "$dir/signed.plist"',
+            'productbuild --component "$app" /Applications --timestamp --keychain "$keychain" \\',
+            'pkgutil --check-signature "$dir/Hail.pkg"',
+        ),
+    ),
+    "verify-mas.sh": (
+        None,
+        (
+            f'{REFUSE_PREVIEW} "$app"',
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            'lipo -archs "$main" > "$work/archs.txt"',
+            'python3 "$here/release_tool.py" mas-verify "$work" "$app" --team-id "$APPLE_TEAM_ID" --version "$version" --build "$build"',
+            'pkgutil --check-signature "$pkg" > "$work/pkg-signature.txt"',
+        ),
+    ),
+    "upload-testflight.sh": (
+        None,
+        (
+            'mkdir -m 700 "$dir"',
+            "trap 'rm -rf \"$dir\"' EXIT",
+            "umask 077",
+            "altool validate --validate-app -f \"$pkg\" -t macos",
+        ),
+    ),
+    "upload-testflight.sh dry-run": (
+        "dry-run",
+        ('    echo "upload-testflight: dry run, $(basename "$pkg") validated and not uploaded"',),
+    ),
+    "mas-cleanup.sh": (
+        None,
+        (
+            'if [ -e "$keychain" ]; then',
+            '  security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
+            'rm -rf "$signing" "$upload"',
+            'if security list-keychains -d user | grep -qF "$keychain"; then',
         ),
     ),
     "signing-cleanup.sh": (

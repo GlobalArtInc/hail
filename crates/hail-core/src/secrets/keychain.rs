@@ -15,8 +15,9 @@ use core_foundation_sys::string::CFStringRef;
 use hail_proto::Secret;
 use security_framework_sys::access_control::kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
 use security_framework_sys::item::{
-    kSecAttrAccount, kSecAttrService, kSecAttrSynchronizable, kSecClass, kSecClassGenericPassword,
-    kSecMatchLimit, kSecReturnData, kSecUseDataProtectionKeychain, kSecValueData,
+    kSecAttrAccessGroup, kSecAttrAccount, kSecAttrService, kSecAttrSynchronizable, kSecClass,
+    kSecClassGenericPassword, kSecMatchLimit, kSecReturnData, kSecUseDataProtectionKeychain,
+    kSecValueData,
 };
 use security_framework_sys::keychain_item::{
     SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate,
@@ -25,6 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::SERVICE;
 use super::account::Account;
+use super::entitlement::own_access_group;
 use super::open::{Backend, Probed};
 use super::text::into_secret;
 use crate::auth::{SecretKey, SecretStore, SecretStoreError, StoreUnavailable};
@@ -59,6 +61,7 @@ pub(crate) enum Location {
 pub(crate) struct KeychainStore {
     service: String,
     location: Location,
+    group: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +85,11 @@ pub(crate) fn login() -> Arc<dyn SecretStore> {
 }
 
 fn data_protection_store() -> KeychainStore {
-    KeychainStore::new(SERVICE, Location::DataProtection)
+    data_protection_store_in(own_access_group)
+}
+
+fn data_protection_store_in(group: impl FnOnce() -> Option<String>) -> KeychainStore {
+    KeychainStore::new(SERVICE, Location::DataProtection).in_group(group())
 }
 
 fn login_store() -> KeychainStore {
@@ -94,7 +101,12 @@ impl KeychainStore {
         KeychainStore {
             service: service.to_owned(),
             location,
+            group: None,
         }
+    }
+
+    fn in_group(self, group: Option<String>) -> KeychainStore {
+        KeychainStore { group, ..self }
     }
 
     fn probe(&self) -> Result<(), SecretStoreError> {
@@ -128,8 +140,20 @@ impl KeychainStore {
                 CFBoolean::from(matches!(self.location, Location::DataProtection)).into_CFType(),
             ),
         ];
+        pairs.extend(self.access_group());
         pairs.extend(self.file_location(usage));
         pairs
+    }
+
+    fn access_group(&self) -> Option<(CFString, CFType)> {
+        if !matches!(self.location, Location::DataProtection) {
+            return None;
+        }
+        let group = self.group.as_deref()?;
+        Some((
+            constant(unsafe { kSecAttrAccessGroup }),
+            CFString::new(group).into_CFType(),
+        ))
     }
 
     #[cfg(not(test))]
@@ -295,3 +319,7 @@ impl Drop for WipedData {
 #[cfg(test)]
 #[path = "keychain_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keychain_group_tests.rs"]
+mod group_tests;

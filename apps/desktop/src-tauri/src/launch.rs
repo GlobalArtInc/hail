@@ -25,10 +25,16 @@ const PLATFORM: Platform = Platform::Linux;
 
 pub type StoreChoice = fn() -> Result<SecretStoreChoice, UnknownSecretStore>;
 
-#[cfg(not(feature = "preview-keychain"))]
+#[cfg(all(feature = "mas", feature = "preview-keychain"))]
+compile_error!("a store build (mas) never keeps secrets in the login keychain (preview-keychain)");
+
+#[cfg(feature = "mas")]
+const SYSTEM_STORE_CHOICE: StoreChoice = store_build_choice;
+
+#[cfg(all(not(feature = "mas"), not(feature = "preview-keychain")))]
 const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
 
-#[cfg(feature = "preview-keychain")]
+#[cfg(all(not(feature = "mas"), feature = "preview-keychain"))]
 const SYSTEM_STORE_CHOICE: StoreChoice = SecretStoreChoice::from_env_preferring_login_keychain;
 
 #[derive(Debug)]
@@ -69,6 +75,11 @@ pub fn auth_config() -> AuthConfig {
         },
         browser_timeout: BROWSER_TIMEOUT,
     }
+}
+
+#[cfg(feature = "mas")]
+fn store_build_choice() -> Result<SecretStoreChoice, UnknownSecretStore> {
+    Ok(SecretStoreChoice::Auto)
 }
 
 impl Launcher {

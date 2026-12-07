@@ -18,6 +18,8 @@ name = "hail-desktop"
 path = "src/main.rs"
 
 [features]
+default = []
+mas = []
 preview-keychain = []
 
 [build-dependencies]

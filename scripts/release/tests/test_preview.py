@@ -85,6 +85,8 @@ class BuildKindTest(unittest.TestCase):
             ("verify.sh", "release", self.app, out / "a.dmg", out / "a.pkg"),
             ("notarize.sh", self.app),
             ("updater.sh", self.app, out, "0.0.1", "https://example.com"),
+            ("sign-mas.sh", self.app, out, "0.0.1"),
+            ("verify-mas.sh", self.app, out / "a.pkg", "0.0.1", "1"),
         ):
             with self.subTest(script=args[0]):
                 command = [str(HERE / args[0]), *map(str, args[1:])]
@@ -149,7 +151,7 @@ class BuildAppTest(unittest.TestCase):
 class PreviewRulesTest(unittest.TestCase):
     def test_the_committed_configuration_keeps_the_feature_off(self):
         self.assertEqual(preview.cargo_feature_problems(CARGO), [])
-        self.assertIn("\n[features]\npreview-keychain = []\n", CARGO)
+        self.assertIn("\n[features]\ndefault = []\nmas = []\npreview-keychain = []\n\n", CARGO)
         self.assertEqual(preview.tauri_conf_problems(artifacts.TAURI_CONF.read_text()), [])
 
     def test_turning_the_feature_on_is_caught(self):
@@ -173,7 +175,15 @@ class PreviewRulesTest(unittest.TestCase):
             self.assertTrue(workflow_rules.problems(workflow, SCRIPTS))
 
     def test_dropping_a_preview_refusal_is_caught(self):
-        for script in ("sign-app.sh", "installers.sh", "verify.sh", "notarize.sh", "updater.sh"):
+        for script in (
+            "sign-app.sh",
+            "installers.sh",
+            "verify.sh",
+            "notarize.sh",
+            "updater.sh",
+            "sign-mas.sh",
+            "verify-mas.sh",
+        ):
             with self.subTest(script=script):
                 body = SCRIPTS[script]
                 lines = [line for line in body.splitlines(keepends=True) if "refuse-preview" in line]

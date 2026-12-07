@@ -9,7 +9,16 @@ const CHILD_ENV: &str = "HAIL_TEST_DESKTOP_STORE_CASE";
 
 type Case = (Option<&'static str>, Option<SecretStoreChoice>);
 
-#[cfg(feature = "preview-keychain")]
+#[cfg(feature = "mas")]
+const CASES: [Case; 5] = [
+    (None, Some(SecretStoreChoice::Auto)),
+    (Some("auto"), Some(SecretStoreChoice::Auto)),
+    (Some("memory"), Some(SecretStoreChoice::Auto)),
+    (Some("login-keychain"), Some(SecretStoreChoice::Auto)),
+    (Some("bogus"), Some(SecretStoreChoice::Auto)),
+];
+
+#[cfg(all(not(feature = "mas"), feature = "preview-keychain"))]
 const CASES: [Case; 5] = [
     (None, Some(SecretStoreChoice::LoginKeychain)),
     (Some("auto"), Some(SecretStoreChoice::Auto)),
@@ -21,7 +30,11 @@ const CASES: [Case; 5] = [
     (Some("bogus"), None),
 ];
 
-#[cfg(all(not(feature = "preview-keychain"), debug_assertions))]
+#[cfg(all(
+    not(feature = "mas"),
+    not(feature = "preview-keychain"),
+    debug_assertions
+))]
 const CASES: [Case; 5] = [
     (None, Some(SecretStoreChoice::Auto)),
     (Some("auto"), Some(SecretStoreChoice::Auto)),
@@ -33,7 +46,11 @@ const CASES: [Case; 5] = [
     (Some("bogus"), None),
 ];
 
-#[cfg(all(not(feature = "preview-keychain"), not(debug_assertions)))]
+#[cfg(all(
+    not(feature = "mas"),
+    not(feature = "preview-keychain"),
+    not(debug_assertions)
+))]
 const CASES: [Case; 5] = [
     (None, Some(SecretStoreChoice::Auto)),
     (Some("auto"), Some(SecretStoreChoice::Auto)),
