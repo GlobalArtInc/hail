@@ -168,7 +168,9 @@ describe('summary of what the core reports', () => {
     expect(screen.getByText('192.0.2.24')).toBeInTheDocument();
     expect(screen.getByText('203.0.113.50')).toBeInTheDocument();
     expect(screen.getByText('Registered over TLS, renews in 9 min')).toBeInTheDocument();
-    expect(screen.getByText('Lab line')).toBeInTheDocument();
+    expect(screen.getByText('Lab line').nextElementSibling).toHaveTextContent(
+      /^Registration failed$/,
+    );
     expect(screen.queryByText('Not reported')).not.toBeInTheDocument();
   });
 });
@@ -229,6 +231,16 @@ describe('call figures', () => {
     expect(screen.queryByText('Not reported')).not.toBeInTheDocument();
   });
 
+  it('takes the figures of the focused call, not of another call', () => {
+    open(
+      stageOne(talking(), {
+        reported: { 'call-other': EVERYTHING, [CALL_ID]: { ...NOTHING, codec: 'G722' } },
+      }),
+    );
+    expect(screen.getByText('G722')).toBeInTheDocument();
+    expect(screen.queryByText('PCMA')).not.toBeInTheDocument();
+  });
+
   it('follows the figures when they arrive later', () => {
     const backend = open(stageOne(talking(), { reported: { [CALL_ID]: NOTHING } }));
     expect(screen.queryByText('PCMA')).not.toBeInTheDocument();
@@ -272,16 +284,15 @@ describe('export', () => {
     expect(screen.queryByText(/left out/)).not.toBeInTheDocument();
   });
 
-  it('notes truncated logs and never shows a directory', () => {
-    const exported: DiagnosticsExport = {
-      fileName: '/Users/ana/private/hail-diagnostics.tar',
-      bytes: 2048,
-      logsTruncated: true,
-    };
+  it.each([
+    '/Users/ana/private/hail-diagnostics.tar',
+    'C:\\Users\\ana\\private\\hail-diagnostics.tar',
+  ])('notes truncated logs and never shows a directory of %s', (fileName) => {
+    const exported: DiagnosticsExport = { fileName, bytes: 2048, logsTruncated: true };
     open(stageOne({}, { exportStatus: 'saved', lastExport: exported }));
     expect(screen.getByText('Saved hail-diagnostics.tar (2 kB).')).toBeInTheDocument();
     expect(screen.getByText('Older log lines did not fit and were left out.')).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent('/Users');
+    expect(document.body).not.toHaveTextContent('Users');
     expect(document.body).not.toHaveTextContent('private');
   });
 
@@ -354,6 +365,9 @@ describe('mock mode', () => {
     render(<App backend={new MockBackend('diag-good')} showDevTools={false} />);
     expect(screen.getByText('Opus')).toBeInTheDocument();
     expect(screen.queryByText('No statistics yet')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: 'Packet loss and jitter over the last minute' }),
+    ).toBeInTheDocument();
     await user.click(exportButton());
     expect(screen.getByText(/^Saved hail-diagnostics-.*\.tar \(/)).toBeInTheDocument();
   });
