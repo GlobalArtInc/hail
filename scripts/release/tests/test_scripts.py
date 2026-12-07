@@ -96,6 +96,9 @@ class ScriptRulesTest(unittest.TestCase):
             ("sign-mas.sh", "unset password\n", ""),
             ("sign-mas.sh", '    security delete-keychain "$keychain" || echo', "    true || echo"),
             ("sign-mas.sh", "/Applications --timestamp --keychain", "/Applications --keychain"),
+            ("sign-mas.sh", ' = true ] && [ "${RUNNER_ENVIRONMENT', ' = true ] || [ "${RUNNER_ENVIRONMENT'),
+            ("sign-mas.sh", '  security list-keychains -d user -s "$keychain" ', '  true '),
+            ("sign-mas.sh", '    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""\n', ""),
         ):
             with self.subTest(script=script, old=old):
                 self.assertTrue(
