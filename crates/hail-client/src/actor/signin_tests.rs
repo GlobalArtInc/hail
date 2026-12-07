@@ -1,10 +1,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use hail_core::auth::{
     ChallengeProgress, SecretKey, SecretKind, SecretStore, SecretStoreError, Session,
@@ -27,6 +28,7 @@ use crate::wire::ServerWire;
 pub(super) struct Fake {
     pub(super) issuer: String,
     pub(super) revokes: AtomicUsize,
+    pub(super) ended: AtomicBool,
 }
 
 async fn document(State(fake): State<Arc<Fake>>) -> axum::Json<Value> {
@@ -51,7 +53,14 @@ async fn challenge() -> axum::Json<Value> {
     axum::Json(json!({ "status": "code", "authorization_code": "code-1" }))
 }
 
-async fn token() -> axum::Json<Value> {
+async fn token(State(fake): State<Arc<Fake>>, body: String) -> Response {
+    if fake.ended.load(Ordering::SeqCst) && body.contains("grant_type=refresh_token") {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "error": "invalid_grant" })),
+        )
+            .into_response();
+    }
     axum::Json(json!({
         "access_token": "access-1",
         "token_type": "Bearer",
@@ -59,6 +68,15 @@ async fn token() -> axum::Json<Value> {
         "refresh_token": "refresh-abandoned",
         "device_id": "device-1"
     }))
+    .into_response()
+}
+
+async fn profile(State(fake): State<Arc<Fake>>) -> StatusCode {
+    if fake.ended.load(Ordering::SeqCst) {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::NOT_FOUND
+    }
 }
 
 async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
@@ -73,12 +91,14 @@ pub(super) async fn serve() -> Arc<Fake> {
     let fake = Arc::new(Fake {
         issuer: format!("http://{}", listener.local_addr().unwrap()),
         revokes: AtomicUsize::new(0),
+        ended: AtomicBool::new(false),
     });
     let app = Router::new()
         .route("/.well-known/hail", get(document))
         .route("/oauth/challenge", post(challenge))
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke))
+        .route("/api/v1/me/profile", get(profile))
         .with_state(Arc::clone(&fake));
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
