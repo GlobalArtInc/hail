@@ -44,11 +44,15 @@ const CODES: readonly BackendErrorCode[] = [
 
 function backendWithError(code: BackendErrorCode): HailBackend {
   const snapshot = { ...emptySnapshot(), error: { code, detail: null } };
+  const real = new TauriBackend('main');
   return {
     kind: 'tauri',
-    actions: new TauriBackend('main').actions,
+    actions: real.actions,
     dev: null,
     getSnapshot: () => snapshot,
+    historyPage: (query) => real.historyPage(query),
+    deleteHistoryEntry: (id) => real.deleteHistoryEntry(id),
+    searchDirectory: (query) => real.searchDirectory(query),
     subscribe: () => () => undefined,
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),

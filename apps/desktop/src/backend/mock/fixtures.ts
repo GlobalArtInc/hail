@@ -221,6 +221,15 @@ export const HISTORY: readonly HistoryEntry[] = [
     at(YESTERDAY, 15, 44),
     0,
   ),
+  entry(
+    'h8',
+    'incoming',
+    'rejected',
+    unknownParty('+1 555 0142'),
+    SALES_LINE_ID,
+    at(YESTERDAY, 11, 10),
+    0,
+  ),
 ];
 
 export const AUDIO: AudioState = {

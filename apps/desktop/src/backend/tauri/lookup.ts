@@ -1,6 +1,6 @@
 import type {
   CallOutcome,
-  Contact,
+  DirectoryEntry,
   DirectorySearchResult,
   DirectoryWaitStatus,
   HistoryEntry,
@@ -93,7 +93,7 @@ function outcome(entry: WireHistoryEntry): CallOutcome {
     case 'missed':
       return 'missed';
     case 'rejected':
-      return 'no-answer';
+      return 'rejected';
     case 'outgoing':
       return entry.connected ? 'answered' : 'no-answer';
   }
@@ -120,7 +120,7 @@ export function newMissedCount(entries: readonly WireHistoryEntry[], seenUntilMs
     .length;
 }
 
-function toContact(entry: WireDirectoryEntry): Contact {
+function toDirectoryEntry(entry: WireDirectoryEntry): DirectoryEntry {
   return {
     id: entry.id,
     name: entry.name,
@@ -132,6 +132,8 @@ function toContact(entry: WireDirectoryEntry): Contact {
     shared: true,
     personal: false,
     favourite: false,
+    extensions: entry.extensions,
+    source: entry.source,
   };
 }
 
@@ -140,7 +142,7 @@ export function toDirectoryResult(result: WireDirectoryResult): DirectorySearchR
     case 'ok':
       return {
         status: 'ok',
-        contacts: result.entries.map(toContact),
+        contacts: result.entries.map(toDirectoryEntry),
         nextCursor: result.nextCursor,
       };
     case 'superseded':

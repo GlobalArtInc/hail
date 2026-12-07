@@ -108,7 +108,7 @@ describe('compact layout', () => {
       screen.getByRole('searchbox', { name: 'Search people and numbers' }),
       'priya n',
     );
-    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    const listbox = await screen.findByRole('listbox', { name: 'Directory' });
     expect(within(listbox).getAllByRole('option')).toHaveLength(1);
     const dnd = screen.getByRole('button', { name: 'Do Not Disturb' });
     await user.click(dnd);
@@ -271,16 +271,18 @@ describe('secondary screens', () => {
 
   it('shows an empty directory error with a retry', async () => {
     const user = userEvent.setup();
-    const backend = renderApp('directory-error', '#/directory');
-    expect(screen.getByText("Couldn't search the directory")).toBeInTheDocument();
+    renderApp('directory-error', '#/directory');
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'pr');
+    const title = { name: "The directory can't be reached" };
+    expect(await screen.findByRole('heading', title)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(backend.getSnapshot().directoryStatus).toBe('loading');
+    expect(await screen.findByRole('heading', title)).toBeInTheDocument();
   });
 
   it('filters recents to missed calls and confirms before clearing history', async () => {
     const user = userEvent.setup();
     const backend = renderApp('ready', '#/recents');
-    await user.click(screen.getByRole('radio', { name: 'Missed' }));
+    await user.click(await screen.findByRole('radio', { name: 'Missed' }));
     expect(screen.queryByText('Priya Nair')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear history…' }));
     expect(backend.getSnapshot().history.length).toBeGreaterThan(0);

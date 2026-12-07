@@ -1,11 +1,22 @@
 import { useEffect, useState } from 'react';
-import { useActions, useSnapshot } from '../../backend/react';
+import { useActions, useBackend, useSnapshot } from '../../backend/react';
 import type { HistoryEntry } from '../../backend/types';
-import { Button, EmptyState, Icon, IconButton, Segmented, Sheet } from '../../design';
-import { formatClock, formatDuration } from '../../i18n';
+import {
+  Banner,
+  Button,
+  EmptyState,
+  Segmented,
+  SearchField,
+  Sheet,
+  SkeletonList,
+} from '../../design';
 import { useLocale, useT } from '../../i18n/react';
 import { hrefFor } from '../../router/route';
 import { MainFrame } from '../../shell/MainFrame';
+import { HistoryRow } from '../lookup/HistoryRow';
+import { MAX_QUERY_CHARS, QUERY_DEBOUNCE_MS, normaliseQuery } from '../lookup/query';
+import { useDebounced } from '../lookup/useDebounced';
+import { useHistoryList } from '../lookup/useHistoryList';
 import { useCallTarget } from './useCallTarget';
 
 type RecentsFilter = 'all' | 'missed';
@@ -23,39 +34,43 @@ function startOfDay(ms: number): number {
 }
 
 function groupByDay(entries: readonly HistoryEntry[]): readonly DayGroup[] {
-  const groups = new Map<number, HistoryEntry[]>();
+  const groups: DayGroup[] = [];
   for (const entry of entries) {
     const key = startOfDay(entry.startedAtMs);
-    groups.set(key, [...(groups.get(key) ?? []), entry]);
+    const last = groups[groups.length - 1];
+    if (last?.key === key) {
+      groups[groups.length - 1] = { key, entries: [...last.entries, entry] };
+    } else {
+      groups.push({ key, entries: [entry] });
+    }
   }
-  return [...groups.entries()]
-    .sort(([left], [right]) => right - left)
-    .map(([key, list]) => ({
-      key,
-      entries: [...list].sort((left, right) => right.startedAtMs - left.startedAtMs),
-    }));
+  return groups;
 }
 
 export function Recents() {
   const t = useT();
   const locale = useLocale();
+  const backend = useBackend();
   const snapshot = useSnapshot();
   const actions = useActions();
   const target = useCallTarget();
   const [filter, setFilter] = useState<RecentsFilter>('all');
   const [confirming, setConfirming] = useState(false);
+  const [typed, setTyped] = useState('');
 
-  useEffect(
-    () => () => {
+  const query = normaliseQuery(useDebounced(typed, QUERY_DEBOUNCE_MS));
+  const list = useHistoryList(backend, query === '' ? null : query, snapshot.history);
+  const { view } = list;
+
+  const unseen = snapshot.newMissedCount;
+  useEffect(() => {
+    if (unseen > 0) {
       actions.markHistorySeen();
-    },
-    [actions],
-  );
+    }
+  }, [unseen, actions]);
 
   const visible =
-    filter === 'missed'
-      ? snapshot.history.filter((entry) => entry.outcome === 'missed')
-      : snapshot.history;
+    filter === 'missed' ? view.entries.filter((entry) => entry.outcome === 'missed') : view.entries;
   const groups = groupByDay(visible);
   const today = startOfDay(snapshot.nowMs);
 
@@ -69,9 +84,43 @@ export function Recents() {
     return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(key);
   };
 
-  return (
-    <MainFrame route="recents" title={t('app.nav.recents')}>
-      {snapshot.history.length === 0 ? (
+  const search = (
+    <SearchField
+      compact
+      label={t('app.recents.search')}
+      value={typed}
+      maxLength={MAX_QUERY_CHARS}
+      autoComplete="off"
+      spellCheck={false}
+      onChange={(event) => {
+        setTyped(event.target.value);
+      }}
+    />
+  );
+
+  const accountLabel = (accountId: string): string =>
+    snapshot.accounts.find((account) => account.id === accountId)?.label ?? '';
+
+  let content;
+  if (view.problem === 'load' && view.entries.length === 0) {
+    content = (
+      <EmptyState
+        error
+        icon="circle-alert"
+        title={t('app.recents.error.title')}
+        body={t('app.recents.error.body')}
+        actions={
+          <Button variant="primary" onClick={list.retry}>
+            {t('app.retry')}
+          </Button>
+        }
+      />
+    );
+  } else if (!view.loaded && view.entries.length === 0) {
+    content = <SkeletonList label={t('app.recents.loading')} />;
+  } else if (view.entries.length === 0) {
+    content =
+      query === '' ? (
         <EmptyState
           icon="clock"
           title={t('app.recents.empty.title')}
@@ -83,62 +132,112 @@ export function Recents() {
           }
         />
       ) : (
-        <>
-          <div className="seg-bar">
-            <Segmented
-              label={t('app.recents.filter')}
-              name="recents-filter"
-              value={filter}
-              options={[
-                { value: 'all', label: t('app.recents.all') },
-                { value: 'missed', label: t('app.recents.missed') },
-              ]}
-              onChange={(value) => {
-                setFilter(value === 'missed' ? 'missed' : 'all');
-              }}
+        <EmptyState
+          icon="search"
+          title={t('app.recents.search.empty.title', { query })}
+          body={t('app.recents.search.empty.body')}
+        />
+      );
+  } else {
+    content = (
+      <>
+        <div className="seg-bar">
+          <Segmented
+            label={t('app.recents.filter')}
+            name="recents-filter"
+            value={filter}
+            options={[
+              { value: 'all', label: t('app.recents.all') },
+              { value: 'missed', label: t('app.recents.missed') },
+            ]}
+            onChange={(value) => {
+              setFilter(value === 'missed' ? 'missed' : 'all');
+            }}
+          />
+          <span className="spacer" />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setConfirming(true);
+            }}
+          >
+            {t('app.recents.clear')}
+          </Button>
+        </div>
+        {view.problem === 'delete' ? (
+          <div className="dir-problem">
+            <Banner
+              tone="warning"
+              icon="circle-alert"
+              role="alert"
+              title={t('app.recents.delete.failed')}
+              actions={
+                <Button size="sm" onClick={list.dismiss}>
+                  {t('error.dismiss')}
+                </Button>
+              }
             />
-            <span className="spacer" />
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setConfirming(true);
-              }}
-            >
-              {t('app.recents.clear')}
+          </div>
+        ) : null}
+        {groups.length === 0 && view.nextCursor === null ? (
+          <EmptyState
+            icon="clock"
+            title={t('app.recents.empty.title')}
+            body={t('app.recents.empty.body')}
+          />
+        ) : (
+          groups.map((group) => (
+            <section key={group.key}>
+              <p className="day">{dayLabel(group.key)}</p>
+              <ul>
+                {group.entries.map((entry) => (
+                  <HistoryRow
+                    key={entry.id}
+                    entry={entry}
+                    accountLabel={accountLabel(entry.accountId)}
+                    callable={target.callable}
+                    onCall={() => {
+                      target.call(entry.party);
+                    }}
+                    onRemove={() => {
+                      list.remove(entry.id);
+                    }}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))
+        )}
+        {view.problem === 'more' || view.problem === 'load' ? (
+          <div className="dir-problem">
+            <Banner
+              tone="warning"
+              icon="circle-alert"
+              role="alert"
+              title={t('app.recents.error.title')}
+              actions={
+                <Button size="sm" onClick={list.retry}>
+                  {t('app.retry')}
+                </Button>
+              }
+            />
+          </div>
+        ) : null}
+        {view.nextCursor !== null && view.problem === null ? (
+          <div className="dir-more">
+            <Button size="sm" busy={view.loading} onClick={list.more}>
+              {t('app.recents.more')}
             </Button>
           </div>
-          {groups.length === 0 ? (
-            <EmptyState
-              icon="clock"
-              title={t('app.recents.empty.title')}
-              body={t('app.recents.empty.body')}
-            />
-          ) : (
-            groups.map((group) => (
-              <section key={group.key}>
-                <p className="day">{dayLabel(group.key)}</p>
-                <ul>
-                  {group.entries.map((entry) => (
-                    <RecentRow
-                      key={entry.id}
-                      entry={entry}
-                      accountLabel={
-                        snapshot.accounts.find((account) => account.id === entry.accountId)
-                          ?.label ?? ''
-                      }
-                      callable={target.callable}
-                      onCall={() => {
-                        target.call(entry.party);
-                      }}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))
-          )}
-        </>
-      )}
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <MainFrame route="recents" title={t('app.nav.recents')} toolbar={search}>
+      {content}
       {confirming ? (
         <Sheet
           role="alertdialog"
@@ -171,76 +270,5 @@ export function Recents() {
         />
       ) : null}
     </MainFrame>
-  );
-}
-
-interface RecentRowProps {
-  readonly entry: HistoryEntry;
-  readonly accountLabel: string;
-  readonly callable: boolean;
-  readonly onCall: () => void;
-}
-
-function RecentRow({ entry, accountLabel, callable, onCall }: RecentRowProps) {
-  const t = useT();
-  const locale = useLocale();
-  const missed = entry.outcome === 'missed';
-  const name = entry.party.name ?? entry.party.number;
-  const where =
-    entry.party.extension === null
-      ? entry.party.name === null
-        ? null
-        : entry.party.number
-      : t('app.directory.ext', { ext: entry.party.extension });
-  const outcome =
-    entry.outcome === 'missed'
-      ? t('app.recents.missed')
-      : entry.outcome === 'no-answer'
-        ? t('app.recents.no_answer')
-        : formatDuration(entry.durationSeconds, locale);
-  const directionLabel =
-    entry.outcome === 'missed'
-      ? t('app.recents.missed')
-      : entry.outcome === 'no-answer'
-        ? t('app.recents.no_answer')
-        : entry.direction === 'incoming'
-          ? t('app.recents.incoming')
-          : t('app.recents.outgoing');
-  return (
-    <li className={`rec${missed ? ' missed' : ''}`}>
-      <span className="dir">
-        <Icon
-          name={entry.direction === 'incoming' ? 'arrow-down-left' : 'arrow-up-right'}
-          size="sm"
-        />
-        <span className="visually-hidden">{directionLabel}</span>
-      </span>
-      <div>
-        <strong>{name}</strong>
-        <span>
-          {where === null ? '' : `${where} · `}
-          {accountLabel}
-        </span>
-      </div>
-      <span className="when">
-        {formatClock(entry.startedAtMs, locale)}
-        <br />
-        {outcome}
-      </span>
-      <div className="row row-tight">
-        <IconButton
-          icon="phone"
-          size="sm"
-          disabled={!callable}
-          label={
-            entry.party.name === null
-              ? t('app.call_number', { number: entry.party.number })
-              : t('app.call_person', { name: entry.party.name })
-          }
-          onClick={onCall}
-        />
-        <IconButton icon="info" size="sm" label={t('app.recents.info')} />
-      </div>
-    </li>
   );
 }

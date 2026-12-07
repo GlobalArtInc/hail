@@ -12,9 +12,11 @@ function renderApp(scenario: string, hash: string) {
 }
 
 describe('directory listbox', () => {
-  it('keeps the call button outside the option so it stays reachable', () => {
+  it('keeps the call button outside the option so it stays reachable', async () => {
+    const user = userEvent.setup();
     renderApp('ready', '#/directory');
-    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'sales');
+    const listbox = await screen.findByRole('listbox', { name: 'Directory' });
     const option = within(listbox).getAllByRole('option')[0];
     expect(option).toBeDefined();
     if (option === undefined) {
@@ -28,7 +30,8 @@ describe('directory listbox', () => {
     const user = userEvent.setup();
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const backend = renderApp('ready', '#/directory');
-    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'sales');
+    const listbox = await screen.findByRole('listbox', { name: 'Directory' });
     const options = within(listbox).getAllByRole('option');
     listbox.focus();
     await user.keyboard('{End}');

@@ -298,7 +298,22 @@ Implementation notes (D5-bridge):
   directory `cursor` 1 to 1024 bytes, `limit` an integer from 1 to 50 or null.
 - `TauriBackend` loads the first history page on every snapshot and new `history.rev`, keeps `newMissedCount`
   as the missed entries of that page that started after `seenUntilMs`, and maps a rejected call to the
-  outcome `no-answer` until the screens learn the wire kinds.
+  outcome `rejected`.
+
+Implementation notes (D5-screens):
+
+- The history and directory screens read through `HailBackend.historyPage`, `deleteHistoryEntry` and
+  `searchDirectory` (the snapshot's `history` only tells them to reload). The history screen marks the history
+  seen while it is open and `newMissedCount` is above zero. The search text is debounced for 250 ms in the
+  screen, trimmed, stripped of control characters and cut to 64 characters; the directory is searched from
+  2 characters (the server's prefix rule; an empty `q` costs O(N) per page); nothing of the text is logged or put
+  in the address.
+- `superseded` is dropped without a message. `rate_limited` and `unavailable` show a countdown from
+  `retryAfterSecs` and keep the field usable; the retry button waits for the countdown. A rejected command shows
+  the generic failure with a retry. Calling back from history uses `placeCall` with the first registered account;
+  in the Tauri backend that is `not-available` until D3.
+- Favourites and the voicemail badge stay out of the screens (no star button in the directory); the navigation
+  entries for them are untouched.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.

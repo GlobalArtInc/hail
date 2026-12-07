@@ -109,7 +109,7 @@ describe('history and directory wire', () => {
     };
     expect(shown('missed', false)).toEqual(['incoming', 'missed']);
     expect(shown('answered', true)).toEqual(['incoming', 'answered']);
-    expect(shown('rejected', false)).toEqual(['incoming', 'no-answer']);
+    expect(shown('rejected', false)).toEqual(['incoming', 'rejected']);
     expect(shown('outgoing', true)).toEqual(['outgoing', 'answered']);
     expect(shown('outgoing', false)).toEqual(['outgoing', 'no-answer']);
   });
@@ -223,6 +223,8 @@ describe('TauriBackend history and directory', () => {
           shared: true,
           personal: false,
           favourite: false,
+          extensions: ['201'],
+          source: 'https://hail.example.org',
         },
       ],
     });
