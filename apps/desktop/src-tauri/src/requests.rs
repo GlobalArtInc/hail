@@ -56,8 +56,8 @@ routes! {
     session_sign_out: [MAIN] limits::none;
     session_ack_revoked: [MAIN] limits::none;
     accounts_retry: [MAIN] limits::none;
-    manual_create: [MAIN] limits::none;
-    manual_update: [MAIN] limits::none;
+    manual_create: [MAIN] limits::manual;
+    manual_update: [MAIN] limits::manual_update;
     manual_delete: [MAIN] limits::none;
     call_dial: [MAIN] limits::target;
     call_answer: [MAIN, INCOMING] limits::none;
@@ -74,7 +74,7 @@ routes! {
     call_transfer_request_accept: [MAIN] limits::none;
     call_transfer_request_reject: [MAIN] limits::none;
     call_set_dnd: [MAIN] limits::none;
-    audio_select: [MAIN] limits::none;
+    audio_select: [MAIN] limits::device;
     diagnostics_set_trace: [MAIN] limits::none;
     diagnostics_export: [MAIN] limits::none;
     history_page: [MAIN] limits::none;

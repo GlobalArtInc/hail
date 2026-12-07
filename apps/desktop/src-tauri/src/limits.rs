@@ -3,6 +3,8 @@ use serde_json::Value;
 
 use crate::error::ErrorCode;
 
+pub use settings::{device, manual, manual_update};
+
 pub type Check = fn(&Value) -> Result<(), ErrorCode>;
 
 pub const MAX_DEPTH: usize = 3;
@@ -105,5 +107,6 @@ fn ensure(condition: bool) -> Result<(), ErrorCode> {
     }
 }
 
+mod settings;
 #[cfg(test)]
 mod tests;
