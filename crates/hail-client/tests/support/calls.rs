@@ -3,9 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
-use hail_client::engine::{
-    CallOp, CallView, EngineAccount, EngineSignal, TransferView, ViewPhase,
-};
+use hail_client::engine::{CallOp, CallView, EngineAccount, EngineSignal, TransferView, ViewPhase};
 use hail_client::wire::{
     AccountStatusWire, Applied, CallPhaseWire, CallWire, Message, Mirror, WireState,
 };
