@@ -1016,10 +1016,12 @@ Errors:
   error, and after 5 failed inputs; bound to client ID, PKCE challenge and, from stage 3, the DPoP key.
   Handled as a secret (`Secret` type, redacted in logs); the client discards it on cancel.
 - Labels and messages are localised by the server from `Accept-Language` (RFC 9110: weights, regions,
-  `*`; the best supported locale wins, otherwise `en`; a header over 1024 bytes is ignored). Stage 1
-  ships `en` and `ru`: flat JSON catalogs in `crates/hail-server/locales/`, embedded at build time, one
-  key per visible string with `{name}` placeholders; start-up fails when a locale lacks a key, has an
-  unknown one, or uses other placeholders than `en`. Localised responses carry `Content-Language` and
+  `*`; the best supported locale wins, otherwise `en`; a header over 1024 bytes is ignored; `sr`, `pt`
+  and `zh` select `sr-Latn`, `pt-BR` and `zh-CN` as described in `I18N.md`). The server ships `en` and
+  eleven more languages: flat JSON catalogs in `crates/hail-server/locales/`, embedded at build time,
+  one key per visible string with `{name}` placeholders; start-up fails when `en` lacks a key or a
+  locale has an unknown one or uses other placeholders than `en`; a key a locale lacks shows the English
+  text. Localised responses carry `Content-Language` and
   `Vary: Accept-Language` and stay `Cache-Control: no-store`. A locked name and a wrong password get
   the same text. OAuth `error_description` values are for developers and stay English.
 
