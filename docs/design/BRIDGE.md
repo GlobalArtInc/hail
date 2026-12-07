@@ -242,6 +242,12 @@ Implementation notes (D4 bridge):
   detail. `AudioState` carries `available` and the choice of each role (`inputChoice`, `outputChoice`,
   `ringerChoice`: `"default"` or an id) next to the active device; `Account.manual` carries the details of a
   manual account (no password) for the edit form.
+- Open for the D4 screens: an edit that changes `domain` or `port` without a password keeps the stored one
+  (MANUAL-ACCOUNTS.md), so it would be sent to the new host; the edit form must ask for the password again
+  when the domain or port changes. A device whose id is literally `default` cannot be chosen, since the wire
+  reserves `"default"`. A `refused` that is not the deny policy (the 32 account limit, an unrestored session,
+  a delete) and the codes `not_found`, `unavailable`, `failed` have no precise `BackendErrorCode` yet. That a
+  device change applies mid-call is a manual check until the call runner (C16) is in main.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
