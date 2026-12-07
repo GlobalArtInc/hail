@@ -302,14 +302,22 @@ async fn mute_belongs_to_one_call() {
         .filter(|op| matches!(op, CallOp::Mute { .. }))
         .collect();
     assert_eq!(mutes, [muted.clone(), muted]);
-    phone.end(101, EndReason::RemoteHangup);
-    phone.wait(|state| state.calls.is_empty()).await;
     let next = phone.dial("202").await;
     phone.state(102, EngineCallState::Established);
-    phone
+    let state = phone
         .wait(|state| call(state, &next).is_some_and(|call| call.answered_at_ms.is_some()))
         .await;
-    assert!(!call(&phone.current().await, &next).unwrap().muted);
+    assert!(call(&state, &id).unwrap().muted);
+    assert!(!call(&state, &next).unwrap().muted);
+    phone.end(101, EndReason::RemoteHangup);
+    phone.end(102, EndReason::RemoteHangup);
+    phone.wait(|state| state.calls.is_empty()).await;
+    let last = phone.dial("203").await;
+    phone.state(103, EngineCallState::Established);
+    let state = phone
+        .wait(|state| call(state, &last).is_some_and(|call| call.answered_at_ms.is_some()))
+        .await;
+    assert!(!call(&state, &last).unwrap().muted);
     assert_eq!(
         phone
             .ops()

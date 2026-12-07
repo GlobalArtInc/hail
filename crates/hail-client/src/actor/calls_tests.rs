@@ -183,6 +183,7 @@ async fn the_record_of_a_call_from_a_revoked_or_replaced_session_is_dropped() {
     let current = Arc::downgrade(harness.actor.provisioning.as_ref().unwrap());
     record(&mut harness, 2, owner(&issuer, &earlier));
     let kept = record(&mut harness, 3, owner(&issuer, &current));
+    record(&mut harness, 0, Owner::Unknown);
     queued_work_done(&mut harness).await;
     assert_eq!(calls(&harness).await, [kept]);
     harness.stop().await;
