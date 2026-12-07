@@ -1,4 +1,5 @@
 import type { HistoryEntry } from '../../backend/types';
+import { displayNumber, partyTitle } from '../../backend/party';
 import { Icon, IconButton } from '../../design';
 import { formatClock, formatDuration } from '../../i18n';
 import type { TranslationKey } from '../../i18n';
@@ -36,12 +37,13 @@ export function HistoryRow({
 }: HistoryRowProps) {
   const t = useT();
   const locale = useLocale();
-  const name = entry.party.name ?? entry.party.number;
+  const number = displayNumber(entry.party.number);
+  const name = entry.party.name ?? number;
   const where =
     entry.party.extension === null
       ? entry.party.name === null
         ? null
-        : entry.party.number
+        : number
       : t('app.directory.ext', { ext: entry.party.extension });
   const kind = t(kindKey(entry));
   const outcome =
@@ -55,7 +57,7 @@ export function HistoryRow({
         />
         <span className="visually-hidden">{kind}</span>
       </span>
-      <div>
+      <div title={partyTitle(entry.party)}>
         <strong>{name}</strong>
         <span>{[where ?? '', accountLabel].filter((part) => part !== '').join(' · ')}</span>
         {unavailable ? <span>{t('app.keypad.reason.account_unavailable')}</span> : null}
@@ -72,7 +74,7 @@ export function HistoryRow({
           disabled={!callable}
           label={
             entry.party.name === null
-              ? t('app.call_number', { number: entry.party.number })
+              ? t('app.call_number', { number })
               : t('app.call_person', { name: entry.party.name })
           }
           onClick={onCall}

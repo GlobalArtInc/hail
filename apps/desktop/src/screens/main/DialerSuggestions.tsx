@@ -1,4 +1,5 @@
 import type { Contact, HistoryEntry, Party } from '../../backend/types';
+import { displayNumber, partyTitle } from '../../backend/party';
 import { Highlight, Icon, IconButton, ListRow } from '../../design';
 import { formatClock } from '../../i18n';
 import type { Locale } from '../../i18n';
@@ -47,7 +48,8 @@ export function SuggestionRow({
 }: SuggestionRowProps) {
   const t = useT();
   const { party, contact, entry } = suggestion;
-  const name = party.name ?? party.number;
+  const number = displayNumber(party.number);
+  const name = party.name ?? number;
   const subtitle =
     contact !== null ? (
       <>
@@ -69,6 +71,7 @@ export function SuggestionRow({
       avatar={party.name}
       title={contact === null ? name : <Highlight text={name} query={query} />}
       subtitle={subtitle}
+      hint={partyTitle(party)}
       tail={contact?.favourite === true ? <Icon name="star-filled" size="sm" /> : undefined}
       onSelect={onSelect}
       action={
@@ -79,7 +82,7 @@ export function SuggestionRow({
           disabled={!callable}
           label={
             party.name === null
-              ? t('app.call_number', { number: party.number })
+              ? t('app.call_number', { number })
               : t('app.call_person', { name: party.name })
           }
           onClick={onCall}

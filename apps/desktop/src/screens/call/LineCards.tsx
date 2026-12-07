@@ -1,8 +1,9 @@
 import { useActions, useSnapshot } from '../../backend/react';
+import { partyLabel, partyTitle } from '../../backend/party';
 import { Avatar, Icon } from '../../design';
 import { useLocale, useT } from '../../i18n/react';
 import { useCompact } from '../../shell/useCompact';
-import { isHeld, lineStatus, partyName } from './callText';
+import { isHeld, lineStatus } from './callText';
 
 export function LineCards() {
   const t = useT();
@@ -26,8 +27,8 @@ export function LineCards() {
               }}
             >
               <Avatar name={call.party.name} />
-              <div>
-                <strong>{partyName(call.party)}</strong>
+              <div title={partyTitle(call.party)}>
+                <strong>{partyLabel(call.party)}</strong>
                 <span className={isHeld(call) ? 'state-hold' : undefined}>
                   {lineStatus(call, t, locale)}
                 </span>

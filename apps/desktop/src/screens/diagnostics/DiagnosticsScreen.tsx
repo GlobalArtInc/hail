@@ -1,4 +1,5 @@
 import { useSnapshot } from '../../backend/react';
+import { partyLabel } from '../../backend/party';
 import { DevBanner, EmptyState, IconButton } from '../../design';
 import { useLocale, useT } from '../../i18n/react';
 import { useNavigate } from '../../router/route';
@@ -48,6 +49,7 @@ export function DiagnosticsScreen() {
         ) : (
           <CallSection
             call={live}
+            partyName={partyLabel(live.party)}
             accountLabel={account?.label ?? ''}
             stats={diagnostics.reported[live.id] ?? null}
             lossSeries={diagnostics.lossSeries}
