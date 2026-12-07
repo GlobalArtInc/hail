@@ -1109,6 +1109,7 @@ dependencies = [
  "hail-core",
  "hail-proto",
  "hail-sip",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror",
