@@ -12,9 +12,11 @@ function renderApp(scenario: string, hash: string) {
 }
 
 describe('directory listbox', () => {
-  it('keeps the call button outside the option so it stays reachable', () => {
+  it('keeps the call button outside the option so it stays reachable', async () => {
+    const user = userEvent.setup();
     renderApp('ready', '#/directory');
-    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'sales');
+    const listbox = await screen.findByRole('listbox', { name: 'Directory' });
     const option = within(listbox).getAllByRole('option')[0];
     expect(option).toBeDefined();
     if (option === undefined) {
@@ -24,11 +26,12 @@ describe('directory listbox', () => {
     expect(within(listbox).getAllByRole('button', { name: /^Call / }).length).toBeGreaterThan(0);
   });
 
-  it('jumps with Home and End, scrolls the active option into view and calls on Enter', async () => {
+  it('moves with the arrows, jumps with Home and End, scrolls the active option into view and calls on Enter', async () => {
     const user = userEvent.setup();
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const backend = renderApp('ready', '#/directory');
-    const listbox = screen.getByRole('listbox', { name: 'Directory' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'sales');
+    const listbox = await screen.findByRole('listbox', { name: 'Directory' });
     const options = within(listbox).getAllByRole('option');
     listbox.focus();
     await user.keyboard('{End}');
@@ -36,6 +39,13 @@ describe('directory listbox', () => {
     expect(listbox).toHaveAttribute('aria-activedescendant', options[options.length - 1]?.id);
     expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
     await user.keyboard('{Home}');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowDown}');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[0]).toHaveAttribute('aria-selected', 'false');
+    await user.keyboard('{ArrowUp}');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowUp}');
     expect(options[0]).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{Enter}');
     expect(backend.getSnapshot().calls).toHaveLength(1);

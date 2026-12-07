@@ -1,0 +1,17 @@
+.dir-results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.dir-results .dir-list {
+  flex: 1;
+}
+.dir-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3) var(--space-5);
+}
+.dir-problem {
+  padding: var(--space-3) var(--space-5);
+}

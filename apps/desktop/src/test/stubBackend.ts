@@ -70,6 +70,9 @@ export function stubBackend(
     subscribe: () => () => undefined,
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),
+    historyPage: () => Promise.resolve({ entries: [], nextCursor: null }),
+    deleteHistoryEntry: () => Promise.resolve(),
+    searchDirectory: () => Promise.resolve({ status: 'superseded' }),
     calls: (name) => spies.get(name)?.mock.calls ?? [],
   };
 }

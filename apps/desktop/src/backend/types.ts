@@ -16,7 +16,7 @@ export type TransportKind = 'auto' | 'udp' | 'tcp' | 'tls';
 export type EncryptionMode = 'off' | 'optional' | 'required';
 export type QualityLevel = 'good' | 'fair' | 'poor';
 export type CallDirection = 'incoming' | 'outgoing';
-export type CallOutcome = 'answered' | 'missed' | 'no-answer';
+export type CallOutcome = 'answered' | 'missed' | 'no-answer' | 'rejected';
 export type CallPhase = 'ringing' | 'talking' | 'held' | 'consult-waiting';
 export type DirectoryStatus = 'ready' | 'loading' | 'error';
 export type AudioPermission = 'granted' | 'denied';
@@ -127,9 +127,14 @@ export interface DirectoryQuery {
   readonly limit: number | null;
 }
 
+export interface DirectoryEntry extends Contact {
+  readonly extensions: readonly string[];
+  readonly source: string | null;
+}
+
 export interface DirectoryPageResult {
   readonly status: 'ok';
-  readonly contacts: readonly Contact[];
+  readonly contacts: readonly DirectoryEntry[];
   readonly nextCursor: string | null;
 }
 
@@ -449,6 +454,9 @@ export interface HailBackend {
   readonly actions: BackendActions;
   readonly dev: DevControls | null;
   getSnapshot(): AppSnapshot;
+  historyPage(query: HistoryPageQuery): Promise<HistoryPageResult>;
+  deleteHistoryEntry(id: string): Promise<void>;
+  searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult>;
   subscribe(listener: SnapshotListener): Unsubscribe;
   start(): Promise<void>;
   stop(): Promise<void>;

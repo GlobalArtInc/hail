@@ -7,7 +7,9 @@ import type {
   AppSnapshot,
   BackendActions,
   DevControls,
+  DirectorySearchResult,
   HailBackend,
+  HistoryPageResult,
   SignInState,
   SnapshotListener,
   Unsubscribe,
@@ -61,6 +63,18 @@ export class FakeBackend implements HailBackend {
 
   stop(): Promise<void> {
     return Promise.resolve();
+  }
+
+  historyPage(): Promise<HistoryPageResult> {
+    return Promise.resolve({ entries: [], nextCursor: null });
+  }
+
+  deleteHistoryEntry(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  searchDirectory(): Promise<DirectorySearchResult> {
+    return Promise.resolve({ status: 'superseded' });
   }
 
   private spy(name: string): Mock {

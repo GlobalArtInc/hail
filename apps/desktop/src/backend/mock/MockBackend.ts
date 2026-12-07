@@ -4,8 +4,12 @@ import type {
   BackendActions,
   Call,
   DevControls,
+  DirectoryQuery,
+  DirectorySearchResult,
   HailBackend,
   HistoryEntry,
+  HistoryPageQuery,
+  HistoryPageResult,
   Party,
   PersonalAccountDraft,
   SignInState,
@@ -13,6 +17,7 @@ import type {
   SnapshotListener,
   Unsubscribe,
 } from '../types';
+import { mockDirectoryPage, mockHistoryPage } from './lookup';
 import { deriveDiagnostics } from './diagnostics';
 import { selectAudio } from './audio';
 import { createPersonal, updatePersonal } from './personal';
@@ -65,6 +70,42 @@ export class MockBackend implements HailBackend {
 
   getSnapshot(): AppSnapshot {
     return this.snapshot;
+  }
+
+  historyPage(query: HistoryPageQuery): Promise<HistoryPageResult> {
+    try {
+      return Promise.resolve(mockHistoryPage(this.snapshot.history, query));
+    } catch {
+      return Promise.reject(new Error('invalid_argument'));
+    }
+  }
+
+  deleteHistoryEntry(id: string): Promise<void> {
+    if (!this.snapshot.history.some((entry) => entry.id === id)) {
+      return Promise.reject(new Error('not_found'));
+    }
+    this.commit({ history: this.snapshot.history.filter((entry) => entry.id !== id) });
+    return Promise.resolve();
+  }
+
+  searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult> {
+    const { network, directoryStatus, contacts } = this.snapshot;
+    if (network === 'offline' || directoryStatus === 'error') {
+      return Promise.resolve({ status: 'unavailable', retryAfterSecs: null });
+    }
+    try {
+      const page = mockDirectoryPage(contacts, query.text, query.cursor);
+      if (directoryStatus === 'loading') {
+        return new Promise((resolve) => {
+          this.schedule(() => {
+            resolve(page);
+          }, RESOLVE_MS);
+        });
+      }
+      return Promise.resolve(page);
+    } catch {
+      return Promise.reject(new Error('invalid_argument'));
+    }
   }
 
   subscribe(listener: SnapshotListener): Unsubscribe {

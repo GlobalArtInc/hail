@@ -64,7 +64,7 @@ export function Favourites() {
                   variant="success"
                   size="sm"
                   icon="phone"
-                  disabled={!target.callable}
+                  disabled={!target.callable()}
                   aria-label={t('app.call_person', { name: contact.name })}
                   onClick={() => {
                     target.call(partyFromContact(contact));
