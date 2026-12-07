@@ -32,11 +32,8 @@ function withoutSecrets(values: Values, fields: readonly ChallengeField[]): Valu
   return Object.fromEntries(Object.entries(values).filter(([name]) => keep.has(name)));
 }
 
-function answered(values: Values, fields: readonly ChallengeField[]): Values {
-  const names = new Set(fields.map((field) => field.name));
-  return Object.fromEntries(
-    Object.entries(values).filter(([name, value]) => names.has(name) && value !== ''),
-  );
+function answered(values: Values): Values {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
 
 function complete(values: Values, fields: readonly ChallengeField[]): boolean {
@@ -97,7 +94,7 @@ export function ChallengeForm({ signIn }: ChallengeFormProps) {
     if (blocked || !ready) {
       return;
     }
-    actions.submitChallenge(answered(values, fields));
+    actions.submitChallenge(answered(values));
     setValues((current) => withoutSecrets(current, fields));
   };
   return (

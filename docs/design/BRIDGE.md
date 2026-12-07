@@ -300,6 +300,23 @@ Implementation notes (D5-bridge):
   as the missed entries of that page that started after `seenUntilMs`, and maps a rejected call to the
   outcome `no-answer` until the screens learn the wire kinds.
 
+Implementation notes (D2-screens):
+
+- The sign-in screens read only `signIn`, `secretStore` and `session` of the snapshot and keep no copy of the
+  automaton. The server domain on every screen is `signIn.domain` (the typed host while discovery runs, the
+  host of the issuer afterwards); no text the server sends can replace it. The controls of a step are off while
+  `signIn.busy` is true or the local deadline `retryAtMs` has not passed; the deadline is counted down once a
+  second in the webview, and a `busy` that outlasts it keeps the controls off.
+- `busy` and `refused` answers to a command never open the error banner; every other code does, as its code.
+  A secret or code field is cleared when its answer is sent; text and choice values stay, so a wrong password
+  keeps the user name.
+- A `choice` field is drawn as radios up to four options and as a select above, from `options`, with `required`
+  as `aria-required`. The answer carries only fields the user filled in.
+- `secretStore.kind` `ephemeral` and `login-keychain` show a banner on the sign-in screens and in the main
+  window; `system` and a missing store show none.
+- `TauriBackend` now fills `user` from `session.server` (`name` and `email` empty) and the provisioning counts
+  from the provisioned accounts, so the sign-out entry is reachable from a core session.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 

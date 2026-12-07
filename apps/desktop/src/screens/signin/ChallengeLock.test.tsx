@@ -67,6 +67,16 @@ describe('wait after a temporarily unavailable server', () => {
     expect(screen.getByLabelText(/Password/)).toBeEnabled();
   });
 
+  it('rounds a part of a second up so the controls wait for the whole deadline', () => {
+    renderLocked({ retryAtMs: NOW + 2500, busy: false });
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 3 s.');
+    pass(2400);
+    expect(screen.getByRole('alert')).toHaveTextContent('Try again in 1 s.');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+    pass(100);
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  });
+
   it('stays off after the deadline while the core still says busy', () => {
     renderLocked({ retryAtMs: NOW + 2000, busy: true });
     pass(5000);

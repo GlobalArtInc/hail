@@ -56,11 +56,19 @@ describe('secret store banner', () => {
   });
 
   it('shows nothing for the system store or before the first snapshot', () => {
-    renderWith('#/signin', SYSTEM, 'needs-sign-in').unmount();
+    const system = renderWith('#/signin', SYSTEM, 'needs-sign-in');
+    expect(
+      screen.getByRole('heading', { name: 'Sign in to your organisation' }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Hail can't keep your sign-in on this Mac")).toBeNull();
     expect(screen.queryByText('Development keychain in use')).toBeNull();
+    system.unmount();
     renderWith('#/signin', null, 'needs-sign-in');
+    expect(
+      screen.getByRole('heading', { name: 'Sign in to your organisation' }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Hail can't keep your sign-in on this Mac")).toBeNull();
+    expect(screen.queryByText('Development keychain in use')).toBeNull();
   });
 
   it('is also shown in the main window', () => {

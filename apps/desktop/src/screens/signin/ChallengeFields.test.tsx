@@ -83,8 +83,10 @@ describe('generic challenge form', () => {
     expect(screen.getByLabelText('User')).toHaveAttribute('aria-required', 'true');
     expect(screen.getByText('Optional')).toBeInTheDocument();
     await user.type(screen.getByLabelText('User'), 'ana');
+    await user.type(screen.getByLabelText(/Note/), 'x');
+    await user.clear(screen.getByLabelText(/Note/));
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(backend.call('submitChallenge')).toHaveBeenCalledWith({ user: 'ana' });
+    expect(backend.call('submitChallenge')).toHaveBeenCalledExactlyOnceWith({ user: 'ana' });
   });
 
   it('leaves no password or code in the fields or the page after sending', async () => {
@@ -156,6 +158,18 @@ describe('generic challenge form', () => {
     fireEvent.submit(screen.getByLabelText('Username').closest('form')!);
     expect(backend.call('submitChallenge')).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Use a different server' })).toBeEnabled();
+  });
+
+  it('does not send a filled form when the core turns busy before the submit arrives', async () => {
+    const user = userEvent.setup();
+    const only: readonly ChallengeField[] = [
+      { name: 'user', label: 'User', kind: 'text', required: true, options: null },
+    ];
+    const backend = renderForm({}, only);
+    await user.type(screen.getByLabelText('User'), 'ana');
+    backend.show(signInSnapshot(state({ busy: true }, only)));
+    fireEvent.submit(screen.getByLabelText('User').closest('form')!);
+    expect(backend.call('submitChallenge')).not.toHaveBeenCalled();
   });
 
   it('shows a network failure on the step and keeps the form usable', () => {
