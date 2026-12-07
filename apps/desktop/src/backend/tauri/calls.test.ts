@@ -32,6 +32,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ label: bridge.label }),
 }));
 
+import { MAX_DTMF_DIGITS } from './callContract';
 import { TauriBackend } from './TauriBackend';
 
 const FIXTURES = join(import.meta.dirname, '../../../../../crates/hail-client/tests/fixtures/wire');
@@ -88,6 +89,19 @@ function settle(index: number, outcome: string): Promise<void> {
   return new Promise((done) => {
     setTimeout(done, 0);
   });
+}
+
+function withMedia(media: Readonly<Record<string, string>>, rev: number): Record<string, unknown> {
+  const message = fixture('slice-calls', rev);
+  const calls = message.value as readonly Record<string, unknown>[];
+  return {
+    ...message,
+    value: calls.map((call) => ({ ...call, media: media[String(call.id)] ?? call.media })),
+  };
+}
+
+function dtmfSent(backend: TauriBackend, callId: string): string | undefined {
+  return backend.getSnapshot().calls.find((call) => call.id === callId)?.dtmfSent;
 }
 
 async function calling(): Promise<TauriBackend> {
@@ -177,12 +191,55 @@ describe('call actions of the Tauri backend', () => {
     backend.actions.sendDtmf('4', '1');
     backend.actions.sendDtmf('4', '2');
     backend.actions.sendDtmf('4', 'x');
+    backend.actions.sendDtmf('4', 'E');
     backend.actions.sendDtmf('4', '3');
     expect(sent()).toEqual([['call_dtmf', { callId: '4', digits: '1' }]]);
     await settle(0, 'ok');
     expect(sent()[1]).toEqual(['call_dtmf', { callId: '4', digits: '23' }]);
     await settle(1, 'ok');
-    expect(backend.getSnapshot().calls.find((call) => call.id === '4')?.dtmfSent).toBe('123');
+    expect(dtmfSent(backend, '4')).toBe('123');
+  });
+
+  it('queues at most the digits one command carries', async () => {
+    const backend = await calling();
+    for (let typed = 0; typed <= MAX_DTMF_DIGITS + 2; typed += 1) {
+      backend.actions.sendDtmf('4', '9');
+    }
+    await settle(0, 'ok');
+    expect(sent()[1]).toEqual(['call_dtmf', { callId: '4', digits: '9'.repeat(MAX_DTMF_DIGITS) }]);
+  });
+
+  it('neither echoes nor sends the digits queued behind a refused one', async () => {
+    const backend = await calling();
+    backend.actions.sendDtmf('4', '1');
+    backend.actions.sendDtmf('4', '2');
+    await settle(0, 'refused');
+    expect(sent()).toHaveLength(1);
+    expect(dtmfSent(backend, '4')).toBe('');
+    expect(backend.getSnapshot().error).toEqual({ code: 'command-failed', detail: 'refused' });
+    backend.actions.sendDtmf('4', '3');
+    await settle(1, 'ok');
+    expect(sent()).toEqual([
+      ['call_dtmf', { callId: '4', digits: '1' }],
+      ['call_dtmf', { callId: '4', digits: '3' }],
+    ]);
+    expect(dtmfSent(backend, '4')).toBe('3');
+  });
+
+  it('sends no hold or resume while one is pending', async () => {
+    const backend = await calling();
+    bridge.channels[0]?.onmessage(withMedia({ '4': 'resume_pending', '5': 'hold_pending' }, 14));
+    backend.actions.toggleHold('4');
+    backend.actions.toggleHold('5');
+    expect(sent()).toEqual([]);
+  });
+
+  it('drops what a command reports after stop', async () => {
+    const backend = await calling();
+    backend.actions.hangUp('4');
+    await backend.stop();
+    await settle(0, 'refused');
+    expect(backend.getSnapshot().error).toBeNull();
   });
 
   it.each(['not_found', 'refused', 'invalid_argument', 'unavailable'])(
