@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Connexion",
   "app.diag.copy": "Copier le résumé",
+  "app.diag.core": "Cœur",
   "app.diag.export": "Exporter…",
   "app.diag.exported": "{file} enregistré dans Téléchargements. Les mots de passe, jetons et clés ont été supprimés.",
   "app.diag.idle.body": "Les statistiques d'appel en direct apparaissent ici pendant un appel. Les enregistrements et les détails réseau sont ci-dessous.",

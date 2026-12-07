@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Verbindung",
   "app.diag.copy": "Zusammenfassung kopieren",
+  "app.diag.core": "Kern",
   "app.diag.export": "Exportieren …",
   "app.diag.exported": "{file} wurde im Ordner „Downloads“ gespeichert. Passwörter, Token und Schlüssel wurden entfernt.",
   "app.diag.idle.body": "Live-Anrufstatistiken erscheinen hier während eines Anrufs. Registrierungen und Netzwerkdetails stehen unten.",

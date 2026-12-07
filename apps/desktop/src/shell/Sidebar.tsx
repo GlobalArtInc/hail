@@ -4,6 +4,7 @@ import { formatDuration } from '../i18n';
 import { useLocale, useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
 import type { RouteName } from '../router/route';
+import { useStagedSections } from './stage';
 import { ACCOUNT_STATUS_KEYS, dotFor } from './status';
 
 interface SidebarProps {
@@ -15,6 +16,7 @@ export function Sidebar({ route }: SidebarProps) {
   const locale = useLocale();
   const snapshot = useSnapshot();
   const navigate = useNavigate();
+  const staged = useStagedSections();
   const focused = snapshot.calls.find((call) => call.id === snapshot.focusedCallId);
   const onCall = snapshot.calls.length > 0 && route !== 'call';
   return (
@@ -39,17 +41,19 @@ export function Sidebar({ route }: SidebarProps) {
             </span>
           }
         />
-        <SidebarItem
-          href={hrefFor('favourites')}
-          icon="star"
-          label={t('app.nav.favourites')}
-          current={route === 'favourites'}
-          trailing={
-            <span className="side-hint" aria-hidden="true">
-              {'⌘2'}
-            </span>
-          }
-        />
+        {staged ? (
+          <SidebarItem
+            href={hrefFor('favourites')}
+            icon="star"
+            label={t('app.nav.favourites')}
+            current={route === 'favourites'}
+            trailing={
+              <span className="side-hint" aria-hidden="true">
+                {'⌘2'}
+              </span>
+            }
+          />
+        ) : null}
         <SidebarItem
           href={hrefFor('recents')}
           icon="clock"
@@ -79,20 +83,22 @@ export function Sidebar({ route }: SidebarProps) {
             </span>
           }
         />
-        <SidebarItem
-          href={hrefFor('voicemail')}
-          icon="voicemail"
-          label={t('app.nav.voicemail')}
-          current={route === 'voicemail'}
-          trailing={
-            snapshot.voicemailCount > 0 ? (
-              <Counter
-                count={snapshot.voicemailCount}
-                label={t('app.nav.count_new', { count: snapshot.voicemailCount })}
-              />
-            ) : null
-          }
-        />
+        {staged ? (
+          <SidebarItem
+            href={hrefFor('voicemail')}
+            icon="voicemail"
+            label={t('app.nav.voicemail')}
+            current={route === 'voicemail'}
+            trailing={
+              snapshot.voicemailCount > 0 ? (
+                <Counter
+                  count={snapshot.voicemailCount}
+                  label={t('app.nav.count_new', { count: snapshot.voicemailCount })}
+                />
+              ) : null
+            }
+          />
+        ) : null}
       </div>
       <p className="side-section">{t('app.sidebar.accounts')}</p>
       <div className="side-accounts">

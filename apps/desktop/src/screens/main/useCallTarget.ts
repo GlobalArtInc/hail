@@ -1,29 +1,42 @@
 import { useActions, useSnapshot } from '../../backend/react';
-import type { AppSnapshot, Party } from '../../backend/types';
+import type { Account, AppSnapshot, Party } from '../../backend/types';
 import { callBlock, defaultAccount } from '../../shell/status';
+import type { CallBlock } from '../../shell/status';
 
 export interface CallTarget {
-  callable(): boolean;
+  block(accountId?: string): CallBlock | null;
+  callable(accountId?: string): boolean;
   call(party: Party, accountId?: string): void;
 }
 
-function callingAccountId(
+export function callingAccount(
   snapshot: AppSnapshot,
   accountId: string | undefined,
-): string | undefined {
-  return accountId ?? defaultAccount(snapshot)?.id;
+): Account | undefined {
+  return accountId === undefined
+    ? defaultAccount(snapshot)
+    : snapshot.accounts.find((account) => account.id === accountId);
+}
+
+export function callBlockFor(
+  snapshot: AppSnapshot,
+  accountId: string | undefined,
+): CallBlock | null {
+  const block = callBlock(snapshot, callingAccount(snapshot, accountId));
+  return block === 'no-account' && accountId !== undefined ? 'account-unavailable' : block;
 }
 
 export function useCallTarget(): CallTarget {
   const snapshot = useSnapshot();
   const actions = useActions();
-  const callable = () => callBlock(snapshot, defaultAccount(snapshot)) === null;
+  const block = (accountId?: string) => callBlockFor(snapshot, accountId);
   return {
-    callable,
+    block,
+    callable: (accountId) => block(accountId) === null,
     call: (party, accountId) => {
-      const chosen = callingAccountId(snapshot, accountId);
-      if (chosen !== undefined && callable()) {
-        actions.placeCall(chosen, party);
+      const account = callingAccount(snapshot, accountId);
+      if (account !== undefined && block(accountId) === null) {
+        actions.placeCall(account.id, party);
       }
     },
   };

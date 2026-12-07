@@ -28,7 +28,7 @@ export function historyEntry(id: string, overrides: Partial<HistoryEntry> = {}):
     direction: 'incoming',
     outcome: 'answered',
     party: { name: `Caller ${id}`, number: `10${id}`, extension: null },
-    accountId: 'sales-line',
+    accountId: 'acc-sales-line',
     startedAtMs: 1_764_700_000_000 - Number(id.replace(/\D/g, '') || '0') * 60_000,
     durationSeconds: 65,
     ...overrides,

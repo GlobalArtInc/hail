@@ -56,7 +56,11 @@ export function DiagnosticsScreen() {
             locale={locale}
           />
         )}
-        <NetworkCards diagnostics={diagnostics} version={snapshot.update.currentVersion} />
+        <NetworkCards
+          diagnostics={diagnostics}
+          version={snapshot.update.currentVersion}
+          coreVersion={snapshot.update.coreVersion}
+        />
       </div>
     </div>
   );

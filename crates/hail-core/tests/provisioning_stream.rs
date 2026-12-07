@@ -23,8 +23,14 @@ fn attempts(lab: &Lab) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reconnects_wait_longer_after_each_failure_with_jitter() {
-    let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
-    lab.server.fake.events_status.store(503, Ordering::SeqCst);
+    let lab = Lab::start_with(
+        profile(vec![account("first", "pbx.example")]),
+        &[],
+        |server| {
+            server.fake.events_status.store(503, Ordering::SeqCst);
+        },
+    )
+    .await;
     let mut ceiling = RETRY_MIN;
     for attempt in 1..=6 {
         eventually("a reconnect attempt", || {
@@ -109,12 +115,15 @@ async fn a_resync_event_fetches_the_profile_again() {
 }
 
 async fn busy_handshake_delay(retry_after: u64) -> Duration {
-    let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
-    lab.server
-        .fake
-        .retry_after
-        .store(retry_after, Ordering::SeqCst);
-    lab.server.fake.events_status.store(429, Ordering::SeqCst);
+    let lab = Lab::start_with(
+        profile(vec![account("first", "pbx.example")]),
+        &[],
+        |server| {
+            server.fake.retry_after.store(retry_after, Ordering::SeqCst);
+            server.fake.events_status.store(429, Ordering::SeqCst);
+        },
+    )
+    .await;
     eventually("a refused attempt", || (attempts(&lab) == 1).then_some(())).await;
     eventually("a backoff sleep", || backoff_sleep(&lab)).await
 }

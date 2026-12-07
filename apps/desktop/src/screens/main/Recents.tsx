@@ -196,7 +196,8 @@ export function Recents() {
                     key={entry.id}
                     entry={entry}
                     accountLabel={accountLabel(entry.accountId)}
-                    callable={target.callable()}
+                    callable={target.callable(entry.accountId)}
+                    unavailable={target.block(entry.accountId) === 'account-unavailable'}
                     onCall={() => {
                       target.call(entry.party, entry.accountId);
                     }}

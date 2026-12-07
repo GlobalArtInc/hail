@@ -5,6 +5,7 @@ import { useT } from '../../i18n/react';
 interface NetworkCardsProps {
   readonly diagnostics: DiagnosticsState;
   readonly version: string;
+  readonly coreVersion: string;
 }
 
 interface ValueProps {
@@ -20,16 +21,26 @@ function Value({ value }: ValueProps) {
   );
 }
 
-export function NetworkCards({ diagnostics, version }: NetworkCardsProps) {
+export function NetworkCards({ diagnostics, version, coreVersion }: NetworkCardsProps) {
   const t = useT();
   return (
     <>
-      {version === '' ? null : (
+      {version === '' && coreVersion === '' ? null : (
         <section className="card card-pad stack stack-small">
           <h3 className="section-title">{t('app.diag.app')}</h3>
           <dl className="dl">
-            <dt>{t('app.diag.version')}</dt>
-            <dd className="mono">{version}</dd>
+            {version === '' ? null : (
+              <>
+                <dt>{t('app.diag.version')}</dt>
+                <dd className="mono">{version}</dd>
+              </>
+            )}
+            {coreVersion === '' ? null : (
+              <>
+                <dt>{t('app.diag.core')}</dt>
+                <dd className="mono">{coreVersion}</dd>
+              </>
+            )}
           </dl>
         </section>
       )}

@@ -20,6 +20,7 @@ import { AccountsTab } from './screens/settings/AccountsTab';
 import { AudioTab } from './screens/settings/AudioTab';
 import { LanguageTab } from './screens/settings/LanguageTab';
 import { SignInScreen } from './screens/signin/SignInScreen';
+import { useStagedSections } from './shell/stage';
 import { ThemeProvider } from './theme/ThemeProvider';
 
 interface AppProps {
@@ -29,10 +30,13 @@ interface AppProps {
 
 const SHORTCUTS: Readonly<Record<string, RouteName>> = {
   '1': 'keypad',
-  '2': 'favourites',
   '3': 'recents',
   '4': 'directory',
   ',': 'settings-accounts',
+};
+
+const STAGED_SHORTCUTS: Readonly<Record<string, RouteName>> = {
+  '2': 'favourites',
 };
 
 const OPEN_ROUTES: readonly RouteName[] = [
@@ -92,6 +96,7 @@ function Routes() {
   const route = useRoute();
   const navigate = useNavigate();
   const backend = useBackend();
+  const staged = useStagedSections();
   const snapshot = useSnapshot();
   const previousCalls = useRef(snapshot.calls.length);
   const callCount = snapshot.calls.length;
@@ -123,7 +128,7 @@ function Routes() {
       if (document.querySelector('[aria-modal="true"]') !== null) {
         return;
       }
-      const target = SHORTCUTS[event.key];
+      const target = SHORTCUTS[event.key] ?? (staged ? STAGED_SHORTCUTS[event.key] : undefined);
       if (target !== undefined) {
         event.preventDefault();
         navigate(target);
@@ -133,7 +138,7 @@ function Routes() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [navigate]);
+  }, [navigate, staged]);
 
   if (route === 'incoming') {
     return <IncomingWindow />;

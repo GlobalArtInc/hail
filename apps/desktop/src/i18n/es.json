@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Conexión",
   "app.diag.copy": "Copiar resumen",
+  "app.diag.core": "Núcleo",
   "app.diag.export": "Exportar…",
   "app.diag.exported": "{file} guardado en Descargas. Se han eliminado contraseñas, tokens y claves.",
   "app.diag.idle.body": "Las estadísticas de la llamada en directo aparecen aquí durante una llamada. Los registros y los detalles de red están debajo.",

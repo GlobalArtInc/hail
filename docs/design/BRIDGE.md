@@ -315,6 +315,12 @@ Implementation notes (D5-screens):
 - Favourites and the voicemail badge stay out of the screens (no star button in the directory); the navigation
   entries for them are untouched.
 
+  the generic failure with a retry. Calling back from history uses `placeCall` with the account of the entry
+  only; when that account is gone or not registered the call button is disabled and the row says the account is
+  not registered, with no fallback to another account; in the Tauri backend that is `not-available` until D3.
+- Favourites and the voicemail badge stay out of the screens (no star button in the directory); their navigation
+  entries (sidebar, compact tabs and bar, the second shortcut) show only in the mock backend.
+
 Implementation notes (C16):
 
 - Call commands go through the C5 reducer in the actor; while the engine is not running every call command is
