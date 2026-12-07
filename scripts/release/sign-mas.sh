@@ -11,8 +11,14 @@ dir="$RUNNER_TEMP/hail-mas-signing"
 keychain="$dir/signing.keychain-db"
 main="$app/Contents/MacOS/hail-desktop"
 pkg="$out/Hail_${version}_mas.pkg"
-wwdr_sha256="dcf21878c77f4198e4b4614f03d696d89c66c66008d4244e1b99161aac91601f"
-root_sha256="b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+apple_certificates=(
+  "https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer dcf21878c77f4198e4b4614f03d696d89c66c66008d4244e1b99161aac91601f"
+  "https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer ea4757885538dd8cb59ff4556f676087d83c85e70902c122e42c0808b5bce14c"
+  "https://www.apple.com/certificateauthority/AppleWWDRCAG5.cer 53fd008278e5a595fe1e908ae9c5e5675f26243264a5a6438c023e3ce2870760"
+  "https://www.apple.com/certificateauthority/AppleWWDRCAG6.cer bdd4ed6e74691f0c2bfd01be0296197af1379e0418e2d300efa9c3bef642ca30"
+  "https://www.apple.com/appleca/AppleIncRootCertificate.cer b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+  "https://www.apple.com/certificateauthority/AppleRootCA-G3.cer 63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
+)
 
 if [ ! -f "$main" ] || [ -e "$app/Contents/Frameworks" ] || [ -e "$app/Contents/embedded.provisionprofile" ]; then
   echo "sign-mas: expected an unsigned $app with hail-desktop and no frameworks" >&2
@@ -51,11 +57,13 @@ profile="$dir/embedded.provisionprofile"
 security cms -D -i "$profile" -o "$dir/profile.plist"
 team_id="$(python3 "$here/release_tool.py" mas-profile "$dir/profile.plist" --team-id "$APPLE_TEAM_ID")"
 
-curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$dir/AppleWWDRCAG3.cer" \
-  https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
-curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$dir/AppleRootCA.cer" \
-  https://www.apple.com/appleca/AppleIncRootCertificate.cer
-printf '%s  %s\n' "$wwdr_sha256" "$dir/AppleWWDRCAG3.cer" "$root_sha256" "$dir/AppleRootCA.cer" | shasum -a 256 -c -
+mkdir "$dir/apple"
+for entry in "${apple_certificates[@]}"; do
+  url="${entry% *}"
+  certificate="$dir/apple/${url##*/}"
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$certificate" "$url"
+  printf '%s  %s\n' "${entry##* }" "$certificate" | shasum -a 256 -c -
+done
 
 searched="$(read_search_list)"
 password="$(openssl rand -hex 32)"
@@ -76,8 +84,10 @@ if read_search_list | grep -qxF "$keychain"; then
 fi
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
-security import "$dir/AppleWWDRCAG3.cer" -k "$keychain" -t cert
-security import "$dir/AppleRootCA.cer" -k "$keychain" -t cert
+for entry in "${apple_certificates[@]}"; do
+  url="${entry% *}"
+  security import "$dir/apple/${url##*/}" -k "$keychain" -t cert
+done
 python3 "$here/release_tool.py" decode-secret MAS_APP_CERT_P12 "$dir/app.p12"
 security import "$dir/app.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/codesign
 rm -f "$dir/app.p12"

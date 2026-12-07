@@ -77,7 +77,11 @@ REQUIRED = {
         None,
         (
             "trap cleanup EXIT",
+            '  curl -fsSL --proto \'=https\' --tlsv1.2 --retry 3 -o "$certificate" "$url"',
+            '  printf \'%s  %s\\n\' "${entry##* }" "$certificate" | shasum -a 256 -c -',
+            "security create-keychain -p \"$password\" \"$keychain\"",
             "if read_search_list | grep -qxF \"$keychain\"; then",
+            'python3 "$here/release_tool.py" profile-certificate "$dir/profile.plist" "${signer%% *}" \\',
             'cp "$profile" "$app/Contents/embedded.provisionprofile"',
             '  codesign --force --options runtime --timestamp --entitlements "$dir/helper.entitlements" \\',
             'codesign --force --options runtime --timestamp --entitlements "$dir/app.entitlements" \\',
@@ -110,7 +114,7 @@ REQUIRED = {
         None,
         (
             'if [ -e "$keychain" ]; then',
-            '  security delete-keychain "$keychain"',
+            '  security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
             'rm -rf "$signing" "$upload"',
             'if security list-keychains -d user | grep -qF "$keychain"; then',
         ),

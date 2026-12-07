@@ -6,7 +6,7 @@ signing="$RUNNER_TEMP/hail-mas-signing"
 upload="$RUNNER_TEMP/hail-mas-upload"
 keychain="$signing/signing.keychain-db"
 if [ -e "$keychain" ]; then
-  security delete-keychain "$keychain"
+  security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2
 fi
 rm -rf "$signing" "$upload"
 if security list-keychains -d user | grep -qF "$keychain"; then

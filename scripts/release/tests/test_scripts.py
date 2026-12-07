@@ -83,7 +83,9 @@ class ScriptRulesTest(unittest.TestCase):
             ("sign-mas.sh", "trap cleanup EXIT\n", ""),
             ("sign-mas.sh", 'pkgutil --check-signature "$dir/Hail.pkg"\n', ""),
             ("verify-mas.sh", 'lipo -archs "$main" > "$work/archs.txt"\n', ""),
-            ("mas-cleanup.sh", '  security delete-keychain "$keychain"\n', "  true\n"),
+            ("mas-cleanup.sh", '  security delete-keychain "$keychain" || echo', "  true || echo"),
+            ("sign-mas.sh", "| shasum -a 256 -c -", "| cat"),
+            ("sign-mas.sh", 'python3 "$here/release_tool.py" profile-certificate', "true"),
             ("upload-testflight.sh", "trap 'rm -rf \"$dir\"' EXIT\n", ""),
         ):
             with self.subTest(script=script, old=old):
