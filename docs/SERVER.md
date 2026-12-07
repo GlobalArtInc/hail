@@ -609,9 +609,9 @@ answers the apps' transport with `403` while another transport works (the case t
 invisible to the administrator. The crate `hail-sipcheck` does the work; it has no SIP stack and no
 native code.
 
-- **Resolution.** With a port: the A and AAAA records of the domain, nothing else. Without: SRV for
-  `_sip._udp`, `_sip._tcp` and `_sips._tcp`, and NAPTR for information only; a transport without SRV
-  records uses the domain on 5060 (UDP, TCP) or 5061 (TLS). Names are looked up as absolute names, so no
+- **Resolution.** With a port: the A and AAAA records of the domain, both asked for, nothing else.
+  Without: SRV for `_sip._udp`, `_sip._tcp` and `_sips._tcp`, and NAPTR for information only; a
+  transport without SRV records uses the domain on 5060 (UDP, TCP) or 5061 (TLS). Names are looked up as absolute names, so no
   search domain applies. At most 8 host and port pairs, taken in turn from each transport in SRV order,
   and 4 addresses each; resolution stops after 5 seconds. SRV targets that are not plain host names and
   port 0 are dropped. An IPv4 literal domain is used as it is.
@@ -627,8 +627,9 @@ native code.
 - **Requests.** Per address and transport: `OPTIONS sip:<domain>`, then a `REGISTER sip:<domain>` from
   `hail-check-<8 random hex digits>@<domain>` with a Contact for that user and `Expires: 0`, never `*`,
   and no credentials, so even a misconfigured registrar keeps no binding. UDP sends each request once
-  and repeats it after 500 ms and 1 s more, waiting 3 s in all; TCP connects within 3 s and waits 3 s
-  per answer; TLS connects and completes the handshake within 4 s, each request on its own connection.
+  and repeats it after 500 ms and 1 s more, waiting 3 s in all, from one socket; TCP and TLS open a
+  connection per request, TCP within 3 s and TLS with its handshake within 4 s, and wait 3 s for the
+  answer; when the first connection fails, the `REGISTER` reports the same outcome without a second try.
   Up to 8 addresses are checked at once and a whole check ends within 15 s. An answer must be at most
   8 KiB, start with a valid status line and carry the Via branch, Call-ID and CSeq of the request, or it
   is `invalid_response`; `1xx` answers are skipped. Only the status code is kept: no reason phrase, no
@@ -645,8 +646,7 @@ native code.
   certificate that merely travels in the chain proves nothing. `accepted_by_policy` is true for `valid`,
   and for `self_signed` when `allow_self_signed` is set. Handshake signatures are still verified.
 - **Result.** The apps use the configured transport, and TLS for `auto` (the client maps `auto` to TLS
-  and offers SRTP only over TLS).
-  `overall`, `advice` and their rules are in ADMIN-API §2.5.
+  and offers SRTP only over TLS). `overall`, `advice` and their rules are in ADMIN-API §2.5.
 - **Limits and audit.** 6 checks per administrator in any 60 seconds (`[admin] sip_check_per_minute`)
   and 2 at once per organisation, kept in the memory of each replica: with N replicas the limits are N
   times larger and a restart clears them. A started check runs in its own task, so a console that

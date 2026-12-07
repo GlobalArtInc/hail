@@ -106,6 +106,20 @@ mod tests {
             assert_eq!(parse(&raw).is_ok(), accepted, "{value}");
         }
         assert!(from_env(&env(&[(ALLOW_PRIVATE_ENV, "yes")])).is_err());
+        let both = env(&[
+            ("HAIL_DATABASE_URL", "postgres://hail@db.example/hail"),
+            (ALLOW_PRIVATE_ENV, "true"),
+            (PER_MINUTE_ENV, "2"),
+        ]);
+        assert!(super::super::unknown_env_keys(&both).is_empty());
+        let loaded = super::super::Config::load(None, &both).unwrap();
+        assert_eq!(
+            loaded.admin,
+            AdminConfig {
+                sip_check_allow_private: true,
+                sip_check_per_minute: 2,
+            }
+        );
         assert!(toml::from_str::<RawAdmin>("sip_check_allow_loopback = true").is_err());
     }
 }
