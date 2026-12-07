@@ -72,16 +72,16 @@ impl Actor {
                     Ok(Value::Null)
                 });
             }
-            Request::SigninDiscover(_)
-            | Request::SigninChooseMethod(_)
-            | Request::SigninAnswer(_)
-            | Request::SigninBack
-            | Request::SigninCancel
-            | Request::SigninRestart
-            | Request::SigninSkip
-            | Request::SessionSignOut
-            | Request::SessionAckRevoked
-            | Request::CallDial(_)
+            Request::SigninDiscover(args) => self.discover(args, reply),
+            Request::SigninChooseMethod(args) => self.choose_method(args, reply),
+            Request::SigninAnswer(args) => self.answer_step(args, reply),
+            Request::SigninBack => self.back(reply),
+            Request::SigninCancel => self.cancel(reply),
+            Request::SigninRestart => self.restart(reply),
+            Request::SigninSkip => self.skip(reply),
+            Request::SessionSignOut => self.sign_out(reply),
+            Request::SessionAckRevoked => self.ack_revoked(reply),
+            Request::CallDial(_)
             | Request::CallAnswer(_)
             | Request::CallDecline(_)
             | Request::CallHangup(_)
@@ -106,7 +106,7 @@ impl Actor {
         }
     }
 
-    fn answer(&mut self, reply: Reply, outcome: Result<Value, ErrorCode>) {
+    pub(super) fn answer(&mut self, reply: Reply, outcome: Result<Value, ErrorCode>) {
         self.refresh();
         let _ = reply.send(outcome);
     }
@@ -115,6 +115,14 @@ impl Actor {
         &mut self,
         reply: Reply,
         work: impl Future<Output = Result<Value, ErrorCode>> + Send + 'static,
+    ) {
+        self.queue(Some(reply), async move { Work::Answer(work.await) });
+    }
+
+    pub(super) fn queue(
+        &mut self,
+        reply: Option<Reply>,
+        work: impl Future<Output = Work> + Send + 'static,
     ) {
         let mut bindings = self.bindings.subscribe();
         let (done, finished) = oneshot::channel();
@@ -126,9 +134,11 @@ impl Actor {
             let _ = bindings.wait_for(|running| *running == 0).await;
             let outcome = work.await;
             let _ = done.send(());
-            Work::Answer(outcome)
+            outcome
         });
-        self.pending.insert(handle.id(), reply);
+        if let Some(reply) = reply {
+            self.pending.insert(handle.id(), reply);
+        }
     }
 
     fn select_audio(&self, args: AudioSelect) -> Result<Value, ErrorCode> {

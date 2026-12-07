@@ -3,6 +3,7 @@ mod api;
 mod backoff;
 mod cache;
 mod engine;
+mod forget;
 mod grace;
 mod identity;
 mod lines;
@@ -37,6 +38,7 @@ pub use crate::provisioning::engine::{
     AccountEngine, ENGINE_REMOVE_TIMEOUT, EngineFailure, EngineFuture, Line, LinePolicy,
     SipCredentials,
 };
+pub use crate::provisioning::forget::wipe_without_session;
 pub use crate::provisioning::state::{
     LineState, ProvisionedAccount, ProvisioningSnapshot, ProvisioningStatus,
 };

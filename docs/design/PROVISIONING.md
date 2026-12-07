@@ -124,6 +124,14 @@ not complete). An incomplete wipe is repeated with the backoff above until it co
 stops, or until a new `Provisioning` starts for the same issuer on the same core; the new one takes
 over, and the credential records that were kept let its own wipe find what is left.
 
+`wipe_without_session` wipes an issuer when no `Provisioning` runs for it and no session is at hand (a
+stored session that cannot be restored, or whose refresh token is gone). It deletes the password of every
+recorded credential, then the cached profile, the credential records and the call history of the issuer's
+provisioned accounts, and publishes `CoreEvent::HistoryChanged`. It removes no lines from the engine; a
+`Provisioning` that stopped abnormally may leave its lines there until the process ends. A password is saved only after its credential record, so the records find every
+stored password. It returns `WipeIncomplete` when a password or the cache could not be removed; the
+records of those passwords stay for the next attempt. It does not touch the refresh token.
+
 ## Offline grace
 
 Lines and stored passwords stay while the server cannot be reached. When the time since the last

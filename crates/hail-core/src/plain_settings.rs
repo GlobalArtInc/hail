@@ -136,6 +136,22 @@ impl PlainSettings {
         Ok(())
     }
 
+    pub async fn remove(&self, key: &str) -> Result<(), CoreError> {
+        validate_key(key)?;
+        let owned_key = key.to_owned();
+        let bus = self.bus.clone();
+        self.store
+            .call(move |conn| {
+                let removed = conn.execute("DELETE FROM settings WHERE key = ?1", [&owned_key])?;
+                if removed > 0 {
+                    bus.publish(CoreEvent::SettingsChanged { key: owned_key });
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn snapshot(&self) -> Result<Vec<(String, Option<SettingValue>)>, CoreError> {
         let rows = self
             .store

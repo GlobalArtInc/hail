@@ -186,6 +186,45 @@ Implementation notes (D9):
 - Lossy mappings in `TauriBackend` until the screens learn the wire values: account `registering` shows as
   `waiting-network`, a `choice` field as `text`, the sign-in failure `rejected` as `notfound`.
 
+Implementation notes (C15):
+
+- Sign-in requests run only without a session (`session.kind` `none` or `personal_only`), otherwise `refused`.
+  While a discovery, a step or a browser wait runs, `signIn.busy` is true and another `signin_discover`,
+  `signin_choose_method` or `signin_answer` is `busy`. Each of them resolves when its step has ended, with
+  `null` whatever the outcome; the outcome is in `signIn`. A browser `signin_choose_method` stays pending for
+  the whole wait. `signin_back`, `signin_cancel`, `signin_restart` and `signin_skip` end a running step and
+  answer its request with `cancelled`; during `provisioning` back, cancel and restart are `refused`.
+- `signin_discover` refuses an address longer than 512 bytes as sent (before white space is trimmed) or one
+  `ServerAddress::parse` does not accept with `invalid_argument`; `signin_answer` refuses more than 16 values or
+  a value longer than 1024 bytes the same way, before anything is sent. While it resolves, `domain` is the host
+  typed; after discovery it is the host of the issuer, which C6 has checked against the origin the document
+  came from, so after a redirect or an SRV lookup it can differ from the host typed. `organisation` is the
+  server's name. A discovery failure is
+  step `failed` with `failure`. Errors after discovery return to step `methods` with `failure`: a step this
+  version cannot render is `needs_update`, a refused or ended challenge or browser callback `rejected`, a
+  browser wait that times out or a browser that does not open `unavailable`. A wrong password stays on the
+  step with the server's `error`; a network failure keeps the step with `failure` `offline` or `tls`.
+- A step answered with `temporarily_unavailable` keeps the step with `failure: "unavailable"` and
+  `busy: true` until the server's `Retry-After` (10 seconds without one, at most 5 minutes) has passed; as
+  for a running step, `signin_discover`, `signin_choose_method` and `signin_answer` before that are `busy`,
+  while back, cancel, restart and skip leave the step. The wire carries no time left.
+- The browser URL is built by C6 from the discovered server; the client opens it only when it is on the
+  issuer's origin over `https` (or `http` on a loopback host). It never reaches the state.
+- After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
+  is `signed_in` from the start of that step. The request resolves after `session.issuer` is written; when it
+  cannot be written the request is `failed` and the new session is signed out as by `session_sign_out`.
+- `session_sign_out` runs after the manual requests queued before it, wipes through `Provisioning::sign_out`
+  and removes `session.issuer`; the session then is `personal_only`. When the refresh token cannot be deleted
+  the request is `failed`, `session.issuer` stays and the session is unrestored, so another sign-out deletes
+  it. With an unrestored stored session, or when the provisioning of the session has already stopped, the
+  client wipes the issuer's data on this device without the server (`wipe_without_session`, see
+  PROVISIONING.md), then deletes the stored refresh token and the setting; the server is not told. When a part
+  of that fails the request is `failed`, the setting stays and the session is unrestored. A stored session
+  whose refresh token is missing is wiped the same way when it is restored (at start or by `accounts_retry`)
+  and its setting removed; the session then is `none`. A revoked session stays `signed_in` with `revoked: true`
+  (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
+  `personal_only`. `signin_skip` makes it `personal_only` too; it is not stored.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 

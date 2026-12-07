@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use hail_core::auth::{AuthClient, SecretKey, SecretKind, SecretStore, Server, Session};
-use hail_core::{PlainSettings, SettingValue};
+use hail_core::provisioning::wipe_without_session;
+use hail_core::{Core, PlainSettings, SettingValue};
 use hail_proto::discovery::Issuer;
 
 pub const SESSION_ISSUER_SETTING: &str = "session.issuer";
@@ -39,29 +40,101 @@ pub(crate) async fn stored(settings: &PlainSettings) -> Stored {
     }
 }
 
+pub(crate) async fn remember(settings: &PlainSettings, issuer: &Issuer) -> Result<(), ()> {
+    settings
+        .set(SESSION_ISSUER_SETTING, issuer.as_str())
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "the session could not be stored");
+        })
+}
+
+pub(crate) async fn forget(settings: &PlainSettings) {
+    if let Err(error) = settings.remove(SESSION_ISSUER_SETTING).await {
+        tracing::warn!(%error, "the stored session could not be removed");
+    }
+}
+
+pub(crate) async fn delete_token(secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Result<(), ()> {
+    let key = SecretKey::new(SecretKind::RefreshToken, issuer);
+    match tokio::task::spawn_blocking(move || secrets.delete(&key)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "the refresh token could not be deleted");
+            Err(())
+        }
+        Err(_) => {
+            tracing::warn!("the secret store task stopped while the refresh token was deleted");
+            Err(())
+        }
+    }
+}
+
+pub(crate) async fn wipe(
+    core: &Core,
+    secrets: &Arc<dyn SecretStore>,
+    issuer: &Issuer,
+) -> Result<(), ()> {
+    wipe_without_session(core, secrets, issuer)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "the data of the session could not be removed from this device");
+        })
+}
+
+pub(crate) async fn end_offline(
+    core: &Core,
+    secrets: Arc<dyn SecretStore>,
+    issuer: &Issuer,
+) -> Result<(), ()> {
+    wipe(core, &secrets, issuer).await?;
+    delete_token(secrets, issuer).await
+}
+
+pub(crate) async fn end_stored(core: Arc<Core>, secrets: Arc<dyn SecretStore>) -> Result<(), ()> {
+    let settings = core.settings();
+    match stored(&settings).await {
+        Stored::None => {}
+        Stored::Unreadable => return Err(()),
+        Stored::Issuer(issuer) => end_offline(&core, secrets, &issuer).await?,
+    }
+    forget(&settings).await;
+    Ok(())
+}
+
+async fn abandon(core: &Core, secrets: &Arc<dyn SecretStore>, issuer: &Issuer) -> Restored {
+    tracing::info!("the stored session has no refresh token; its data is removed");
+    if wipe(core, secrets, issuer).await.is_ok() {
+        forget(&core.settings()).await;
+    }
+    Restored::NoSession
+}
+
 pub(crate) async fn reload(
-    settings: PlainSettings,
+    core: Arc<Core>,
     secrets: Arc<dyn SecretStore>,
     auth: AuthClient,
 ) -> Restored {
-    match stored(&settings).await {
+    match stored(&core.settings()).await {
         Stored::None => Restored::NoSession,
         Stored::Unreadable => Restored::Unreachable,
-        Stored::Issuer(issuer) => restore(issuer, secrets, auth).await,
+        Stored::Issuer(issuer) => restore(core, issuer, secrets, auth).await,
     }
 }
 
 pub(crate) async fn restore(
+    core: Arc<Core>,
     issuer: Issuer,
     secrets: Arc<dyn SecretStore>,
     auth: AuthClient,
 ) -> Restored {
     let key = SecretKey::new(SecretKind::RefreshToken, &issuer);
+    let store = Arc::clone(&secrets);
     let stored =
-        tokio::task::spawn_blocking(move || secrets.load(&key).map(|token| token.is_some())).await;
+        tokio::task::spawn_blocking(move || store.load(&key).map(|token| token.is_some())).await;
     match stored {
         Ok(Ok(true)) => {}
-        Ok(Ok(false)) => return Restored::NoSession,
+        Ok(Ok(false)) => return abandon(&core, &secrets, &issuer).await,
         Ok(Err(error)) => {
             tracing::warn!(%error, "the stored session could not be read from the secret store");
             return Restored::Unreachable;
@@ -86,7 +159,7 @@ pub(crate) async fn restore(
     }
     match auth.restore(&server).await {
         Ok(Some(session)) => Restored::Session { session, server },
-        Ok(None) => Restored::NoSession,
+        Ok(None) => abandon(&core, &secrets, &issuer).await,
         Err(error) => {
             tracing::warn!(%error, "the stored session could not be restored");
             Restored::Unreachable
