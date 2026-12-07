@@ -218,12 +218,24 @@ Implementation notes (C15):
   the request is `failed`, `session.issuer` stays and the session is unrestored, so another sign-out deletes
   it. With an unrestored stored session, or when the provisioning of the session has already stopped, the
   client wipes the issuer's data on this device without the server (`wipe_without_session`, see
-  PROVISIONING.md), then deletes the stored refresh token and the setting; the server is not told. When a part
+  PROVISIONING.md), then deletes the stored refresh token and the setting; the server is not told, so that
+  token stays valid on the server until it expires or an administrator revokes the device (DESIGN.md
+  "Revocation"). When a part
   of that fails the request is `failed`, the setting stays and the session is unrestored. A stored session
   whose refresh token is missing is wiped the same way when it is restored (at start or by `accounts_retry`)
   and its setting removed; the session then is `none`. A revoked session stays `signed_in` with `revoked: true`
   (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
   `personal_only`. `signin_skip` makes it `personal_only` too; it is not stored.
+- `Client::shutdown` lets a sign-out that is running finish first, for at most `SIGN_OUT_STOP_WAIT` (35 s:
+  the 30 s request timeout of the auth client plus 5 s), then stops. A sign-out cut off there answers
+  `stopping` and keeps whatever it had not yet deleted, the setting included, so the next start restores or
+  wipes the session. A front end with a shorter exit deadline cuts the sign-out off earlier.
+- Known gap: C6 saves the refresh token before the actor writes `session.issuer`, and the setting cannot be
+  written earlier (a cancelled sign-in would overwrite the setting of the running session). A sign-in cut off
+  between the two (cancelled at that moment, or the process ends) leaves a refresh token without the setting.
+  The secret store cannot list its keys and nothing else names that issuer, so the client never finds it: the
+  token stays in the store, and valid on the server until it expires or the device is revoked, until a sign-in
+  to the same issuer replaces it.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
