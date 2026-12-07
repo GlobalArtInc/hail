@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail oturumunuzu bu Mac'te saklayamıyor",
   "app.secret_store.login_keychain.body": "Hail, geliştirme için oturumunuzu oturum açma anahtar zincirinde tutar. macOS her yeniden derlemeden sonra yeniden erişim isteyebilir.",
   "app.secret_store.login_keychain.title": "Geliştirme anahtar zinciri kullanılıyor",
-  "app.secret_store.reason": "Neden: {reason}",
   "app.settings.accounts.add": "Kişisel hesap ekle",
   "app.settings.accounts.add.hint": "Herhangi bir SIP sağlayıcısı veya santral. Bu bilgileri sağlayıcınızdan isteyin.",
   "app.settings.accounts.add_submit": "Ekle ve kaydol",

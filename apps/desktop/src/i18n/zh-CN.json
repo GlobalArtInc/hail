@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail 无法在这台 Mac 上保存您的登录信息",
   "app.secret_store.login_keychain.body": "为便于开发，Hail 将您的登录信息保存在登录 Keychain 中。每次重新构建后，macOS 可能会再次请求访问权限。",
   "app.secret_store.login_keychain.title": "正在使用开发用 Keychain",
-  "app.secret_store.reason": "原因：{reason}",
   "app.settings.accounts.add": "添加个人账号",
   "app.settings.accounts.add.hint": "任意 SIP 服务商或电话交换机。请向您的服务商索取这些信息。",
   "app.settings.accounts.add_submit": "添加并注册",

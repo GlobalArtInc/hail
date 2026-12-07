@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail non può conservare il tuo accesso su questo Mac",
   "app.secret_store.login_keychain.body": "Hail conserva il tuo accesso nel portachiavi di login per lo sviluppo. macOS potrebbe chiedere di nuovo l'autorizzazione dopo ogni ricompilazione.",
   "app.secret_store.login_keychain.title": "Portachiavi di sviluppo in uso",
-  "app.secret_store.reason": "Motivo: {reason}",
   "app.settings.accounts.add": "Aggiungi account personale",
   "app.settings.accounts.add.hint": "Qualsiasi provider SIP o centralino. Chiedi al tuo provider questi dati.",
   "app.settings.accounts.add_submit": "Aggiungi e registra",

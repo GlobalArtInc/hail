@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail kann Ihre Anmeldung auf diesem Mac nicht speichern",
   "app.secret_store.login_keychain.body": "Hail speichert Ihre Anmeldung für die Entwicklung im Login-Keychain. macOS fragt nach jedem Neubau möglicherweise erneut nach dem Zugriff.",
   "app.secret_store.login_keychain.title": "Entwicklungs-Keychain wird verwendet",
-  "app.secret_store.reason": "Grund: {reason}",
   "app.settings.accounts.add": "Persönliches Konto hinzufügen",
   "app.settings.accounts.add.hint": "Beliebiger SIP-Anbieter oder jede Telefonanlage. Fragen Sie Ihren Anbieter nach diesen Angaben.",
   "app.settings.accounts.add_submit": "Hinzufügen und registrieren",

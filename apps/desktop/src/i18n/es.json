@@ -261,7 +261,6 @@
   "app.secret_store.ephemeral.title": "Hail no puede conservar su sesión en este Mac",
   "app.secret_store.login_keychain.body": "Hail guarda su sesión en el llavero de inicio de sesión para desarrollo. Es posible que macOS vuelva a pedir acceso tras cada recompilación.",
   "app.secret_store.login_keychain.title": "Se está usando el llavero de desarrollo",
-  "app.secret_store.reason": "Motivo: {reason}",
   "app.settings.accounts.add": "Añadir cuenta personal",
   "app.settings.accounts.add.hint": "Cualquier proveedor SIP o centralita. Pida estos datos a su proveedor.",
   "app.settings.accounts.add_submit": "Añadir y registrar",
