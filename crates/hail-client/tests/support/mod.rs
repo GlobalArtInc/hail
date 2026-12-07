@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod sample;
 pub mod server;
+pub mod signin;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

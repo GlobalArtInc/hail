@@ -1,0 +1,176 @@
+use std::sync::Arc;
+
+use hail_core::auth::{AuthError, SecretStore};
+use hail_core::provisioning::{Provisioning, ProvisioningError, ProvisioningStatus};
+use hail_proto::discovery::Issuer;
+use serde_json::Value;
+use tokio::task::Id;
+
+use super::signin::Phase;
+use super::{Actor, Reply, SessionState, Work};
+use crate::error::ErrorCode;
+use crate::session;
+
+struct Ending {
+    outcome: Result<Value, ErrorCode>,
+    standalone: bool,
+}
+
+async fn end_provisioning(
+    provisioning: Option<Arc<Provisioning>>,
+    secrets: Arc<dyn SecretStore>,
+    issuer: Issuer,
+) -> Ending {
+    let Some(provisioning) = provisioning.and_then(|shared| Arc::try_unwrap(shared).ok()) else {
+        tracing::error!(
+            "the provisioning of the session is still shared; it ends on this device only"
+        );
+        return locally(secrets, &issuer).await;
+    };
+    let signed_out = provisioning.sign_out().await;
+    let outcome = match signed_out {
+        Ok(()) => Ok(Value::Null),
+        Err(ProvisioningError::WipeIncomplete) => {
+            tracing::warn!(
+                "some provisioned passwords or lines are left; their removal is retried"
+            );
+            Ok(Value::Null)
+        }
+        Err(ProvisioningError::Auth(AuthError::SecretStore(error))) => {
+            tracing::warn!(%error, "the refresh token could not be deleted");
+            Err(ErrorCode::Failed)
+        }
+        Err(ProvisioningError::Auth(error)) => {
+            tracing::warn!(%error, "the server did not confirm the sign-out; it ended on this device");
+            Ok(Value::Null)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "provisioning stopped before the sign-out");
+            return locally(secrets, &issuer).await;
+        }
+    };
+    Ending {
+        outcome,
+        standalone: false,
+    }
+}
+
+async fn locally(secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Ending {
+    Ending {
+        outcome: session::delete_token(secrets, issuer)
+            .await
+            .map(|()| Value::Null)
+            .map_err(|()| ErrorCode::Failed),
+        standalone: true,
+    }
+}
+
+impl Actor {
+    pub(super) fn sign_out(&mut self, reply: Reply) {
+        let session = std::mem::replace(&mut self.session, SessionState::SigningOut(None));
+        match session {
+            SessionState::None | SessionState::PersonalOnly => {
+                self.session = session;
+                self.answer(reply, Err(ErrorCode::NotSignedIn));
+            }
+            SessionState::Restoring | SessionState::SigningOut(_) => {
+                self.session = session;
+                self.answer(reply, Err(ErrorCode::Busy));
+            }
+            SessionState::Revoked(_) => {
+                self.session = SessionState::PersonalOnly;
+                self.answer(reply, Ok(Value::Null));
+            }
+            SessionState::Unrestored => {
+                let settings = self.core.settings();
+                let secrets = Arc::clone(&self.secrets);
+                self.queue(Some(reply), async move {
+                    let ended = session::end_stored(settings, secrets).await;
+                    Work::SignedOut {
+                        kept: ended.is_err(),
+                        outcome: ended.map(|()| Value::Null).map_err(|()| ErrorCode::Failed),
+                        standalone: true,
+                    }
+                });
+                self.refresh();
+            }
+            SessionState::SignedIn { server, issuer } => {
+                tracing::info!("signing out");
+                self.session = SessionState::SigningOut(Some(server));
+                if self.signin.in_provisioning() {
+                    self.signin.phase = Phase::Address;
+                }
+                let provisioning = self.provisioning.take();
+                let settings = self.core.settings();
+                let secrets = Arc::clone(&self.secrets);
+                self.queue(Some(reply), async move {
+                    let ending = end_provisioning(provisioning, secrets, issuer).await;
+                    session::forget(&settings).await;
+                    Work::SignedOut {
+                        outcome: ending.outcome,
+                        standalone: ending.standalone,
+                        kept: false,
+                    }
+                });
+                self.refresh();
+            }
+        }
+    }
+
+    pub(super) fn signed_out(
+        &mut self,
+        id: Id,
+        outcome: Result<Value, ErrorCode>,
+        standalone: bool,
+        kept: bool,
+    ) {
+        if kept {
+            self.session = SessionState::Unrestored;
+        } else {
+            self.session = SessionState::PersonalOnly;
+            if standalone {
+                self.bind_standalone();
+            }
+        }
+        self.refresh();
+        if let Some(reply) = self.pending.remove(&id) {
+            let _ = reply.send(outcome);
+        }
+    }
+
+    pub(super) fn ack_revoked(&mut self, reply: Reply) {
+        if matches!(self.session, SessionState::Revoked(_)) {
+            self.session = SessionState::PersonalOnly;
+            self.answer(reply, Ok(Value::Null));
+        } else {
+            self.answer(reply, Err(ErrorCode::Refused));
+        }
+    }
+
+    pub(super) fn observe(&mut self) {
+        let Some(status) = self
+            .provisioning
+            .as_ref()
+            .map(|provisioning| provisioning.snapshot().status)
+        else {
+            return;
+        };
+        if status != ProvisioningStatus::Starting && self.signin.in_provisioning() {
+            self.signin.phase = Phase::Address;
+        }
+        if !matches!(status, ProvisioningStatus::Revoked { .. }) {
+            return;
+        }
+        let SessionState::SignedIn { server, .. } = &self.session else {
+            return;
+        };
+        tracing::info!("the server ended the session");
+        self.session = SessionState::Revoked(server.clone());
+        self.provisioning = None;
+        let settings = self.core.settings();
+        self.queue(None, async move {
+            session::forget(&settings).await;
+            Work::Ended
+        });
+    }
+}

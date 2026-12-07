@@ -1,7 +1,8 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use hail_core::provisioning::{AccountEngine, Provisioning, ProvisioningStatus};
+use hail_core::auth::{Server, Session};
+use hail_core::provisioning::{AccountEngine, Provisioning, ProvisioningError, ProvisioningStatus};
 use serde_json::Value;
 
 use super::{Actor, Binding, Reply, SessionState, Work};
@@ -59,6 +60,10 @@ impl Actor {
 
     fn standalone(&mut self) {
         self.session = SessionState::None;
+        self.bind_standalone();
+    }
+
+    pub(super) fn bind_standalone(&mut self) {
         let manual = Arc::clone(&self.manual);
         self.bind(async move {
             if let Err(error) = manual.standalone().await {
@@ -89,31 +94,8 @@ impl Actor {
             }
             Restored::Session { session, server } => (session, server),
         };
-        let wire = ServerWire {
-            domain: server.domain().to_owned(),
-            name: server.name().to_owned(),
-            dev_mode: server.dev_mode(),
-        };
-        let engine: Arc<dyn AccountEngine> = self.lines.clone();
-        match Provisioning::start(
-            &self.core,
-            session,
-            engine,
-            self.provisioning_config.clone(),
-        ) {
-            Ok(provisioning) => {
-                let provisioning = Arc::new(provisioning);
-                let manual = Arc::clone(&self.manual);
-                let followed = Arc::clone(&provisioning);
-                self.bind(async move {
-                    if let Err(error) = manual.follow(&followed).await {
-                        tracing::warn!(%error, "manual accounts could not follow the session");
-                    }
-                });
-                self.provisioning = Some(provisioning);
-                self.session = SessionState::Restored(wire);
-                Ok(Value::Null)
-            }
+        match self.attach(session, &server) {
+            Ok(()) => Ok(Value::Null),
             Err(error) => {
                 tracing::warn!(%error, "provisioning did not start for the stored session");
                 self.session = SessionState::Unrestored;
@@ -122,12 +104,49 @@ impl Actor {
         }
     }
 
+    pub(super) fn attach(
+        &mut self,
+        session: Session,
+        server: &Server,
+    ) -> Result<(), ProvisioningError> {
+        let engine: Arc<dyn AccountEngine> = self.lines.clone();
+        let provisioning = Arc::new(Provisioning::start(
+            &self.core,
+            session,
+            engine,
+            self.provisioning_config.clone(),
+        )?);
+        let manual = Arc::clone(&self.manual);
+        let followed = Arc::clone(&provisioning);
+        self.bind(async move {
+            if let Err(error) = manual.follow(&followed).await {
+                tracing::warn!(%error, "manual accounts could not follow the session");
+            }
+        });
+        self.provisioning = Some(provisioning);
+        self.session = SessionState::SignedIn {
+            server: ServerWire {
+                domain: server.domain().to_owned(),
+                name: server.name().to_owned(),
+                dev_mode: server.dev_mode(),
+            },
+            issuer: server.issuer().clone(),
+        };
+        Ok(())
+    }
+
     pub(super) fn session_wire(&self) -> SessionWire {
         match &self.session {
             SessionState::None => SessionWire::none(),
+            SessionState::PersonalOnly => SessionWire {
+                kind: SessionKind::PersonalOnly,
+                ..SessionWire::none()
+            },
             SessionState::Restoring => signed_in(None, true, false),
             SessionState::Unrestored => signed_in(None, false, false),
-            SessionState::Restored(server) => {
+            SessionState::SigningOut(server) => signed_in(server.clone(), true, false),
+            SessionState::Revoked(server) => signed_in(Some(server.clone()), true, true),
+            SessionState::SignedIn { server, .. } => {
                 let status = self
                     .provisioning
                     .as_ref()

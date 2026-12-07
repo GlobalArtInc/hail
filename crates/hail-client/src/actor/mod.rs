@@ -2,6 +2,9 @@ mod convert;
 mod dispatch;
 mod publish;
 mod restore;
+mod session_end;
+mod signin;
+mod signin_view;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +17,7 @@ use hail_core::auth::{AuthClient, SecretStore};
 use hail_core::provisioning::{Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreEvent, EventSubscription};
+use hail_proto::discovery::Issuer;
 use hail_sip::EngineError;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -27,10 +31,10 @@ use crate::error::ErrorCode;
 use crate::request::Request;
 use crate::session::{Restored, Stored};
 use crate::wire::{
-    AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, SignInWire,
-    WireState,
+    AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, WireState,
 };
 use publish::Publisher;
+use signin::{Flow, Outcome};
 
 pub(crate) type Reply = oneshot::Sender<Result<Value, ErrorCode>>;
 
@@ -58,13 +62,24 @@ enum Work {
     Restored(Restored),
     Engine(u64, Result<EngineView, EngineError>),
     Bound,
+    SignIn(Box<Outcome>),
+    Unlocked,
+    SignedOut {
+        outcome: Result<Value, ErrorCode>,
+        standalone: bool,
+        kept: bool,
+    },
+    Ended,
 }
 
 enum SessionState {
     None,
+    PersonalOnly,
     Restoring,
     Unrestored,
-    Restored(ServerWire),
+    SignedIn { server: ServerWire, issuer: Issuer },
+    SigningOut(Option<ServerWire>),
+    Revoked(ServerWire),
 }
 
 pub(crate) struct Parts {
@@ -97,6 +112,7 @@ pub(crate) struct Actor {
     provisioning_config: ProvisioningConfig,
     provisioning: Option<Arc<Provisioning>>,
     session: SessionState,
+    signin: Flow,
     engine_failed: bool,
     health: watch::Sender<Health>,
     publisher: Publisher,
@@ -126,6 +142,7 @@ impl Actor {
             provisioning_config: parts.provisioning_config,
             provisioning: None,
             session: SessionState::None,
+            signin: Flow::new(),
             engine_failed: parts.engine_failed,
             health: parts.health,
             publisher: Publisher::new(),
@@ -160,19 +177,24 @@ impl Actor {
     }
 
     fn subscribe(&mut self, reply: oneshot::Sender<Subscription>) {
-        let state = self.compute();
+        let state = self.current();
         let subscription = self.publisher.subscribe(state);
         let _ = reply.send(subscription);
     }
 
     fn refresh(&mut self) {
-        let state = self.compute();
+        let state = self.current();
         self.publisher.update(state);
     }
 
     fn resync(&mut self) {
-        let state = self.compute();
+        let state = self.current();
         self.publisher.resync(state);
+    }
+
+    fn current(&mut self) -> WireState {
+        self.observe();
+        self.compute()
     }
 
     fn core_event(&mut self, event: Option<CoreEvent>) {
@@ -235,11 +257,27 @@ impl Actor {
                 self.resync();
             }
             Ok((_, Work::Bound)) => self.refresh(),
+            Ok((id, Work::SignIn(outcome))) => self.signin_done(id, *outcome),
+            Ok((id, Work::Unlocked)) => self.unlocked(id),
+            Ok((
+                id,
+                Work::SignedOut {
+                    outcome,
+                    standalone,
+                    kept,
+                },
+            )) => self.signed_out(id, outcome, standalone, kept),
+            Ok((_, Work::Ended)) => {}
             Err(error) => {
-                tracing::error!("a client task stopped before it finished");
+                if error.is_cancelled() {
+                    tracing::debug!("a cancelled client task ended");
+                } else {
+                    tracing::error!("a client task stopped before it finished");
+                }
                 if self.restore == Some(error.id()) {
                     self.restore_ended(None);
                 }
+                self.signin_lost(error.id());
                 self.refresh();
                 if let Some(reply) = self.pending.remove(&error.id()) {
                     let _ = reply.send(Err(ErrorCode::Failed));
@@ -262,7 +300,7 @@ impl Actor {
             },
             secret_store: convert::secret_store(self.backend),
             session: self.session_wire(),
-            sign_in: SignInWire::default(),
+            sign_in: signin_view::view(&self.signin),
             accounts: convert::accounts(&manual, &lines),
             manual_policy: convert::policy(&manual.access),
             calls: Vec::new(),
@@ -289,7 +327,13 @@ impl Actor {
             }
         }
         self.work.shutdown().await;
-        for reply in self.pending.into_values().chain(self.restore_waiters) {
+        let signin = self.signin.take_reply();
+        for reply in self
+            .pending
+            .into_values()
+            .chain(self.restore_waiters)
+            .chain(signin)
+        {
             let _ = reply.send(Err(ErrorCode::Stopping));
         }
         self.publisher.close();

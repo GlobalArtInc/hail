@@ -118,7 +118,7 @@ async fn token() -> axum::Json<Value> {
     }))
 }
 
-async fn profile() -> axum::Json<Value> {
+pub async fn profile() -> axum::Json<Value> {
     axum::Json(json!({
         "schema_version": 1,
         "organisation": { "name": "Fake Org" },
@@ -132,7 +132,7 @@ async fn profile() -> axum::Json<Value> {
     }))
 }
 
-async fn credentials(Path(id): Path<String>) -> axum::Json<Value> {
+pub async fn credentials(Path(id): Path<String>) -> axum::Json<Value> {
     axum::Json(json!({
         "account_id": id,
         "mode": "static",
@@ -152,6 +152,21 @@ pub async fn remember_issuer(dir: &std::path::Path, issuer: &str) {
         .await
         .unwrap();
     core.shutdown().await.unwrap();
+}
+
+pub async fn stored_issuer(dir: &std::path::Path) -> Option<String> {
+    let config = CoreConfig::new(dir);
+    let core = tokio::task::spawn_blocking(move || Core::start(config))
+        .await
+        .unwrap()
+        .unwrap();
+    let issuer = core
+        .settings()
+        .get_text(SESSION_ISSUER_SETTING)
+        .await
+        .unwrap();
+    core.shutdown().await.unwrap();
+    issuer
 }
 
 pub fn store_with_token(issuer: &str) -> Arc<MemorySecretStore> {

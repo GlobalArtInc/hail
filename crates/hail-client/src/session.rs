@@ -39,6 +39,46 @@ pub(crate) async fn stored(settings: &PlainSettings) -> Stored {
     }
 }
 
+pub(crate) async fn remember(settings: &PlainSettings, issuer: &Issuer) {
+    if let Err(error) = settings.set(SESSION_ISSUER_SETTING, issuer.as_str()).await {
+        tracing::warn!(%error, "the session could not be stored and ends with this run");
+    }
+}
+
+pub(crate) async fn forget(settings: &PlainSettings) {
+    if let Err(error) = settings.remove(SESSION_ISSUER_SETTING).await {
+        tracing::warn!(%error, "the stored session could not be removed");
+    }
+}
+
+pub(crate) async fn delete_token(secrets: Arc<dyn SecretStore>, issuer: &Issuer) -> Result<(), ()> {
+    let key = SecretKey::new(SecretKind::RefreshToken, issuer);
+    match tokio::task::spawn_blocking(move || secrets.delete(&key)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "the refresh token could not be deleted");
+            Err(())
+        }
+        Err(_) => {
+            tracing::warn!("the secret store task stopped while the refresh token was deleted");
+            Err(())
+        }
+    }
+}
+
+pub(crate) async fn end_stored(
+    settings: PlainSettings,
+    secrets: Arc<dyn SecretStore>,
+) -> Result<(), ()> {
+    match stored(&settings).await {
+        Stored::None => {}
+        Stored::Unreadable => return Err(()),
+        Stored::Issuer(issuer) => delete_token(secrets, &issuer).await?,
+    }
+    forget(&settings).await;
+    Ok(())
+}
+
 pub(crate) async fn reload(
     settings: PlainSettings,
     secrets: Arc<dyn SecretStore>,
