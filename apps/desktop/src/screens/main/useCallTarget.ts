@@ -3,7 +3,7 @@ import type { AppSnapshot, Party } from '../../backend/types';
 import { callBlock, defaultAccount } from '../../shell/status';
 
 export interface CallTarget {
-  callable(accountId?: string): boolean;
+  callable(): boolean;
   call(party: Party, accountId?: string): void;
 }
 
