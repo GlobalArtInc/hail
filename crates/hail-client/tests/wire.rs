@@ -1,9 +1,11 @@
 mod support;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use hail_client::ErrorCode;
-use hail_client::wire::{Message, Slice};
+use hail_client::wire::{CallStatsWire, DiagnosticsWire, Message, Slice, TraceWire};
+use hail_core::diagnostics::{CallStats, MediaEncryption, MediaPath, SignallingSecurity};
 use serde_json::Value;
 
 use support::sample::{
@@ -23,6 +25,30 @@ const CODES: [ErrorCode; 11] = [
     ErrorCode::AlreadyExists,
     ErrorCode::Cancelled,
 ];
+
+fn diagnostics() -> DiagnosticsWire {
+    let mut reported = CallStats::not_reported();
+    reported.codec = Some("opus".to_owned());
+    reported.packets_lost = Some(3);
+    reported.jitter_ms = Some(4.5);
+    reported.estimated_mos = Some(4.25);
+    reported.media_path = Some(MediaPath::Relayed);
+    reported.signalling = Some(SignallingSecurity::Tls);
+    reported.media_encryption = Some(MediaEncryption::SdesSrtp);
+    DiagnosticsWire {
+        trace: TraceWire {
+            on: false,
+            expires_at_ms: None,
+        },
+        stats: BTreeMap::from([
+            ("7".to_owned(), CallStatsWire::from(&reported)),
+            (
+                "8".to_owned(),
+                CallStatsWire::from(&CallStats::not_reported()),
+            ),
+        ]),
+    }
+}
 
 fn fixtures() -> Vec<(&'static str, Value)> {
     let json = |message: Message| serde_json::to_value(message).unwrap();
@@ -67,6 +93,13 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             json(Message::Slice {
                 rev: 16,
                 slice: Box::new(Slice::SignIn(timed_out_sign_in())),
+            }),
+        ),
+        (
+            "slice-diagnostics.json",
+            json(Message::Slice {
+                rev: 15,
+                slice: Box::new(Slice::Diagnostics(diagnostics())),
             }),
         ),
         ("error-codes.json", serde_json::to_value(CODES).unwrap()),

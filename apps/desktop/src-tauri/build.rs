@@ -35,7 +35,6 @@ const APP_COMMANDS: &[&str] = &[
     "call_transfer_request_reject",
     "call_set_dnd",
     "audio_select",
-    "diagnostics_set_trace",
     "diagnostics_export",
     "history_page",
     "history_delete",

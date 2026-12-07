@@ -16,7 +16,7 @@ async fn dropping_the_export_future_tells_the_running_blocking_work_to_stop() {
     let (seen_tx, seen_rx) = mpsc::channel();
     let task = tokio::spawn(cancel::run_blocking(move |cancelled: &AtomicBool| {
         started_tx.send(()).unwrap();
-        go_rx.recv().unwrap();
+        go_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         seen_tx.send(cancelled.load(Ordering::Acquire)).unwrap();
         Ok(())
     }));
@@ -31,6 +31,17 @@ async fn dropping_the_export_future_tells_the_running_blocking_work_to_stop() {
         .unwrap()
         .unwrap();
     assert!(seen);
+}
+
+#[tokio::test]
+async fn the_bundle_is_built_off_the_async_runtime_thread() {
+    let runtime_thread = std::thread::current().id();
+
+    let work_thread = cancel::run_blocking(|_: &AtomicBool| Ok(std::thread::current().id()))
+        .await
+        .unwrap();
+
+    assert_ne!(work_thread, runtime_thread);
 }
 
 #[tokio::test]

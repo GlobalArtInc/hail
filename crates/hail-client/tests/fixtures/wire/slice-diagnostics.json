@@ -1,0 +1,43 @@
+{
+  "rev": 15,
+  "slice": "diagnostics",
+  "type": "slice",
+  "value": {
+    "stats": {
+      "7": {
+        "codec": "opus",
+        "estimatedMos": 4.25,
+        "jitterMs": 4.5,
+        "localAddress": null,
+        "lossPercent": null,
+        "mediaEncryption": "sdes_srtp",
+        "mediaPath": "relayed",
+        "packetsLost": 3,
+        "packetsReceived": null,
+        "packetsSent": null,
+        "remoteAddress": null,
+        "roundTripMs": null,
+        "signalling": "tls"
+      },
+      "8": {
+        "codec": null,
+        "estimatedMos": null,
+        "jitterMs": null,
+        "localAddress": null,
+        "lossPercent": null,
+        "mediaEncryption": null,
+        "mediaPath": null,
+        "packetsLost": null,
+        "packetsReceived": null,
+        "packetsSent": null,
+        "remoteAddress": null,
+        "roundTripMs": null,
+        "signalling": null
+      }
+    },
+    "trace": {
+      "expiresAtMs": null,
+      "on": false
+    }
+  }
+}

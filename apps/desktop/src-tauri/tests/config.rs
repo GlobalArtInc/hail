@@ -2,6 +2,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use common::{config, root};
 use serde_json::Value;
@@ -10,12 +11,13 @@ const FORBIDDEN_PLUGINS: &[&str] = &[
     "tauri-plugin-shell",
     "tauri-plugin-fs",
     "tauri-plugin-http",
-    "tauri-plugin-dialog",
     "tauri-plugin-opener",
     "tauri-plugin-process",
     "tauri-plugin-global-shortcut",
     "tauri-plugin-updater",
 ];
+
+const FORBIDDEN_FRONTEND_PLUGINS: &[&str] = &["@tauri-apps/plugin-dialog", "@tauri-apps/plugin-fs"];
 
 #[test]
 fn security_switches_stay_safe() {
@@ -79,6 +81,13 @@ fn no_dangerous_plugins_or_features_are_linked() {
     for plugin in FORBIDDEN_PLUGINS {
         assert!(!manifest.contains(plugin), "Cargo.toml links {plugin}");
     }
+    let package = fs::read_to_string(root().join("../package.json")).expect("package.json");
+    for plugin in FORBIDDEN_FRONTEND_PLUGINS {
+        assert!(
+            !package.contains(plugin),
+            "the frontend depends on {plugin}"
+        );
+    }
     let tauri: Vec<&str> = manifest
         .lines()
         .filter(|line| line.trim_start().starts_with("tauri = "))
@@ -107,6 +116,52 @@ fn no_dangerous_plugins_or_features_are_linked() {
             );
         }
     }
+}
+
+fn rust_sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|error| panic!("{dir:?}: {error}")) {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let text =
+                fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+            out.push((path, text));
+        }
+    }
+}
+
+fn is_test_source(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem == "tests" || stem.ends_with("_tests"))
+}
+
+#[test]
+fn only_the_single_instance_and_dialog_plugins_are_registered() {
+    let mut sources = Vec::new();
+    rust_sources(&root().join("src"), &mut sources);
+    let mut registrations = 0;
+    for (path, text) in &sources {
+        assert!(
+            !text.contains("tauri_plugin_fs"),
+            "{path:?} uses tauri_plugin_fs"
+        );
+        if !is_test_source(path) {
+            registrations += text.matches(".plugin(").count();
+        }
+    }
+    assert_eq!(registrations, 2, "plugin registrations need review");
+    let lib = fs::read_to_string(root().join("src/lib.rs")).expect("lib.rs");
+    assert_eq!(
+        lib.matches(".plugin(tauri_plugin_dialog::init())").count(),
+        1
+    );
+    assert_eq!(
+        lib.matches(".plugin(tauri_plugin_single_instance::init(")
+            .count(),
+        1
+    );
 }
 
 #[test]

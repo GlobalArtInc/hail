@@ -4,6 +4,7 @@ mod app_menu;
 mod bridge;
 mod commands;
 mod error;
+mod export;
 mod feed;
 mod incoming;
 mod launch;
@@ -29,6 +30,7 @@ use tauri::{App, Manager, Runtime};
 use crate::bridge::Bridge;
 use crate::commands::SharedBridge;
 use crate::error::report;
+use crate::export::{DialogPicker, Exporter, SharedExporter};
 use crate::incoming::AppPanel;
 use crate::launch::Launcher;
 use crate::lifecycle::ExitGate;
@@ -48,6 +50,9 @@ fn manage_state<R: Runtime>(app: &App<R>) {
     };
     let panel = Arc::new(AppPanel::new(handle.clone()));
     app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, Launcher::system(), panel)));
+    app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(DialogPicker::new(
+        handle.clone(),
+    )))));
     app.manage(Arc::new(ExitGate::default()));
     app.manage::<SharedPrefill>(SharedPrefill::default());
 }
@@ -103,8 +108,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
         requests::call_transfer_request_reject,
         requests::call_set_dnd,
         requests::audio_select,
-        requests::diagnostics_set_trace,
-        requests::diagnostics_export,
+        export::diagnostics_export,
         requests::history_page,
         requests::history_delete,
         requests::history_clear,
@@ -119,6 +123,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(
             lifecycle::on_second_instance,
         ))
+        .plugin(tauri_plugin_dialog::init())
         .menu(app_menu::build)
         .on_menu_event(app_menu::on_menu_event)
         .invoke_handler(invoke_handler())

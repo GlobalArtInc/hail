@@ -40,7 +40,6 @@ export const REQUEST_COMMANDS = [
   'call_transfer_request_reject',
   'call_set_dnd',
   'audio_select',
-  'diagnostics_set_trace',
   'diagnostics_export',
   'history_page',
   'history_delete',
@@ -50,6 +49,8 @@ export const REQUEST_COMMANDS = [
 ] as const;
 
 export type RequestCommand = (typeof REQUEST_COMMANDS)[number];
+
+export const DIAGNOSTICS_EXPORT_COMMAND = 'diagnostics_export' satisfies RequestCommand;
 
 export const MAIN_WINDOW_LABEL = 'main';
 export const INCOMING_WINDOW_LABEL = 'incoming';
@@ -215,9 +216,37 @@ export interface WireTrace {
   readonly expiresAtMs: number | null;
 }
 
+export type WireMediaPath = 'direct' | 'relayed';
+
+export type WireSignalling = 'tls' | 'unencrypted';
+
+export type WireMediaEncryption = 'none' | 'sdes_srtp' | 'dtls_srtp';
+
+export interface WireCallStats {
+  readonly codec: string | null;
+  readonly packetsSent: number | null;
+  readonly packetsReceived: number | null;
+  readonly packetsLost: number | null;
+  readonly lossPercent: number | null;
+  readonly jitterMs: number | null;
+  readonly roundTripMs: number | null;
+  readonly estimatedMos: number | null;
+  readonly mediaPath: WireMediaPath | null;
+  readonly signalling: WireSignalling | null;
+  readonly mediaEncryption: WireMediaEncryption | null;
+  readonly localAddress: string | null;
+  readonly remoteAddress: string | null;
+}
+
 export interface WireDiagnostics {
   readonly trace: WireTrace;
-  readonly stats: Readonly<Record<string, unknown>>;
+  readonly stats: Readonly<Record<string, WireCallStats>>;
+}
+
+export interface DiagnosticsExportPayload {
+  readonly fileName: string;
+  readonly bytes: number;
+  readonly logsTruncated: boolean;
 }
 
 export interface WireHistory {

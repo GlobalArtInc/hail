@@ -10,7 +10,7 @@ use hail_proto::client::ClientInfo;
 use hail_proto::device::Platform;
 
 const APP: &str = "hail-desktop";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(600);
 const SIGNED_IN_PAGE: &str = "You are signed in to Hail. You can close this page.";
 const SIGN_IN_FAILED_PAGE: &str =

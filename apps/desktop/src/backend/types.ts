@@ -26,6 +26,9 @@ export type AudioTest = 'idle' | 'tone' | 'ring';
 export type UpdateStatus = 'up-to-date' | 'checking' | 'available' | 'required';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type MediaPath = 'direct' | 'relay';
+export type SignallingSecurity = 'tls' | 'unencrypted';
+export type MediaEncryption = 'none' | 'sdes-srtp' | 'dtls-srtp';
+export type DiagnosticsExportStatus = 'idle' | 'running' | 'saved' | 'already-exists' | 'failed';
 export type SignInStep =
   | 'address'
   | 'resolving'
@@ -223,6 +226,28 @@ export interface CallStats {
   readonly elapsedSeconds: number;
 }
 
+export interface ReportedCallStats {
+  readonly codec: string | null;
+  readonly packetsSent: number | null;
+  readonly packetsReceived: number | null;
+  readonly packetsLost: number | null;
+  readonly lossPercent: number | null;
+  readonly jitterMs: number | null;
+  readonly rttMs: number | null;
+  readonly mos: number | null;
+  readonly path: MediaPath | null;
+  readonly signalling: SignallingSecurity | null;
+  readonly mediaEncryption: MediaEncryption | null;
+  readonly localAddress: string | null;
+  readonly remoteAddress: string | null;
+}
+
+export interface DiagnosticsExport {
+  readonly fileName: string;
+  readonly bytes: number;
+  readonly logsTruncated: boolean;
+}
+
 export interface RegistrationInfo {
   readonly accountId: string;
   readonly label: string;
@@ -238,7 +263,9 @@ export interface DiagnosticsState {
   readonly lossSeries: readonly number[];
   readonly jitterSeries: readonly number[];
   readonly traceEnabled: boolean;
-  readonly lastExportFile: string | null;
+  readonly reported: Readonly<Record<string, ReportedCallStats>>;
+  readonly exportStatus: DiagnosticsExportStatus;
+  readonly lastExport: DiagnosticsExport | null;
 }
 
 export interface SignInMethod {

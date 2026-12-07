@@ -7,16 +7,17 @@ use tauri::{App, Manager};
 
 use crate::bridge::{Bridge, StopOutcome};
 use crate::commands::SharedBridge;
+use crate::export::{Exporter, SharedExporter};
 use crate::links::SharedPrefill;
 use crate::requests::ROUTES;
 use crate::test_client::{self, RecordingPanel, ring_accounts};
-use crate::test_support::{ScratchDir, invoke, window};
+use crate::test_support::{ClosedPicker, ScratchDir, invoke, window};
 use crate::{context, invoke_handler};
 
 const STOP: Duration = Duration::from_secs(5);
 const CHANNEL: &str = "__CHANNEL__:7";
 
-const SHELL_COMMANDS: [&str; 7] = [
+const SHELL_COMMANDS: [&str; 8] = [
     "core_start",
     "core_status",
     "state_subscribe",
@@ -24,6 +25,16 @@ const SHELL_COMMANDS: [&str; 7] = [
     "tray_set_state",
     "window_hide_incoming",
     "dialer_take_prefill",
+    "diagnostics_export",
+];
+
+const FILE_PLUGIN_COMMANDS: [&str; 6] = [
+    "plugin:dialog|save",
+    "plugin:dialog|open",
+    "plugin:dialog|message",
+    "plugin:fs|read_file",
+    "plugin:fs|write_file",
+    "plugin:fs|exists",
 ];
 
 const INCOMING_COMMANDS: [&str; 4] = [
@@ -35,11 +46,13 @@ const INCOMING_COMMANDS: [&str; 4] = [
 
 fn app(bridge: SharedBridge) -> App<MockRuntime> {
     let app = mock_builder()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(invoke_handler())
         .build(context())
         .expect("mock app");
     app.manage::<SharedBridge>(bridge);
     app.manage::<SharedPrefill>(SharedPrefill::default());
+    app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(ClosedPicker))));
     app
 }
 
@@ -95,6 +108,14 @@ fn the_main_window_reaches_its_commands() {
         invoke(&main, "state_subscribe", args("state_subscribe")),
         Err(json!("unavailable"))
     );
+    assert_eq!(
+        invoke(&main, "diagnostics_export", json!({})),
+        Err(json!("unavailable"))
+    );
+    assert_eq!(
+        invoke(&main, "diagnostics_export", json!({ "path": "/tmp/x.tar" })),
+        Err(json!("invalid_argument"))
+    );
     for route in ROUTES {
         assert!(
             !denied(invoke(&main, route.command, args(route.command))),
@@ -113,14 +134,17 @@ fn the_main_window_reaches_its_commands() {
     ] {
         assert!(!denied(invoke(&main, command, json!({}))), "{command}");
     }
-    for command in [
-        "plugin:window|close",
-        "plugin:window|set_position",
-        "plugin:dialog|save",
-        "plugin:fs|read_file",
-    ] {
+    for command in ["plugin:window|close", "plugin:window|set_position"]
+        .into_iter()
+        .chain(FILE_PLUGIN_COMMANDS)
+    {
         assert!(denied(invoke(&main, command, json!({}))), "{command}");
     }
+    assert!(denied(invoke(
+        &main,
+        "diagnostics_set_trace",
+        json!({ "enabled": true })
+    )));
 }
 
 #[test]
@@ -179,13 +203,10 @@ fn the_incoming_window_may_only_answer_or_decline_a_ringing_call() {
             "{command}"
         );
     }
-    for command in [
-        "plugin:event|listen",
-        "plugin:dialog|save",
-        "plugin:fs|read_file",
-        "plugin:fs|write_file",
-        "plugin:window|start_dragging",
-    ] {
+    for command in ["plugin:event|listen", "plugin:window|start_dragging"]
+        .into_iter()
+        .chain(FILE_PLUGIN_COMMANDS)
+    {
         assert!(
             denied(invoke(
                 &incoming,

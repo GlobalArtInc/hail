@@ -78,7 +78,8 @@ async function started(first: Json): Promise<TauriBackend> {
 
 function sent(): readonly unknown[][] {
   return bridge.invoke.mock.calls.filter(
-    ([command]) => command !== 'core_start' && command !== 'state_subscribe',
+    ([command]) =>
+      command !== 'core_start' && command !== 'state_subscribe' && command !== 'history_page',
   );
 }
 

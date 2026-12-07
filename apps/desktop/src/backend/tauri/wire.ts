@@ -12,7 +12,6 @@ import type {
   WireChallenge,
   WireChoiceOption,
   WireDevice,
-  WireDiagnostics,
   WireField,
   WireFieldKind,
   WireHistory,
@@ -31,43 +30,12 @@ import type {
   WireSrtp,
   WireState,
   WireStepError,
-  WireTrace,
   WireTransport,
 } from './contract';
 import { MAX_RETRY_AFTER_SECS } from './contract';
-
-type Parse<T> = (value: unknown) => T;
-type Fields = Readonly<Record<string, unknown>>;
-
-class WireError extends Error {}
-
-function fail(): never {
-  throw new WireError('unexpected value in a stream message');
-}
-
-function isFields(value: unknown): value is Fields {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function fields(value: unknown): Fields {
-  return isFields(value) ? value : fail();
-}
-
-function isList(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value);
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : fail();
-}
-
-function flag(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : fail();
-}
-
-function count(value: unknown): number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fail();
-}
+import { count, fail, fields, flag, guarded, isList, list, nullable, oneOf, text } from './parse';
+import type { Parse } from './parse';
+import { diagnostics } from './wireDiagnostics';
 
 function retrySeconds(value: unknown): number | null {
   if (value === undefined) {
@@ -79,18 +47,6 @@ function retrySeconds(value: unknown): number | null {
     value <= MAX_RETRY_AFTER_SECS
     ? value
     : fail();
-}
-
-function nullable<T>(parse: Parse<T>): Parse<T | null> {
-  return (value) => (value === null ? null : parse(value));
-}
-
-function list<T>(parse: Parse<T>): Parse<readonly T[]> {
-  return (value) => (isList(value) ? value.map((item) => parse(item)) : fail());
-}
-
-function oneOf<T extends string>(options: readonly T[]): Parse<T> {
-  return (value) => options.find((option) => option === value) ?? fail();
 }
 
 const coreStatus = oneOf<CoreStatus>(['stopped', 'starting', 'running', 'failed']);
@@ -260,16 +216,6 @@ function audio(value: unknown): WireAudio {
   };
 }
 
-function trace(value: unknown): WireTrace {
-  const source = fields(value);
-  return { on: flag(source.on), expiresAtMs: nullable(count)(source.expiresAtMs) };
-}
-
-function diagnostics(value: unknown): WireDiagnostics {
-  const source = fields(value);
-  return { trace: trace(source.trace), stats: fields(source.stats) };
-}
-
 function history(value: unknown): WireHistory {
   const source = fields(value);
   return { rev: count(source.rev), seenUntilMs: count(source.seenUntilMs) };
@@ -348,17 +294,6 @@ function incoming(value: unknown): IncomingMessage {
     fail();
   }
   return { type: 'incoming', rev: count(source.rev), calls: list(incomingCall)(source.calls) };
-}
-
-function guarded<T>(parse: Parse<T>, value: unknown): T | null {
-  try {
-    return parse(value);
-  } catch (error) {
-    if (error instanceof WireError) {
-      return null;
-    }
-    throw error;
-  }
 }
 
 export function parseStreamMessage(value: unknown): StreamMessage | null {

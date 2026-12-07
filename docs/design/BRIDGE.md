@@ -141,7 +141,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `call_transfer_request_accept`, `..._reject` | `{ transferId }` | null | M | |
 | `call_set_dnd` | `{ enabled }` | null | M | |
 | `audio_select` | `{ role: "capture"|"playback"|"ring", device: "default"|id }` | null | M | id must be in the current list |
-| `diagnostics_set_trace` | `{ enabled }` | null | M | UI confirms before enabling |
+| `diagnostics_set_trace` | `{ enabled }` | null | — | stage 3, with C18: no command, permission or switch until the SIP trace has a source |
 | `diagnostics_export` | — | `{ fileName, bytes, logsTruncated }` | M | Rust opens the save dialog; `cancelled`, `already_exists` |
 | `history_page` | `{ cursor?, search? }` | `{ entries, nextCursor }` | M | HISTORY.md limits |
 | `history_delete` | `{ id }` | null | M | |
@@ -305,8 +305,8 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 
 ## 6. Window rights
 
-- `capabilities/main.json`: every command above except `incoming_subscribe`; `core:event:allow-listen` stays
-  only for `hail://dialer-prefill`.
+- `capabilities/main.json`: every command above except `incoming_subscribe` and `diagnostics_set_trace` (stage
+  3); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
 - `capabilities/incoming.json`: `incoming_subscribe`, `call_answer`, `call_decline`, `window_hide_incoming`.
   Nothing else: no event listen, no window plugin, no dialog.
 - Each command repeats the label check in Rust (`require`); `call_answer`/`call_decline` from I also check
@@ -337,21 +337,40 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 
 ## 8. Diagnostics (D7)
 
-- Stats: `CallStatsWire` mirrors `diagnostics::CallStats` (all fields nullable) plus media addresses. The engine
-  reports nothing today; C18 adds RTCP and jitter-buffer figures at 1 Hz. Until then D7 shows "not reported"
-  per field. D7's acceptance: the screen renders reported values within a second of their arrival and "not
-  reported" otherwise (checked with a fake engine). "Live stats update every second against lab Asterisk"
-  moves to C18.
-- SIP trace: on from the UI after a confirmation that names what is written (SIP messages including numbers,
-  secrets removed, 24 h); the screen shows the time left from `expiresAtMs` and a switch to turn it off.
-  `SipTrace::record` has no caller yet: C18 adds the engine tap.
-- Export: `tauri-plugin-dialog` (MIT OR Apache-2.0, allowed by `deny.toml`) used from Rust only, no dialog or
-  fs permission in any capability. Default name `hail-diagnostics-YYYYMMDD-HHMMSS.tar`, filter `.tar`. The path
-  goes to `Diagnostics::export_bundle`, which already refuses relative paths, `..`, non-`.tar` names and a
-  missing parent, and creates with `create_new` (an existing file or a symlink at the name is refused):
-  answer `already_exists`, the UI asks for another name; nothing is overwritten or deleted. The webview gets
-  the file name, size and truncation flag, never the full path.
-- The webview never gets log text or SIP messages, redacted or not; only figures, statuses and the summary.
+- Stats: `CallStatsWire` mirrors `diagnostics::CallStats` plus `localAddress` and `remoteAddress`; every field
+  is `null` when not reported. The engine reports nothing today, so `diagnostics.stats` stays empty until C18
+  adds RTCP and jitter-buffer figures at 1 Hz. Until then D7 shows "not reported" per field. D7's acceptance:
+  the screen renders reported values within a second of their arrival and "not reported" otherwise (checked
+  with a fake engine). "Live stats update every second against lab Asterisk" moves to C18.
+- SIP trace: `trace` is always off in stage 1. In stage 3, with C18, it is switched on from the UI after an
+  in-app confirmation that names what is written (SIP messages including numbers, secrets removed, 24 h); the
+  screen shows the time left from `expiresAtMs` and a switch to turn it off. `SipTrace::record` has no caller
+  yet: C18 adds the engine tap.
+- Export command: `diagnostics_export` is a desktop command of its own, not a `routes!` entry. It checks the
+  window and that the arguments are empty, refuses with `busy` while another export (dialog included) runs,
+  answers `unavailable` before `core_start` without opening a dialog, then shows the save dialog on a blocking
+  thread (`blocking_save_file`, parent: the main window). A closed dialog is `cancelled`; a location that is
+  not a file path is `failed`. Default name `hail-diagnostics-YYYYMMDD-HHMMSS.tar` in UTC, filter `.tar`.
+- Export path: the chosen path goes to the client as `Request::DiagnosticsExportTo`, a variant that never
+  deserializes, so no caller (webview or `hail-cli` stdin) can name a path. The client runs
+  `Diagnostics::export_bundle` on its own task with the desktop version as the bundle's `app_version`. The core
+  refuses relative paths, `..`, non-`.tar` names and a missing parent, and creates the file with `create_new`
+  and mode `0600`: an existing file or a symlink at the name is `already_exists` and the UI asks for another
+  name; nothing is overwritten or deleted. A relative path, `..` or a name without `.tar` is
+  `invalid_argument`; a missing parent and every other failure `failed`.
+- Dialog plugin: `tauri-plugin-dialog` (MIT OR Apache-2.0, allowed by `deny.toml`) is registered for its Rust
+  API only, with no dialog or fs permission in any capability; `tauri-plugin-fs` is linked through it but never
+  registered. The plugin injects a script that routes `window.alert` and `window.confirm` to
+  `plugin:dialog|message`, which no capability grants, so the webview must not use them.
+- The webview gets the file name, size and truncation flag, never the full path, and never gets log text or
+  SIP messages, redacted or not; only figures, statuses and the summary.
+- TS: `DiagnosticsState.reported` (per call id, nullable figures), `exportStatus` (`idle`, `running`,
+  `saved`, `already-exists`, `failed`; `cancelled` and `busy` return to `idle`) and `lastExport`
+  (`{ fileName, bytes, logsTruncated }`, cleared when a new export starts).
+- Open before the D7 screen: the wire carries no app version, build or registrations, so
+  `DiagnosticsState.registrations` stays empty in `TauriBackend`. Either the wire grows (for example
+  `diagnostics.app { version, build }`) or the screen takes the version from `UpdateState` and registrations
+  from `accounts` without `renewsInMinutes`, which has no source. To be decided by the architect.
 
 ## 9. `hail-cli` (C12)
 
@@ -382,7 +401,7 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 | D9 | Desktop bridge base: `Client` in Tauri state, `core_*` on it, `state_subscribe` channel, error codes, capabilities, ACL tests; TS `contract.ts` parsers and `TauriBackend` state mapping | C14 | coder-opus xhigh | S |
 | D2 | Sign-in commands with `SecretText`, TS actions, domain on every sign-in screen, both banners, `choice` field | D9, C15 | coder-opus (bridge), coder-pro (screens) | S |
 | D3 | Call and DTMF/transfer/mute commands, incoming channel and rights, Rust-driven panel; TS actions and screens | D9, C16 | coder-opus (bridge), coder-pro (screens) | S, C |
-| D7 | Diagnostics commands, dialog export, trace switch with confirmation; screen on nullable stats | D9, C11 | coder-opus (bridge), coder-pro (screen) | S |
+| D7 | Diagnostics commands, dialog export; screen on nullable stats (trace switch: stage 3, with C18) | D9, C11 | coder-opus (bridge), coder-pro (screen) | S |
 | C12 | `hail-cli run` over `Client::execute`, JSON lines, exit codes | C14, C15, C16 | coder-pro | — |
 
 Order: C14 ∥ C17 ∥ C18 → C15 ∥ D9 → C16 → D2, D3, D7 bridge parts (parallel, different command files) → their

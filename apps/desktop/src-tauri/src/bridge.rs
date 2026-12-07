@@ -124,6 +124,10 @@ impl Bridge {
         outcome
     }
 
+    pub fn ready(&self) -> Result<(), ErrorCode> {
+        self.running().map(|_| ())
+    }
+
     pub async fn subscribe_state(&self, outlet: Box<dyn Outlet>) -> Result<(), ErrorCode> {
         let (_, feed) = self.running()?;
         feed.attach_state(outlet).await

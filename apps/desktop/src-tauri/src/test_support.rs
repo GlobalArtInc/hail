@@ -11,9 +11,19 @@ use tauri::test::{
 use tauri::webview::InvokeRequest;
 use tauri::{App, AppHandle, RunEvent, WebviewWindow, WebviewWindowBuilder};
 
+use crate::export::{Picked, SavePicker};
+
 const MOCK_RUN_LIMIT: Duration = Duration::from_secs(15);
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
+
+pub struct ClosedPicker;
+
+impl SavePicker for ClosedPicker {
+    fn pick(&self, _: &str) -> Picked {
+        Picked::Closed
+    }
+}
 
 pub struct ScratchDir(PathBuf);
 

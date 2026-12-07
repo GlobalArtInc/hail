@@ -21,6 +21,8 @@ import {
   parseCoreStatus,
 } from './contract';
 import type { CommandErrorCode, RequestCommand, WireState } from './contract';
+import { exportDiagnostics } from './diagnostics';
+import type { ExportPatch } from './diagnostics';
 import { Queries } from './queries';
 import { settingsActions } from './settings';
 import { applyWire } from './state';
@@ -112,7 +114,9 @@ export class TauriBackend implements HailBackend {
       checkForUpdates: na('checkForUpdates'),
       installUpdate: na('installUpdate'),
       setTrace: na('setTrace'),
-      exportDiagnostics: na('exportDiagnostics'),
+      exportDiagnostics: () => {
+        void this.exportDiagnostics();
+      },
       dismissError: () => {
         this.commit({ error: null });
       },
@@ -281,6 +285,18 @@ export class TauriBackend implements HailBackend {
       return;
     }
     this.commit({ error: { code: 'command-failed', detail: code } });
+  }
+
+  private async exportDiagnostics(): Promise<void> {
+    if (this.snapshot.diagnostics.exportStatus === 'running') {
+      return;
+    }
+    this.commitDiagnostics({ exportStatus: 'running', lastExport: null });
+    this.commitDiagnostics(await exportDiagnostics());
+  }
+
+  private commitDiagnostics(patch: ExportPatch): void {
+    this.commit({ diagnostics: { ...this.snapshot.diagnostics, ...patch } });
   }
 
   private commit(patch: Partial<AppSnapshot>): void {

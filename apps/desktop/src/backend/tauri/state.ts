@@ -28,6 +28,7 @@ import type {
   WireSignInFailure,
   WireState,
 } from './contract';
+import { reportedStats } from './diagnostics';
 
 const MS_PER_SECOND = 1000;
 
@@ -192,7 +193,11 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
       outputChoice: wire.audio.playback.choice,
       ringerChoice: wire.audio.ring.choice,
     },
-    diagnostics: { ...previous.diagnostics, traceEnabled: wire.diagnostics.trace.on },
+    diagnostics: {
+      ...previous.diagnostics,
+      traceEnabled: wire.diagnostics.trace.on,
+      reported: reportedStats(wire.diagnostics.stats),
+    },
     settings: {
       ...previous.settings,
       personalAccountsAllowed: wire.manualPolicy !== 'deny',

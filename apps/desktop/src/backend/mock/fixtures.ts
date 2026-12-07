@@ -263,7 +263,9 @@ export const DIAGNOSTICS: DiagnosticsState = {
   lossSeries: [],
   jitterSeries: [],
   traceEnabled: false,
-  lastExportFile: null,
+  reported: {},
+  exportStatus: 'idle',
+  lastExport: null,
 };
 
 export function makeCall(

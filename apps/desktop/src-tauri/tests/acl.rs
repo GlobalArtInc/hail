@@ -72,7 +72,6 @@ const MAIN_PERMISSIONS: &[&str] = &[
     "allow-call-transfer-request-reject",
     "allow-call-set-dnd",
     "allow-audio-select",
-    "allow-diagnostics-set-trace",
     "allow-diagnostics-export",
     "allow-history-page",
     "allow-history-delete",

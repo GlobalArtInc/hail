@@ -38,7 +38,7 @@ fn sample(command: &str) -> Value {
         "call_transfer_request_accept" | "call_transfer_request_reject" => {
             json!({ "transferId": "t1" })
         }
-        "call_set_dnd" | "diagnostics_set_trace" => json!({ "enabled": true }),
+        "call_set_dnd" => json!({ "enabled": true }),
         "audio_select" => json!({ "role": "ring", "device": "default" }),
         "history_page" => json!({ "search": "ali" }),
         "directory_search" => json!({ "text": "ali", "limit": 10 }),
@@ -55,7 +55,7 @@ fn route(command: &str) -> &'static Route {
 
 #[test]
 fn every_route_builds_the_request_of_the_same_name() {
-    assert_eq!(ROUTES.len(), 36);
+    assert_eq!(ROUTES.len(), 34);
     for route in ROUTES {
         let args = sample(route.command);
         assert!(

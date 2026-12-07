@@ -34,6 +34,7 @@ const RESOLVE_MS = 600;
 const RING_MS = 1500;
 const PROVISION_MS = 700;
 const UPDATE_CHECK_MS = 1200;
+const MOCK_EXPORT_BYTES = 48_640;
 const BROWSER_STEPS: readonly SignInStep[] = [
   'challenge',
   'challenge-error',
@@ -556,7 +557,12 @@ export class MockBackend implements HailBackend {
         this.commit({
           diagnostics: {
             ...this.snapshot.diagnostics,
-            lastExportFile: `Hail-diagnostics-${stamp}.zip`,
+            exportStatus: 'saved',
+            lastExport: {
+              fileName: `hail-diagnostics-${stamp}.tar`,
+              bytes: MOCK_EXPORT_BYTES,
+              logsTruncated: false,
+            },
           },
         });
       },

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use hail_core::accounts::ManualAccountInput;
 use hail_proto::profile::{Srtp, Transport};
@@ -51,6 +52,8 @@ pub enum Request {
     DiagnosticsSetTrace(Toggle),
     #[serde(deserialize_with = "no_args")]
     DiagnosticsExport,
+    #[serde(skip)]
+    DiagnosticsExportTo(ExportTarget),
     HistoryPage(HistoryPage),
     HistoryDelete(AccountRef),
     #[serde(deserialize_with = "no_args")]
@@ -225,6 +228,21 @@ pub struct AudioSelect {
     pub device: String,
 }
 
+#[derive(Debug)]
+pub struct ExportTarget {
+    pub(crate) path: PathBuf,
+    pub(crate) app_version: String,
+}
+
+impl ExportTarget {
+    pub fn new(path: PathBuf, app_version: impl Into<String>) -> ExportTarget {
+        ExportTarget {
+            path,
+            app_version: app_version.into(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryPage {
@@ -316,6 +334,33 @@ mod tests {
                 serde_json::from_value::<Request>(json!({ "cmd": "accounts_retry", "args": args }));
             assert!(refused.is_err(), "{args}");
         }
+    }
+
+    #[test]
+    fn an_export_destination_never_comes_from_the_caller() {
+        let complete_args = [
+            json!({ "path": "/tmp/x.tar", "app_version": "1" }),
+            json!({ "path": "/tmp/x.tar", "appVersion": "1" }),
+            json!(["/tmp/x.tar", "1"]),
+        ];
+        for cmd in [
+            "diagnostics_export_to",
+            "diagnosticsExportTo",
+            "DiagnosticsExportTo",
+        ] {
+            for args in &complete_args {
+                let request = json!({ "cmd": cmd, "args": args });
+                let error = serde_json::from_value::<Request>(request.clone())
+                    .expect_err(&request.to_string())
+                    .to_string();
+                assert!(error.contains("unknown variant"), "{request}: {error}");
+            }
+        }
+        let refused = serde_json::from_value::<Request>(json!({
+            "cmd": "diagnostics_export",
+            "args": { "path": "/tmp/x.tar", "app_version": "1" }
+        }));
+        assert!(refused.is_err());
     }
 
     #[test]

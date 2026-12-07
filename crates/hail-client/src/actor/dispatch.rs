@@ -81,6 +81,7 @@ impl Actor {
             Request::SigninSkip => self.skip(reply),
             Request::SessionSignOut => self.sign_out(reply),
             Request::SessionAckRevoked => self.ack_revoked(reply),
+            Request::DiagnosticsExportTo(target) => self.export_diagnostics(target, reply),
             Request::CallDial(_)
             | Request::CallAnswer(_)
             | Request::CallDecline(_)
