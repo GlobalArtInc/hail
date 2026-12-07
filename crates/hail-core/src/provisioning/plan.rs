@@ -64,7 +64,10 @@ pub(crate) fn desired(profile: &Profile, capabilities: &[Capability]) -> Desired
     for state in profile.account_states(capabilities) {
         match state {
             AccountState::Ready(account) => {
-                let label = account.sip_server.label().to_owned();
+                let label = match account.display_name.as_deref().map(str::trim) {
+                    Some(name) if !name.is_empty() => name.to_owned(),
+                    _ => account.sip_server.label().to_owned(),
+                };
                 if !usable_id(&account.id) || desired.lines.contains_key(&account.id) {
                     desired.entries.push(Entry::NeedsUpdate {
                         id: Some(account.id.clone()),
@@ -225,6 +228,32 @@ mod tests {
             &[],
         );
         assert!(stage_one.lines.is_empty());
+    }
+
+    #[test]
+    fn the_line_is_labelled_with_the_trimmed_account_name() {
+        let mut named = account("named", "a.example", &[]);
+        named["display_name"] = json!("  KMPS 100 ");
+        named["sip_server"]["label"] = json!("Kompaas.tech");
+        let wanted = desired(&profile(vec![named]), &[]);
+        assert!(matches!(
+            &wanted.entries[0],
+            Entry::Line { label, .. } if label == "KMPS 100"
+        ));
+    }
+
+    #[test]
+    fn a_blank_or_missing_account_name_falls_back_to_the_server_label() {
+        for name in [json!(""), json!("   "), json!(null)] {
+            let mut blank = account("blank", "a.example", &[]);
+            blank["display_name"] = name.clone();
+            blank["sip_server"]["label"] = json!("Kompaas.tech");
+            let wanted = desired(&profile(vec![blank]), &[]);
+            assert!(
+                matches!(&wanted.entries[0], Entry::Line { label, .. } if label == "Kompaas.tech"),
+                "{name}"
+            );
+        }
     }
 
     #[test]
