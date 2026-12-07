@@ -1,9 +1,19 @@
+#[cfg(test)]
+mod acl_tests;
 mod app_menu;
 mod bridge;
 mod commands;
 mod error;
+mod feed;
+mod incoming;
+mod launch;
 mod lifecycle;
+mod limits;
 mod links;
+mod logging;
+mod requests;
+#[cfg(test)]
+mod test_client;
 #[cfg(test)]
 mod test_support;
 mod tray;
@@ -12,29 +22,18 @@ mod windows;
 use std::sync::Arc;
 
 use tauri::ipc::Invoke;
-use tauri::{App, AppHandle, Emitter, Manager, Runtime};
+use tauri::{App, Manager, Runtime};
 
-use crate::bridge::{Bridge, CoreEventPayload, EventSink};
+use crate::bridge::Bridge;
 use crate::commands::SharedBridge;
 use crate::error::report;
+use crate::incoming::AppPanel;
+use crate::launch::Launcher;
 use crate::lifecycle::ExitGate;
 use crate::links::SharedPrefill;
 use crate::tray::TrayState;
 
-pub const CORE_EVENT: &str = "hail://core-event";
 pub use crate::links::DIALER_PREFILL_EVENT;
-
-struct TauriSink<R: Runtime> {
-    app: AppHandle<R>,
-}
-
-impl<R: Runtime> EventSink for TauriSink<R> {
-    fn emit(&self, event: CoreEventPayload) {
-        if let Err(error) = self.app.emit_to(windows::MAIN, CORE_EVENT, event) {
-            report("core event delivery failed", &error);
-        }
-    }
-}
 
 fn manage_state<R: Runtime>(app: &App<R>) {
     let handle = app.handle();
@@ -45,10 +44,8 @@ fn manage_state<R: Runtime>(app: &App<R>) {
             None
         }
     };
-    let sink = Arc::new(TauriSink {
-        app: handle.clone(),
-    });
-    app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, sink)));
+    let panel = Arc::new(AppPanel::new(handle.clone()));
+    app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, Launcher::system(), panel)));
     app.manage(Arc::new(ExitGate::default()));
     app.manage::<SharedPrefill>(SharedPrefill::default());
 }
@@ -70,14 +67,52 @@ fn invoke_handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 's
     tauri::generate_handler![
         commands::core_start,
         commands::core_status,
+        commands::state_subscribe,
+        commands::incoming_subscribe,
         commands::tray_set_state,
-        commands::window_show_incoming,
         commands::window_hide_incoming,
         commands::dialer_take_prefill,
+        requests::signin_discover,
+        requests::signin_choose_method,
+        requests::signin_answer,
+        requests::signin_back,
+        requests::signin_cancel,
+        requests::signin_restart,
+        requests::signin_skip,
+        requests::session_sign_out,
+        requests::session_ack_revoked,
+        requests::accounts_retry,
+        requests::manual_create,
+        requests::manual_update,
+        requests::manual_delete,
+        requests::call_dial,
+        requests::call_answer,
+        requests::call_decline,
+        requests::call_hangup,
+        requests::call_hold,
+        requests::call_resume,
+        requests::call_set_mute,
+        requests::call_dtmf,
+        requests::call_transfer_blind,
+        requests::call_consult_start,
+        requests::call_transfer_complete,
+        requests::call_consult_cancel,
+        requests::call_transfer_request_accept,
+        requests::call_transfer_request_reject,
+        requests::call_set_dnd,
+        requests::audio_select,
+        requests::diagnostics_set_trace,
+        requests::diagnostics_export,
+        requests::history_page,
+        requests::history_delete,
+        requests::history_clear,
+        requests::history_mark_seen,
+        requests::directory_search,
     ]
 }
 
 pub fn run() {
+    logging::init();
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(
             lifecycle::on_second_instance,
@@ -97,123 +132,6 @@ pub fn run() {
         Err(error) => {
             report("cannot start the app", &error);
             std::process::exit(1);
-        }
-    }
-}
-
-#[cfg(test)]
-mod acl_tests {
-    use std::sync::Arc;
-
-    use serde_json::{Value, json};
-    use tauri::test::{MockRuntime, mock_builder};
-    use tauri::{App, Manager};
-
-    use super::{context, invoke_handler};
-    use crate::bridge::Bridge;
-    use crate::commands::SharedBridge;
-    use crate::links::SharedPrefill;
-    use crate::test_support::{NullSink, invoke, window};
-
-    const COMMANDS: [&str; 6] = [
-        "core_start",
-        "core_status",
-        "tray_set_state",
-        "window_show_incoming",
-        "window_hide_incoming",
-        "dialer_take_prefill",
-    ];
-
-    fn app() -> App<MockRuntime> {
-        let app = mock_builder()
-            .invoke_handler(invoke_handler())
-            .build(context())
-            .expect("mock app");
-        app.manage::<SharedBridge>(Arc::new(Bridge::new(None, Arc::new(NullSink))));
-        app.manage::<SharedPrefill>(SharedPrefill::default());
-        app
-    }
-
-    fn denied(result: Result<Value, Value>) -> bool {
-        matches!(result, Err(Value::String(message)) if message.contains("not allowed"))
-    }
-
-    #[test]
-    fn the_main_window_reaches_its_commands() {
-        let app = app();
-        let main = window(&app, "main");
-
-        assert_eq!(
-            invoke(&main, "core_status", json!({})),
-            Ok(json!({"status": "stopped", "dataDirReady": false}))
-        );
-        assert_eq!(invoke(&main, "core_start", json!({})), Err(json!("failed")));
-        assert_eq!(
-            invoke(&main, "tray_set_state", json!({"state": "nonsense"})),
-            Err(json!("invalid_argument"))
-        );
-        assert_eq!(
-            invoke(&main, "window_hide_incoming", json!({})),
-            Ok(Value::Null)
-        );
-        assert_eq!(
-            invoke(&main, "dialer_take_prefill", json!({})),
-            Ok(Value::Null)
-        );
-        for command in [
-            "plugin:window|start_dragging",
-            "plugin:window|internal_toggle_maximize",
-        ] {
-            assert!(!denied(invoke(&main, command, json!({}))), "{command}");
-        }
-        for command in ["plugin:window|close", "plugin:window|set_position"] {
-            assert!(denied(invoke(&main, command, json!({}))), "{command}");
-        }
-    }
-
-    #[test]
-    fn the_incoming_window_may_only_dismiss_itself() {
-        let app = app();
-        let incoming = window(&app, "incoming");
-
-        for command in [
-            "core_start",
-            "core_status",
-            "tray_set_state",
-            "window_show_incoming",
-            "dialer_take_prefill",
-        ] {
-            assert!(
-                denied(invoke(&incoming, command, json!({"state": "offline"}))),
-                "{command}"
-            );
-        }
-        assert!(denied(invoke(
-            &incoming,
-            "plugin:window|start_dragging",
-            json!({})
-        )));
-        assert!(denied(invoke(
-            &incoming,
-            "plugin:event|listen",
-            json!({"event": "hail://core-event", "target": {"kind": "Any"}, "handler": 0})
-        )));
-        assert_eq!(
-            invoke(&incoming, "window_hide_incoming", json!({})),
-            Ok(Value::Null)
-        );
-    }
-
-    #[test]
-    fn an_unknown_window_reaches_nothing() {
-        let app = app();
-        let rogue = window(&app, "rogue");
-
-        for command in COMMANDS {
-            assert!(
-                denied(invoke(&rogue, command, json!({"state": "offline"}))),
-                "{command}"
-            );
         }
     }
 }

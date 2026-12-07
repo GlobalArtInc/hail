@@ -6,9 +6,10 @@ use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 use tauri::{App, WebviewWindowBuilder};
 
 use super::*;
-use crate::bridge::{Bridge, CoreStatus};
+use crate::bridge::CoreStatus;
 use crate::error::ErrorCode;
-use crate::test_support::{GatedSink, NullSink, ScratchDir, run_mock_app};
+use crate::test_client::{self, gated, manual_create};
+use crate::test_support::{ScratchDir, run_mock_app};
 
 const EXIT_LIMIT: Duration = Duration::from_secs(10);
 
@@ -22,11 +23,14 @@ fn app_with(bridge: &SharedBridge) -> App<MockRuntime> {
 }
 
 fn running_bridge(dir: &ScratchDir) -> SharedBridge {
-    let bridge: SharedBridge = Arc::new(Bridge::new(
-        Some(dir.path().to_path_buf()),
-        Arc::new(NullSink),
-    ));
-    tauri::async_runtime::block_on(bridge.start()).expect("core start");
+    let bridge = test_client::bridge(dir);
+    tauri::async_runtime::block_on(async {
+        bridge.start().await.expect("core start");
+        bridge
+            .execute(manual_create())
+            .await
+            .expect("manual account");
+    });
     assert!(dir.path().join("hail.db-wal").exists());
     bridge
 }
@@ -80,9 +84,12 @@ fn an_exit_request_stops_the_core_before_the_app_exits() {
 #[test]
 fn an_exit_request_gives_up_on_a_stuck_core_after_its_timeout() {
     let dir = ScratchDir::new("exit-stuck");
-    let (sink, open) = GatedSink::new();
-    let bridge: SharedBridge = Arc::new(Bridge::new(Some(dir.path().to_path_buf()), sink));
-    tauri::async_runtime::block_on(bridge.start()).expect("core start");
+    let bridge = running_bridge(&dir);
+    let (outlet, open) = gated();
+    let stuck = Arc::clone(&bridge);
+    let subscribing =
+        tauri::async_runtime::spawn(async move { stuck.subscribe_state(outlet).await });
+    std::thread::sleep(Duration::from_millis(200));
     let app = app_with(&bridge);
     let (exited, exits) = mpsc::channel();
 
@@ -99,6 +106,7 @@ fn an_exit_request_gives_up_on_a_stuck_core_after_its_timeout() {
 
     assert_eq!(waited, Ok(()));
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(tauri::async_runtime::block_on(subscribing).is_ok());
 }
 
 #[test]

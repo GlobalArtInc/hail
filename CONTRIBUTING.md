@@ -72,6 +72,16 @@ Commit sign-off:
 .github/scripts/dco-check.sh origin/main..HEAD
 ```
 
+## Desktop app
+
+In `apps/desktop`:
+
+- `pnpm tauri dev` runs the app on the real core.
+- `VITE_BACKEND=mock pnpm dev` serves the UI on the mock backend with the development controls at
+  `http://localhost:1420`, in any browser. Without `VITE_BACKEND=mock` the UI expects Tauri and fails in a
+  plain browser.
+- `pnpm test` sets `VITE_BACKEND=mock` itself. These scripts use POSIX shell syntax (macOS, Linux).
+
 ## Manual secret store tests
 
 CI cannot reach the real OS secret stores, so these checks are run by hand (ADR-6).

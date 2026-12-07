@@ -6,7 +6,7 @@ const bridge = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
 
-import { hideIncomingWindow, setTrayState, showIncomingWindow, takeDialPrefill } from './native';
+import { hideIncomingWindow, setTrayState, takeDialPrefill } from './native';
 
 describe('native shell commands', () => {
   beforeEach(() => {
@@ -25,18 +25,14 @@ describe('native shell commands', () => {
   });
 
   it('reports anything else as a plain failure', async () => {
-    bridge.invoke.mockRejectedValue('Command window_show_incoming not allowed by ACL');
-    await expect(showIncomingWindow()).resolves.toEqual({ ok: false, code: 'failed' });
+    bridge.invoke.mockRejectedValue('Command window_hide_incoming not allowed by ACL');
+    await expect(hideIncomingWindow()).resolves.toEqual({ ok: false, code: 'failed' });
   });
 
-  it('shows and hides the incoming-call panel', async () => {
+  it('hides the incoming-call panel', async () => {
     bridge.invoke.mockResolvedValue(null);
-    await showIncomingWindow();
     await hideIncomingWindow();
-    expect(bridge.invoke.mock.calls.map(([command]) => command)).toEqual([
-      'window_show_incoming',
-      'window_hide_incoming',
-    ]);
+    expect(bridge.invoke.mock.calls).toEqual([['window_hide_incoming', undefined]]);
   });
 });
 

@@ -1,7 +1,12 @@
 {
   "identifier": "incoming",
-  "description": "Incoming-call panel: may only dismiss itself",
+  "description": "Incoming-call panel: its own call list, answer or decline a ringing call, dismiss itself",
   "local": true,
   "windows": ["incoming"],
-  "permissions": ["allow-window-hide-incoming"]
+  "permissions": [
+    "allow-incoming-subscribe",
+    "allow-call-answer",
+    "allow-call-decline",
+    "allow-window-hide-incoming"
+  ]
 }

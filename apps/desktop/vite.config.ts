@@ -6,14 +6,11 @@ import manifest from './package.json' with { type: 'json' };
 
 type Backend = 'mock' | 'tauri';
 
-function bakedBackend(command: 'build' | 'serve'): Backend | undefined {
+function bakedBackend(): Backend {
   if (process.env.TAURI_ENV_PLATFORM !== undefined) {
     return 'tauri';
   }
-  if (command === 'build') {
-    return process.env.VITE_BACKEND === 'mock' ? 'mock' : 'tauri';
-  }
-  return undefined;
+  return process.env.VITE_BACKEND === 'mock' ? 'mock' : 'tauri';
 }
 
 const DEV_ENTRY = fileURLToPath(new URL('./src/dev/entry.ts', import.meta.url));
@@ -34,14 +31,14 @@ function withoutDevTools(): Plugin {
 }
 
 export default defineConfig(({ command }) => {
-  const backend = bakedBackend(command);
+  const backend = bakedBackend();
   return {
     base: './',
     plugins: [react(), ...(command === 'build' && backend !== 'mock' ? [withoutDevTools()] : [])],
     clearScreen: false,
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(manifest.version),
-      ...(backend === undefined ? {} : { 'import.meta.env.VITE_BACKEND': JSON.stringify(backend) }),
+      'import.meta.env.VITE_BACKEND': JSON.stringify(backend),
     },
     server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
     build: { target: 'safari17', outDir: 'dist', emptyOutDir: true },

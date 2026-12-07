@@ -1,25 +1,23 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import type { UnlistenFn } from '@tauri-apps/api/event';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AppSnapshot,
   BackendActions,
-  CoreState,
   HailBackend,
   SnapshotListener,
   Unsubscribe,
 } from '../types';
 import { emptySnapshot } from '../snapshot';
 import {
-  CORE_EVENT_NAME,
   CORE_START_COMMAND,
-  CORE_STATUS_COMMAND,
   MAIN_WINDOW_LABEL,
+  STATE_SUBSCRIBE_COMMAND,
   parseCommandError,
-  parseCoreEvent,
   parseCoreStatus,
 } from './contract';
+import type { WireState } from './contract';
+import { applyWire } from './state';
+import { parseStreamMessage } from './wire';
 
 type ActionName = keyof BackendActions;
 
@@ -37,8 +35,10 @@ export class TauriBackend implements HailBackend {
   readonly actions: BackendActions;
   private snapshot: AppSnapshot = emptySnapshot();
   private readonly listeners = new Set<SnapshotListener>();
-  private subscription: Promise<UnlistenFn> | null = null;
   private generation = 0;
+  private stream = 0;
+  private lastRev: number | null = null;
+  private wire: WireState | null = null;
   private readonly windowLabel: string | undefined;
 
   constructor(windowLabel?: string) {
@@ -105,92 +105,105 @@ export class TauriBackend implements HailBackend {
 
   async start(): Promise<void> {
     const generation = ++this.generation;
+    this.stream += 1;
     if ((this.windowLabel ?? getCurrentWindow().label) !== MAIN_WINDOW_LABEL) {
       return;
     }
-    this.setCore({ status: 'starting', dataDirReady: false });
-    let subscription: Promise<UnlistenFn> | null = null;
+    this.commit({ core: { status: 'starting', dataDirReady: false } });
     try {
-      await this.release();
-      if (generation !== this.generation) {
-        return;
-      }
-      subscription = listen<unknown>(CORE_EVENT_NAME, (event) => {
-        if (generation === this.generation) {
-          this.onCoreEvent(event.payload);
-        }
-      });
-      this.subscription = subscription;
-      await subscription;
-      if (generation !== this.generation) {
-        return;
-      }
       const started = await invoke<unknown>(CORE_START_COMMAND);
       if (generation !== this.generation) {
         return;
       }
-      const status = parseCoreStatus(started);
-      if (status === null) {
+      const core = parseCoreStatus(started);
+      if (core === null) {
         throw new Error('core_start returned an unexpected payload');
       }
-      this.setCore(status);
+      this.commit({ core });
     } catch (error) {
-      if (subscription !== null && this.subscription === subscription) {
-        this.subscription = null;
+      if (generation === this.generation) {
+        this.commit({
+          core: { status: 'failed', dataDirReady: false },
+          error: { code: 'core-failed', detail: describe(error) },
+        });
       }
-      if (generation !== this.generation) {
-        return;
-      }
-      this.setCore({ status: 'failed', dataDirReady: false });
-      this.commit({ error: { code: 'core-failed', detail: describe(error) } });
+      return;
     }
+    await this.subscribeState(generation).catch((error: unknown) => {
+      this.fail(generation, error);
+    });
   }
 
   stop(): Promise<void> {
     this.generation += 1;
-    return this.release();
+    this.stream += 1;
+    return Promise.resolve();
   }
 
-  private async release(): Promise<void> {
-    const subscription = this.subscription;
-    this.subscription = null;
-    if (subscription !== null) {
-      const unlisten = await subscription;
-      unlisten();
-    }
-  }
-
-  private onCoreEvent(payload: unknown): void {
-    const event = parseCoreEvent(payload);
-    if (event === null) {
-      this.commit({ error: { code: 'core-event-invalid', detail: null } });
-      return;
-    }
-    if (event.kind === 'started') {
-      this.setCore({ status: 'running', dataDirReady: true });
-      return;
-    }
-    void this.refreshStatus();
-  }
-
-  private async refreshStatus(): Promise<void> {
-    try {
-      const status = parseCoreStatus(await invoke<unknown>(CORE_STATUS_COMMAND));
-      if (status === null) {
-        throw new Error('core_status returned an unexpected payload');
+  private async subscribeState(generation: number): Promise<void> {
+    const stream = ++this.stream;
+    this.lastRev = null;
+    const channel = new Channel<unknown>();
+    channel.onmessage = (message) => {
+      if (generation === this.generation && stream === this.stream) {
+        this.receive(message, generation);
       }
-      this.setCore(status);
-    } catch (error) {
+    };
+    await invoke(STATE_SUBSCRIBE_COMMAND, { onMessage: channel });
+  }
+
+  private resubscribe(generation: number): void {
+    this.subscribeState(generation).catch((error: unknown) => {
+      this.fail(generation, error);
+    });
+  }
+
+  private fail(generation: number, error: unknown): void {
+    if (generation === this.generation) {
       this.commit({ error: { code: 'core-failed', detail: describe(error) } });
     }
   }
 
-  private setCore(core: CoreState): void {
-    this.commit({ core });
+  private receive(raw: unknown, generation: number): void {
+    const message = parseStreamMessage(raw);
+    if (message === null) {
+      this.commit({ error: { code: 'core-event-invalid', detail: null } });
+      if (this.lastRev !== null) {
+        this.resubscribe(generation);
+      }
+      return;
+    }
+    const last = this.lastRev;
+    if (last !== null && message.rev <= last) {
+      return;
+    }
+    if (message.type === 'snapshot') {
+      this.lastRev = message.rev;
+      this.show(message.state);
+      return;
+    }
+    if (last === null || this.wire === null || message.rev !== last + 1) {
+      this.resubscribe(generation);
+      return;
+    }
+    this.lastRev = message.rev;
+    if (message.type === 'slice') {
+      this.show({ ...this.wire, ...message.patch });
+    }
+  }
+
+  private show(wire: WireState): void {
+    this.wire = wire;
+    this.snapshot = applyWire(this.snapshot, wire);
+    this.notify();
   }
 
   private commit(patch: Partial<AppSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
+    this.notify();
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) {
       listener();
     }

@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "lint": "eslint . && prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "VITE_BACKEND=mock vitest run",
     "tauri": "tauri"
   },
   "dependencies": {

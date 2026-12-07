@@ -1,13 +1,10 @@
 import { loadMockBackend } from '../dev/entry';
-import { MOCK_AVAILABLE } from '../mode';
+import { BACKEND_KIND, MOCK_AVAILABLE } from '../mode';
 import { TauriBackend } from './tauri/TauriBackend';
 import type { BackendKind, HailBackend } from './types';
 
 export function resolveBackendKind(): BackendKind {
-  if (!MOCK_AVAILABLE) {
-    return 'tauri';
-  }
-  return import.meta.env.VITE_BACKEND === 'tauri' ? 'tauri' : 'mock';
+  return BACKEND_KIND;
 }
 
 export async function createBackend(kind: BackendKind, scenario?: string): Promise<HailBackend> {

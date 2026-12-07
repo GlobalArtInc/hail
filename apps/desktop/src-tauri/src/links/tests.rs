@@ -5,8 +5,9 @@ use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 use tauri::{App, Listener, Manager};
 
 use super::*;
-use crate::bridge::{Bridge, CoreEventPayload, CoreStatus, EventSink};
+use crate::bridge::{Bridge, CoreStatus};
 use crate::commands::SharedBridge;
+use crate::test_client::{self, RecordingPanel};
 use crate::test_support::{invoke, window};
 use crate::windows::INCOMING;
 
@@ -16,15 +17,6 @@ struct Recorder(Mutex<Vec<DialPrefill>>);
 impl PrefillSink for Recorder {
     fn announce(&self, prefill: &DialPrefill) {
         self.0.lock().unwrap().push(prefill.clone());
-    }
-}
-
-#[derive(Default)]
-struct CoreEvents(Mutex<Vec<CoreEventPayload>>);
-
-impl EventSink for CoreEvents {
-    fn emit(&self, event: CoreEventPayload) {
-        self.0.lock().unwrap().push(event);
     }
 }
 
@@ -121,8 +113,11 @@ fn phone() -> Value {
 
 #[test]
 fn a_link_into_the_running_app_prefills_and_never_dials() {
-    let core_events = Arc::new(CoreEvents::default());
-    let bridge: SharedBridge = Arc::new(Bridge::new(None, core_events.clone()));
+    let bridge: SharedBridge = Arc::new(Bridge::new(
+        None,
+        test_client::launcher(),
+        Arc::new(RecordingPanel::default()),
+    ));
     let app = mock_builder()
         .invoke_handler(crate::invoke_handler())
         .build(mock_context(noop_assets()))
@@ -160,7 +155,6 @@ fn a_link_into_the_running_app_prefills_and_never_dials() {
         Ok(Value::Null)
     );
     assert_eq!(bridge.status().status, CoreStatus::Stopped);
-    assert!(core_events.0.lock().unwrap().is_empty());
 }
 
 #[cfg(target_os = "macos")]

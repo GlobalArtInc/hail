@@ -17,14 +17,18 @@ function listFiles(directory: string): readonly string[] {
   );
 }
 
-function buildEnvironment(backend: string): NodeJS.ProcessEnv {
+function buildEnvironment(backend: string | null): NodeJS.ProcessEnv {
   const inherited = Object.entries(process.env).filter(
-    ([key]) => !key.startsWith('VITEST') && !key.startsWith('TAURI_ENV'),
+    ([key]) => !key.startsWith('VITEST') && !key.startsWith('TAURI_ENV') && key !== 'VITE_BACKEND',
   );
-  return { ...Object.fromEntries(inherited), NODE_ENV: 'production', VITE_BACKEND: backend };
+  const environment: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(inherited),
+    NODE_ENV: 'production',
+  };
+  return backend === null ? environment : { ...environment, VITE_BACKEND: backend };
 }
 
-async function buildBundle(backend: string): Promise<string> {
+async function buildBundle(backend: string | null): Promise<string> {
   const outDir = mkdtempSync(join(tmpdir(), 'hail-bundle-'));
   try {
     await run(process.execPath, [VITE, 'build', '--outDir', outDir, '--emptyOutDir'], {
@@ -45,12 +49,15 @@ describe('production bundle', () => {
     'ships the mock backend, fixtures and dev tools only in a mock build',
     async () => {
       const shipped = await buildBundle('tauri');
+      const unset = await buildBundle(null);
       const mock = await buildBundle('mock');
       for (const marker of MOCK_MARKERS) {
         expect(mock).toContain(marker);
         expect(shipped).not.toContain(marker);
+        expect(unset).not.toContain(marker);
       }
       expect(shipped).not.toMatch(/MockBackend|DevPanel|MenuBarPreview/);
+      expect(unset).not.toMatch(/MockBackend|DevPanel|MenuBarPreview/);
     },
     BUILD_TIMEOUT_MS,
   );

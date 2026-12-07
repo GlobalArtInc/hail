@@ -1,14 +1,17 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hail_core::{Core, CoreConfig, CoreEvent, EventSubscription};
+use hail_client::{Client, Health, Request};
 use serde::Serialize;
-use tokio::sync::{Mutex, watch};
-use tokio::task::JoinHandle;
+use serde_json::Value;
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::error::{ErrorCode, report};
+use crate::feed::{Feed, FeedHandle, Outlet};
+use crate::incoming::{self, Derive, Panel};
+use crate::launch::Launcher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,30 +29,6 @@ pub struct StatusPayload {
     pub data_dir_ready: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CoreEventPayload {
-    Started,
-    SettingsChanged { key: String },
-    EventsSkipped { count: u64 },
-    Unknown,
-}
-
-impl From<CoreEvent> for CoreEventPayload {
-    fn from(event: CoreEvent) -> Self {
-        match event {
-            CoreEvent::Started => CoreEventPayload::Started,
-            CoreEvent::SettingsChanged { key } => CoreEventPayload::SettingsChanged { key },
-            CoreEvent::EventsSkipped { count } => CoreEventPayload::EventsSkipped { count },
-            _ => CoreEventPayload::Unknown,
-        }
-    }
-}
-
-pub trait EventSink: Send + Sync + 'static {
-    fn emit(&self, event: CoreEventPayload);
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopOutcome {
     NotRunning,
@@ -59,20 +38,22 @@ pub enum StopOutcome {
 }
 
 struct Running {
-    core: Core,
-    forwarder: JoinHandle<()>,
+    client: Arc<Client>,
+    feed: Feed,
 }
 
 enum Slot {
     Idle,
-    Running(Box<Running>),
+    Running(Running),
     Closed,
 }
 
 pub struct Bridge {
     data_dir: Option<PathBuf>,
-    event_buffer: usize,
-    sink: Arc<dyn EventSink>,
+    launcher: Launcher,
+    derive: Derive,
+    panel: Arc<dyn Panel>,
+    lifecycle: tokio::sync::Mutex<()>,
     slot: Mutex<Slot>,
     status: watch::Sender<StatusPayload>,
 }
@@ -95,14 +76,15 @@ impl Drop for StartingGuard<'_> {
 }
 
 impl Bridge {
-    pub fn new(data_dir: Option<PathBuf>, sink: Arc<dyn EventSink>) -> Bridge {
-        Bridge::with_event_buffer(data_dir, sink, CoreConfig::DEFAULT_EVENT_BUFFER)
+    pub fn new(data_dir: Option<PathBuf>, launcher: Launcher, panel: Arc<dyn Panel>) -> Bridge {
+        Bridge::with_derive(data_dir, launcher, panel, incoming::ringing)
     }
 
-    pub fn with_event_buffer(
+    pub fn with_derive(
         data_dir: Option<PathBuf>,
-        sink: Arc<dyn EventSink>,
-        event_buffer: usize,
+        launcher: Launcher,
+        panel: Arc<dyn Panel>,
+        derive: Derive,
     ) -> Bridge {
         let (status, _) = watch::channel(StatusPayload {
             status: CoreStatus::Stopped,
@@ -110,8 +92,10 @@ impl Bridge {
         });
         Bridge {
             data_dir,
-            event_buffer,
-            sink,
+            launcher,
+            derive,
+            panel,
+            lifecycle: tokio::sync::Mutex::new(()),
             slot: Mutex::new(Slot::Idle),
             status,
         }
@@ -121,10 +105,71 @@ impl Bridge {
         *self.status.borrow()
     }
 
-    pub async fn start(&self) -> Result<StatusPayload, ErrorCode> {
-        let mut slot = self.slot.lock().await;
-        match &*slot {
-            Slot::Running(_) => return Ok(self.status()),
+    pub async fn start(&self) -> Result<Value, ErrorCode> {
+        self.launch().await?;
+        self.core_status().await
+    }
+
+    pub async fn core_status(&self) -> Result<Value, ErrorCode> {
+        match self.running() {
+            Ok((client, _)) => client.execute(Request::CoreStatus).await,
+            Err(_) => serde_json::to_value(self.status()).map_err(|_| ErrorCode::Failed),
+        }
+    }
+
+    pub async fn execute(&self, request: Request) -> Result<Value, ErrorCode> {
+        let (client, feed) = self.running()?;
+        let outcome = client.execute(request).await;
+        feed.flush().await?;
+        outcome
+    }
+
+    pub async fn subscribe_state(&self, outlet: Box<dyn Outlet>) -> Result<(), ErrorCode> {
+        let (_, feed) = self.running()?;
+        feed.attach_state(outlet).await
+    }
+
+    pub async fn subscribe_incoming(&self, outlet: Box<dyn Outlet>) -> Result<(), ErrorCode> {
+        let (_, feed) = self.running()?;
+        feed.attach_incoming(outlet).await
+    }
+
+    pub async fn ringing(&self, call_id: &str) -> Result<bool, ErrorCode> {
+        let (_, feed) = self.running()?;
+        feed.flush().await?;
+        Ok(feed.is_ringing(call_id))
+    }
+
+    pub async fn close(&self, timeout: Duration) -> StopOutcome {
+        self.halt(timeout, true).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn stop(&self, timeout: Duration) -> StopOutcome {
+        self.halt(timeout, false).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn client(&self) -> Result<Arc<Client>, ErrorCode> {
+        self.running().map(|(client, _)| client)
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn running(&self) -> Result<(Arc<Client>, FeedHandle), ErrorCode> {
+        match &*self.slot() {
+            Slot::Running(running) => Ok((Arc::clone(&running.client), running.feed.handle())),
+            Slot::Idle => Err(ErrorCode::Unavailable),
+            Slot::Closed => Err(ErrorCode::Stopping),
+        }
+    }
+
+    async fn launch(&self) -> Result<(), ErrorCode> {
+        let _lifecycle = self.lifecycle.lock().await;
+        match &*self.slot() {
+            Slot::Running(_) => return Ok(()),
             Slot::Closed => return Err(ErrorCode::Stopping),
             Slot::Idle => {}
         }
@@ -138,109 +183,75 @@ impl Bridge {
             status: &self.status,
             armed: true,
         };
-        let mut config = CoreConfig::new(data_dir.clone());
-        config.event_buffer = self.event_buffer;
-        let launched = tokio::task::spawn_blocking(move || {
-            let started = Core::start(config);
-            (started, data_dir.is_dir())
-        })
-        .await;
-        guard.armed = false;
-        let (started, ready) = match launched {
-            Ok(result) => result,
+        let launched = self.launcher.launch(data_dir.clone()).await;
+        let ready = match tokio::task::spawn_blocking(move || data_dir.is_dir()).await {
+            Ok(ready) => ready,
             Err(error) => {
-                report("core start task failed", &error);
-                self.publish(CoreStatus::Failed, false);
-                return Err(ErrorCode::Failed);
+                report("core start", &error);
+                false
             }
         };
-        let core = match started {
-            Ok(core) => core,
+        guard.armed = false;
+        let client = match launched {
+            Ok(client) => Arc::new(client),
             Err(error) => {
                 report("core start failed", &error);
                 self.publish(CoreStatus::Failed, ready);
                 return Err(ErrorCode::Failed);
             }
         };
-        let subscription = match core.subscribe() {
+        let subscription = match client.subscribe().await {
             Ok(subscription) => subscription,
-            Err(error) => {
-                report("core event subscription failed", &error);
-                discard(core);
+            Err(code) => {
+                report("core state subscription failed", &code.as_str());
+                client.shutdown().await;
                 self.publish(CoreStatus::Failed, ready);
                 return Err(ErrorCode::Failed);
             }
         };
-        let forwarder = tokio::spawn(forward(subscription, Arc::clone(&self.sink)));
-        *slot = Slot::Running(Box::new(Running { core, forwarder }));
+        let feed = Feed::start(
+            Arc::clone(&client),
+            subscription,
+            self.derive,
+            Arc::clone(&self.panel),
+        );
+        *self.slot() = Slot::Running(Running { client, feed });
         self.publish(CoreStatus::Running, ready);
-        Ok(self.status())
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn stop(&self, timeout: Duration) -> StopOutcome {
-        self.halt(timeout, false).await
-    }
-
-    pub async fn close(&self, timeout: Duration) -> StopOutcome {
-        self.halt(timeout, true).await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn settings(&self) -> Option<hail_core::PlainSettings> {
-        match &*self.slot.lock().await {
-            Slot::Running(running) => Some(running.core.settings()),
-            Slot::Idle | Slot::Closed => None,
-        }
+        Ok(())
     }
 
     async fn halt(&self, timeout: Duration, close: bool) -> StopOutcome {
         let deadline = Instant::now() + timeout;
-        let Ok(mut slot) = timeout_at(deadline, self.slot.lock()).await else {
+        let Ok(_lifecycle) = timeout_at(deadline, self.lifecycle.lock()).await else {
             report("core stop", &"timed out waiting for a pending start");
             return StopOutcome::TimedOut;
         };
-        let next = if close || matches!(*slot, Slot::Closed) {
-            Slot::Closed
-        } else {
-            Slot::Idle
+        let taken = {
+            let mut slot = self.slot();
+            let next = if close || matches!(*slot, Slot::Closed) {
+                Slot::Closed
+            } else {
+                Slot::Idle
+            };
+            std::mem::replace(&mut *slot, next)
         };
-        let Slot::Running(running) = std::mem::replace(&mut *slot, next) else {
+        let Slot::Running(Running { client, feed }) = taken else {
             return StopOutcome::NotRunning;
         };
-        let Running { core, forwarder } = *running;
-        let outcome = match timeout_at(deadline, tokio::spawn(core.shutdown())).await {
-            Ok(Ok(Ok(()))) => StopOutcome::Clean,
-            Ok(Ok(Err(error))) => {
-                report("core shutdown failed", &error);
-                StopOutcome::Failed
-            }
-            Ok(Err(error)) => {
-                report("core shutdown task failed", &error);
-                StopOutcome::Failed
-            }
+        feed.abort();
+        let crashed = *client.health().borrow() == Health::Crashed;
+        let mut outcome = match timeout_at(deadline, client.shutdown()).await {
+            Ok(()) if crashed => StopOutcome::Failed,
+            Ok(()) => StopOutcome::Clean,
             Err(_) => {
                 report("core shutdown", &"timed out");
                 StopOutcome::TimedOut
             }
         };
-        let abort = forwarder.abort_handle();
-        let outcome = match timeout_at(deadline, forwarder).await {
-            Ok(Ok(())) => outcome,
-            Ok(Err(error)) => {
-                report("core event forwarder failed", &error);
-                if outcome == StopOutcome::Clean {
-                    StopOutcome::Failed
-                } else {
-                    outcome
-                }
-            }
-            Err(_) => {
-                abort.abort();
-                report("core event forwarder", &"timed out draining events");
-                StopOutcome::TimedOut
-            }
-        };
+        if !feed.join(deadline).await {
+            report("core state stream", &"timed out stopping");
+            outcome = StopOutcome::TimedOut;
+        }
         self.publish(CoreStatus::Stopped, self.status().data_dir_ready);
         outcome
     }
@@ -250,20 +261,6 @@ impl Bridge {
             status,
             data_dir_ready,
         });
-    }
-}
-
-fn discard(core: Core) {
-    tokio::spawn(async move {
-        if let Err(error) = core.shutdown().await {
-            report("core shutdown after a failed start", &error);
-        }
-    });
-}
-
-async fn forward(mut subscription: EventSubscription, sink: Arc<dyn EventSink>) {
-    while let Some(event) = subscription.recv().await {
-        sink.emit(CoreEventPayload::from(event));
     }
 }
 
