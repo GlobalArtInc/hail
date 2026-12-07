@@ -225,6 +225,30 @@ Implementation notes (C15):
   (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
   `personal_only`. `signin_skip` makes it `personal_only` too; it is not stored.
 
+Implementation notes (D5-bridge):
+
+- `history_page` returns up to 200 entries (`MAX_PAGE_ENTRIES`) newest first: `{ id, kind:
+  "outgoing"|"answered"|"missed"|"rejected", peer, displayName, accountId, startedAtMs, durationMs, connected,
+  reason, sipStatus }`. `nextCursor` is the core's `HistoryCursor` as text; a cursor that does not parse, a
+  search over 64 characters or with control characters is `invalid_argument`. `history_delete` takes the
+  decimal id of an entry (`invalid_argument` otherwise, `not_found` when it is gone); `history_clear` removes
+  every entry on the device.
+- `history.rev` moves on `HistoryChanged`, on skipped core events, and before a delete or clear that removed
+  something resolves, so one edit can move it twice. `history_mark_seen` stores the wall clock in
+  milliseconds as the plain setting `history.seen_until_ms` (never lower than the mark it replaces) and
+  resolves after the slice with the new `seenUntilMs`; the client reads the setting before the first snapshot.
+- `directory_search` runs over a `Directory` opened with each session. `limit` defaults to 20. Without a
+  session or after a revocation it is `not_signed_in`; while a stored session restores, stays unrestored or
+  signs out it is `{ status: "unavailable", retryAfterSecs: null }`, as is a network failure.
+  `retryAfterSecs` is whole seconds rounded up, `null` when the server named no wait. A refused query or
+  cursor is `invalid_argument`, an ended session `not_signed_in`, other failures `failed`. The search text and
+  cursors are not in `Debug` output or logs.
+- Bridge limits: history `search` and directory `text` at most 64 characters, history `cursor` 1 to 64 bytes,
+  directory `cursor` 1 to 1024 bytes, `limit` an integer from 1 to 50 or null.
+- `TauriBackend` loads the first history page on every snapshot and new `history.rev`, keeps `newMissedCount`
+  as the missed entries of that page that started after `seenUntilMs`, and maps a rejected call to the
+  outcome `no-answer` until the screens learn the wire kinds.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 
