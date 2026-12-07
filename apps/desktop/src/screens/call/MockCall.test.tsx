@@ -41,6 +41,15 @@ describe('call screens on the mock backend', () => {
     expect(document.querySelector('.banner-title')).toBeNull();
   });
 
+  it('calls from a personal account when the user works without a server', async () => {
+    const user = userEvent.setup();
+    const backend = renderMock('personal-only', '#/keypad');
+    expect(screen.getByLabelText('Call from')).toHaveDisplayValue(/Personal/);
+    await user.type(screen.getByRole('combobox', { name: 'Number or name' }), '5551234');
+    await user.click(screen.getByRole('button', { name: 'Call' }));
+    expect(backend.getSnapshot().calls[0]?.accountId).toBe('acc-personal');
+  });
+
   it.each(SCENARIOS.filter((scenario) => scenario.group === 'call').map((scenario) => scenario.id))(
     'shows no raw translation key in the %s scenario',
     (scenario) => {
