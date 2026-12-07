@@ -11,10 +11,13 @@ mod signin_outcome;
 mod signin_tests;
 mod signin_view;
 #[cfg(test)]
+mod stop_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
@@ -34,7 +37,7 @@ use crate::client::Health;
 use crate::engine::{EngineSignal, EngineView, Lines, SipEvents, SipPort};
 use crate::error::ErrorCode;
 use crate::request::Request;
-use crate::session::{Restored, Stored};
+use crate::session::{Restored, SIGN_OUT_STOP_WAIT, Stored};
 use crate::wire::{
     AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, WireState,
 };
@@ -130,6 +133,7 @@ pub(crate) struct Actor {
     queue_tail: Option<oneshot::Receiver<()>>,
     core_open: bool,
     engine_open: bool,
+    stop_wait: Duration,
 }
 
 impl Actor {
@@ -160,6 +164,7 @@ impl Actor {
             queue_tail: None,
             core_open: true,
             engine_open: !parts.engine_failed,
+            stop_wait: SIGN_OUT_STOP_WAIT,
         }
     }
 
@@ -333,6 +338,7 @@ impl Actor {
                 let _ = reply.send(Err(ErrorCode::Stopping));
             }
         }
+        self.finish_sign_out().await;
         self.work.shutdown().await;
         let signin = self.signin.take_reply();
         for reply in self
