@@ -10,12 +10,13 @@ const FORBIDDEN_PLUGINS: &[&str] = &[
     "tauri-plugin-shell",
     "tauri-plugin-fs",
     "tauri-plugin-http",
-    "tauri-plugin-dialog",
     "tauri-plugin-opener",
     "tauri-plugin-process",
     "tauri-plugin-global-shortcut",
     "tauri-plugin-updater",
 ];
+
+const FORBIDDEN_FRONTEND_PLUGINS: &[&str] = &["@tauri-apps/plugin-dialog", "@tauri-apps/plugin-fs"];
 
 #[test]
 fn security_switches_stay_safe() {
@@ -78,6 +79,13 @@ fn no_dangerous_plugins_or_features_are_linked() {
     let manifest = fs::read_to_string(root().join("Cargo.toml")).expect("Cargo.toml");
     for plugin in FORBIDDEN_PLUGINS {
         assert!(!manifest.contains(plugin), "Cargo.toml links {plugin}");
+    }
+    let package = fs::read_to_string(root().join("../package.json")).expect("package.json");
+    for plugin in FORBIDDEN_FRONTEND_PLUGINS {
+        assert!(
+            !package.contains(plugin),
+            "the frontend depends on {plugin}"
+        );
     }
     let tauri: Vec<&str> = manifest
         .lines()

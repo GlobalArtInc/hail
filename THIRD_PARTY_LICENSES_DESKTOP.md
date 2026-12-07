@@ -10,7 +10,7 @@ while building, are included.
 The native components linked by `hail-core` (baresip, libre, Opus, libg722, OpenSSL) are
 listed in `THIRD_PARTY_NOTICES.md`.
 
-Contents: 305 Rust crates, 4 npm packages, 220 distinct licence texts.
+Contents: 312 Rust crates, 4 npm packages, 221 distinct licence texts.
 A package that ships several licence files appears under each of them.
 
 ## Licence text 1
@@ -30,6 +30,8 @@ Packages:
 - crate tauri 2.13.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-codegen 2.8.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-macros 2.8.0; authors: Tauri Programme within The Commons Conservancy
+- crate tauri-plugin-dialog 2.9.0; authors: Tauri Programme within The Commons Conservancy
+- crate tauri-plugin-fs 2.8.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-plugin-single-instance 2.5.5; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-runtime 2.13.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-runtime-wry 2.13.0; authors: Tauri Programme within The Commons Conservancy
@@ -2866,6 +2868,7 @@ Packages:
 - crate objc2-exception-helper 0.1.1; authors: Mads Marquart
 - crate objc2-foundation 0.3.2
 - crate objc2-quartz-core 0.3.2
+- crate objc2-uniform-type-identifiers 0.3.2
 - crate objc2-web-kit 0.3.2
 
 ~~~~ text
@@ -5610,6 +5613,7 @@ Packages:
 - crate fnv 1.0.7; authors: Alex Crichton
 - crate form_urlencoded 1.2.3; authors: The rust-url developers
 - crate glob 0.3.4; authors: The Rust Project Developers
+- crate hashbrown 0.12.3; authors: Amanieu d'Antras
 - crate hashbrown 0.17.2
 - crate heck 0.5.0
 - crate html5ever 0.40.1; authors: The html5ever Project Developers
@@ -5617,6 +5621,7 @@ Packages:
 - crate hyper-rustls 0.27.10
 - crate idna 1.1.0; authors: The rust-url developers
 - crate idna_adapter 1.2.2; authors: The rust-url developers
+- crate indexmap 1.9.3
 - crate indexmap 2.14.2
 - crate keyboard-types 0.8.3; authors: Pyfisch
 - crate lazy_static 1.5.1; authors: Marvin Löbel
@@ -8324,11 +8329,12 @@ DEALINGS IN THE SOFTWARE.
 
 ## Licence text 48
 
-Declared as: MIT OR Apache-2.0
+Declared as: MIT, MIT OR Apache-2.0
 
 Packages:
 
 - crate cfg-if 1.0.5; authors: Alex Crichton
+- crate openssl-sys 0.9.118; authors: Alex Crichton, Steven Fackler
 - crate socket2 0.6.5; authors: Alex Crichton, Thomas de Zeeuw
 
 ~~~~ text
@@ -9053,6 +9059,7 @@ Declared as: MIT OR Apache-2.0
 
 Packages:
 
+- crate hashbrown 0.12.3; authors: Amanieu d'Antras
 - crate hashbrown 0.17.2
 
 ~~~~ text
@@ -9258,6 +9265,7 @@ Declared as: Apache-2.0 OR MIT
 
 Packages:
 
+- crate indexmap 1.9.3
 - crate indexmap 2.14.2
 
 ~~~~ text
@@ -11552,6 +11560,7 @@ Packages:
 - crate objc2-exception-helper 0.1.1; authors: Mads Marquart
 - crate objc2-foundation 0.3.2
 - crate objc2-quartz-core 0.3.2
+- crate objc2-uniform-type-identifiers 0.3.2
 - crate objc2-web-kit 0.3.2
 
 ~~~~ text
@@ -11595,6 +11604,7 @@ Packages:
 - crate objc2-exception-helper 0.1.1; authors: Mads Marquart
 - crate objc2-foundation 0.3.2
 - crate objc2-quartz-core 0.3.2
+- crate objc2-uniform-type-identifiers 0.3.2
 - crate objc2-web-kit 0.3.2
 
 ~~~~ text
@@ -12025,6 +12035,8 @@ Packages:
 - crate tauri 2.13.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-codegen 2.8.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-macros 2.8.0; authors: Tauri Programme within The Commons Conservancy
+- crate tauri-plugin-dialog 2.9.0; authors: Tauri Programme within The Commons Conservancy
+- crate tauri-plugin-fs 2.8.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-runtime 2.13.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-runtime-wry 2.13.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-utils 2.11.0; authors: Tauri Programme within The Commons Conservancy
@@ -12677,6 +12689,38 @@ SOFTWARE.
 
 ## Licence text 176
 
+Declared as: MIT
+
+Packages:
+
+- crate rfd 0.18.0; authors: Poly
+
+~~~~ text
+MIT License
+
+Copyright (c) 2022 Bartłomiej Maryńczak
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
+## Licence text 177
+
 Declared as: MIT OR Apache-2.0
 
 Packages:
@@ -12707,7 +12751,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 177
+## Licence text 178
 
 Declared as: Apache-2.0 OR MIT, MIT OR Apache-2.0
 
@@ -12740,7 +12784,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 178
+## Licence text 179
 
 Declared as: MIT
 
@@ -12778,7 +12822,7 @@ derived from the "nipper" project (https://github.com/importcjj/nipper),
 developed by Chen Jiaju, licensed under the MIT License and the Apache License 2.0 (dual licensed).
 ~~~~
 
-## Licence text 179
+## Licence text 180
 
 Declared as: MIT OR Apache-2.0
 
@@ -12810,7 +12854,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 180
+## Licence text 181
 
 Declared as: MIT
 
@@ -12844,7 +12888,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 181
+## Licence text 182
 
 Declared as: MIT
 
@@ -12876,7 +12920,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 182
+## Licence text 183
 
 Declared as: MIT
 
@@ -12888,43 +12932,6 @@ Packages:
 MIT License
 
 Copyright (c) [2021] [Marvin Countryman]
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-~~~~
-
-## Licence text 183
-
-Declared as: MIT OR Zlib OR Apache-2.0
-
-Packages:
-
-- crate miniz_oxide 0.8.9; authors: Frommi, oyvindln, Rich Geldreich richgel99@gmail.com
-- crate miniz_oxide 0.9.1; authors: Frommi, oyvindln, Rich Geldreich richgel99@gmail.com
-
-~~~~ text
-MIT License
-
-Copyright 2013-2014 RAD Game Tools and Valve Software
-Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
-Copyright (c) 2017 Frommi
-Copyright (c) 2017-2024 oyvindln
-
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -12962,6 +12969,7 @@ Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
 Copyright (c) 2017 Frommi
 Copyright (c) 2017-2024 oyvindln
 
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -12982,6 +12990,42 @@ SOFTWARE.
 ~~~~
 
 ## Licence text 185
+
+Declared as: MIT OR Zlib OR Apache-2.0
+
+Packages:
+
+- crate miniz_oxide 0.8.9; authors: Frommi, oyvindln, Rich Geldreich richgel99@gmail.com
+- crate miniz_oxide 0.9.1; authors: Frommi, oyvindln, Rich Geldreich richgel99@gmail.com
+
+~~~~ text
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
+## Licence text 186
 
 Declared as: MIT OR Apache-2.0
 
@@ -13017,7 +13061,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 186
+## Licence text 187
 
 Declared as: MIT/Apache-2.0
 
@@ -13047,7 +13091,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 187
+## Licence text 188
 
 Declared as: MIT OR Apache-2.0
 
@@ -13059,7 +13103,7 @@ Packages:
 MIT OR Apache-2.0
 ~~~~
 
-## Licence text 188
+## Licence text 189
 
 Declared as: MPL-2.0
 
@@ -13446,7 +13490,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ~~~~
 
-## Licence text 189
+## Licence text 190
 
 Declared as: MPL-2.0
 
@@ -13830,7 +13874,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ~~~~
 
-## Licence text 190
+## Licence text 191
 
 Declared as: (MIT OR Apache-2.0) AND Unicode-3.0, 0BSD OR MIT OR Apache-2.0, Apache-2.0 OR MIT, MIT, MIT OR Apache-2.0
 
@@ -13902,7 +13946,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 191
+## Licence text 192
 
 Declared as: MIT
 
@@ -13931,7 +13975,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 192
+## Licence text 193
 
 Declared as: MIT OR Apache-2.0
 
@@ -13959,7 +14003,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 193
+## Licence text 194
 
 Declared as: Apache-2.0 OR MIT, Zlib OR Apache-2.0 OR MIT
 
@@ -13976,7 +14020,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 194
+## Licence text 195
 
 Declared as: Apache-2.0 OR ISC OR MIT
 
@@ -13996,7 +14040,7 @@ respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 ~~~~
 
-## Licence text 195
+## Licence text 196
 
 Declared as: Apache-2.0 OR MIT
 
@@ -14026,7 +14070,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/muda.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 196
+## Licence text 197
 
 Declared as: Apache-2.0
 
@@ -14055,12 +14099,14 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tao.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 197
+## Licence text 198
 
 Declared as: Apache-2.0 OR MIT
 
 Packages:
 
+- crate tauri-plugin-dialog 2.9.0; authors: Tauri Programme within The Commons Conservancy
+- crate tauri-plugin-fs 2.8.0; authors: Tauri Programme within The Commons Conservancy
 - crate tauri-plugin-single-instance 2.5.5; authors: Tauri Programme within The Commons Conservancy
 
 ~~~~ text
@@ -14086,7 +14132,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 198
+## Licence text 199
 
 Declared as: MIT OR Apache-2.0
 
@@ -14116,7 +14162,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tray-icon.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 199
+## Licence text 200
 
 Declared as: Apache-2.0 OR MIT
 
@@ -14146,7 +14192,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/window-vibrancy.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 200
+## Licence text 201
 
 Declared as: Apache-2.0 OR MIT
 
@@ -14177,7 +14223,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
-## Licence text 201
+## Licence text 202
 
 Declared as: MIT OR Apache-2.0
 
@@ -14209,7 +14255,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 202
+## Licence text 203
 
 Declared as: MIT
 
@@ -14243,7 +14289,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 203
+## Licence text 204
 
 Declared as: MIT OR Apache-2.0
 
@@ -14276,7 +14322,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 204
+## Licence text 205
 
 Declared as: Unlicense OR MIT, Unlicense/MIT
 
@@ -14311,7 +14357,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 205
+## Licence text 206
 
 Declared as: MIT
 
@@ -14343,7 +14389,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 206
+## Licence text 207
 
 Declared as: MIT
 
@@ -14377,7 +14423,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 207
+## Licence text 208
 
 Declared as: MIT OR Apache-2.0
 
@@ -14409,7 +14455,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 208
+## Licence text 209
 
 Declared as: MIT
 
@@ -14442,7 +14488,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 209
+## Licence text 210
 
 Declared as: MIT
 
@@ -14475,7 +14521,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 210
+## Licence text 211
 
 Declared as: MIT
 
@@ -14509,7 +14555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 211
+## Licence text 212
 
 Declared as: Unlicense/MIT
 
@@ -14541,7 +14587,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 212
+## Licence text 213
 
 Declared as: MIT OR Apache-2.0
 
@@ -14581,7 +14627,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 213
+## Licence text 214
 
 Declared as: MIT OR Apache-2.0
 
@@ -14613,7 +14659,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 214
+## Licence text 215
 
 Declared as: MIT OR Apache-2.0
 
@@ -14647,7 +14693,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 215
+## Licence text 216
 
 Declared as: Unlicense OR MIT, Unlicense/MIT
 
@@ -14686,7 +14732,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ~~~~
 
-## Licence text 216
+## Licence text 217
 
 Declared as: Unlicense OR MIT, Unlicense/MIT
 
@@ -14704,7 +14750,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ~~~~
 
-## Licence text 217
+## Licence text 218
 
 Declared as: MIT OR Apache-2.0
 
@@ -14741,7 +14787,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 218
+## Licence text 219
 
 Declared as: (MIT OR Apache-2.0) AND Unicode-3.0
 
@@ -14791,7 +14837,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ~~~~
 
-## Licence text 219
+## Licence text 220
 
 Declared as: Unicode-3.0
 
@@ -14865,7 +14911,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ~~~~
 
-## Licence text 220
+## Licence text 221
 
 Declared as: Apache-2.0 AND MIT
 

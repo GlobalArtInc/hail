@@ -75,8 +75,6 @@ routes! {
     call_transfer_request_reject: [MAIN] limits::none;
     call_set_dnd: [MAIN] limits::none;
     audio_select: [MAIN] limits::none;
-    diagnostics_set_trace: [MAIN] limits::none;
-    diagnostics_export: [MAIN] limits::none;
     history_page: [MAIN] limits::none;
     history_delete: [MAIN] limits::none;
     history_clear: [MAIN] limits::none;
