@@ -22,6 +22,8 @@ const STATUS = {
   last_auth_method: 409,
   last_admin: 409,
   cannot_disable_self: 409,
+  cannot_revoke_self: 409,
+  console_sign_in_method: 409,
   idempotency_conflict: 409,
   rate_limited: 429,
   service_unavailable: 503,

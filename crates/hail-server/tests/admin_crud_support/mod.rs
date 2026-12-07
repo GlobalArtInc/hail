@@ -164,6 +164,23 @@ impl Crud {
             .unwrap()
     }
 
+    pub async fn wait_for_lock_waiters(&self, wanted: i64) {
+        for _ in 0..500 {
+            let waiting: i64 = sqlx::query_scalar(
+                "select count(*) from pg_stat_activity \
+                 where datname = current_database() and wait_event_type = 'Lock'",
+            )
+            .fetch_one(&self.h.pool)
+            .await
+            .unwrap();
+            if waiting >= wanted {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("fewer than {wanted} transactions waited for a row lock");
+    }
+
     pub async fn audit_text(&self) -> String {
         sqlx::query_scalar::<_, String>(
             "select coalesce(string_agg(actor || ' ' || action || ' ' || coalesce(target, '') \

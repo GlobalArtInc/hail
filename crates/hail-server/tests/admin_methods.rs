@@ -81,23 +81,27 @@ async fn patch(h: &Harness, console: &Console, id: &str, body: Value) -> Reply {
     call(h, console, Method::PATCH, &path, Some(&etag), body).await
 }
 
+async fn corp(h: &Harness, id: &str, position: i32) {
+    let corp = MethodRow {
+        id: id.to_owned(),
+        kind: "oidc".to_owned(),
+        label: "Corp".to_owned(),
+        enabled: true,
+        position,
+        config: json!({"client_secret": SECRET, "min_length": 30}),
+    };
+    auth_methods::create(&h.pool, &h.scope, &corp)
+        .await
+        .unwrap();
+}
+
 async fn setup(h: &Harness, with_corp: bool) -> Console {
     let ada = admin(h, "ada@own.test").await;
     auth_methods::ensure_default_password_method(&h.pool, &h.scope)
         .await
         .unwrap();
     if with_corp {
-        let corp = MethodRow {
-            id: "corp".to_owned(),
-            kind: "oidc".to_owned(),
-            label: "Corp".to_owned(),
-            enabled: true,
-            position: 1,
-            config: json!({"client_secret": SECRET, "min_length": 30}),
-        };
-        auth_methods::create(&h.pool, &h.scope, &corp)
-            .await
-            .unwrap();
+        corp(h, "corp", 1).await;
     }
     sign_in(h, ada).await
 }
@@ -138,7 +142,7 @@ async fn the_list_shows_password_settings_and_never_a_stored_secret() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
-async fn the_last_enabled_method_cannot_be_disabled() {
+async fn neither_the_last_enabled_method_nor_the_console_method_can_be_disabled() {
     let h = Harness::new(4).await;
     let console = setup(&h, true).await;
     let corp_off = patch(&h, &console, "corp", json!({"enabled": false})).await;
@@ -159,8 +163,15 @@ async fn the_last_enabled_method_cannot_be_disabled() {
     let corp_on = patch(&h, &console, "corp", json!({"enabled": true})).await;
     assert_eq!(corp_on.status, StatusCode::OK, "{}", corp_on.summary());
     let local_off = patch(&h, &console, "local", json!({"enabled": false})).await;
-    assert_eq!(local_off.status, StatusCode::OK, "{}", local_off.summary());
-    assert!(!enabled(&h, "local").await);
+    assert_problem(&local_off, StatusCode::CONFLICT, "console_sign_in_method");
+    assert!(enabled(&h, "local").await);
+    let relabelled = patch(&h, &console, "local", json!({"label": "Staff"})).await;
+    assert_eq!(
+        relabelled.status,
+        StatusCode::OK,
+        "{}",
+        relabelled.summary()
+    );
     let audit: Vec<Value> = sqlx::query_scalar(
         "select details from audit_event where action = 'method.updated' order by at, id",
     )
@@ -170,8 +181,8 @@ async fn the_last_enabled_method_cannot_be_disabled() {
     assert_eq!(audit.len(), 3);
     assert!(!h.audit_text().await.contains(SECRET));
     assert_eq!(
-        audit[2]["diff"],
-        json!([{"field": "enabled", "before": true, "after": false}])
+        audit[1]["diff"],
+        json!([{"field": "enabled", "before": false, "after": true}])
     );
     h.finish().await;
 }
@@ -181,6 +192,11 @@ async fn the_last_enabled_method_cannot_be_disabled() {
 async fn parallel_disables_of_the_last_two_methods_let_exactly_one_through() {
     let h = Harness::new(8).await;
     let console = setup(&h, true).await;
+    corp(&h, "corp2", 2).await;
+    sqlx::query("update auth_method set enabled = false where id = 'local'")
+        .execute(&h.pool)
+        .await
+        .unwrap();
     let listed = list(&h, &console).await;
     let mut holder = h.database.connection().await;
     sqlx::query("begin").execute(&mut holder).await.unwrap();
@@ -190,7 +206,7 @@ async fn parallel_disables_of_the_last_two_methods_let_exactly_one_through() {
         .await
         .unwrap();
     let mut tasks = tokio::task::JoinSet::new();
-    for id in ["local", "corp"] {
+    for id in ["corp", "corp2"] {
         let etag = item(&listed, id)["etag"].as_str().unwrap();
         let path = format!("{METHODS_PATH}/{id}");
         let request = build(

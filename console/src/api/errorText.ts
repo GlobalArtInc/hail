@@ -3,6 +3,8 @@ import { isApiError } from './errors';
 
 const BY_CODE: Readonly<Record<string, MessageKey>> = {
   cannot_disable_self: 'console.common.cannot_disable_self',
+  cannot_revoke_self: 'console.common.cannot_revoke_self',
+  console_sign_in_method: 'console.common.console_sign_in_method',
   last_admin: 'console.common.last_admin',
   precondition_failed: 'console.common.conflict',
   precondition_required: 'console.common.conflict',

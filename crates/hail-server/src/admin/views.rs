@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::wire::etag;
 use crate::store::admin_devices::{AdminDevice, Person};
 use crate::store::admin_groups::GroupSummary;
+use crate::store::admin_roles::AdminRole;
 use crate::store::admin_users::{AdminUser, Membership, NameCounter};
 use crate::store::audit_query::{ActionSet, AuditRow};
 use crate::store::devices;
@@ -178,6 +179,12 @@ impl Lockout {
     }
 }
 
+pub fn role(role: AdminRole) -> admin::AdminRole {
+    match role {
+        AdminRole::Admin => admin::AdminRole::Admin,
+    }
+}
+
 pub fn user(user: &AdminUser, groups: &[Membership], lockout: Lockout) -> admin::User {
     admin::User {
         id: user.id.to_string(),
@@ -187,6 +194,7 @@ pub fn user(user: &AdminUser, groups: &[Membership], lockout: Lockout) -> admin:
             UserStatus::Active => admin::UserStatus::Active,
             UserStatus::Disabled => admin::UserStatus::Disabled,
         },
+        roles: user.roles.iter().copied().map(role).collect(),
         locked_until: lockout.locked_until.map(timestamp),
         must_change_password: user.must_change_password,
         groups: groups

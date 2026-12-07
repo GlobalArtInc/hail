@@ -3752,6 +3752,12 @@
             }
           ]
         },
+        "roles": {
+          "items": {
+            "$ref": "#/components/schemas/AdminRole"
+          },
+          "type": "array"
+        },
         "status": {
           "$ref": "#/components/schemas/UserStatus"
         }
@@ -3761,6 +3767,7 @@
         "email",
         "display_name",
         "status",
+        "roles",
         "must_change_password",
         "groups",
         "account_count",
@@ -3793,6 +3800,21 @@
         "position",
         "account",
         "via"
+      ],
+      "type": "object"
+    },
+    "UserAccountOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assignment_ids"
       ],
       "type": "object"
     },

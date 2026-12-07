@@ -159,6 +159,21 @@ pub async fn lock(
     .transpose()
 }
 
+pub async fn lock_assignments(
+    connection: &mut PgConnection,
+    scope: &OrgScope,
+    group_id: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "select id from assignment where org_id = $1 and group_id = $2 order by id for update",
+    )
+    .bind(scope.org_id())
+    .bind(group_id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub person: Person,

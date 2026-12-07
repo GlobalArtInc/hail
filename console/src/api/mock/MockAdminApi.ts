@@ -76,6 +76,8 @@ import {
   buildSession,
   byteCompare,
   disableRefusal,
+  methodDisableRefusal,
+  revokeRefusal,
   etagOf,
   findAccount,
   findGroup,
@@ -697,28 +699,89 @@ export class MockAdminApi implements AdminApi {
 
   setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail> {
     return this.write((data) => {
+      const requested = new Set<Id>();
+      throwIfInvalid(
+        request.assignment_ids.flatMap((assignmentId, index) => {
+          if (requested.has(assignmentId)) {
+            return [{ field: `assignment_ids.${String(index)}`, code: 'invalid' as const }];
+          }
+          requested.add(assignmentId);
+          return [];
+        }),
+      );
       const user = findUser(data, id);
       requireMatch(etagOf('user', user.id, user.version), etag);
       const entries = accountEntries(data, id);
-      const known = new Set(entries.map((entry) => entry.assignment_id));
-      const requested = new Set(request.assignment_ids);
+      const before = entries.map((entry) => entry.assignment_id);
       if (
-        requested.size !== request.assignment_ids.length ||
-        requested.size !== known.size ||
-        request.assignment_ids.some((assignmentId) => !known.has(assignmentId))
+        requested.size !== before.length ||
+        before.some((assignmentId) => !requested.has(assignmentId))
       ) {
-        throw invalid([{ field: 'assignment_ids', code: 'invalid' }]);
+        throw problem(409, 'conflict', {
+          request_id: REQUEST_ID,
+          errors: [{ field: 'assignment_ids', code: 'invalid' }],
+        });
+      }
+      if (before.every((assignmentId, index) => assignmentId === request.assignment_ids[index])) {
+        return this.userDetail(data, id);
       }
       request.assignment_ids.forEach((assignmentId, index) => {
         const assignment = data.assignments.find((item) => item.id === assignmentId);
-        if (assignment !== undefined) {
+        if (assignment !== undefined && assignment.position !== index + 1) {
           assignment.position = index + 1;
           assignment.version += 1;
+          const account = data.accounts.find((item) => item.id === assignment.account_id);
+          if (account !== undefined) {
+            account.version += 1;
+          }
         }
       });
       user.version += 1;
-      record(data, { action: 'account_order.updated', target: user.display_name });
+      record(data, {
+        action: 'account_order.updated',
+        target: user.display_name,
+        params: { user: user.display_name },
+        diff: [{ field: 'assignment_ids', before, after: [...request.assignment_ids] }],
+      });
       return this.userDetail(data, id);
+    });
+  }
+
+  grantAdminRole(id: Id): Promise<User> {
+    return this.write((data) => {
+      const user = findUser(data, id);
+      if (!user.admin) {
+        user.admin = true;
+        user.version += 1;
+        record(data, {
+          action: 'user.role_granted',
+          target: user.display_name,
+          params: { user: user.display_name, role: 'admin' },
+          diff: [{ field: 'roles', before: [], after: ['admin'] }],
+        });
+      }
+      return toUser(data, user);
+    });
+  }
+
+  revokeAdminRole(id: Id): Promise<User> {
+    return this.write((data) => {
+      const refusal = revokeRefusal(data.users, ADMIN_ID, id);
+      if (refusal !== null) {
+        throw problem(409, refusal, { request_id: REQUEST_ID });
+      }
+      const user = findUser(data, id);
+      if (user.admin) {
+        user.admin = false;
+        user.version += 1;
+        record(data, {
+          action: 'user.role_revoked',
+          target: user.display_name,
+          params: { user: user.display_name, role: 'admin' },
+          diff: [{ field: 'roles', before: ['admin'], after: [] }],
+        });
+      }
+      return toUser(data, user);
     });
   }
 
@@ -1267,12 +1330,10 @@ export class MockAdminApi implements AdminApi {
         ...(request.settings === undefined ? [] : validatePasswordSettings(request.settings)),
       ].filter((error) => error !== null);
       throwIfInvalid(errors);
-      if (
-        request.enabled === false &&
-        method.enabled &&
-        data.methods.filter((item) => item.enabled).length === 1
-      ) {
-        throw problem(409, 'last_auth_method', { request_id: REQUEST_ID });
+      const refusal =
+        request.enabled === false ? methodDisableRefusal(data.methods, method.id) : null;
+      if (refusal !== null) {
+        throw problem(409, refusal, { request_id: REQUEST_ID });
       }
       const before = {
         enabled: method.enabled,

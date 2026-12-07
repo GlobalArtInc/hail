@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { PolicyLayerInput } from '../contract';
 import { createMock, rejection } from '../../test/mockApi';
+import { methodDisableRefusal } from './engine';
+import type { MethodRecord } from './records';
+
+function method(id: string, enabled: boolean): MethodRecord {
+  const settings = { min_length: 12, lockout_after: 5, lockout_minutes: 15 };
+  return { id, label: id, enabled, position: 1, settings, version: 1 };
+}
 
 describe('mock sign-in methods', () => {
   it('keeps the last enabled sign-in method on', async () => {
@@ -11,6 +18,21 @@ describe('mock sign-in methods', () => {
       api.updateAuthMethod('local', { enabled: false }, method?.etag ?? ''),
     );
     expect(error).toMatchObject({ status: 409, code: 'last_auth_method' });
+  });
+
+  it('keeps the method the console signs in through on, checking the last method first', () => {
+    const local = method('local', true);
+    expect(methodDisableRefusal([local], 'local')).toBe('last_auth_method');
+    expect(methodDisableRefusal([local, method('corp', true)], 'local')).toBe(
+      'console_sign_in_method',
+    );
+    expect(methodDisableRefusal([local, method('corp', true)], 'corp')).toBe(null);
+    expect(methodDisableRefusal([method('local', false), method('corp', true)], 'corp')).toBe(
+      'last_auth_method',
+    );
+    expect(methodDisableRefusal([method('local', false), method('corp', true)], 'local')).toBe(
+      null,
+    );
   });
 });
 

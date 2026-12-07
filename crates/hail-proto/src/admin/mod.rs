@@ -7,6 +7,7 @@ pub mod policy_operations;
 mod session;
 mod sip;
 pub mod sip_operations;
+pub mod user_operations;
 mod users;
 
 use schemars::JsonSchema;
@@ -33,8 +34,8 @@ pub use sip::{
 };
 pub use users::{
     AssignmentVia, CreateUserRequest, CreateUserResponse, PasswordSpec, ResetPasswordRequest,
-    ResetPasswordResponse, UpdateUserRequest, User, UserAccountEntry, UserAttributes, UserDetail,
-    UserStatus,
+    ResetPasswordResponse, UpdateUserRequest, User, UserAccountEntry, UserAccountOrderRequest,
+    UserAttributes, UserDetail, UserStatus,
 };
 
 pub const ADMIN_PREFIX: &str = "/api/v1/admin";

@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{AccountRef, AdminDevice, AuditEntry, GroupRef};
+use super::{AccountRef, AdminDevice, AdminRole, AuditEntry, GroupRef};
 use crate::Secret;
 use crate::timestamp::Timestamp;
 
@@ -26,6 +26,7 @@ pub struct User {
     pub email: String,
     pub display_name: String,
     pub status: UserStatus,
+    pub roles: Vec<AdminRole>,
     pub locked_until: Option<Timestamp>,
     pub must_change_password: bool,
     pub groups: Vec<GroupRef>,
@@ -113,4 +114,10 @@ pub struct ResetPasswordRequest {
 pub struct ResetPasswordResponse {
     pub user: User,
     pub one_time_password: Option<Secret>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UserAccountOrderRequest {
+    pub assignment_ids: Vec<String>,
 }

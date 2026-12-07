@@ -3753,6 +3753,12 @@
               }
             ]
           },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRole"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/UserStatus"
           }
@@ -3762,6 +3768,7 @@
           "email",
           "display_name",
           "status",
+          "roles",
           "must_change_password",
           "groups",
           "account_count",
@@ -3794,6 +3801,21 @@
           "position",
           "account",
           "via"
+        ],
+        "type": "object"
+      },
+      "UserAccountOrderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignment_ids"
         ],
         "type": "object"
       },
@@ -4503,7 +4525,7 @@
                 }
               }
             },
-            "description": "last_auth_method: the last enabled method cannot be disabled"
+            "description": "last_auth_method: the last enabled method cannot be disabled; console_sign_in_method: the console signs in through local"
           },
           "412": {
             "content": {
@@ -7786,6 +7808,129 @@
         ]
       }
     },
+    "/api/v1/admin/users/{id}/account-order": {
+      "put": {
+        "operationId": "set_account_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The user's ETag",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserAccountOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDetail"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "conflict: the assignments differ from the accounts the user receives"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "console": []
+          }
+        ],
+        "tags": [
+          "crate::admin::user_operations"
+        ]
+      }
+    },
     "/api/v1/admin/users/{id}/disable": {
       "post": {
         "operationId": "disable_user",
@@ -7995,6 +8140,132 @@
         ],
         "tags": [
           "crate::admin::operations"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{id}/roles/admin": {
+      "delete": {
+        "operationId": "revoke_admin_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The user does not hold the role; their console sessions ended",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "cannot_revoke_self or last_admin"
+          }
+        },
+        "security": [
+          {
+            "console": []
+          }
+        ],
+        "tags": [
+          "crate::admin::user_operations"
+        ]
+      },
+      "put": {
+        "operationId": "grant_admin_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The user holds the role; a repeat changes nothing",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "console": []
+          }
+        ],
+        "tags": [
+          "crate::admin::user_operations"
         ]
       }
     },

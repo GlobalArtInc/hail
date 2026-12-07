@@ -283,8 +283,17 @@ pub async fn revoke_for_user<'c>(
     scope: &OrgScope,
     user_id: Uuid,
 ) -> Result<u64, StoreError> {
+    revoke_for_user_except(db, scope, user_id, None).await
+}
+
+pub async fn revoke_for_user_except<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    user_id: Uuid,
+    keep: Option<Uuid>,
+) -> Result<u64, StoreError> {
     let mut tx = db.begin().await?;
-    let revoked = revoke_user_sessions(&mut tx, scope, user_id).await?;
+    let revoked = revoke_user_sessions(&mut tx, scope, user_id, keep).await?;
     events::sessions_revoked(&mut tx, scope, &revoked).await?;
     tx.commit().await?;
     Ok(count(&revoked))
@@ -326,22 +335,26 @@ pub(super) async fn revoke_user_sessions(
     connection: &mut PgConnection,
     scope: &OrgScope,
     user_id: Uuid,
+    keep: Option<Uuid>,
 ) -> Result<Vec<RevokedSession>, StoreError> {
     let revoked: Vec<Uuid> = sqlx::query_scalar(
         "update session set revoked_at = clock_timestamp() \
-         where org_id = $1 and user_id = $2 and revoked_at is null returning id",
+         where org_id = $1 and user_id = $2 and revoked_at is null and id is distinct from $3 \
+         returning id",
     )
     .bind(scope.org_id())
     .bind(user_id)
+    .bind(keep)
     .fetch_all(&mut *connection)
     .await?;
     sqlx::query(
         "update refresh_family f set revoked_at = clock_timestamp() from session s \
          where f.org_id = $1 and s.org_id = $1 and s.id = f.session_id \
-         and s.user_id = $2 and f.revoked_at is null",
+         and s.user_id = $2 and s.id is distinct from $3 and f.revoked_at is null",
     )
     .bind(scope.org_id())
     .bind(user_id)
+    .bind(keep)
     .execute(&mut *connection)
     .await?;
     Ok(revoked

@@ -114,8 +114,10 @@ Status and `code` table:
 | 409 | `sip_server_in_use` | Deleting a SIP server that still has accounts |
 | 409 | `assignment_exists` | The account is already assigned to that user or group |
 | 409 | `last_auth_method` | Disabling the last enabled sign-in method |
+| 409 | `console_sign_in_method` | Disabling the sign-in method the console signs in through (`local`) |
 | 409 | `cannot_disable_self` | Disabling the administrator who sends the request |
-| 409 | `last_admin` | Disabling the last active administrator |
+| 409 | `cannot_revoke_self` | Removing the role `admin` from the administrator who sends the request |
+| 409 | `last_admin` | Disabling the last active administrator or removing their role `admin` |
 | 409 | `idempotency_conflict` | `Idempotency-Key` reused with a different body |
 | 412 | `precondition_failed` | `If-Match` does not match the current ETag |
 | 422 | `validation_failed` | Body or query fails validation; `errors` lists the fields |
@@ -159,9 +161,10 @@ fields named per resource. There is no `sort` parameter in stage 1.
 - Two routes change a list that belongs to another resource and take that resource's ETag:
   `PUT /users/{id}/account-order` takes the user's ETag and `POST /sip-accounts/{id}/assignments` takes the
   account's ETag. The user's ETag changes when its account order changes; the account's ETag changes when
-  one of its assignments is added, changed or removed.
+  one of its assignments is added, changed or removed. A line that reaches the user through a group does
+  not change the user's ETag, so `account-order` also compares the set of assignments (§2.3).
 - Exceptions without `If-Match`: state-setting actions (`disable`, `enable`, `unlock`, `revoke`), group
-  membership, `auth-methods/order` and the other `POST` creations.
+  membership, the role `admin`, `auth-methods/order` and the other `POST` creations.
 - The console shows `412` as "Someone else changed this while you were editing" and offers a reload. A save
   that takes more than one request (a SIP account and the positions of its assignments) keeps the version
   each step returned, so a retry after a failed later step sends only the steps still pending with current
@@ -233,7 +236,9 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | `POST /users/{id}/enable` | | `User` | `404` |
 | `POST /users/{id}/unlock` | | `User` | `404` |
 | `POST /users/{id}/reset-password` | `ResetPasswordRequest` | `ResetPasswordResponse` | `404`, `422`, `429` |
-| `PUT /users/{id}/account-order` | `UserAccountOrderRequest` + `If-Match` (user) | `UserDetail` | `404`, `412`, `422`, `428` |
+| `PUT /users/{id}/account-order` | `UserAccountOrderRequest` + `If-Match` (user) | `UserDetail` | `404`, `409 conflict`, `412`, `422`, `428` |
+| `PUT /users/{id}/roles/admin` | | `User` | `404` |
+| `DELETE /users/{id}/roles/admin` | | `User` | `404`, `409 cannot_revoke_self`, `409 last_admin` |
 
 - `status` filter: `active` means not disabled and not locked, `disabled`, `locked` (active and locked
   out now). A user is shown as password-change-pending when `must_change_password` is true.
@@ -248,15 +253,33 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 - `unlock` clears a lockout and the failed-attempts counter without touching the password (decision 11).
   It is idempotent and audited as `user.unlocked`.
 - `reset-password`: `password` is `{mode: generate}` or `{mode: set, value}`; `must_change` defaults to
-  true in the console. `sign_out_devices` ends all console and app sessions of the user; it does not revoke
-  devices, which sign in again with the new password (decision 9). A reset also clears a lockout and the
-  failed-attempts counter. `value` must satisfy the password method's `min_length` (§2.7); a generated
-  password follows §1.3.
-- `account-order`: `assignment_ids` must be exactly the assignment IDs of the accounts the user receives
-  (direct and through groups). The server renumbers their `position` to 1..n in that order and changes the
-  user's ETag. A line that reaches the user through a group has one `position` for every member, so moving
-  it on one user's card moves it for the whole group; the console warns about this. A per-user order is a
-  stage 3 item (decision 7).
+  true in the console. `sign_out_devices` ends all console and app sessions of the user except the console
+  session that sends the request; it does not revoke devices, which sign in again with the new password
+  (decision 9). An administrator may reset their own password: the session that asked keeps running and
+  shows the generated password. A reset also clears a lockout and the failed-attempts counter. `value`
+  must satisfy the password method's `min_length` (§2.7); a generated password follows §1.3.
+- `account-order`: `assignment_ids` must be exactly the assignment IDs of `UserDetail.accounts`, the
+  accounts the user receives (direct and through groups, one entry per account). An ID that is not an ID
+  or appears twice is `422 invalid` on `assignment_ids.<index>`. A set that differs from the user's
+  current set is `409 conflict` with the error `{field: assignment_ids, code: invalid}`: a line added
+  through a group does not change the user's ETag, so `If-Match` alone does not catch it; the console
+  reloads the user. When the order is the one the user already has, nothing is written: the answer is
+  `200` with the same ETag and no audit event. Otherwise the server renumbers their `position` to 1..n
+  in that order, which changes the user's ETag and the ETag of every account whose assignment moved, and
+  audits `account_order.updated` with the old and new `assignment_ids` and the user's name. A line that
+  reaches the user through a group has one `position` for every member, so moving it on one user's card
+  moves it for the whole group; the console warns about this. A per-user order is a stage 3 item
+  (decision 7). The route is idempotent as every `PUT` (§1.8); it takes no `Idempotency-Key`
+  (decision 21).
+- `roles` lists the user's roles (stage 1: `admin`). `PUT /users/{id}/roles/admin` grants the role and
+  `DELETE /users/{id}/roles/admin` removes it; both answer the user and take no `If-Match`. A change of
+  roles changes the user's ETag. Granting a role the user has, or removing one they do not have, answers
+  `200` with the same ETag and writes nothing. Removing the role ends the user's console sessions. An
+  administrator cannot remove their own role (`409 cannot_revoke_self`), and the role of the last active
+  administrator cannot be removed (`409 last_admin`); as for `disable`, the check holds when two
+  administrators remove each other's role at the same time. Audited as `user.role_granted` and
+  `user.role_revoked`; the latter also carries `details.ended_console_sessions`, the number of console
+  sessions it ended. `PATCH /users/{id}` never changes roles (decision 22).
 - `group_ids` in `POST /users` may name local groups only; a group from another source is `409 conflict`
   and nothing is created (§2.4). An unknown group is `422` on `group_ids.<index>`.
 - Users are not deleted in stage 1, only disabled (decision 10).
@@ -332,14 +355,16 @@ rejected until then. Changes reach signed-in apps through `profile_changed`.
 | Method and path | Request | Response | Errors |
 |---|---|---|---|
 | `GET /auth-methods` | | `ListResponse<AuthMethod>`, by `position` | |
-| `PATCH /auth-methods/{id}` | `UpdateAuthMethodRequest` + `If-Match` | `AuthMethod` | `404`, `409 last_auth_method`, `412`, `422`, `428` |
+| `PATCH /auth-methods/{id}` | `UpdateAuthMethodRequest` + `If-Match` | `AuthMethod` | `404`, `409 last_auth_method`, `409 console_sign_in_method`, `412`, `422`, `428` |
 | `PUT /auth-methods/order` | `AuthMethodOrderRequest` | `ListResponse<AuthMethod>` | `422` |
 
 Stage 1 has one method (`password`, ID `local`). `settings` is `null` for a method type this console does
 not know how to configure. Enabling a method restores access after "none enabled". The server refuses to
-disable the last enabled method. The console itself signs in only through `local`: disabling `local`
-while another method is still enabled is accepted and closes the console to every administrator until
-`local` is enabled again outside the API. In stage 1 another method can only be added outside the API.
+disable the last enabled method (`409 last_auth_method`). The console itself signs in only through
+`local` (§1.2), so the server also refuses to disable `local` while another method is still enabled
+(`409 console_sign_in_method`); `last_auth_method` is checked first. In stage 3, when the console can
+sign in through other methods, this rule becomes "the last enabled method the console signs in through"
+(decision 23). In stage 1 another method can only be added outside the API.
 Password settings: `min_length` 8 to 128, `lockout_after` 3 to 100,
 `lockout_minutes` 1 to 1440. `min_length` is also the only rule for a password an administrator sets
 (`POST /users`, `reset-password`); the console reads it from this route and validates and hints with it,
@@ -431,11 +456,12 @@ no secret, push handle or HPKE key.
 - `action` is a stable code; the console turns known codes into text and shows other codes as "Other event".
   Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `auth.password_changed`,
   `credentials.delivered`, `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`,
-  `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `password_reset`,
-  `account_order.updated`, `group.created`, `group.updated`, `group.deleted`, `group.member_added`,
-  `group.member_removed`, `sip_server.created`, `sip_server.updated`, `sip_server.deleted`,
-  `account.created`, `account.updated`, `account.deleted`, `assignment.created`, `assignment.updated`,
-  `assignment.deleted`, `method.updated`, `auth_method_order.updated`, `policy.updated`.
+  `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `user.role_granted`,
+  `user.role_revoked`, `password_reset`, `account_order.updated`, `group.created`, `group.updated`,
+  `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`, `sip_server.updated`,
+  `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`, `assignment.created`,
+  `assignment.updated`, `assignment.deleted`, `method.updated`, `auth_method_order.updated`,
+  `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
   `user`, `value`).
@@ -484,8 +510,10 @@ export type KnownErrorCode =
   | 'sip_server_in_use'
   | 'assignment_exists'
   | 'last_auth_method'
+  | 'console_sign_in_method'
   | 'last_admin'
   | 'cannot_disable_self'
+  | 'cannot_revoke_self'
   | 'idempotency_conflict'
   | 'rate_limited'
   | 'service_unavailable'
@@ -568,6 +596,7 @@ export interface UserSummary {
   email: string;
   display_name: string;
   status: UserStatus;
+  roles: AdminRole[];
   locked_until: Timestamp | null;
   must_change_password: boolean;
   groups: GroupRef[];
@@ -1163,7 +1192,9 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
    the console; a per-user order is stage 3 (§2.3).
 8. **Disable.** Ends the user's sessions and revokes their devices; this cannot be undone and the console
    asks for confirmation. `enable` restores nothing (§2.3).
-9. **Reset password.** `sign_out_devices` ends sessions only; devices are not revoked (§2.3).
+9. **Reset password.** `sign_out_devices` ends sessions only; devices are not revoked. The console
+   session that sends the request is kept, so an administrator who resets their own password is not
+   signed out and still sees a generated password (§2.3, decision 22).
 10. **Deleting users.** Not in stage 1. The right to erasure is a separate decision that comes with
     anonymising the audit log.
 11. **Unlock.** `POST /users/{id}/unlock` is added (§2.3).
@@ -1182,3 +1213,28 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
 20. **Serving the console.** Under `/console/` with a fallback to `index.html` for paths whose last
     segment has no `.` and that carry no `%` (§1.1), a strict CSP with
     `frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` (§1.1).
+21. **Account order.** `PUT /users/{id}/account-order` rests on the user's version: `If-Match` is
+    required (`428`, `412`). A repeated or malformed ID is `422` on `assignment_ids.<index>`; a set that
+    differs from `UserDetail.accounts` is `409 conflict` on `assignment_ids`, because a line added through
+    a group does not change the user's ETag. An unchanged order writes nothing and keeps the ETag;
+    otherwise the versions of the user and of every account whose assignment moved change and
+    `account_order.updated` is audited. Like every `PUT` it is idempotent by definition and takes no
+    `Idempotency-Key` (§1.8). It locks `app_user` (`for no key update`, which does not wait for the
+    key-share lock of an assignment insert), then the `sip_account` rows, then the `assignment` rows,
+    each in ID order (SERVER §4, Lock order) (§2.3). Disable and a role change lock the administrators
+    and the target user `for no key update` too, not `for update`: otherwise a reorder holding one
+    administrator, a role change holding another and an assignment insert waiting for the key-share
+    lock on it wait in a cycle and the role change answers `500`.
+22. **Role `admin`.** Granted and removed only by `PUT` and `DELETE /users/{id}/roles/admin`, never by
+    `PATCH /users/{id}`; no `If-Match`, as for group membership. `UserSummary.roles` shows it. Both run
+    under the lock on the administrators that `disable` takes: removing one's own role is
+    `409 cannot_revoke_self`, and removing it from the last active administrator is `409 last_admin`,
+    also when two administrators remove each other's role at once. A repeat answers `200` and writes no
+    audit event. Removing the role ends the user's console sessions and changes the user's ETag.
+    Resetting one's own password is allowed; `sign_out_devices` keeps the console session that sends the
+    request (decision 9). The console screen for roles waits for a mockup.
+23. **Console sign-in method.** The console signs in only through `local` (§1.2), so disabling `local` is
+    `409 console_sign_in_method`, a code of its own: `last_auth_method` means "the last enabled method"
+    and would tell the administrator the wrong reason. `last_auth_method` is checked first. In stage 3,
+    when the console can sign in through other methods, the rule becomes "the last enabled method the
+    console signs in through" (§2.7).

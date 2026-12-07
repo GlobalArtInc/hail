@@ -266,27 +266,39 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   event is written: after every row the change itself locks, and in user id order when one transaction
   writes events for several users. The admin API keeps it: a profile edit locks `user_password`, then
   `app_user`; disable locks the `app_user` rows of every administrator in ID order, then the target
-  `app_user`, its devices, sessions and refresh families; unlock locks `app_user`, then the name
-  counter; a reset is the password reset above; a device revocation locks `device`, then its sessions;
-  a user creation locks the listed `app_group` rows in ID order before it inserts the user, and a
-  membership change locks its `app_group` row first. Admin writes outside sign-in: saving a policy
-  layer takes the group or user row (key share, through the policy row's foreign key) before the
-  `policy` row; changing or reordering sign-in methods locks every `auth_method` row of the
-  organisation in ID order. No sign-in path locks either table.
+  `app_user`, both `for no key update`, then its devices, sessions and refresh families, and
+  granting or removing the role `admin` does the same without devices; both read the administrators
+  again once these locks are held, because the locking read sees the roles of its own snapshot. The
+  target row is never locked `for update` after the administrators' rows: when the target is an
+  administrator, that would wait for a key-share lock taken in between, such as the one a reset puts
+  on `app_user` while it inserts a first `user_password` row and then waits for the administrators'
+  lock to update `app_user`. Unlock locks `app_user`, then the name counter; a reset is the password
+  reset above; a device revocation locks `device`, then its sessions; a user creation locks the listed
+  `app_group` rows in ID order before it inserts the user, and a membership change locks its
+  `app_group` row first. Admin writes outside sign-in: saving a policy layer takes the group or user
+  row (key share, through the policy row's foreign key) before the `policy` row; changing or
+  reordering sign-in methods locks every `auth_method` row of the organisation in ID order. No sign-in path locks either table.
 - **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
   row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
-  an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`; no
-  SIP path takes a stronger lock on `app_user`, so these paths never wait in a cycle with sign-in.
+  an assignment only takes the key-share lock the foreign key puts on `app_user` or `app_group`.
+  Reordering a user's accounts is the one SIP path that locks `app_user` more strongly: it locks that
+  row `for no key update`, which does not conflict with the key-share lock, before the `sip_account`
+  rows and the `assignment` rows, each in ID order. Disable and a role change lock the administrators'
+  rows and the target row in the same mode, so an assignment insert that holds a `sip_account` row
+  never waits for them while a reorder holds one administrator and waits for that `sip_account` row.
+  Sign-in touches no SIP row, so these paths never wait in a cycle with sign-in.
 - **Lock order, admin API as a whole.** An idempotent creation (`POST` with `Idempotency-Key`) claims
   its `admin_idempotency` row before any other row; the row belongs to one console session and key,
   so only retries of that key wait on it. Admin revocations (device revocation, disable) write
   `device_revoked` and `session_revoked` after the `device`, `session` and `refresh_family` rows, as
-  the `event_stream` rule above requires. Deleting a group locks its `app_group` row and then deletes
-  its memberships, assignments and policy layer through the cascade, waiting for any of those rows
-  another transaction holds. The SIP and policy writes reach `app_group` and `app_user` only through
-  the key-share lock a foreign key takes while a new row is inserted, never after they lock an existing
-  assignment or policy row of that group, so the two never wait in a cycle.
+  the `event_stream` rule above requires. Deleting a group locks its `app_group` row, then its
+  `assignment` rows in ID order, and then deletes its memberships, assignments and policy layer through
+  the cascade, waiting for any of those rows another transaction holds. A reorder takes the same
+  `assignment` rows in ID order and never locks `app_group`, so the two never wait in a cycle. The other
+  SIP writes and the policy writes reach `app_group` and `app_user` only through the key-share lock a
+  foreign key takes while a new row is inserted, never after they lock an existing assignment or
+  policy row of that group, so they never wait in a cycle with a group deletion either.
   Every update of `app_user`, `app_group`, `device`, `sip_server`, `sip_account`, `assignment`,
   `policy` and `auth_method` moves the row's `version` by one through a trigger; no path sets it.
 

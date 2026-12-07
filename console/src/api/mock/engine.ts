@@ -14,8 +14,21 @@ import type {
 } from '../contract';
 import type { ApiError } from '../errors';
 import { problem } from '../errors';
-import type { AccountRecord, GroupRecord, MockData, ServerRecord, UserRecord } from './records';
-import { ADMIN_ID, ORGANISATION_NAME, SERVER_ADDRESS, SERVER_VERSION } from './seed';
+import type {
+  AccountRecord,
+  GroupRecord,
+  MethodRecord,
+  MockData,
+  ServerRecord,
+  UserRecord,
+} from './records';
+import {
+  ADMIN_ID,
+  ORGANISATION_NAME,
+  PASSWORD_METHOD_ID,
+  SERVER_ADDRESS,
+  SERVER_VERSION,
+} from './seed';
 
 export const REQUEST_ID = '01JDZ4M2Q8';
 
@@ -223,6 +236,7 @@ export function toUser(data: MockData, record: UserRecord): User {
     email: record.email,
     display_name: record.display_name,
     status: record.status,
+    roles: record.admin ? ['admin'] : [],
     locked_until: isLocked(record, data) ? record.locked_until : null,
     must_change_password: record.must_change_password,
     groups: userGroups(data, record.id).map(groupRef),
@@ -328,4 +342,33 @@ export function disableRefusal(
     (user) => user.admin && user.status === 'active' && user.id !== targetId,
   );
   return others.length === 0 ? 'last_admin' : null;
+}
+
+export type RevokeRefusal = 'cannot_revoke_self' | 'last_admin';
+
+export function revokeRefusal(
+  users: readonly UserRecord[],
+  actorId: Id,
+  targetId: Id,
+): RevokeRefusal | null {
+  if (actorId === targetId) {
+    return 'cannot_revoke_self';
+  }
+  return disableRefusal(users, actorId, targetId) === 'last_admin' ? 'last_admin' : null;
+}
+
+export type MethodRefusal = 'last_auth_method' | 'console_sign_in_method';
+
+export function methodDisableRefusal(
+  methods: readonly MethodRecord[],
+  id: Id,
+): MethodRefusal | null {
+  const method = methods.find((item) => item.id === id);
+  if (method === undefined || !method.enabled) {
+    return null;
+  }
+  if (methods.filter((item) => item.enabled).length === 1) {
+    return 'last_auth_method';
+  }
+  return id === PASSWORD_METHOD_ID ? 'console_sign_in_method' : null;
 }
