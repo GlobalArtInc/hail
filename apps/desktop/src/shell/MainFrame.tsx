@@ -8,6 +8,7 @@ import { Sidebar } from './Sidebar';
 import { StatusBanners } from './StatusBanners';
 import { RevokedSheet } from './RevokedSheet';
 import { useCompact } from './useCompact';
+import { useStagedSections } from './stage';
 import { canPlaceCall } from './status';
 import { CompactTabs } from './CompactTabs';
 
@@ -25,6 +26,7 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
   const actions = useActions();
   const navigate = useNavigate();
   const compact = useCompact();
+  const staged = useStagedSections();
   const registered = snapshot.accounts.filter((account) => account.status === 'registered').length;
   const dnd = (
     <IconButton
@@ -47,13 +49,15 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
             <span className="win-title titlebar-lead">{t('app.window.main')}</span>
             <span className="spacer" />
             {dnd}
-            <IconButton
-              icon="voicemail"
-              label={t('app.nav.voicemail')}
-              onClick={() => {
-                navigate('voicemail');
-              }}
-            />
+            {staged ? (
+              <IconButton
+                icon="voicemail"
+                label={t('app.nav.voicemail')}
+                onClick={() => {
+                  navigate('voicemail');
+                }}
+              />
+            ) : null}
             <IconButton
               icon="settings"
               label={t('app.settings.open')}

@@ -145,7 +145,10 @@ describe('history list', () => {
       '#/recents',
       serving(
         page([
-          historyEntry('1', { party: { name: 'Ana', number: '201', extension: '201' } }),
+          historyEntry('1', {
+            party: { name: 'Ana', number: '201', extension: '201' },
+            accountId: 'gone',
+          }),
           historyEntry('2', {
             party: { name: 'Bo', number: '202', extension: '202' },
             accountId: 'acc-sales-line',
@@ -290,29 +293,40 @@ describe('history actions', () => {
     });
   });
 
-  it.each([
-    ['the account of the entry', 'empty-history', 'acc-sales-queue', 'acc-sales-queue'],
-    ['the first registered account for an unknown one', 'empty-history', 'gone', 'acc-sales-line'],
-    [
-      'the first registered account for a failed one',
-      'failed',
-      'acc-sales-line',
-      'acc-sales-queue',
-    ],
-  ])('calls back from %s', async (_case, scenario, accountId, expected) => {
+  it('calls back from the account of the entry even when another one is the default', async () => {
     const user = userEvent.setup();
     let place = vi.fn();
-    renderApp(scenario, '#/recents', (backend) => {
-      serving(page([historyEntry('1', { accountId })]))(backend);
+    renderApp('empty-history', '#/recents', (backend) => {
+      serving(page([historyEntry('1', { accountId: 'acc-sales-queue' })]))(backend);
       place = vi.spyOn(backend.actions, 'placeCall');
     });
     await user.click(await screen.findByRole('button', { name: 'Call Caller 1' }));
-    expect(place).toHaveBeenCalledExactlyOnceWith(expected, {
+    expect(place).toHaveBeenCalledExactlyOnceWith('acc-sales-queue', {
       name: 'Caller 1',
       number: '101',
       extension: null,
     });
   });
+
+  it.each([
+    ['not registered', 'failed', 'acc-sales-line'],
+    ['gone', 'empty-history', 'gone'],
+  ])(
+    'does not call back and says so when the account of the entry is %s',
+    async (_case, scenario, accountId) => {
+      const user = userEvent.setup();
+      let place = vi.fn();
+      renderApp(scenario, '#/recents', (backend) => {
+        serving(page([historyEntry('1', { accountId })]))(backend);
+        place = vi.spyOn(backend.actions, 'placeCall');
+      });
+      const button = await screen.findByRole('button', { name: 'Call Caller 1' });
+      expect(button).toBeDisabled();
+      expect(screen.getByText(/This account isn't registered/)).toBeInTheDocument();
+      await user.click(button);
+      expect(place).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['offline', 'no-accounts'])('does not offer a call in the %s state', async (scenario) => {
     renderApp(scenario, '#/recents');

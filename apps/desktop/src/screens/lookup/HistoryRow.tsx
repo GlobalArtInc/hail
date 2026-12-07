@@ -8,6 +8,7 @@ interface HistoryRowProps {
   readonly entry: HistoryEntry;
   readonly accountLabel: string;
   readonly callable: boolean;
+  readonly unavailable: boolean;
   readonly onCall: () => void;
   readonly onRemove: () => void;
 }
@@ -25,7 +26,14 @@ function kindKey(entry: HistoryEntry): TranslationKey {
   }
 }
 
-export function HistoryRow({ entry, accountLabel, callable, onCall, onRemove }: HistoryRowProps) {
+export function HistoryRow({
+  entry,
+  accountLabel,
+  callable,
+  unavailable,
+  onCall,
+  onRemove,
+}: HistoryRowProps) {
   const t = useT();
   const locale = useLocale();
   const name = entry.party.name ?? entry.party.number;
@@ -50,6 +58,7 @@ export function HistoryRow({ entry, accountLabel, callable, onCall, onRemove }: 
       <div>
         <strong>{name}</strong>
         <span>{[where ?? '', accountLabel].filter((part) => part !== '').join(' · ')}</span>
+        {unavailable ? <span>{t('app.keypad.reason.account_unavailable')}</span> : null}
       </div>
       <span className="when">
         {formatClock(entry.startedAtMs, locale)}
