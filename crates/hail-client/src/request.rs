@@ -272,6 +272,20 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_command_takes_no_url_from_the_caller() {
+        for args in [
+            json!({ "methodId": "sso", "url": "https://evil.example/authorize" }),
+            json!({ "methodId": "sso", "authorizeUrl": "https://evil.example/" }),
+        ] {
+            let refused = serde_json::from_value::<Request>(json!({
+                "cmd": "signin_choose_method",
+                "args": args
+            }));
+            assert!(refused.is_err(), "{args}");
+        }
+    }
+
+    #[test]
     fn a_command_without_arguments_takes_null_or_an_empty_object_only() {
         for args in [json!(null), json!({})] {
             let request: Request =
