@@ -1,18 +1,9 @@
 use std::fmt::Display;
 
-use serde::Serialize;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorCode {
-    Failed,
-    Stopping,
-    InvalidArgument,
-    Forbidden,
-}
+pub use hail_client::ErrorCode;
 
 pub fn report(context: &str, error: &dyn Display) {
-    eprintln!("hail-desktop: {context}: {error}");
+    tracing::warn!(target: "hail_desktop", "{context}: {error}");
 }
 
 #[cfg(test)]
@@ -26,6 +17,13 @@ mod tests {
             (ErrorCode::Stopping, "\"stopping\""),
             (ErrorCode::InvalidArgument, "\"invalid_argument\""),
             (ErrorCode::Forbidden, "\"forbidden\""),
+            (ErrorCode::Busy, "\"busy\""),
+            (ErrorCode::NotFound, "\"not_found\""),
+            (ErrorCode::Refused, "\"refused\""),
+            (ErrorCode::NotSignedIn, "\"not_signed_in\""),
+            (ErrorCode::Unavailable, "\"unavailable\""),
+            (ErrorCode::AlreadyExists, "\"already_exists\""),
+            (ErrorCode::Cancelled, "\"cancelled\""),
         ];
         for (code, wire) in codes {
             assert_eq!(serde_json::to_string(&code).unwrap(), wire);

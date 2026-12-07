@@ -99,17 +99,28 @@ fn no_dangerous_plugins_or_features_are_linked() {
 }
 
 #[test]
-fn the_core_event_name_matches_the_frontend_contract() {
+fn every_app_command_is_named_in_the_frontend_contract() {
     let path = root().join("../src/backend/tauri/contract.ts");
     let contract = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
-    let declaration = format!(
-        "export const CORE_EVENT_NAME = '{}';",
-        hail_desktop::CORE_EVENT
-    );
-    assert!(
-        contract.lines().any(|line| line.trim() == declaration),
-        "contract.ts must declare {declaration}"
-    );
+    let build = fs::read_to_string(root().join("build.rs")).expect("build.rs");
+    let list = build
+        .split_once("APP_COMMANDS: &[&str] = &[")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map(|(list, _)| list)
+        .expect("APP_COMMANDS in build.rs");
+    let commands: Vec<&str> = list
+        .split(',')
+        .map(|item| item.trim().trim_matches('"'))
+        .filter(|item| !item.is_empty())
+        .collect();
+    assert!(commands.len() > 40, "{commands:?}");
+    for command in commands {
+        assert!(
+            contract.contains(&format!("'{command}'")),
+            "contract.ts does not name {command}"
+        );
+    }
+    assert!(!contract.contains("hail://core-event"));
 }
 
 #[test]

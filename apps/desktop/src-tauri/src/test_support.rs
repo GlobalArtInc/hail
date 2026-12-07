@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -11,17 +11,9 @@ use tauri::test::{
 use tauri::webview::InvokeRequest;
 use tauri::{App, AppHandle, RunEvent, WebviewWindow, WebviewWindowBuilder};
 
-use crate::bridge::{CoreEventPayload, EventSink};
-
 const MOCK_RUN_LIMIT: Duration = Duration::from_secs(15);
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
-
-pub struct NullSink;
-
-impl EventSink for NullSink {
-    fn emit(&self, _event: CoreEventPayload) {}
-}
 
 pub struct ScratchDir(PathBuf);
 
@@ -44,32 +36,6 @@ impl ScratchDir {
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-pub struct GatedSink {
-    pub events: Mutex<Vec<CoreEventPayload>>,
-    gate: Mutex<Option<mpsc::Receiver<()>>>,
-}
-
-impl GatedSink {
-    pub fn new() -> (Arc<GatedSink>, mpsc::Sender<()>) {
-        let (open, gate) = mpsc::channel();
-        let sink = Arc::new(GatedSink {
-            events: Mutex::new(Vec::new()),
-            gate: Mutex::new(Some(gate)),
-        });
-        (sink, open)
-    }
-}
-
-impl EventSink for GatedSink {
-    fn emit(&self, event: CoreEventPayload) {
-        self.events.lock().unwrap().push(event);
-        let gate = self.gate.lock().unwrap().take();
-        if let Some(gate) = gate {
-            let _ = gate.recv();
-        }
     }
 }
 
