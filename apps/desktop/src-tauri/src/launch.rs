@@ -86,3 +86,21 @@ impl Launcher {
             .map_err(LaunchError::Client)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hail_core::secrets::SecretStoreChoice;
+
+    use super::{Launcher, StoreChoice};
+
+    #[test]
+    fn the_system_launcher_reads_the_store_variable_only_in_debug_builds() {
+        let debug_only: StoreChoice = SecretStoreChoice::from_env_in_debug_builds;
+        let always: StoreChoice = SecretStoreChoice::from_env;
+        assert!(
+            !std::ptr::fn_addr_eq(debug_only, always),
+            "the two store choices must stay distinguishable"
+        );
+        assert!(std::ptr::fn_addr_eq(Launcher::system().choice, debug_only));
+    }
+}
