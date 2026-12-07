@@ -1,0 +1,124 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseCommandError } from './contract';
+import { parseIncomingMessage, parseStreamMessage } from './wire';
+
+const FIXTURES = join(import.meta.dirname, '../../../../../crates/hail-client/tests/fixtures/wire');
+
+type Json = Record<string, unknown>;
+
+function fixture(name: string): Json {
+  return JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8')) as Json;
+}
+
+function edited(name: string, edit: (message: Json) => void): Json {
+  const message = fixture(name);
+  edit(message);
+  return message;
+}
+
+function part(message: Json, key: string): Json {
+  return message[key] as Json;
+}
+
+describe('stream message parser', () => {
+  it('reads every wire fixture of the client', () => {
+    const first = parseStreamMessage(fixture('snapshot-first-run'));
+    expect(first).toMatchObject({ type: 'snapshot', rev: 1 });
+    expect(first?.type === 'snapshot' && first.state.secretStore).toEqual({
+      backend: 'ephemeral',
+      reason: 'missing_entitlement',
+    });
+    const signedIn = parseStreamMessage(fixture('snapshot-signed-in'));
+    expect(signedIn?.type === 'snapshot' && signedIn.state.accounts.length).toBe(3);
+    const accounts = parseStreamMessage(fixture('slice-accounts'));
+    expect(accounts).toMatchObject({ type: 'slice', rev: 13 });
+    expect(accounts?.type === 'slice' && accounts.patch.accounts?.[1]?.manual?.port).toBe(5061);
+    const signIn = parseStreamMessage(fixture('slice-sign-in'));
+    expect(signIn?.type === 'slice' && signIn.patch.signIn?.challenge?.fields.length).toBe(4);
+  });
+
+  it('knows every error code of the client', () => {
+    const codes = JSON.parse(
+      readFileSync(join(FIXTURES, 'error-codes.json'), 'utf8'),
+    ) as readonly unknown[];
+    expect(codes.length).toBeGreaterThan(10);
+    for (const code of codes) {
+      expect(parseCommandError(code)).toBe(code);
+    }
+    expect(parseCommandError('not allowed by ACL')).toBeNull();
+  });
+
+  it('ignores fields it does not know', () => {
+    const message = edited('snapshot-signed-in', (snapshot) => {
+      snapshot.trace = 'abc';
+      part(part(snapshot, 'state'), 'session').extra = { nested: true };
+      part(part(snapshot, 'state'), 'audio').level = 3;
+    });
+    expect(parseStreamMessage(message)).toMatchObject({ type: 'snapshot', rev: 12 });
+  });
+
+  it('refuses a message that lacks a required field or has a wrong value', () => {
+    const broken = [
+      edited('snapshot-first-run', (snapshot) => {
+        delete part(snapshot, 'state').secretStore;
+      }),
+      edited('snapshot-first-run', (snapshot) => {
+        delete part(part(snapshot, 'state'), 'core').dataDirReady;
+      }),
+      edited('snapshot-first-run', (snapshot) => {
+        part(part(snapshot, 'state'), 'session').kind = 'admin';
+      }),
+      edited('snapshot-first-run', (snapshot) => {
+        part(snapshot, 'state').accounts = {};
+      }),
+      edited('snapshot-first-run', (snapshot) => {
+        snapshot.rev = -1;
+      }),
+      edited('snapshot-first-run', (snapshot) => {
+        snapshot.rev = '2';
+      }),
+      edited('slice-accounts', (slice) => {
+        delete (slice.value as Json[])[0]?.locked;
+      }),
+      edited('slice-sign-in', (slice) => {
+        part(slice, 'value').step = 'otp';
+      }),
+      { type: 'event', rev: 3 },
+      { type: 'slice', rev: 3 },
+      null,
+      'snapshot',
+    ];
+    for (const message of broken) {
+      expect(parseStreamMessage(message)).toBeNull();
+    }
+  });
+
+  it('accepts a part it does not use yet without changing anything', () => {
+    expect(parseStreamMessage({ type: 'slice', rev: 9, slice: 'favourites', value: [1] })).toEqual({
+      type: 'slice',
+      rev: 9,
+      patch: {},
+    });
+    expect(parseStreamMessage({ type: 'slice', rev: 9, slice: 'toString', value: null })).toEqual({
+      type: 'slice',
+      rev: 9,
+      patch: {},
+    });
+    expect(parseStreamMessage({ type: 'notice', rev: 10, notice: { kind: 'call_ended' } })).toEqual(
+      { type: 'notice', rev: 10 },
+    );
+  });
+
+  it('reads the incoming channel and nothing else from it', () => {
+    const call = { callId: '4', name: null, number: '201', accountLabel: 'Office', waiting: false };
+    expect(parseIncomingMessage({ type: 'incoming', rev: 5, calls: [call] })).toEqual({
+      type: 'incoming',
+      rev: 5,
+      calls: [call],
+    });
+    expect(parseIncomingMessage({ type: 'incoming', rev: 5, calls: [{ callId: '4' }] })).toBeNull();
+    expect(parseIncomingMessage(fixture('snapshot-first-run'))).toBeNull();
+  });
+});

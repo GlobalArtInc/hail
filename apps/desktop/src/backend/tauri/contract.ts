@@ -1,47 +1,78 @@
-import type { CoreStatus } from '../types';
+import type { CoreStatus, SecretStoreBackend } from '../types';
 
 export const CORE_START_COMMAND = 'core_start';
 export const CORE_STATUS_COMMAND = 'core_status';
+export const STATE_SUBSCRIBE_COMMAND = 'state_subscribe';
+export const INCOMING_SUBSCRIBE_COMMAND = 'incoming_subscribe';
 export const TRAY_SET_STATE_COMMAND = 'tray_set_state';
-export const WINDOW_SHOW_INCOMING_COMMAND = 'window_show_incoming';
 export const WINDOW_HIDE_INCOMING_COMMAND = 'window_hide_incoming';
-export const CORE_EVENT_NAME = 'hail://core-event';
 export const DIALER_TAKE_PREFILL_COMMAND = 'dialer_take_prefill';
 export const DIALER_PREFILL_EVENT_NAME = 'hail://dialer-prefill';
 export const MAX_DIAL_LINK_LENGTH = 512;
+
+export const REQUEST_COMMANDS = [
+  'signin_discover',
+  'signin_choose_method',
+  'signin_answer',
+  'signin_back',
+  'signin_cancel',
+  'signin_restart',
+  'signin_skip',
+  'session_sign_out',
+  'session_ack_revoked',
+  'accounts_retry',
+  'manual_create',
+  'manual_update',
+  'manual_delete',
+  'call_dial',
+  'call_answer',
+  'call_decline',
+  'call_hangup',
+  'call_hold',
+  'call_resume',
+  'call_set_mute',
+  'call_dtmf',
+  'call_transfer_blind',
+  'call_consult_start',
+  'call_transfer_complete',
+  'call_consult_cancel',
+  'call_transfer_request_accept',
+  'call_transfer_request_reject',
+  'call_set_dnd',
+  'audio_select',
+  'diagnostics_set_trace',
+  'diagnostics_export',
+  'history_page',
+  'history_delete',
+  'history_clear',
+  'history_mark_seen',
+  'directory_search',
+] as const;
+
+export type RequestCommand = (typeof REQUEST_COMMANDS)[number];
 
 export const MAIN_WINDOW_LABEL = 'main';
 export const INCOMING_WINDOW_LABEL = 'incoming';
 
 export type TrayState = 'registered' | 'unregistered' | 'offline' | 'update';
 
-export type CommandErrorCode = 'failed' | 'stopping' | 'invalid_argument' | 'forbidden';
+export type CommandErrorCode =
+  | 'failed'
+  | 'stopping'
+  | 'invalid_argument'
+  | 'forbidden'
+  | 'busy'
+  | 'not_found'
+  | 'refused'
+  | 'not_signed_in'
+  | 'unavailable'
+  | 'already_exists'
+  | 'cancelled';
 
 export interface CoreStatusPayload {
   readonly status: CoreStatus;
   readonly dataDirReady: boolean;
 }
-
-export interface CoreStartedPayload {
-  readonly kind: 'started';
-}
-
-export interface CoreSettingsChangedPayload {
-  readonly kind: 'settings_changed';
-  readonly key: string;
-}
-
-export interface CoreEventsSkippedPayload {
-  readonly kind: 'events_skipped';
-  readonly count: number;
-}
-
-export interface CoreUnknownPayload {
-  readonly kind: 'unknown';
-}
-
-export type CoreEventPayload =
-  CoreStartedPayload | CoreSettingsChangedPayload | CoreEventsSkippedPayload | CoreUnknownPayload;
 
 export type DialPrefillKind = 'number' | 'sip';
 
@@ -51,6 +82,193 @@ export interface DialPrefillPayload {
   readonly display: string;
 }
 
+export type SecretBackend = SecretStoreBackend;
+
+export interface WireSecretStore {
+  readonly backend: SecretBackend;
+  readonly reason: string | null;
+}
+
+export type WireSessionKind = 'none' | 'signed_in' | 'personal_only';
+
+export interface WireServer {
+  readonly domain: string;
+  readonly name: string;
+  readonly devMode: boolean;
+}
+
+export interface WireSession {
+  readonly kind: WireSessionKind;
+  readonly revoked: boolean;
+  readonly server: WireServer | null;
+  readonly reachable: boolean;
+}
+
+export type WireSignInStep =
+  'address' | 'resolving' | 'methods' | 'challenge' | 'browser' | 'provisioning' | 'failed';
+
+export type WireMethodKind = 'challenge' | 'browser' | 'unsupported';
+
+export interface WireMethod {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: WireMethodKind;
+}
+
+export type WireFieldKind = 'text' | 'secret' | 'otp' | 'choice';
+
+export interface WireChoiceOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface WireField {
+  readonly name: string;
+  readonly label: string;
+  readonly kind: WireFieldKind;
+  readonly required: boolean;
+  readonly options: readonly WireChoiceOption[] | null;
+}
+
+export interface WireStepError {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface WireChallenge {
+  readonly stepId: string;
+  readonly message: string | null;
+  readonly error: WireStepError | null;
+  readonly fields: readonly WireField[];
+}
+
+export type WireSignInFailure =
+  'not_found' | 'tls' | 'offline' | 'needs_update' | 'unavailable' | 'rejected';
+
+export interface WireSignIn {
+  readonly step: WireSignInStep;
+  readonly address: string;
+  readonly domain: string | null;
+  readonly organisation: string | null;
+  readonly methods: readonly WireMethod[];
+  readonly challenge: WireChallenge | null;
+  readonly failure: WireSignInFailure | null;
+  readonly requiredVersion: string | null;
+  readonly busy: boolean;
+}
+
+export type WireAccountKind = 'provisioned' | 'manual';
+
+export type WireAccountStatus =
+  'registered' | 'registering' | 'failed' | 'waiting_network' | 'off_by_policy';
+
+export type WireTransport = 'auto' | 'udp' | 'tcp' | 'tls';
+export type WireSrtp = 'off' | 'optional' | 'required';
+
+export interface WireManualDetails {
+  readonly displayName: string | null;
+  readonly username: string;
+  readonly authUser: string | null;
+  readonly domain: string;
+  readonly port: number | null;
+  readonly transport: WireTransport;
+  readonly srtp: WireSrtp;
+}
+
+export interface WireAccount {
+  readonly id: string;
+  readonly kind: WireAccountKind;
+  readonly label: string;
+  readonly address: string;
+  readonly authUser: string | null;
+  readonly locked: boolean;
+  readonly status: WireAccountStatus;
+  readonly manual: WireManualDetails | null;
+}
+
+export type WireManualPolicy = 'allow' | 'deny' | 'allow_domains';
+
+export interface WireDevice {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface WireRole {
+  readonly choice: string;
+  readonly active: string | null;
+}
+
+export interface WireAudio {
+  readonly available: boolean;
+  readonly inputs: readonly WireDevice[];
+  readonly outputs: readonly WireDevice[];
+  readonly capture: WireRole;
+  readonly playback: WireRole;
+  readonly ring: WireRole;
+}
+
+export interface WireTrace {
+  readonly on: boolean;
+  readonly expiresAtMs: number | null;
+}
+
+export interface WireDiagnostics {
+  readonly trace: WireTrace;
+  readonly stats: Readonly<Record<string, unknown>>;
+}
+
+export interface WireHistory {
+  readonly rev: number;
+  readonly seenUntilMs: number;
+}
+
+export interface WireState {
+  readonly core: CoreStatusPayload;
+  readonly secretStore: WireSecretStore;
+  readonly session: WireSession;
+  readonly signIn: WireSignIn;
+  readonly accounts: readonly WireAccount[];
+  readonly manualPolicy: WireManualPolicy;
+  readonly calls: readonly unknown[];
+  readonly doNotDisturb: boolean;
+  readonly audio: WireAudio;
+  readonly diagnostics: WireDiagnostics;
+  readonly history: WireHistory;
+}
+
+export interface SnapshotMessage {
+  readonly type: 'snapshot';
+  readonly rev: number;
+  readonly state: WireState;
+}
+
+export interface SliceMessage {
+  readonly type: 'slice';
+  readonly rev: number;
+  readonly patch: Partial<WireState>;
+}
+
+export interface NoticeMessage {
+  readonly type: 'notice';
+  readonly rev: number;
+}
+
+export type StreamMessage = SnapshotMessage | SliceMessage | NoticeMessage;
+
+export interface IncomingCallPayload {
+  readonly callId: string;
+  readonly name: string | null;
+  readonly number: string;
+  readonly accountLabel: string;
+  readonly waiting: boolean;
+}
+
+export interface IncomingMessage {
+  readonly type: 'incoming';
+  readonly rev: number;
+  readonly calls: readonly IncomingCallPayload[];
+}
+
 const STATUSES: readonly CoreStatus[] = ['stopped', 'starting', 'running', 'failed'];
 
 const COMMAND_ERROR_CODES: readonly CommandErrorCode[] = [
@@ -58,6 +276,13 @@ const COMMAND_ERROR_CODES: readonly CommandErrorCode[] = [
   'stopping',
   'invalid_argument',
   'forbidden',
+  'busy',
+  'not_found',
+  'refused',
+  'not_signed_in',
+  'unavailable',
+  'already_exists',
+  'cancelled',
 ];
 
 function findStatus(value: unknown): CoreStatus | null {
@@ -78,28 +303,6 @@ export function parseCoreStatus(value: unknown): CoreStatusPayload | null {
     return null;
   }
   return { status, dataDirReady };
-}
-
-export function parseCoreEvent(value: unknown): CoreEventPayload | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  const { kind } = value;
-  if (kind === 'started' || kind === 'unknown') {
-    return { kind };
-  }
-  if (kind === 'settings_changed' && typeof value.key === 'string') {
-    return { kind, key: value.key };
-  }
-  if (
-    kind === 'events_skipped' &&
-    typeof value.count === 'number' &&
-    Number.isInteger(value.count) &&
-    value.count >= 0
-  ) {
-    return { kind, count: value.count };
-  }
-  return null;
 }
 
 export function parseCommandError(value: unknown): CommandErrorCode | null {

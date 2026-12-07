@@ -1,23 +1,28 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-interface BridgeEvent {
-  readonly payload: unknown;
+type MessageHandler = (message: unknown) => void;
+
+interface FakeChannel {
+  onmessage: MessageHandler;
 }
 
-type EventHandler = (event: BridgeEvent) => void;
-type UnlistenFn = () => void;
+interface SubscribeArgs {
+  readonly onMessage: FakeChannel;
+}
 
 const bridge = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string) => Promise<unknown>>(),
-  listen: vi.fn<(handler: EventHandler) => Promise<UnlistenFn>>(),
-  handler: null as EventHandler | null,
-  unlisten: vi.fn(),
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  channels: [] as FakeChannel[],
   label: 'main',
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: (_name: string, handler: EventHandler) => bridge.listen(handler),
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: bridge.invoke,
+  Channel: class {
+    onmessage: MessageHandler = () => undefined;
+  },
 }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ label: bridge.label }),
@@ -25,28 +30,138 @@ vi.mock('@tauri-apps/api/window', () => ({
 
 import { MockBackend } from '../mock/MockBackend';
 import { TauriBackend } from './TauriBackend';
-import { parseCoreEvent, parseCoreStatus } from './contract';
+
+const FIXTURES = join(import.meta.dirname, '../../../../../crates/hail-client/tests/fixtures/wire');
+const RUNNING = { status: 'running', dataDirReady: true };
+
+function fixture(name: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8')) as Record<
+    string,
+    unknown
+  >;
+}
+
+function withRev(name: string, rev: number): Record<string, unknown> {
+  return { ...fixture(name), rev };
+}
+
+function isSubscribeArgs(args: unknown): args is SubscribeArgs {
+  return typeof args === 'object' && args !== null && 'onMessage' in args;
+}
+
+function answer(first: unknown): void {
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === 'core_start') {
+      return Promise.resolve(RUNNING);
+    }
+    if (command === 'state_subscribe' && isSubscribeArgs(args)) {
+      bridge.channels.push(args.onMessage);
+      args.onMessage.onmessage(first);
+      return Promise.resolve(null);
+    }
+    return Promise.reject(new Error(`unexpected ${command}`));
+  });
+}
+
+function channel(index: number): FakeChannel {
+  const found = bridge.channels[index];
+  if (found === undefined) {
+    throw new Error(`no channel ${index}`);
+  }
+  return found;
+}
+
+function subscriptions(): number {
+  return bridge.invoke.mock.calls.filter(([command]) => command === 'state_subscribe').length;
+}
 
 describe('TauriBackend', () => {
   beforeEach(() => {
     bridge.invoke.mockReset();
-    bridge.unlisten.mockReset();
-    bridge.listen.mockReset();
-    bridge.listen.mockImplementation((handler) => {
-      bridge.handler = handler;
-      return Promise.resolve(bridge.unlisten);
-    });
-    bridge.handler = null;
+    bridge.channels = [];
     bridge.label = 'main';
   });
 
-  it('starts the core and reports it running', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+  it('starts the core and shows the first snapshot of the state stream', async () => {
+    answer(fixture('snapshot-signed-in'));
     const backend = new TauriBackend();
     await backend.start();
-    expect(bridge.invoke).toHaveBeenCalledWith('core_start');
-    expect(backend.getSnapshot().core).toEqual({ status: 'running', dataDirReady: true });
-    expect(backend.getSnapshot().error).toBeNull();
+    expect(bridge.invoke.mock.calls[0]).toEqual(['core_start']);
+    const snapshot = backend.getSnapshot();
+    expect(snapshot.core).toEqual(RUNNING);
+    expect(snapshot.secretStore).toEqual({ backend: 'login_keychain', reason: null });
+    expect(snapshot.session).toBe('signed-in');
+    expect(snapshot.devMode).toBe(true);
+    expect(snapshot.server).toBe('unreachable');
+    expect(snapshot.accounts.map((account) => [account.kind, account.status])).toEqual([
+      ['provisioned', 'registered'],
+      ['personal', 'waiting-network'],
+      ['personal', 'off-by-policy'],
+    ]);
+    expect(snapshot.accounts[0]?.serverLabel).toBe('hail.example.org');
+    expect(snapshot.settings.personalAccountsAllowed).toBe(true);
+    expect(snapshot.audio.inputs).toEqual([{ id: 'mic', name: 'Desk Microphone' }]);
+    expect(snapshot.audio.inputId).toBe('mic');
+    expect(snapshot.audio.outputId).toBe('speakers');
+    expect(snapshot.error).toBeNull();
+  });
+
+  it('names the secret store from the first snapshot for the banner', async () => {
+    answer(fixture('snapshot-first-run'));
+    const backend = new TauriBackend();
+    await backend.start();
+    expect(backend.getSnapshot().secretStore).toEqual({
+      backend: 'ephemeral',
+      reason: 'missing_entitlement',
+    });
+    expect(backend.getSnapshot().session).toBe('needs-sign-in');
+  });
+
+  it('applies the next rev and drops a rev it has already seen', async () => {
+    answer(fixture('snapshot-signed-in'));
+    const backend = new TauriBackend();
+    await backend.start();
+    channel(0).onmessage(withRev('slice-sign-in', 13));
+    expect(backend.getSnapshot().signIn.step).toBe('challenge-error');
+    expect(backend.getSnapshot().signIn.domain).toBe('hail.example.org');
+    channel(0).onmessage({ ...fixture('slice-accounts'), rev: 13, value: [] });
+    expect(backend.getSnapshot().accounts).toHaveLength(3);
+    expect(subscriptions()).toBe(1);
+  });
+
+  it('subscribes again when a rev is missing and ignores the old channel', async () => {
+    answer(fixture('snapshot-first-run'));
+    const backend = new TauriBackend();
+    await backend.start();
+    expect(subscriptions()).toBe(1);
+    channel(0).onmessage(withRev('slice-accounts', 3));
+    await vi.waitFor(() => {
+      expect(subscriptions()).toBe(2);
+    });
+    expect(backend.getSnapshot().accounts).toHaveLength(0);
+    channel(0).onmessage(withRev('snapshot-signed-in', 40));
+    expect(backend.getSnapshot().session).toBe('needs-sign-in');
+    channel(1).onmessage(withRev('snapshot-signed-in', 4));
+    expect(backend.getSnapshot().session).toBe('signed-in');
+  });
+
+  it('flags a malformed message and starts over from a fresh snapshot', async () => {
+    answer(fixture('snapshot-first-run'));
+    const backend = new TauriBackend();
+    await backend.start();
+    channel(0).onmessage({ type: 'slice', rev: 2, slice: 'core', value: { status: 'weird' } });
+    expect(backend.getSnapshot().error).toEqual({ code: 'core-event-invalid', detail: null });
+    await vi.waitFor(() => {
+      expect(subscriptions()).toBe(2);
+    });
+  });
+
+  it('does not loop when the first snapshot is malformed', async () => {
+    answer({ type: 'snapshot', rev: 1, state: {} });
+    const backend = new TauriBackend();
+    await backend.start();
+    expect(backend.getSnapshot().error?.code).toBe('core-event-invalid');
+    expect(subscriptions()).toBe(1);
   });
 
   it('surfaces a failed start instead of swallowing it', async () => {
@@ -57,37 +172,6 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().error).toEqual({ code: 'core-failed', detail: 'no data dir' });
   });
 
-  it('refreshes the status when the core reports skipped events', async () => {
-    bridge.invoke.mockResolvedValueOnce({ status: 'running', dataDirReady: true });
-    const backend = new TauriBackend();
-    await backend.start();
-    bridge.invoke.mockResolvedValueOnce({ status: 'running', dataDirReady: true });
-    bridge.handler?.({ payload: { kind: 'events_skipped', count: 4 } });
-    await vi.waitFor(() => {
-      expect(bridge.invoke).toHaveBeenCalledWith('core_status');
-    });
-  });
-
-  it('flags malformed core events', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
-    const backend = new TauriBackend();
-    await backend.start();
-    bridge.handler?.({ payload: { kind: 'nonsense' } });
-    expect(backend.getSnapshot().error?.code).toBe('core-event-invalid');
-  });
-
-  it('reports unavailable actions visibly and stops listening on stop', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
-    const backend = new TauriBackend();
-    await backend.start();
-    backend.actions.clearHistory();
-    expect(backend.getSnapshot().error).toEqual({ code: 'not-available', detail: 'clearHistory' });
-    backend.actions.dismissError();
-    expect(backend.getSnapshot().error).toBeNull();
-    await backend.stop();
-    expect(bridge.unlisten).toHaveBeenCalledOnce();
-  });
-
   it('reports typed command error codes as the failure detail', async () => {
     bridge.invoke.mockRejectedValue('stopping');
     const backend = new TauriBackend();
@@ -95,15 +179,21 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().error).toEqual({ code: 'core-failed', detail: 'stopping' });
   });
 
-  it('refreshes the status on core events it does not know yet', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+  it('keeps the running core when only the subscription fails', async () => {
+    bridge.invoke.mockResolvedValueOnce(RUNNING).mockRejectedValueOnce('unavailable');
     const backend = new TauriBackend();
     await backend.start();
-    bridge.invoke.mockClear();
-    bridge.handler?.({ payload: { kind: 'unknown' } });
-    await vi.waitFor(() => {
-      expect(bridge.invoke).toHaveBeenCalledWith('core_status');
-    });
+    expect(backend.getSnapshot().core).toEqual(RUNNING);
+    expect(backend.getSnapshot().error).toEqual({ code: 'core-failed', detail: 'unavailable' });
+  });
+
+  it('reports unavailable actions visibly', async () => {
+    answer(fixture('snapshot-first-run'));
+    const backend = new TauriBackend();
+    await backend.start();
+    backend.actions.clearHistory();
+    expect(backend.getSnapshot().error).toEqual({ code: 'not-available', detail: 'clearHistory' });
+    backend.actions.dismissError();
     expect(backend.getSnapshot().error).toBeNull();
   });
 
@@ -112,11 +202,10 @@ describe('TauriBackend', () => {
     const backend = new TauriBackend();
     await backend.start();
     expect(bridge.invoke).not.toHaveBeenCalled();
-    expect(bridge.handler).toBeNull();
     expect(backend.getSnapshot().error).toBeNull();
   });
 
-  it('ignores a core start that settles after stop', async () => {
+  it('ignores a core start that settles after stop and never subscribes', async () => {
     let settle: (value: unknown) => void = () => undefined;
     bridge.invoke.mockReturnValue(
       new Promise((resolve) => {
@@ -125,13 +214,11 @@ describe('TauriBackend', () => {
     );
     const backend = new TauriBackend('main');
     const starting = backend.start();
-    await vi.waitFor(() => {
-      expect(bridge.invoke).toHaveBeenCalledWith('core_start');
-    });
     await backend.stop();
-    settle({ status: 'running', dataDirReady: true });
+    settle(RUNNING);
     await starting;
     expect(backend.getSnapshot().core.status).toBe('starting');
+    expect(subscriptions()).toBe(0);
   });
 
   it('ignores a core start failure that arrives after stop', async () => {
@@ -143,9 +230,6 @@ describe('TauriBackend', () => {
     );
     const backend = new TauriBackend('main');
     const starting = backend.start();
-    await vi.waitFor(() => {
-      expect(bridge.invoke).toHaveBeenCalledWith('core_start');
-    });
     await backend.stop();
     fail('failed');
     await starting;
@@ -153,66 +237,26 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().error).toBeNull();
   });
 
-  it('does not subscribe when stopped before the start gets going', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
-    const backend = new TauriBackend('main');
-    const starting = backend.start();
-    await backend.stop();
-    await starting;
-    expect(bridge.listen).not.toHaveBeenCalled();
-    expect(bridge.invoke).not.toHaveBeenCalled();
-  });
-
-  it('unsubscribes a listener that is still registering when the backend stops', async () => {
-    let ready: (unlisten: UnlistenFn) => void = () => undefined;
-    bridge.listen.mockImplementation(
-      () =>
-        new Promise<UnlistenFn>((resolve) => {
-          ready = resolve;
-        }),
-    );
-    const backend = new TauriBackend('main');
-    const starting = backend.start();
-    await vi.waitFor(() => {
-      expect(bridge.listen).toHaveBeenCalledOnce();
-    });
-    const stopping = backend.stop();
-    expect(bridge.unlisten).not.toHaveBeenCalled();
-    ready(bridge.unlisten);
-    await stopping;
-    await starting;
-    expect(bridge.unlisten).toHaveBeenCalledOnce();
-    expect(bridge.invoke).not.toHaveBeenCalled();
-  });
-
-  it('releases the previous subscription when started again without a stop', async () => {
-    const first = vi.fn();
-    const second = vi.fn();
-    const handlers: EventHandler[] = [];
-    const unlistens = [first, second];
-    bridge.listen.mockImplementation((handler) => {
-      handlers.push(handler);
-      return Promise.resolve(unlistens[handlers.length - 1] ?? bridge.unlisten);
-    });
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
-    const backend = new TauriBackend('main');
-    await backend.start();
-    await backend.start();
-    expect(first).toHaveBeenCalledOnce();
-    expect(second).not.toHaveBeenCalled();
-    handlers[0]?.({ payload: { kind: 'nonsense' } });
-    expect(backend.getSnapshot().error).toBeNull();
-    handlers[1]?.({ payload: { kind: 'nonsense' } });
-    expect(backend.getSnapshot().error?.code).toBe('core-event-invalid');
-  });
-
-  it('ignores events delivered after the backend stopped', async () => {
-    bridge.invoke.mockResolvedValue({ status: 'running', dataDirReady: true });
+  it('ignores messages delivered after the backend stopped', async () => {
+    answer(fixture('snapshot-first-run'));
     const backend = new TauriBackend('main');
     await backend.start();
     await backend.stop();
-    bridge.handler?.({ payload: { kind: 'nonsense' } });
+    channel(0).onmessage(withRev('snapshot-signed-in', 2));
+    channel(0).onmessage({ type: 'nonsense' });
+    expect(backend.getSnapshot().session).toBe('needs-sign-in');
     expect(backend.getSnapshot().error).toBeNull();
+  });
+
+  it('listens only to the subscription of its latest start', async () => {
+    answer(fixture('snapshot-first-run'));
+    const backend = new TauriBackend('main');
+    await backend.start();
+    await backend.start();
+    channel(0).onmessage(withRev('snapshot-signed-in', 5));
+    expect(backend.getSnapshot().session).toBe('needs-sign-in');
+    channel(1).onmessage(withRev('snapshot-signed-in', 5));
+    expect(backend.getSnapshot().session).toBe('signed-in');
   });
 });
 
@@ -221,25 +265,5 @@ describe('Tauri contract', () => {
     const mockActions = Object.keys(new MockBackend('ready').actions).sort();
     const tauriActions = Object.keys(new TauriBackend('main').actions).sort();
     expect(tauriActions).toEqual(mockActions);
-  });
-
-  it('parses core events and statuses and rejects malformed payloads', () => {
-    expect(parseCoreEvent({ kind: 'started' })).toEqual({ kind: 'started' });
-    expect(parseCoreEvent({ kind: 'settings_changed', key: 'language' })).toEqual({
-      kind: 'settings_changed',
-      key: 'language',
-    });
-    expect(parseCoreEvent({ kind: 'events_skipped', count: 3 })).toEqual({
-      kind: 'events_skipped',
-      count: 3,
-    });
-    expect(parseCoreEvent({ kind: 'events_skipped' })).toBeNull();
-    expect(parseCoreEvent('started')).toBeNull();
-    expect(parseCoreStatus({ status: 'running', dataDirReady: true })).toEqual({
-      status: 'running',
-      dataDirReady: true,
-    });
-    expect(parseCoreStatus({ status: 'weird', dataDirReady: true })).toBeNull();
-    expect(parseCoreStatus({ status: 'running', dataDirReady: 'yes' })).toBeNull();
   });
 });

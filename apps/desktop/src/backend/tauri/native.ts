@@ -3,7 +3,6 @@ import {
   DIALER_TAKE_PREFILL_COMMAND,
   TRAY_SET_STATE_COMMAND,
   WINDOW_HIDE_INCOMING_COMMAND,
-  WINDOW_SHOW_INCOMING_COMMAND,
   parseCommandError,
   parseDialPrefill,
 } from './contract';
@@ -41,10 +40,6 @@ async function run(
 
 export function setTrayState(state: TrayState): Promise<NativeResult> {
   return run(TRAY_SET_STATE_COMMAND, { state });
-}
-
-export function showIncomingWindow(): Promise<NativeResult> {
-  return run(WINDOW_SHOW_INCOMING_COMMAND);
 }
 
 export function hideIncomingWindow(): Promise<NativeResult> {

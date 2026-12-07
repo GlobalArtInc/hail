@@ -19,6 +19,7 @@ export function emptySnapshot(): AppSnapshot {
   return {
     nowMs: Date.now(),
     core: { status: 'stopped', dataDirReady: false },
+    secretStore: null,
     session: 'needs-sign-in',
     revoked: false,
     user: null,

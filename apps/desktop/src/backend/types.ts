@@ -222,6 +222,14 @@ export interface CoreState {
   readonly dataDirReady: boolean;
 }
 
+export type SecretStoreBackend =
+  'data_protection_keychain' | 'secret_service' | 'login_keychain' | 'memory' | 'ephemeral';
+
+export interface SecretStoreState {
+  readonly backend: SecretStoreBackend;
+  readonly reason: string | null;
+}
+
 export type BackendErrorCode =
   | 'core-failed'
   | 'core-event-invalid'
@@ -237,6 +245,7 @@ export interface BackendError {
 export interface AppSnapshot {
   readonly nowMs: number;
   readonly core: CoreState;
+  readonly secretStore: SecretStoreState | null;
   readonly session: SessionKind;
   readonly revoked: boolean;
   readonly user: UserProfile | null;
