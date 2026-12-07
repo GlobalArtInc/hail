@@ -6,6 +6,8 @@ mod policies;
 pub mod policy_operations;
 mod session;
 mod sip;
+mod sip_check;
+pub mod sip_check_operations;
 pub mod sip_operations;
 pub mod user_operations;
 mod users;
@@ -31,6 +33,12 @@ pub use sip::{
     Assignment, CreateAssignmentRequest, CreateSipAccountRequest, PageQuery, PasswordState,
     SipAccountListQuery, SipAccountPage, SipServerFields, SipServerPage, SipServerRef,
     SipServerSummary, UpdateAssignmentRequest, UpdateSipAccountRequest,
+};
+pub use sip_check::{
+    SipCheckAdvice, SipCheckAdviceCode, SipCheckOverall, SipCheckResolution,
+    SipCheckResolutionError, SipCheckResolutionMethod, SipCheckTarget, SipCheckTls,
+    SipCheckTransport, SipProbe, SipProbeClass, SipProbeOutcome, SipServerCheck,
+    SipServerCheckRequest, SipTlsVerdict,
 };
 pub use users::{
     AssignmentVia, CreateUserRequest, CreateUserResponse, PasswordSpec, ResetPasswordRequest,

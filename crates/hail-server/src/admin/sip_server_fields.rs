@@ -20,7 +20,7 @@ use crate::store::sip_admin_servers::AdminServerRow;
 
 pub const KIND: &str = "sip_server";
 
-fn host(fields: &mut Fields, name: &str, value: Option<String>) -> Option<String> {
+pub fn host(fields: &mut Fields, name: &str, value: Option<String>) -> Option<String> {
     let value = value?;
     if is_host_name(&value) {
         Some(value)
@@ -94,7 +94,7 @@ fn nat(fields: &mut Fields) -> Option<AdminNat> {
     }
 }
 
-fn ca_pins(fields: &mut Fields) -> Option<Vec<CaPin>> {
+pub fn ca_pins(fields: &mut Fields) -> Option<Vec<CaPin>> {
     let items = fields.texts("ca_pins", MAX_CA_PINS, MAX_PIN_CHARS)?;
     let total = items.len();
     let mut pins = Vec::with_capacity(total);

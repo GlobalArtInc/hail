@@ -222,6 +222,17 @@ impl<'a> Problem<'a> {
         )
     }
 
+    pub fn rate_limited(retry_after_seconds: u64) -> Problem<'a> {
+        Problem {
+            retry_after: Some(retry_after_seconds),
+            ..Problem::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "Too many requests; try again later",
+            )
+        }
+    }
+
     pub fn store(error: &StoreError) -> Problem<'a> {
         if matches!(error, StoreError::Unavailable(_)) {
             Problem::unavailable()

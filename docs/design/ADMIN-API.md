@@ -122,14 +122,14 @@ Status and `code` table:
 | 412 | `precondition_failed` | `If-Match` does not match the current ETag |
 | 422 | `validation_failed` | Body or query fails validation; `errors` lists the fields |
 | 428 | `precondition_required` | `If-Match` missing where required |
-| 429 | `rate_limited` | Too many requests; sign-in and `reset-password` have limits of their own |
+| 429 | `rate_limited` | Too many requests; sign-in, `reset-password` and SIP server checks have limits of their own |
 | 503 | `service_unavailable` | Database or a dependency is unavailable; nothing was changed |
 | 500 | `internal_error` | Anything else; nothing was changed |
 
 Field error codes: `required`, `invalid`, `too_short`, `too_long`, `out_of_range`, `taken`, `unknown`.
 
 `429` always carries `Retry-After` and `retry_after_seconds`. Sign-in and `POST /users/{id}/reset-password`
-are counted separately from the other admin routes (decision 19).
+are counted separately from the other admin routes (decision 19), and so are SIP server checks (§2.5).
 
 The console also produces codes of its own, with no server answer behind them: `network_error` (status
 `0`, the request did not complete), `invalid_response` (a success without the JSON body the route
@@ -310,6 +310,8 @@ is `409 conflict`.
 | `GET /sip-servers/{id}` | | `SipServer` + `ETag` | `404` |
 | `PUT /sip-servers/{id}` | `SipServerFields` + `If-Match` | `SipServer` | `404`, `412`, `422`, `428` |
 | `DELETE /sip-servers/{id}` | `If-Match` | `204` | `404`, `409 sip_server_in_use`, `412`, `428` |
+| `POST /sip-servers/check` | `SipServerCheckRequest` | `SipServerCheck` | `422`, `429` |
+| `POST /sip-servers/{id}/check` | | `SipServerCheck` | `404`, `429` |
 
 `PUT` replaces every field; omitted nullable fields are not allowed (send `null`). Stage 1 fields of
 SERVER §6.1 only: label, domain, port, registrar, outbound proxy, register on/off and interval, transport,
@@ -321,6 +323,64 @@ and credential mode. On the server `credential_mode` is the mode new accounts of
 disabled with a note. Stage 2 and 3 fields (TURN, ICE, custom DNS, port ranges, dial plan, PAI,
 forced proxy, unique user per registration) are added when their slices land; unknown members are
 rejected until then. Changes reach signed-in apps through `profile_changed`.
+
+**Checking a SIP server** (decision 24). `POST /sip-servers/check` checks the settings in the form, saved
+or not; `POST /sip-servers/{id}/check` checks the saved server and takes no body (`404` for an unknown
+ID). Both need the role `admin` and the CSRF token like every unsafe method, store nothing and take no
+`Idempotency-Key`. The literal `check` does not clash with `{id}`: the router prefers the static segment
+and IDs are UUIDs. `SipServerCheckRequest` carries only the fields that change the check (`domain`,
+`port`, `transport`, `srtp`, `allow_self_signed`, `ca_pins`) under the rules of §4; any other member is
+`422 unknown`.
+
+The server resolves the domain, then sends `OPTIONS sip:<domain>` and a `REGISTER` without credentials
+from a synthetic user `hail-check-<8 hex digits>` with `Expires: 0` over UDP, TCP and TLS to every address
+it found (SERVER §6.2). The answer has one `SipCheckTarget` per transport, host, port and address: the
+status and class of each request, the TLS verdict with `accepted_by_policy` (whether the server's
+`allow_self_signed` and `ca_pins` accept it) and the round trip of the first answer. `resolution.method`
+is `explicit_port` when the server has a port, `srv` when SRV records were used and `address` otherwise;
+`resolution.naptr` lists the transports NAPTR offers, for information. Nothing the remote server sends is
+passed on except status codes: no reason phrase, no header, no body.
+
+The check describes the SIP server, not what the apps' engine makes of it. `registrar`,
+`outbound_proxy` and `register` are not part of the request, so a saved server is checked at its
+domain even when it registers elsewhere, through an outbound proxy or not at all. The stage 1 apps
+refuse a line whose server has `ca_pins` or a `registrar` or does not register, and do not apply
+`allow_self_signed` yet, while the check judges certificates by both fields. An `ok` for such a server
+does not mean the apps can use it; the gap closes when the apps apply these fields.
+
+`effective_transport` is the transport the apps use: the configured one, and `tls` for `auto`. `overall`
+is `ok` when that transport answers `REGISTER` with `401` or `407` (over TLS with a certificate the
+settings accept) and nothing else is wrong; `degraded` when it does with a warning (a registrar that
+accepts a registration without a password, a certificate accepted only through `allow_self_signed`, a
+certificate problem on another target, an address the guard refused, or another transport that answers
+nothing); `failed` when it does not, when SRTP is on without TLS (the apps refuse such a line) or when no
+address was found. `advice` is a closed list of codes the console translates; `transports` is filled
+only where the table says so:
+
+| Code | When |
+|---|---|
+| `dns_failure` | No address was found; `resolution.error` says why (`not_found`, `timeout`, `failed`) |
+| `guard_blocked` | An address is loopback, private, link-local or otherwise not public and was not contacted |
+| `no_target_answers` | No contacted address answered at all |
+| `effective_transport_rejected` | The apps' transport answers something other than a challenge, or answers nothing while another transport challenges; `transports` lists the transports that challenge |
+| `effective_transport_unreachable` | The apps' transport answers nothing and no other transport challenges |
+| `srtp_requires_tls` | SRTP is `optional` or `required` while the apps' transport is not TLS |
+| `tls_name_mismatch` | A certificate does not name the domain |
+| `tls_untrusted_issuer` | A certificate is self-signed, comes from an unknown issuer or matches no pin |
+| `tls_certificate_expired` | A certificate is expired or not yet valid |
+| `open_registrar` | A `REGISTER` without a password got a `2xx` answer |
+| `all_ok` | Only when `overall` is `ok` |
+
+A `degraded` result caused only by another transport that answers nothing has no advice code; the
+targets show it. A check ends within 15 seconds. Each administrator may start 6 checks in any 60
+seconds (`[admin] sip_check_per_minute`) and an organisation may run 2 at once; a refused check is
+`429 rate_limited` with `Retry-After`, sends nothing and is not audited. `422` and `404` do not count.
+A started check runs to its end even when the console disconnects. Every check that ran writes
+`sip_server.checked`, also when the guard refused every address: target `sip_server:<id>` or
+`sip_domain:<domain>`, `params` `transport` (as configured), `overall`, `targets` (their number),
+`advice` (the codes, comma-separated) and `server` (the label of a saved server). It never holds an
+address, a host found in DNS or anything the remote server sent. The code joins the list in §2.10
+once the console gives it a label (ROADMAP S17); until then the console shows it as another event.
 
 ### 2.6 SIP accounts and assignments
 
@@ -778,6 +838,106 @@ export interface SipServerRef {
   id: Id;
   label: string;
   domain: string;
+}
+
+export interface SipServerCheckRequest {
+  domain: string;
+  port: number | null;
+  transport: Transport;
+  srtp: Srtp;
+  allow_self_signed: boolean;
+  ca_pins: string[];
+}
+
+export type SipCheckTransport = 'udp' | 'tcp' | 'tls';
+export type SipCheckResolutionMethod = 'explicit_port' | 'srv' | 'address';
+export type SipCheckResolutionError = 'not_found' | 'timeout' | 'failed';
+
+export interface SipCheckResolution {
+  method: SipCheckResolutionMethod;
+  error: SipCheckResolutionError | null;
+  naptr: SipCheckTransport[];
+}
+
+export type SipProbeOutcome =
+  | 'answered'
+  | 'timeout'
+  | 'refused'
+  | 'unreachable'
+  | 'tls_failed'
+  | 'blocked_by_guard'
+  | 'invalid_response';
+
+export type SipProbeClass =
+  | 'alive'
+  | 'challenge'
+  | 'open_registrar'
+  | 'forbidden'
+  | 'unknown_user'
+  | 'server_error'
+  | 'other';
+
+export interface SipProbe {
+  outcome: SipProbeOutcome;
+  status: number | null;
+  class: SipProbeClass | null;
+}
+
+export type SipTlsVerdict =
+  | 'valid'
+  | 'name_mismatch'
+  | 'expired'
+  | 'not_yet_valid'
+  | 'untrusted_issuer'
+  | 'self_signed'
+  | 'pin_mismatch'
+  | 'handshake_failed';
+
+export interface SipCheckTls {
+  verdict: SipTlsVerdict;
+  accepted_by_policy: boolean;
+}
+
+export interface SipCheckTarget {
+  transport: SipCheckTransport;
+  host: string;
+  address: string;
+  port: number;
+  options: SipProbe;
+  register: SipProbe;
+  tls: SipCheckTls | null;
+  round_trip_ms: number | null;
+}
+
+export type SipCheckAdviceCode =
+  | 'dns_failure'
+  | 'guard_blocked'
+  | 'no_target_answers'
+  | 'effective_transport_rejected'
+  | 'effective_transport_unreachable'
+  | 'srtp_requires_tls'
+  | 'tls_name_mismatch'
+  | 'tls_untrusted_issuer'
+  | 'tls_certificate_expired'
+  | 'open_registrar'
+  | 'all_ok';
+
+export interface SipCheckAdvice {
+  code: SipCheckAdviceCode;
+  transports: SipCheckTransport[];
+}
+
+export type SipCheckOverall = 'ok' | 'degraded' | 'failed';
+
+export interface SipServerCheck {
+  checked_at: Timestamp;
+  domain: string;
+  effective_transport: SipCheckTransport;
+  srtp: Srtp;
+  resolution: SipCheckResolution;
+  targets: SipCheckTarget[];
+  advice: SipCheckAdvice[];
+  overall: SipCheckOverall;
 }
 
 export interface AssigneeUser {
@@ -1238,3 +1398,18 @@ Decisions 1 and 2 are to be confirmed by the security review in S11a.
     and would tell the administrator the wrong reason. `last_auth_method` is checked first. In stage 3,
     when the console can sign in through other methods, the rule becomes "the last enabled method the
     console signs in through" (§2.7).
+24. **SIP server check.** Two routes, one for the settings in the form and one for a saved server, both
+    `POST` under `/sip-servers` with the role `admin` (§2.5). The server, not the console, sends the SIP
+    requests, so it guards against server-side request forgery in one place: every address DNS returns
+    is checked before any packet is sent, and the request goes to that address, never to a name resolved
+    again. Loopback, unspecified, private, CGNAT, link-local (with `169.254.169.254`), unique-local,
+    multicast, broadcast, documentation and reserved ranges, IPv4-mapped and NAT64 forms of them and
+    tunnel prefixes are refused unless `[admin] sip_check_allow_private` is set. Limits: 6 a minute per
+    administrator, 2 at once per organisation, 15 seconds per check (SERVER §6.2). A target the guard
+    refused still shows the address the server's resolver returned, so the administrator sees why it was
+    refused (split-horizon DNS that hands out a private address, for one); in exchange an administrator
+    learns what the server's resolver answers for names they choose. The audit holds no address.
+    Accepted residual risk: the targets and their ports come from SRV records of a domain the
+    administrator may control, so one check reaches up to 32 public address and port pairs of their
+    choice, and `refused`, `timeout` and `invalid_response` tell an open port from a closed one. The
+    guard keeps internal networks out, only status codes come back, and the limits bound the rate.

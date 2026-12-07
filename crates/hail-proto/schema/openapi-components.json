@@ -3054,6 +3054,226 @@
       ],
       "type": "object"
     },
+    "SipCheckAdvice": {
+      "properties": {
+        "code": {
+          "$ref": "#/components/schemas/SipCheckAdviceCode"
+        },
+        "transports": {
+          "items": {
+            "$ref": "#/components/schemas/SipCheckTransport"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "transports"
+      ],
+      "type": "object"
+    },
+    "SipCheckAdviceCode": {
+      "enum": [
+        "dns_failure",
+        "guard_blocked",
+        "no_target_answers",
+        "effective_transport_rejected",
+        "effective_transport_unreachable",
+        "srtp_requires_tls",
+        "tls_name_mismatch",
+        "tls_untrusted_issuer",
+        "tls_certificate_expired",
+        "open_registrar",
+        "all_ok"
+      ],
+      "type": "string"
+    },
+    "SipCheckOverall": {
+      "enum": [
+        "ok",
+        "degraded",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "SipCheckResolution": {
+      "properties": {
+        "error": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/SipCheckResolutionError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "$ref": "#/components/schemas/SipCheckResolutionMethod"
+        },
+        "naptr": {
+          "items": {
+            "$ref": "#/components/schemas/SipCheckTransport"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "error",
+        "naptr"
+      ],
+      "type": "object"
+    },
+    "SipCheckResolutionError": {
+      "enum": [
+        "not_found",
+        "timeout",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "SipCheckResolutionMethod": {
+      "enum": [
+        "explicit_port",
+        "srv",
+        "address"
+      ],
+      "type": "string"
+    },
+    "SipCheckTarget": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/components/schemas/SipProbe"
+        },
+        "port": {
+          "format": "int32",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "register": {
+          "$ref": "#/components/schemas/SipProbe"
+        },
+        "round_trip_ms": {
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tls": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/SipCheckTls"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transport": {
+          "$ref": "#/components/schemas/SipCheckTransport"
+        }
+      },
+      "required": [
+        "transport",
+        "host",
+        "address",
+        "port",
+        "options",
+        "register",
+        "tls",
+        "round_trip_ms"
+      ],
+      "type": "object"
+    },
+    "SipCheckTls": {
+      "properties": {
+        "accepted_by_policy": {
+          "type": "boolean"
+        },
+        "verdict": {
+          "$ref": "#/components/schemas/SipTlsVerdict"
+        }
+      },
+      "required": [
+        "verdict",
+        "accepted_by_policy"
+      ],
+      "type": "object"
+    },
+    "SipCheckTransport": {
+      "enum": [
+        "udp",
+        "tcp",
+        "tls"
+      ],
+      "type": "string"
+    },
+    "SipProbe": {
+      "properties": {
+        "class": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/SipProbeClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "$ref": "#/components/schemas/SipProbeOutcome"
+        },
+        "status": {
+          "format": "int32",
+          "maximum": 699,
+          "minimum": 100,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "status",
+        "class"
+      ],
+      "type": "object"
+    },
+    "SipProbeClass": {
+      "enum": [
+        "alive",
+        "challenge",
+        "open_registrar",
+        "forbidden",
+        "unknown_user",
+        "server_error",
+        "other"
+      ],
+      "type": "string"
+    },
+    "SipProbeOutcome": {
+      "enum": [
+        "answered",
+        "timeout",
+        "refused",
+        "unreachable",
+        "tls_failed",
+        "blocked_by_guard",
+        "invalid_response"
+      ],
+      "type": "string"
+    },
     "SipServer": {
       "properties": {
         "allow_self_signed": {
@@ -3166,6 +3386,92 @@
       "required": [
         "id",
         "domain"
+      ],
+      "type": "object"
+    },
+    "SipServerCheck": {
+      "properties": {
+        "advice": {
+          "items": {
+            "$ref": "#/components/schemas/SipCheckAdvice"
+          },
+          "type": "array"
+        },
+        "checked_at": {
+          "$ref": "#/components/schemas/Timestamp"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "effective_transport": {
+          "$ref": "#/components/schemas/SipCheckTransport"
+        },
+        "overall": {
+          "$ref": "#/components/schemas/SipCheckOverall"
+        },
+        "resolution": {
+          "$ref": "#/components/schemas/SipCheckResolution"
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/components/schemas/SipCheckTarget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "checked_at",
+        "domain",
+        "effective_transport",
+        "srtp",
+        "resolution",
+        "targets",
+        "advice",
+        "overall"
+      ],
+      "type": "object"
+    },
+    "SipServerCheckRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_self_signed": {
+          "type": "boolean"
+        },
+        "ca_pins": {
+          "items": {
+            "$ref": "#/components/schemas/CaPin"
+          },
+          "type": "array"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "port": {
+          "format": "int32",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "srtp": {
+          "$ref": "#/components/schemas/Srtp"
+        },
+        "transport": {
+          "$ref": "#/components/schemas/Transport"
+        }
+      },
+      "required": [
+        "domain",
+        "port",
+        "transport",
+        "srtp",
+        "allow_self_signed",
+        "ca_pins"
       ],
       "type": "object"
     },
@@ -3375,6 +3681,19 @@
         "etag"
       ],
       "type": "object"
+    },
+    "SipTlsVerdict": {
+      "enum": [
+        "valid",
+        "name_mismatch",
+        "expired",
+        "not_yet_valid",
+        "untrusted_issuer",
+        "self_signed",
+        "pin_mismatch",
+        "handshake_failed"
+      ],
+      "type": "string"
     },
     "Srtp": {
       "enum": [

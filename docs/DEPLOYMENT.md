@@ -277,3 +277,18 @@ HAIL_IMAGE=localhost/hail-server:local deploy/run-smoke.sh
 It creates a throw-away secrets directory and a compose project of its own (`hail-smoke-<pid>`), so it does not touch a real installation, then: starts PostgreSQL, runs `admin init --password-file`, starts the server, runs `check-runtime.sh` (read-only filesystems, dropped capabilities, no secret in the environment, non-root user, no PostgreSQL port, 0400 secrets), runs `smoke.sh` (discovery answers 200 with the expected issuer, `/console/` answers 200 with the console index, `no-cache` and the content security policy, and the first script and stylesheet it references answer 200 as immutable with `text/javascript` and `text/css`, password sign-in through `/oauth/challenge` with the forced password change, code exchange at `/oauth/token`), stops both containers and checks that they exit with 0.
 
 Extension point: when `hail-cli` exists, point `HAIL_SMOKE_EXTRA` at an executable. After the curl sign-in `smoke.sh` runs it with the base URL and the user name as arguments and the path of a file with the current password in `HAIL_SMOKE_PASSWORD_FILE`. Its failure fails the test.
+
+## 12. Checking SIP servers from the console
+
+The SIP server form has a connection check (SERVER §6.2): the server itself resolves the PBX and sends `OPTIONS` and a password-less `REGISTER` over UDP, TCP and TLS. The server therefore needs outbound UDP and TCP to the PBX ports (5060, 5061 or the configured port) and working DNS; inside the container it uses the host's resolver configuration and the image's CA bundle. A check takes up to 15 seconds.
+
+Two settings, in `[admin]` of the configuration file or in the environment:
+
+```
+HAIL_ADMIN_SIP_CHECK_PER_MINUTE=6
+HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE=false
+```
+
+`sip_check_per_minute` (1 to 60, default 6) is how many checks one administrator may start in any minute; an organisation runs at most two at once. By default the check refuses every loopback, private, link-local and other non-public address, including the cloud metadata address `169.254.169.254`, and reports it as blocked without sending anything.
+
+Warning. `HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE=true` switches that guard off: any administrator can then make the server send SIP requests to `127.0.0.1`, the metadata service and every private network the server can reach. Turn it on only for a lab installation whose PBX has a private address, never on a server in a cloud or on a shared network; the server logs a warning at every start while it is on.

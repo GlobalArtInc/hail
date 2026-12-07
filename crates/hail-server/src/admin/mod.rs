@@ -26,6 +26,9 @@ mod sign_in;
 mod sip_account_update;
 mod sip_account_views;
 mod sip_accounts;
+mod sip_check;
+mod sip_check_limits;
+mod sip_check_wire;
 mod sip_rules;
 mod sip_server_fields;
 mod sip_servers;
@@ -69,6 +72,7 @@ pub use policies::{
     POLICY_GROUP_PATH, POLICY_GROUP_PREVIEW_PATH, POLICY_ORG_PATH, POLICY_ORG_PREVIEW_PATH,
     POLICY_USER_PATH, POLICY_USER_PREVIEW_PATH,
 };
+pub use sip_check::{CHECKED as SIP_SERVER_CHECKED, SipChecks};
 
 pub const ADMIN_PREFIX: &str = "/api/v1/admin";
 pub const SESSION_PATH: &str = "/api/v1/admin/session";
@@ -90,6 +94,8 @@ pub const DEVICE_REVOKE_PATH: &str = "/api/v1/admin/devices/{id}/revoke";
 pub const AUDIT_PATH: &str = "/api/v1/admin/audit";
 pub const SIP_SERVERS_PATH: &str = "/api/v1/admin/sip-servers";
 pub const SIP_SERVER_PATH: &str = "/api/v1/admin/sip-servers/{id}";
+pub const SIP_SERVERS_CHECK_PATH: &str = "/api/v1/admin/sip-servers/check";
+pub const SIP_SERVER_CHECK_PATH: &str = "/api/v1/admin/sip-servers/{id}/check";
 pub const SIP_ACCOUNTS_PATH: &str = "/api/v1/admin/sip-accounts";
 pub const SIP_ACCOUNT_PATH: &str = "/api/v1/admin/sip-accounts/{id}";
 pub const ACCOUNT_ASSIGNMENTS_PATH: &str = "/api/v1/admin/sip-accounts/{id}/assignments";
@@ -213,6 +219,8 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::get(SIP_SERVER_PATH, admin, sip_servers::show),
         AdminRoute::put(SIP_SERVER_PATH, admin, sip_servers::replace),
         AdminRoute::delete(SIP_SERVER_PATH, admin, sip_servers::remove),
+        AdminRoute::post(SIP_SERVERS_CHECK_PATH, admin, sip_check::check_settings),
+        AdminRoute::post(SIP_SERVER_CHECK_PATH, admin, sip_check::check_saved),
         AdminRoute::get(SIP_ACCOUNTS_PATH, admin, sip_account_views::list),
         AdminRoute::post(SIP_ACCOUNTS_PATH, admin, sip_accounts::create),
         AdminRoute::get(SIP_ACCOUNT_PATH, admin, sip_account_views::show),
