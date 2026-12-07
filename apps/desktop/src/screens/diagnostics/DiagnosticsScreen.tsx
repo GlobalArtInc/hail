@@ -179,9 +179,9 @@ export function DiagnosticsScreen() {
       <ErrorBanner />
       <div className="diag">
         <LiveRegion>
-          {diagnostics.lastExportFile === null ? null : (
+          {diagnostics.lastExport === null ? null : (
             <Banner tone="success" icon="check">
-              {t('app.diag.exported', { file: diagnostics.lastExportFile })}
+              {t('app.diag.exported', { file: diagnostics.lastExport.fileName })}
             </Banner>
           )}
         </LiveRegion>

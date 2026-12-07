@@ -20,6 +20,7 @@ import type {
   WireSignInFailure,
   WireState,
 } from './contract';
+import { reportedStats } from './diagnostics';
 
 const DEFAULT_DEVICE = 'default';
 
@@ -137,7 +138,11 @@ export function applyWire(previous: AppSnapshot, wire: WireState): AppSnapshot {
       outputId: device(wire.audio.playback),
       ringerId: device(wire.audio.ring),
     },
-    diagnostics: { ...previous.diagnostics, traceEnabled: wire.diagnostics.trace.on },
+    diagnostics: {
+      ...previous.diagnostics,
+      traceEnabled: wire.diagnostics.trace.on,
+      reported: reportedStats(wire.diagnostics.stats),
+    },
     settings: {
       ...previous.settings,
       personalAccountsAllowed: wire.manualPolicy !== 'deny',

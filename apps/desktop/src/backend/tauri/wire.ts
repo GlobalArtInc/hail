@@ -1,6 +1,7 @@
 import type { CoreStatus } from '../types';
 import type {
   CoreStatusPayload,
+  DiagnosticsExportPayload,
   IncomingCallPayload,
   IncomingMessage,
   SecretBackend,
@@ -9,6 +10,7 @@ import type {
   WireAccountKind,
   WireAccountStatus,
   WireAudio,
+  WireCallStats,
   WireChallenge,
   WireChoiceOption,
   WireDevice,
@@ -18,6 +20,8 @@ import type {
   WireHistory,
   WireManualDetails,
   WireManualPolicy,
+  WireMediaEncryption,
+  WireMediaPath,
   WireMethod,
   WireMethodKind,
   WireRole,
@@ -26,6 +30,7 @@ import type {
   WireSession,
   WireSessionKind,
   WireSignIn,
+  WireSignalling,
   WireSignInFailure,
   WireSignInStep,
   WireSrtp,
@@ -66,6 +71,10 @@ function flag(value: unknown): boolean {
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fail();
+}
+
+function real(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fail();
 }
 
 function nullable<T>(parse: Parse<T>): Parse<T | null> {
@@ -119,6 +128,9 @@ const accountStatus = oneOf<WireAccountStatus>([
 const transport = oneOf<WireTransport>(['auto', 'udp', 'tcp', 'tls']);
 const srtp = oneOf<WireSrtp>(['off', 'optional', 'required']);
 const manualPolicy = oneOf<WireManualPolicy>(['allow', 'deny', 'allow_domains']);
+const mediaPath = oneOf<WireMediaPath>(['direct', 'relayed']);
+const signalling = oneOf<WireSignalling>(['tls', 'unencrypted']);
+const mediaEncryption = oneOf<WireMediaEncryption>(['none', 'sdes_srtp', 'dtls_srtp']);
 
 function core(value: unknown): CoreStatusPayload {
   const source = fields(value);
@@ -250,9 +262,46 @@ function trace(value: unknown): WireTrace {
   return { on: flag(source.on), expiresAtMs: nullable(count)(source.expiresAtMs) };
 }
 
+function callStats(value: unknown): WireCallStats {
+  const source = fields(value);
+  return {
+    codec: nullable(text)(source.codec),
+    packetsSent: nullable(count)(source.packetsSent),
+    packetsReceived: nullable(count)(source.packetsReceived),
+    packetsLost: nullable(count)(source.packetsLost),
+    lossPercent: nullable(real)(source.lossPercent),
+    jitterMs: nullable(real)(source.jitterMs),
+    roundTripMs: nullable(real)(source.roundTripMs),
+    estimatedMos: nullable(real)(source.estimatedMos),
+    mediaPath: nullable(mediaPath)(source.mediaPath),
+    signalling: nullable(signalling)(source.signalling),
+    mediaEncryption: nullable(mediaEncryption)(source.mediaEncryption),
+    localAddress: nullable(text)(source.localAddress),
+    remoteAddress: nullable(text)(source.remoteAddress),
+  };
+}
+
+function statsByCall(value: unknown): Readonly<Record<string, WireCallStats>> {
+  return Object.fromEntries(
+    Object.entries(fields(value)).map(([callId, stats]) => [callId, callStats(stats)]),
+  );
+}
+
 function diagnostics(value: unknown): WireDiagnostics {
   const source = fields(value);
-  return { trace: trace(source.trace), stats: fields(source.stats) };
+  return { trace: trace(source.trace), stats: statsByCall(source.stats) };
+}
+
+function exportResult(value: unknown): DiagnosticsExportPayload {
+  const source = fields(value);
+  if (Object.keys(source).length !== 3) {
+    fail();
+  }
+  return {
+    fileName: text(source.fileName),
+    bytes: count(source.bytes),
+    logsTruncated: flag(source.logsTruncated),
+  };
 }
 
 function history(value: unknown): WireHistory {
@@ -352,4 +401,8 @@ export function parseStreamMessage(value: unknown): StreamMessage | null {
 
 export function parseIncomingMessage(value: unknown): IncomingMessage | null {
   return guarded(incoming, value);
+}
+
+export function parseExportResult(value: unknown): DiagnosticsExportPayload | null {
+  return guarded(exportResult, value);
 }
