@@ -2,7 +2,6 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SOUND_PREFERENCES, setSoundPreferences } from '../audio/preferences';
-import { MAX_KEY_TONES } from '../audio/tones';
 import { openToned } from '../test/fakeTones';
 import { open, snapshotWith, talking } from '../test/callHarness';
 
@@ -57,7 +56,7 @@ describe('key tones on the dialer', () => {
       await user.keyboard('123');
     }
     expect(tones.voices).toHaveLength(9);
-    expect(tones.sounding.length).toBeLessThanOrEqual(MAX_KEY_TONES);
+    expect(tones.sounding.length).toBeLessThanOrEqual(4);
   });
 
   it('are silent when the setting is off, from the screen and the keyboard', async () => {

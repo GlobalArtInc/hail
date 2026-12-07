@@ -129,4 +129,12 @@ describe('ringback of an outgoing call', () => {
     });
     expect(tones.prepared).toBe(1);
   });
+
+  it('wakes the audio output on the first key press too', () => {
+    const { tones } = mount([]);
+    act(() => {
+      window.dispatchEvent(new Event('keydown'));
+    });
+    expect(tones.prepared).toBe(1);
+  });
 });

@@ -4,7 +4,6 @@ import {
   DTMF_SYMBOLS,
   KEY_TONE_MS,
   KeyTonePlayer,
-  MAX_KEY_TONES,
   MAX_TONE_GAIN,
   dtmfFrequencies,
   keyToneRequest,
@@ -144,10 +143,10 @@ describe('key tone player', () => {
     const player = new KeyTonePlayer(output);
     for (const symbol of '123456789') {
       player.play(symbol);
-      expect(output.sounding.length).toBeLessThanOrEqual(MAX_KEY_TONES);
+      expect(output.sounding.length).toBeLessThanOrEqual(4);
     }
     expect(output.voices).toHaveLength(9);
-    expect(output.sounding).toHaveLength(MAX_KEY_TONES);
+    expect(output.sounding).toHaveLength(4);
     expect(output.voices[0]?.stopped).toBe(true);
     expect(output.voices[8]?.stopped).toBe(false);
   });
