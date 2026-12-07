@@ -37,6 +37,28 @@ fn the_main_window_manages_manual_accounts_and_audio_devices() {
     app.manage::<SharedBridge>(Arc::clone(&bridge));
     app.manage::<SharedPrefill>(SharedPrefill::default());
     let main = window(&app, "main");
+    let mut shown_as = input("Office", None);
+    shown_as["displayName"] = json!("Alice\u{1b}[2J");
+    let before_core = [
+        (
+            "manual_create",
+            input("Home\nPBX", Some(MANUAL_PASSWORD)),
+            "invalid_argument",
+        ),
+        (
+            "manual_update",
+            json!({ "id": "line-1", "input": shown_as }),
+            "invalid_argument",
+        ),
+        (
+            "manual_create",
+            input("Home PBX", Some(MANUAL_PASSWORD)),
+            "unavailable",
+        ),
+    ];
+    for (command, args, code) in before_core {
+        assert_eq!(invoke(&main, command, args), Err(json!(code)), "{command}");
+    }
     assert!(invoke(&main, "core_start", json!({})).is_ok());
 
     let created = invoke(
