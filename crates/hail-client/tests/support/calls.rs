@@ -1,9 +1,14 @@
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
-use hail_client::engine::{CallOp, EngineSignal};
-use hail_client::wire::{AccountStatusWire, Applied, CallPhaseWire, CallWire, Mirror, WireState};
+use hail_client::engine::{
+    CallOp, CallView, EngineAccount, EngineSignal, TransferView, ViewPhase,
+};
+use hail_client::wire::{
+    AccountStatusWire, Applied, CallPhaseWire, CallWire, Message, Mirror, WireState,
+};
 use hail_client::{Client, ErrorCode, Subscription};
 use hail_core::auth::{Clock, MemorySecretStore};
 use hail_core::call_model::{AccountRef, EndReason, EngineCall, EngineCallState, EngineInput};
@@ -169,6 +174,50 @@ impl Phone {
             assert_eq!(self.mirror.apply(message), Applied::Updated);
         }
         self.mirror.state().unwrap().clone()
+    }
+
+    pub fn view(&self, engine: u64, phase: ViewPhase, peer: &str) -> CallView {
+        CallView {
+            call: EngineCall::new(engine),
+            account: EngineAccount(self.line.get()),
+            phase,
+            peer: peer.to_owned(),
+            local_hold: false,
+            remote_hold: false,
+            muted: false,
+        }
+    }
+
+    pub async fn skip(&self, calls: Vec<CallView>, transfers: Vec<TransferView>) {
+        let port = &self.rig.port;
+        *port.calls.lock().unwrap() = calls;
+        *port.transfers.lock().unwrap() = transfers;
+        port.held_snapshot.send_replace(true);
+        let before = port.snapshots.load(Ordering::SeqCst);
+        port.signal(EngineSignal::Skipped { count: 1 });
+        tokio::time::timeout(WAIT, async {
+            while port.snapshots.load(Ordering::SeqCst) == before {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the client did not ask the engine for a snapshot");
+    }
+
+    pub async fn settle(&mut self) -> WireState {
+        self.rig.port.held_snapshot.send_replace(false);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let message = self.stream.recv().await.expect("the stream ended");
+                let resync = matches!(message, Message::Snapshot { .. });
+                assert_eq!(self.mirror.apply(message), Applied::Updated);
+                if resync {
+                    return self.mirror.state().unwrap().clone();
+                }
+            }
+        })
+        .await
+        .expect("the client did not resync after the engine snapshot")
     }
 
     pub fn ops(&self) -> Vec<CallOp> {

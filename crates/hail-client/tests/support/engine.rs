@@ -23,6 +23,8 @@ pub struct FakePort {
     pub snapshots: AtomicU64,
     pub stopped: AtomicBool,
     pub hold: watch::Sender<bool>,
+    pub held_snapshot: watch::Sender<bool>,
+    pub held_replies: watch::Sender<bool>,
     pub ops: Mutex<Vec<CallOp>>,
     pub refuse: Mutex<Option<EngineError>>,
     pub calls: Mutex<Vec<CallView>>,
@@ -46,6 +48,20 @@ impl FakePort {
 
     pub fn refuse_next(&self, error: EngineError) {
         *self.refuse.lock().unwrap() = Some(error);
+    }
+
+    pub fn view(&self) -> EngineView {
+        EngineView {
+            accounts: self
+                .registered
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(account, _)| (*account, Some(LineRegistration::Registered)))
+                .collect(),
+            calls: self.calls.lock().unwrap().clone(),
+            transfers: self.transfers.lock().unwrap().clone(),
+        }
     }
 }
 
@@ -91,19 +107,12 @@ impl SipPort for FakePort {
     }
 
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
+        let view = self.view();
+        let mut held = self.held_snapshot.subscribe();
+        self.snapshots.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
-            self.snapshots.fetch_add(1, Ordering::SeqCst);
-            Ok(EngineView {
-                accounts: self
-                    .registered
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|(account, _)| (*account, Some(LineRegistration::Registered)))
-                    .collect(),
-                calls: self.calls.lock().unwrap().clone(),
-                transfers: self.transfers.lock().unwrap().clone(),
-            })
+            let _ = held.wait_for(|held| !held).await;
+            Ok(view)
         })
     }
 
@@ -117,7 +126,11 @@ impl SipPort for FakePort {
             ))),
             None => Ok(None),
         };
-        Box::pin(std::future::ready(outcome))
+        let mut held = self.held_replies.subscribe();
+        Box::pin(async move {
+            let _ = held.wait_for(|held| !held).await;
+            outcome
+        })
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -152,6 +165,8 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         snapshots: AtomicU64::new(0),
         stopped: AtomicBool::new(false),
         hold: watch::Sender::new(false),
+        held_snapshot: watch::Sender::new(false),
+        held_replies: watch::Sender::new(false),
         ops: Mutex::new(Vec::new()),
         refuse: Mutex::new(None),
         calls: Mutex::new(Vec::new()),
