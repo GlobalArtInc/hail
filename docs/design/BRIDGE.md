@@ -39,8 +39,13 @@ end (two executors drift, C12 and D3 would re-solve the same history and sign-ou
   Channels deliver in order and only to the invoking webview, so no window needs `core:event:allow-listen`
   for core state (the incoming window never gets it). `hail://core-event` is retired in D9;
   `hail://dialer-prefill` (D6) stays as is.
-- **Completion order:** a request resolves only after the stream message that reflects its effect has been
-  sent. The UI never polls after a command.
+- **Completion order:** in Rust a request resolves only after the stream message that reflects its effect has
+  been handed to the channel. The UI never polls after a command. In the webview this does not order the
+  channel callback before the command's promise: Tauri 2.13 delivers a channel message of 8192 bytes or more
+  through a separate fetch (`tauri/src/ipc/channel.rs`), so a snapshot, an `accounts` slice or an `audio`
+  slice can arrive after the promise has resolved. Open until D2 (ROADMAP D9-open): either the UI never treats
+  the state as updated when a promise resolves, or a command returns the `rev` it produced and the UI waits
+  for `lastRev ≥ rev`.
 - **Errors:** bare snake_case strings (existing contract extended): `failed`, `stopping`, `invalid_argument`,
   `forbidden`, `busy` (a sign-in step or export is already running), `not_found` (unknown or stale id),
   `refused` (state rule: call model `CommandError`, manual-account policy, wrong phase), `not_signed_in`,
@@ -161,6 +166,25 @@ Implementation notes (C14):
 - Manual requests (`manual_*`) and `accounts_retry` run one at a time in the order the actor received them, after
   any manual access binding in flight (`standalone` or `follow`). While a stored session is still being restored
   manual access is unresolved, so `manualPolicy` is `deny` and a manual request is refused with `refused`.
+
+Implementation notes (D9):
+
+- Before `core_start` every client command, `state_subscribe` and `incoming_subscribe` answer `unavailable`;
+  after the bridge has closed (app exit) they answer `stopping`.
+- Limits checked in the bridge before a `Request` is built, on top of the per-command limits above: every
+  string and object key ≤ 1024 bytes, arrays and objects ≤ 32 entries, nesting depth ≤ 3; `id`, `accountId`,
+  `transferId`, `methodId`, `stepId` non-empty, ≤ 128 bytes, no control characters; `callId` 1 to 20 ASCII
+  digits. A refusal is `invalid_argument`; the log names the command, never an argument value.
+- An `incoming` message carries the `rev` of the state it was derived from and is sent only when the ringing
+  list changes, so gaps in its `rev` are normal and never mean a resync.
+- `call_answer` and `call_decline` from the incoming window check the ringing list mirrored by the bridge, not
+  the actor; see ROADMAP D9-open.
+- The desktop `AuthConfig` (used by D2): `Transport::Tls`, the browser wait is 600 s, `ClientInfo.core` is the
+  desktop version.
+- An unknown `HAIL_SECRET_STORE` in a debug build fails `core_start` (`failed`); release builds ignore the
+  variable.
+- Lossy mappings in `TauriBackend` until the screens learn the wire values: account `registering` shows as
+  `waiting-network`, a `choice` field as `text`, the sign-in failure `rejected` as `notfound`.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
