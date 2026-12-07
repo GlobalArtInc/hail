@@ -69,8 +69,9 @@ signIn: { step: "address"|"resolving"|"methods"|"challenge"|"browser"|"provision
           challenge: { stepId, message: string|null, error: { code, message }|null,
                        fields: [{ name, label, kind: "text"|"secret"|"otp"|"choice", required,
                                   options: [{ value, label }]|null }] }|null,
-          failure: "not_found"|"tls"|"offline"|"needs_update"|"unavailable"|"rejected"|null,
-          requiredVersion: string|null, busy: boolean }
+          failure: "not_found"|"tls"|"offline"|"needs_update"|"unavailable"|"rejected"|"timed_out"|null,
+          requiredVersion: string|null, busy: boolean,
+          retryAfterSecs?: number }      // only while a step waits for the server's Retry-After
 accounts: [{ id, kind: "provisioned"|"manual", label, address, authUser: string|null, locked: boolean,
              status: "registered"|"registering"|"failed"|"waiting_network"|"off_by_policy",
              manual: ManualDetails|null }]       // no password, ever
@@ -183,8 +184,18 @@ Implementation notes (D9):
   desktop version.
 - An unknown `HAIL_SECRET_STORE` in a debug build fails `core_start` (`failed`); release builds ignore the
   variable.
-- Lossy mappings in `TauriBackend` until the screens learn the wire values: account `registering` shows as
-  `waiting-network`, a `choice` field as `text`, the sign-in failure `rejected` as `notfound`.
+- `TauriBackend` keeps every wire value of `signIn` and of the account status (D2 removed the lossy mappings
+  of D9): account `registering` is its own status, a `choice` field keeps its kind, options and `required`,
+  and `signIn.failure` and `busy` reach the screens as they are, next to the step the screens already render.
+  A `failed` step still picks that screen by its failure (`not_found` the address with the error, `tls`,
+  `offline` and `unavailable` their screens, `needs_update` the update screen, `rejected` and `timed_out`,
+  which discovery does not produce today, the plain address step); `rejected` is never shown as `notfound`.
+  `retryAfterSecs` becomes a local deadline (`retryAtMs`) when the `signIn` part arrives. The sign-in actions of `TauriBackend` neither wait for nor read a command's result; the
+  screens follow the state stream. A command error other than `cancelled` reaches the error banner as its
+  code, never with argument text.
+- The secret store banner: `secretStore.backend` maps to `ephemeral` (`ephemeral`, and `memory`, whose
+  secrets are gone after the app stops too; with the `reason` of `ephemeral`), `login-keychain` or `system`
+  (the data protection keychain or the Secret Service, no banner).
 
 Implementation notes (C15):
 
@@ -202,12 +213,16 @@ Implementation notes (C15):
   server's name. A discovery failure is
   step `failed` with `failure`. Errors after discovery return to step `methods` with `failure`: a step this
   version cannot render is `needs_update`, a refused or ended challenge or browser callback `rejected`, a
-  browser wait that times out or a browser that does not open `unavailable`. A wrong password stays on the
-  step with the server's `error`; a network failure keeps the step with `failure` `offline` or `tls`.
-- A step answered with `temporarily_unavailable` keeps the step with `failure: "unavailable"` and
-  `busy: true` until the server's `Retry-After` (10 seconds without one, at most 5 minutes) has passed; as
-  for a running step, `signin_discover`, `signin_choose_method` and `signin_answer` before that are `busy`,
-  while back, cancel, restart and skip leave the step. The wire carries no time left.
+  browser that does not open `unavailable`, a browser wait that times out `timed_out`. A wrong password
+  stays on the step with the server's `error`; a network failure keeps the step with `failure` `offline` or
+  `tls`.
+- A step answered with `temporarily_unavailable` (a rate limit or a server that is briefly unavailable)
+  keeps the step with `failure: "unavailable"` and `busy: true` until the server's `Retry-After` (10 seconds
+  without one, at most 5 minutes) has passed; as for a running step, `signin_discover`,
+  `signin_choose_method` and `signin_answer` before that are `busy`, while back, cancel, restart and skip
+  leave the step. During that wait `retryAfterSecs` carries the seconds left when the state was published,
+  rounded up to a whole second, from 1 to 300; the UI counts down from it locally and does not wait for a
+  new value. Outside that wait the field is absent.
 - The browser URL is built by C6 from the discovered server; the client opens it only when it is on the
   issuer's origin over `https` (or `http` on a loopback host). It never reaches the state.
 - After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
