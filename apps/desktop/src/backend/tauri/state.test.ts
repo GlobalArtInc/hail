@@ -46,3 +46,21 @@ describe('settings state from the wire', () => {
     expect([audio.inputId, audio.outputId, audio.ringerId]).toEqual(['mic', 'speakers', '']);
   });
 });
+
+describe('session and provisioning from the wire', () => {
+  it('names the signed-in server from the session and leaves the person unknown', () => {
+    expect(signedIn().user).toEqual({
+      name: '',
+      email: '',
+      server: 'hail.example.org',
+      organisation: 'Example Org',
+    });
+  });
+
+  it('counts the provisioned accounts for the setup screen', () => {
+    const { signIn } = signedIn();
+    expect(signIn.acceptedAccounts).toBe(1);
+    expect(signIn.provisioningDone).toBe(2);
+    expect(signedIn().signIn.displayName).toBeNull();
+  });
+});

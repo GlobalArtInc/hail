@@ -30,7 +30,11 @@ import { parseStreamMessage } from './wire';
 
 type ActionName = keyof BackendActions;
 
-const EXPECTED_ERRORS: ReadonlySet<CommandErrorCode> = new Set<CommandErrorCode>(['cancelled']);
+const EXPECTED_ERRORS: ReadonlySet<CommandErrorCode> = new Set<CommandErrorCode>([
+  'cancelled',
+  'busy',
+  'refused',
+]);
 
 function describe(error: unknown): string {
   const code = parseCommandError(error);
@@ -263,7 +267,6 @@ export class TauriBackend implements HailBackend {
   private answer(values: Readonly<Record<string, string>>): void {
     const challenge = this.wire?.signIn.challenge ?? null;
     if (challenge === null) {
-      this.commit({ error: { code: 'command-failed', detail: 'refused' } });
       return;
     }
     const names = new Set(challenge.fields.map((field) => field.name));

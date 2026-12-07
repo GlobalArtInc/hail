@@ -104,7 +104,7 @@ function Routes() {
   useEffect(() => {
     if (
       route === 'signin' &&
-      snapshot.session !== 'needs-sign-in' &&
+      snapshot.session === 'signed-in' &&
       snapshot.signIn.step === 'address'
     ) {
       navigate('keypad');
