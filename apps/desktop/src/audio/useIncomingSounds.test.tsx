@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { HELENA } from '../backend/mock/fixtures';
 import type { IncomingCall } from '../backend/types';
 import { openToned } from '../test/fakeTones';
-import { other, ringing, snapshotWith, talking } from '../test/callHarness';
-import { DEFAULT_SOUND_PREFERENCES, setSoundPreferences } from './preferences';
+import { ringing, snapshotWith } from '../test/callHarness';
+import { DEFAULT_SOUND_PREFERENCES, SOUND_STORAGE_KEY, setSoundPreferences } from './preferences';
 
 const FIRST = ringing('7');
 const SECOND = ringing('8', { party: HELENA });
@@ -27,16 +27,40 @@ describe('incoming melody', () => {
     expect(windowWith([FIRST]).tones.sounding).toHaveLength(1);
   });
 
-  it('is silent when the setting is off, and a change applies to the next call', () => {
-    setSoundPreferences({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false });
+  it('follows the setting at once, turning it off and on while a call rings', () => {
     const { backend, tones } = windowWith([FIRST]);
-    expect(tones.voices).toHaveLength(0);
-    backend.show({ incoming: [WAITING] });
-    expect(tones.voices).toHaveLength(0);
+    expect(tones.sounding).toHaveLength(1);
+    act(() => {
+      setSoundPreferences({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false });
+    });
+    expect(tones.sounding).toHaveLength(0);
+    backend.show({ incoming: [FIRST, SECOND] });
+    expect(tones.voices).toHaveLength(1);
     act(() => {
       setSoundPreferences(DEFAULT_SOUND_PREFERENCES);
     });
+    expect(tones.voices).toHaveLength(2);
     expect(tones.sounding).toHaveLength(1);
+  });
+
+  it('stops when another window turns the setting off', () => {
+    const { tones } = windowWith([FIRST]);
+    act(() => {
+      window.localStorage.setItem(
+        SOUND_STORAGE_KEY,
+        JSON.stringify({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false }),
+      );
+      window.dispatchEvent(new StorageEvent('storage', { key: SOUND_STORAGE_KEY }));
+    });
+    expect(tones.voices).toHaveLength(1);
+    expect(tones.sounding).toHaveLength(0);
+  });
+
+  it('stays silent from the start when the setting is off', () => {
+    setSoundPreferences({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false });
+    const { backend, tones } = windowWith([FIRST]);
+    backend.show({ incoming: [FIRST, WAITING] });
+    expect(tones.voices).toHaveLength(0);
   });
 
   it('is silent while do not disturb is on', () => {
@@ -96,37 +120,30 @@ describe('incoming melody', () => {
   });
 });
 
-describe('call waiting beep', () => {
-  it('plays instead of the melody when the core says another call exists', () => {
+describe('incoming melody while the core marks calls as waiting', () => {
+  it('plays the melody for one call marked waiting', () => {
     const { tones } = windowWith([WAITING]);
-    expect(tones.frequencies).toEqual([[440]]);
+    expect(tones.frequencies).toEqual([[523, 659]]);
     expect(tones.sounding).toHaveLength(1);
   });
 
-  it.each([
-    ['talking', talking('4')],
-    ['held', talking('4', { phase: 'held' })],
-  ])('plays instead of the melody over a call that is %s', (_case, call) => {
-    const { tones } = openToned(snapshotWith([call], { incoming: [FIRST] }), '#/incoming');
-    expect(tones.frequencies).toEqual([[440]]);
-  });
-
-  it('keeps the melody while another call is only ringing or dialling', () => {
-    const dialling = other('5', { phase: 'ringing', signalling: 'calling' });
-    const { tones } = openToned(snapshotWith([dialling], { incoming: [FIRST] }), '#/incoming');
+  it('plays one melody for two calls that are both marked waiting', () => {
+    const { backend, tones } = windowWith([WAITING, { ...WAITING, id: '10' }]);
     expect(tones.frequencies).toEqual([[523, 659]]);
-  });
-
-  it('keeps the melody for the first of two ringing calls and switches when it is answered', () => {
-    const { backend, tones } = windowWith([FIRST, WAITING]);
-    expect(tones.frequencies).toEqual([[523, 659]]);
-    backend.show({ incoming: [WAITING] });
-    expect(tones.voices[0]?.stopped).toBe(true);
-    expect(tones.frequencies).toEqual([[523, 659], [440]]);
+    backend.show({ incoming: [{ ...WAITING, id: '10' }] });
+    expect(tones.voices).toHaveLength(1);
     expect(tones.sounding).toHaveLength(1);
   });
 
-  it('is silent when the ringtone setting is off or do not disturb is on', () => {
+  it('does not change the sound when a call becomes waiting or stops being waiting', () => {
+    const { backend, tones } = windowWith([FIRST]);
+    backend.show({ incoming: [{ ...FIRST, waiting: true }] });
+    backend.show({ incoming: [FIRST] });
+    expect(tones.voices).toHaveLength(1);
+    expect(tones.sounding).toHaveLength(1);
+  });
+
+  it('is silent when the setting is off or do not disturb is on, whatever the calls say', () => {
     setSoundPreferences({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false });
     expect(windowWith([WAITING]).tones.voices).toHaveLength(0);
     setSoundPreferences(DEFAULT_SOUND_PREFERENCES);

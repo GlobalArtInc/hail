@@ -1,23 +1,21 @@
 import { useEffect } from 'react';
 import { useSnapshot } from '../backend/react';
 import { useSoundPreferences, useToneOutput } from './react';
-import { incomingSound } from './ringtone';
-import { ringtoneRequest, waitingToneRequest } from './tones';
+import { ringtoneRequest } from './tones';
 
 export function useIncomingSounds(): void {
   const output = useToneOutput();
   const preferences = useSoundPreferences();
-  const { incoming, calls, settings } = useSnapshot();
-  const sound =
-    preferences.ringtone && !settings.doNotDisturb ? incomingSound(incoming, calls) : null;
+  const { incoming, settings } = useSnapshot();
+  const playing = preferences.ringtone && !settings.doNotDisturb && incoming.length > 0;
 
   useEffect(() => {
-    if (sound === null) {
+    if (!playing) {
       return undefined;
     }
-    const handle = output.start(sound === 'ringtone' ? ringtoneRequest() : waitingToneRequest());
+    const handle = output.start(ringtoneRequest());
     return () => {
       handle.stop();
     };
-  }, [sound, output]);
+  }, [playing, output]);
 }

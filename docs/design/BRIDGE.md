@@ -102,15 +102,17 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 - Ringback plays while an outgoing call is `ringing`, no call is `early-media` and no call is being talked on;
   it stops at once on `early-media`, answer, hang-up and unmount. The main window plays no incoming melody.
 - The incoming melody plays only in the incoming-call window: a 523 + 659 Hz double ring (two 400 ms bursts
-  with a 200 ms gap, then 2000 ms of silence, gain 0.18, 15 ms fades), repeated while the list `incoming` has a
-  call, one melody however many calls ring. It stops with a 30 ms fade when the list empties (answer, decline,
-  cancel by the caller) and when the window goes away. It is silent when the ringtone switch is off or
-  `settings.doNotDisturb` is on (the core refuses calls in do not disturb, so the incoming channel, which does
-  not carry that flag, never lists them). The window reads the switch when it starts to play, so a change in
-  the settings applies from the next call.
-- When another call is established (`talking` or `held` in `calls`, which the incoming window's snapshot does
-  not carry) or every listed call is marked `waiting` by the core, a 440 Hz call-waiting beep (300 ms every
-  8 s, gain 0.12) plays instead of the melody. The same switch turns it off.
+  with a 200 ms gap, then 2000 ms of silence, gain 0.18, 15 ms fades), repeated for as long as the list
+  `incoming` has a call, one melody however many calls ring and whatever their `waiting` flag says (the core
+  sets `waiting` when any other call exists, so it cannot tell an established call from another ringing one).
+  It stops with a 30 ms fade when the list empties (answer, decline, cancel by the caller) and when the window
+  goes away. It is silent when the ringtone switch is off or `settings.doNotDisturb` is on (the core refuses
+  calls in do not disturb, so the incoming channel, which does not carry that flag, never lists them). The
+  switch is followed live: turning it off in the settings of the main window silences a melody that is
+  playing in the incoming window at once (the `storage` event of the shared `localStorage`), and turning it on
+  starts the melody if a call is still ringing.
+- A call-waiting beep for a call that comes in during a conversation is not done: it needs a wire field that
+  says an established call exists, which the incoming channel does not carry yet.
 - WebAudio plays on the system default output: the Hail output device setting does not apply to these sounds,
   including the incoming melody. Choosing the exact device is done in the core later.
 - The four switches (key tones, ringback, ringtone, ringback region) are webview preferences in `localStorage`

@@ -10,7 +10,6 @@ import {
   renderTone,
   ringbackRequest,
   ringtoneRequest,
-  waitingToneRequest,
 } from './tones';
 
 const SAMPLE_RATE = 8000;
@@ -89,13 +88,6 @@ describe('ringtone schedule', () => {
     expect(request.fadeMs).toBe(15);
     expect(request.gain).toBeGreaterThan(0.1);
     expect(request.gain).toBeLessThanOrEqual(0.18);
-  });
-
-  it('is a short 440 Hz beep every eight seconds for a waiting call', () => {
-    const request = waitingToneRequest();
-    expect(request.frequencies).toEqual([440]);
-    expect(request.schedule).toEqual({ onMs: 300, offMs: 7700, repeat: true });
-    expect(request.gain).toBe(0.12);
   });
 });
 

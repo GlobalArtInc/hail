@@ -4,7 +4,6 @@ export const MAX_TONE_GAIN = 0.2;
 export const KEY_TONE_GAIN = 0.15;
 export const RINGBACK_GAIN = 0.12;
 export const RINGTONE_GAIN = 0.18;
-export const WAITING_TONE_GAIN = 0.12;
 export const KEY_TONE_MS = 120;
 export const TONE_FADE_MS = 10;
 export const RINGTONE_FADE_MS = 15;
@@ -79,15 +78,6 @@ export function ringtoneRequest(): ToneRequest {
       repeat: true,
       after: [{ onMs: 400, offMs: 2000 }],
     },
-  };
-}
-
-export function waitingToneRequest(): ToneRequest {
-  return {
-    frequencies: [440],
-    gain: WAITING_TONE_GAIN,
-    fadeMs: TONE_FADE_MS,
-    schedule: { onMs: 300, offMs: 7700, repeat: true },
   };
 }
 
