@@ -1,11 +1,8 @@
 import { render } from '@testing-library/react';
-import { vi } from 'vitest';
 import { App } from '../App';
 import { MARCUS, PRIYA, SALES_LINE_ID, baseSnapshot, makeCall } from '../backend/mock/fixtures';
 import type { AppSnapshot, Call, IncomingCall } from '../backend/types';
 import { FakeBackend } from './fakeBackend';
-
-export const NOW_MS = 1_767_268_800_000;
 
 export function talking(id: string, overrides: Partial<Call> = {}): Call {
   return makeCall(id, MARCUS, SALES_LINE_ID, { elapsedSeconds: 65, ...overrides });
@@ -37,11 +34,4 @@ export function open(snapshot: AppSnapshot, hash: string): FakeBackend {
   const backend = new FakeBackend(snapshot);
   render(<App backend={backend} showDevTools={false} />);
   return backend;
-}
-
-export function mockNative(): void {
-  vi.doMock('../backend/tauri/native', () => ({
-    takeDialPrefill: () => Promise.resolve({ ok: true, prefill: null }),
-    onDialPrefill: () => Promise.resolve(() => undefined),
-  }));
 }
