@@ -1,6 +1,6 @@
 # Releasing Hail for macOS
 
-This runbook covers the macOS packages: a notarised DMG, a notarised PKG, and a signed update manifest for the Tauri updater, all built by `.github/workflows/release.yml`. Signing keys exist only as GitHub Actions secrets of the `release` environment; nothing secret is in the repository, and `scripts/release/release_tool.py check` fails CI if a minisign secret key or an Apple signing file is committed.
+This runbook covers the macOS packages: a notarised DMG, a notarised PKG, and a signed update manifest for the Tauri updater, all built by `.github/workflows/release.yml`; section 9 covers the Mac App Store build that `.github/workflows/testflight.yml` uploads to TestFlight. Signing keys exist only as GitHub Actions secrets of the `release` environment; nothing secret is in the repository, and `scripts/release/release_tool.py check` fails CI if a minisign secret key or an Apple signing file is committed.
 
 What was checked without the real keys: the workflow and the scripts pass `actionlint` and `shellcheck`, the static checks and their unit tests pass, and the dry run (section 5) was built locally for `aarch64-apple-darwin`. Signing with a Developer ID, notarisation, stapling, Gatekeeper on a clean Mac, the keychain entitlement in a signed build and the update signature against a real key have not been run; section 7 lists them as the owner's checks for the first release.
 
@@ -32,7 +32,7 @@ There is no `com.apple.security.application-groups` and no weakening of the hard
 
 Xcode would fill in `$(AppIdentifierPrefix)` and `$(TeamIdentifier)`; here `release_tool.py entitlements` does it at signing time from the provisioning profile: the team id comes from the profile, which must be a Developer ID profile for `dev.globalart.hail` that grants `keychain-access-groups` covering `<TEAM>.dev.globalart.hail` (Apple's profiles grant `<TEAM>.*`). `sign-app.sh` copies the profile into the bundle as `Contents/embedded.provisionprofile` before signing. Without the profile, a signature carrying these entitlements is refused at launch, so the dry run drops the three restricted keys and signs ad-hoc; a dry-run build therefore has no keychain and, by ADR-6, keeps secrets in memory only.
 
-The core still has to name the access group in every keychain query (`kSecAttrAccessGroup`); that change belongs to the C2 secret store, not to this packaging.
+The core names the access group in every data protection keychain query (`kSecAttrAccessGroup`): it reads the `keychain-access-groups` entitlement of the running binary and takes the entry `<TEAM>.dev.globalart.hail`; a binary without it (unsigned, ad-hoc, `cargo test`) names no group and, as before, gets no data protection keychain.
 
 ## 3. One-time setup
 
@@ -168,3 +168,114 @@ Before publishing: delete the draft release and the tag (`git push --delete orig
 After publishing: the updater only moves forward, so a bad release is fixed by a new version with a higher number. To stop the bad one from spreading meanwhile, edit the release back to a draft (or delete its `latest.json` asset); `releases/latest/download/latest.json` then serves the previous published release again, and its version is not newer than what updated users run, so they stay where they are until the fix.
 
 A leaked key: for the Developer ID certificate, ask Apple Developer Support to revoke it and agree which existing builds stay valid, then create a new certificate and profile and update the secrets. For the updater key, generate a new pair and ship a release signed with the old key that carries the new public key; the next release is then signed with the new key. Rotate `NOTARY_API_KEY_*` by revoking the key in App Store Connect.
+
+## 9. TestFlight (Mac App Store)
+
+Every commit on `main` that changes the app goes to TestFlight by itself (owner's decision, 07.12.2026): when the `ci` workflow ends green for a push to `main`, `.github/workflows/testflight.yml` builds the store version of Hail, signs it, checks it and uploads it to App Store Connect. Nobody approves the run. The store build is a separate product from the DMG: it lives in the App Sandbox, has no Tauri updater (the App Store updates it), and never goes into a GitHub release.
+
+What was checked without the real keys: the workflow and the scripts pass `actionlint`, `shellcheck` and `release_tool.py check`; the scripts are tested with stand-in tools (`verify-mas.sh` on unsigned bundles with a missing sandbox, an extra entitlement, the updater, no profile, another team; `upload-testflight.sh` in both modes). A signed build, `productbuild`, `altool`, the sandbox at run time and the keychain in the store build have not been run; the list at the end of this section is for the owner.
+
+### At Apple
+
+| What | Value | Expires |
+|---|---|---|
+| App ID | `dev.globalart.hail`, explicit, team `3SH4SZ8M32` | no |
+| App Store Connect record | "Hail Softphone" (the name "Hail" is taken), Apple ID `6844159819`, one record for macOS and, from stage 2, iOS (Universal Purchase) | no |
+| Certificates | *Apple Distribution* (signs the app) and *3rd Party Mac Developer Installer* (signs the package) | 07.12.2027 |
+| Provisioning profile | "Hail Mac App Store", type Mac App Store, for `dev.globalart.hail` and the Apple Distribution certificate; grants `com.apple.application-identifier` `3SH4SZ8M32.dev.globalart.hail`, `com.apple.developer.team-identifier` `3SH4SZ8M32`, `keychain-access-groups` `3SH4SZ8M32.*` | 07.12.2027 |
+| App Store Connect API key | "Hail CI", role App Manager | never; revoke it when it leaks |
+
+### The `testflight` environment
+
+GitHub, Settings, Environments, `testflight`: deployment branches limited to `main`, no required reviewers. Set each secret from a file or a pipe (`gh secret set NAME --env testflight`), never as an argument.
+
+| Secret | Content |
+|---|---|
+| `MAS_APP_CERT_P12` | Base64 of the `.p12` with the Apple Distribution certificate and its private key. |
+| `MAS_INSTALLER_CERT_P12` | Base64 of the `.p12` with the 3rd Party Mac Developer Installer certificate and its private key. |
+| `MAS_CERT_PASSWORD` | The password of both `.p12` files. |
+| `MAS_PROVISIONING_PROFILE` | Base64 of `Hail_Mac_App_Store.provisionprofile`. |
+| `ASC_API_KEY_P8` | Base64 of `AuthKey_<id>.p8` of the "Hail CI" key. |
+| `ASC_KEY_ID` | The key id of that key. |
+| `ASC_ISSUER_ID` | The issuer id shown above the keys list. |
+
+| Variable | Value |
+|---|---|
+| `APPLE_TEAM_ID` | `3SH4SZ8M32`; the profile, the signature and the package must all name it. |
+| `APPLE_BUNDLE_ID` | `dev.globalart.hail`; the upload refuses any other value. |
+| `APPLE_APP_ID` | `6844159819`, passed to `altool --apple-id`. |
+| `BUILD_NUMBER_OFFSET` | Optional, default 0; see the build number below. |
+
+### What a run does
+
+1. `decide` (Linux, no environment, no secret, `actions: read`) runs only in `GlobalArtInc/hail`, for a manual run on `main` or for a `ci` run that succeeded for a push to `main` from this repository. It checks that the commit is reachable from `origin/main`. A manual run always builds. A run from `ci` builds unless nothing under `apps/desktop/`, `crates/` (except `crates/hail-server/`), `third_party/`, `scripts/release/`, `Cargo.lock`, `Cargo.toml`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rust-toolchain.toml` or the workflow itself changed since the last upload; the reason goes into the job summary. The last upload is the newest successful run named `TestFlight upload <sha>` whose `decide` job succeeded (the run name carries the commit, because the commit of a `workflow_run` run is the tip of `main`, not the commit `ci` checked); with none, it builds.
+2. `testflight` (macOS, environment `testflight`) checks the commit is on `main` again and checks it out, builds without any secret (`build-mas.sh`: universal binary, `--features mas`, the overlay `tauri.mas.conf.json`, the build number as `CFBundleVersion`), then:
+   - `sign-mas.sh` decodes the profile and checks it (store profile, macOS, not expired, the app id, the team equals `APPLE_TEAM_ID`, the keychain group covered), downloads Apple's WWDR G3 intermediate and Apple Root CA and checks their SHA-256, creates a temporary keychain with a random masked password that never joins the keychain search list (if `security create-keychain` adds it, the previous list is put back at once), imports both `.p12`, finds exactly one Apple Distribution and one installer identity of the team, checks the profile lists that Apple Distribution certificate, embeds the profile as `Contents/embedded.provisionprofile`, signs any nested executable with `app-sandbox` and `inherit` only and then the app with the store entitlements, checks the signature, builds `Hail_<version>_mas.pkg` with `productbuild --component … /Applications` and checks its signature; the keychain and the decoded files are removed when the script ends, whatever the outcome;
+   - `verify-mas.sh` checks the signed entitlements are exactly the store set with the real team, nested executables inherit the sandbox, the signature is Apple Distribution of the team, the embedded profile is a valid store profile of the same team, `Info.plist` holds the bundle id, the version, the build number, `LSMinimumSystemVersion` from `tauri.conf.json`, the business category and the microphone text and no `ITSAppUsesNonExemptEncryption` or updater key, both architectures, no updater marker in the binary, and the package is signed by the installer certificate of the team and installs `dev.globalart.hail` into `/Applications`;
+   - `upload-testflight.sh` writes the API key as `AuthKey_<id>.p8` (mode 600) into a temporary directory that `altool` finds through `./private_keys` and `API_PRIVATE_KEYS_DIR`, never under the home directory, runs `xcrun altool --validate-app`, and for an upload `xcrun altool --upload-package … -t macos --apple-id --bundle-id --bundle-version --bundle-short-version-string`; the key id and the issuer id are replaced by `***` in the logs; with `--dry-run` it only validates;
+   - an `always()` step (`mas-cleanup.sh`) deletes the keychain, the profile and the key directory again and fails if any is left; the summary shows the version, the build number and the upload result; `testflight-logs` (the verify and `altool` logs, no package, no secret) is kept for seven days.
+
+One run at a time (`concurrency: testflight`, never cancelled), so uploads go out in order. A failed run leaves nothing behind on the runner and nothing half-uploaded: App Store Connect only keeps a build whose upload finished.
+
+**Build number.** `CFBundleVersion` is the run number of `testflight.yml` plus the offset (the manual input `build_number_offset`, otherwise `BUILD_NUMBER_OFFSET`, otherwise 0); App Store Connect refuses a number it has already seen for the app. A new run, also of the same commit, gets a new number. Re-running a run whose upload went through reuses its number and is refused; start a new run instead. If the workflow is ever recreated and the run numbers start again, set `BUILD_NUMBER_OFFSET` above the last uploaded build. The version (`CFBundleShortVersionString`) is the app version from `tauri.conf.json`/`Cargo.toml` and must be one to three numbers, so a pre-release version such as `1.2.3-rc.1` stops the run.
+
+**Running it by hand.** Actions, `testflight`, Run workflow, branch `main`. Leave *upload* on to send the build to TestFlight; turn it off to build, sign, verify and validate only (the run name is then `TestFlight check <sha>`, and it does not count as the last upload). There is no approval to give: the environment has no reviewers. If reviewers are added later, the run waits for one of them on the `testflight` job.
+
+### How the store build differs from the DMG
+
+| | DMG and PKG (`release.yml`) | TestFlight (`testflight.yml`) |
+|---|---|---|
+| Cargo feature | none | `mas`: the secret store is always `Auto`, whatever `HAIL_SECRET_STORE` says |
+| Config | `tauri.conf.json` | plus `tauri.mas.conf.json`: no `plugins.updater`, `bundle.macOS.entitlements` names the store template, category business |
+| Updates | Tauri updater (once linked), signed `latest.json` | the App Store; the build has no updater configuration, and the updater stays out of the app (`tests/config.rs`) |
+| Signature | Developer ID Application, hardened runtime, notarised and stapled | Apple Distribution, hardened runtime, App Store review instead of notarisation; the package is signed with the 3rd Party Mac Developer Installer certificate |
+| Entitlements | `macos/Hail.entitlements` | `macos/Hail.mas.entitlements`, see below |
+| Keychain | data protection keychain through the Developer ID profile | the same keychain through the store profile; the group `3SH4SZ8M32.dev.globalart.hail` is in every query |
+
+The store entitlements, exactly (the release check refuses any other key, any `com.apple.security.cs.*`, `get-task-allow` or `temporary-exception.*`):
+
+| Key | Why |
+|---|---|
+| `com.apple.security.app-sandbox` | The App Store takes only sandboxed apps. |
+| `com.apple.security.network.client` | Sign-in, provisioning, SIP, TLS. |
+| `com.apple.security.network.server` | baresip binds UDP sockets for SIP and RTP and receives on them; the browser sign-in listens on `127.0.0.1` for the redirect. |
+| `com.apple.security.device.audio-input` | The microphone; `NSMicrophoneUsageDescription` is in `Info.plist`. |
+| `com.apple.security.files.user-selected.read-write` | Exporting diagnostics to the file the user picks in the save panel. |
+| `com.apple.application-identifier`, `com.apple.developer.team-identifier`, `keychain-access-groups` | The data protection keychain, as in section 2; `release_tool.py` fills in the team from the profile. |
+
+What else the app touches, checked against the sandbox: data, history and logs live under `app_data_dir`, which in the sandbox is the app's container; `tel:`, `sip:`, `sips:` and `callto:` links arrive as Apple events, which the sandbox allows. Three things are not covered by these entitlements and are left as they are, for the owner to decide after the first TestFlight build (none of them widens the sandbox here):
+
+- the single-instance plugin uses a socket under `/tmp`, which the sandbox denies; Hail then starts without it, and macOS itself keeps one copy of an app open from Finder, the Dock or a link;
+- the browser sign-in starts `/usr/bin/open <url>`, which runs inside the sandbox;
+- the diagnostics export checks that the parent folder of the chosen file exists before it writes the file.
+
+### Export compliance and testers
+
+The build does not declare `ITSAppUsesNonExemptEncryption`: the answer about encryption is a legal statement the owner makes. Until the key is added (a decision, not part of this workflow), each build waits in App Store Connect, TestFlight, with *Missing Compliance*: open the build, *Manage*, answer the questions about the encryption it uses (Hail uses TLS for its server and for SIP, and SRTP for media), save. Then App Store Connect, the app, TestFlight, Internal Testing: create a group, add people who have an App Store Connect role, and add the build. Testers install the TestFlight app from the Mac App Store and get Hail from there. A build appears in TestFlight some minutes after the upload, once Apple has processed it.
+
+### Renewing and revoking
+
+The certificates and the profile expire on 07.12.2027; the run stops with "profile: expired" or with the certificate not in the profile. Before that, as the Account Holder: create a new Apple Distribution and a new Mac Installer Distribution (3rd Party Mac Developer Installer) certificate, edit the "Hail Mac App Store" profile to use the new Apple Distribution certificate and download it, export each identity as a `.p12` with one strong password, and replace the secrets:
+
+```sh
+base64 -i hail-mas-app.p12 | gh secret set MAS_APP_CERT_P12 --env testflight
+base64 -i hail-mas-installer.p12 | gh secret set MAS_INSTALLER_CERT_P12 --env testflight
+gh secret set MAS_CERT_PASSWORD --env testflight
+base64 -i Hail_Mac_App_Store.provisionprofile | gh secret set MAS_PROVISIONING_PROFILE --env testflight
+rm hail-mas-app.p12 hail-mas-installer.p12
+```
+
+A leaked API key: App Store Connect, Users and Access, Integrations, App Store Connect API, Team Keys, revoke "Hail CI", create a new App Manager key, and set `ASC_API_KEY_P8`, `ASC_KEY_ID` and `ASC_ISSUER_ID` again. A leaked certificate: revoke it in Certificates, Identifiers & Profiles, create a new one, renew the profile and the secrets as above. The same limit as in section 3 applies: the dependencies installed in the job run before the secrets arrive, but a process they leave behind runs as the same user through the signing and upload steps.
+
+The iOS app joins the same App Store Connect record in stage 2; until then the record has only the macOS platform.
+
+### Checks for the owner (first TestFlight build and after any change here)
+
+1. Run the workflow by hand with *upload* off: the run is green, the summary shows the version and the build number, `testflight-logs` holds `verify.log` and `validate.log` without the key id or the issuer id. Then let the next push to `main` upload, and see the build in App Store Connect after processing; answer the export compliance.
+2. Install Hail from TestFlight on a Mac with macOS 14 and on the newest macOS, Apple silicon and, if available, Intel.
+3. `codesign -d --entitlements - --xml /Applications/Hail.app` shows exactly the store entitlements with team `3SH4SZ8M32`; there is no update item and no update check in the app.
+4. Sign in through the browser: the browser opens, the redirect reaches Hail, the account is provisioned. If the browser does not open or the redirect never arrives, that is the second open point above.
+5. First call: macOS asks for the microphone once; the call has audio both ways.
+6. Quit and start Hail again: the session survives and there is no "Hail can't keep your sign-in" banner (the data protection keychain works in the store build).
+7. Open a `tel:` link with Hail running and with Hail quit; export diagnostics into Documents and into Desktop.
+8. Start Hail twice from Terminal with `open -n`: note what happens (the single-instance point above).
