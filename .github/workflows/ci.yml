@@ -131,6 +131,9 @@ jobs:
       - name: licenses
         if: steps.packages.outputs.present == 'true'
         run: node scripts/check-npm-licenses.mjs
+      - name: interface catalogues
+        if: steps.packages.outputs.present == 'true'
+        run: python3 scripts/check-i18n.py
       - name: console build
         if: steps.packages.outputs.present == 'true'
         run: pnpm --filter @hail/console build
