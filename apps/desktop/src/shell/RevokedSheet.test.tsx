@@ -20,6 +20,34 @@ describe('revoked session', () => {
   });
 });
 
+describe('revoked text', () => {
+  it('names the organisation of the session', () => {
+    const backend = new FakeBackend(
+      signInSnapshot(
+        {},
+        {
+          session: 'signed-in',
+          revoked: true,
+          user: { name: '', email: '', server: 'hail.corp.example', organisation: 'Corp' },
+        },
+      ),
+    );
+    window.location.hash = '#/keypad';
+    render(<App backend={backend} showDevTools={false} />);
+    const dialog = screen.getByRole('alertdialog', { name: 'You were signed out' });
+    expect(dialog).toHaveTextContent('removed this Mac from Corp.');
+    expect(dialog).not.toHaveTextContent('Example Corp');
+  });
+
+  it('names no organisation when the session has none', () => {
+    const backend = new FakeBackend(signInSnapshot({}, { session: 'signed-in', revoked: true }));
+    window.location.hash = '#/keypad';
+    render(<App backend={backend} showDevTools={false} />);
+    const dialog = screen.getByRole('alertdialog', { name: 'You were signed out' });
+    expect(dialog).toHaveTextContent('removed this Mac from your organisation.');
+  });
+});
+
 describe('sign-in from personal-only mode', () => {
   it('stays on the sign-in screen for a user who is not signed in', () => {
     const backend = new FakeBackend(signInSnapshot({}, { session: 'personal-only' }));

@@ -13,6 +13,7 @@ const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
   'app.account.registering',
   'error.command_failed.body',
   'error.command_failed.title',
+  'app.revoked.body_plain',
   'app.revoked.ok',
   'app.secret_store.ephemeral.body',
   'app.secret_store.ephemeral.title',
