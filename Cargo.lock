@@ -1241,6 +1241,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hail-sipcheck"
+version = "0.1.0"
+dependencies = [
+ "hickory-resolver",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
