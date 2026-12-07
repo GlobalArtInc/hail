@@ -74,10 +74,11 @@ impl Seen {
 async fn passwords_step_values_and_tokens_stay_out_of_state_stream_logs_and_errors() {
     let captured = Captured(Arc::new(Mutex::new(Vec::new())));
     let writer = captured.clone();
-    tracing_subscriber::fmt()
+    let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
-        .init();
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
     let server = SigninServer::start(vec![
         credentials_step(None),
         credentials_step(Some("invalid_credentials")),

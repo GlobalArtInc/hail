@@ -33,10 +33,11 @@ const UPDATED: &str = "manual-pass-6601";
 async fn passwords_and_tokens_stay_out_of_the_stream_debug_output_and_logs() {
     let captured = Captured(Arc::new(Mutex::new(Vec::new())));
     let writer = captured.clone();
-    tracing_subscriber::fmt()
+    let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
-        .init();
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
 
     let mut seen = Vec::new();
     let dir = TempDir::new();
