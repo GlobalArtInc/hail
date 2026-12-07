@@ -10,6 +10,13 @@ const TRANSLATED: readonly Translated[] = SUPPORTED_LOCALES.filter(
 );
 
 const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
+  'app.audio.sounds.hint',
+  'app.audio.sounds.key_tones',
+  'app.audio.sounds.region',
+  'app.audio.sounds.region.europe',
+  'app.audio.sounds.region.us',
+  'app.audio.sounds.ringback',
+  'app.audio.sounds.title',
   'app.secret_store.reason.missing_entitlement',
   'app.secret_store.reason.no_default_collection',
   'app.secret_store.reason.no_keychain',

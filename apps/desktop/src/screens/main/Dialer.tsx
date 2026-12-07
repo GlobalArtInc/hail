@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { useKeyTone } from '../../audio/react';
 import { useActions, useSnapshot } from '../../backend/react';
 import { matchesQuery, partyFromContact, partyFromNumber } from '../../backend/party';
 import type { Party } from '../../backend/types';
@@ -8,7 +9,7 @@ import { useLocale, useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
 import { hrefFor } from '../../router/route';
 import { callBlock, dotFor } from '../../shell/status';
-import { KEYPAD_KEYS } from '../keypadKeys';
+import { KEYPAD_KEYS, isDialKey } from '../keypadKeys';
 import { useActionGuard } from '../useActionGuard';
 import { SuggestionRow, uniqueRecent } from './DialerSuggestions';
 import type { Suggestion } from './DialerSuggestions';
@@ -22,6 +23,7 @@ export function Dialer() {
   const locale = useLocale();
   const snapshot = useSnapshot();
   const actions = useActions();
+  const playKeyTone = useKeyTone();
   const [number, setNumber] = useState('');
   const [chosenAccount, setChosenAccount] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
@@ -96,6 +98,15 @@ export function Dialer() {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      !event.repeat &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      isDialKey(event.key)
+    ) {
+      playKeyTone(event.key);
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       callNumber();
@@ -240,6 +251,7 @@ export function Dialer() {
                 digit={key.digit}
                 letters={key.letters}
                 onPress={(digit) => {
+                  playKeyTone(digit);
                   changeNumber(number + digit);
                 }}
               />
