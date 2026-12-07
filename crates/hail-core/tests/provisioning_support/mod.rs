@@ -134,12 +134,36 @@ impl Lab {
         .await
     }
 
+    pub async fn start_with(
+        profile: Value,
+        passwords: &[(&str, &str)],
+        prepare: impl FnOnce(&FakeServer),
+    ) -> Lab {
+        Lab::start_prepared(
+            profile,
+            passwords,
+            ProvisioningConfig::DEFAULT_STREAM_IDLE_TIMEOUT,
+            prepare,
+        )
+        .await
+    }
+
     pub async fn start_idle(
         profile: Value,
         passwords: &[(&str, &str)],
         idle_timeout: Duration,
     ) -> Lab {
+        Lab::start_prepared(profile, passwords, idle_timeout, |_| {}).await
+    }
+
+    async fn start_prepared(
+        profile: Value,
+        passwords: &[(&str, &str)],
+        idle_timeout: Duration,
+        prepare: impl FnOnce(&FakeServer),
+    ) -> Lab {
         let server = FakeServer::start(profile, passwords).await;
+        prepare(&server);
         let store = Arc::new(MemorySecretStore::new());
         let guard = Arc::new(GuardedStore::new(store.clone()));
         let clock = Arc::new(ManualClock::new());
