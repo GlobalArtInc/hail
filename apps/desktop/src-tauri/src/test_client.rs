@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use hail_client::engine::{
-    EngineAccount, EngineView, PortFuture, SignalFuture, SipEvents, SipPort, StartedEngine,
-    StopFuture,
+    CallFuture, CallOp, EngineAccount, EngineView, PortFuture, SignalFuture, SipEvents, SipPort,
+    StartedEngine, StopFuture,
 };
 use hail_client::wire::WireState;
 use hail_client::{ClientDeps, Request};
@@ -54,6 +54,10 @@ impl SipPort for FakePort {
 
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
         Box::pin(async { Ok(EngineView::default()) })
+    }
+
+    fn submit(&self, _: CallOp) -> CallFuture {
+        Box::pin(std::future::ready(Ok(None)))
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -122,9 +126,7 @@ pub fn deps(seen: Arc<Mutex<Vec<SecretStoreChoice>>>) -> ClientDeps {
         }),
         engine: Arc::new(|_| {
             Ok(StartedEngine {
-                port: Arc::new(FakePort {
-                    next: AtomicU64::new(0),
-                }),
+                port: fake_port(),
                 events: Box::new(QuietEngine),
             })
         }),
@@ -135,7 +137,13 @@ pub fn deps(seen: Arc<Mutex<Vec<SecretStoreChoice>>>) -> ClientDeps {
     }
 }
 
-fn memory() -> Result<SecretStoreChoice, hail_core::secrets::UnknownSecretStore> {
+pub fn fake_port() -> Arc<dyn SipPort> {
+    Arc::new(FakePort {
+        next: AtomicU64::new(0),
+    })
+}
+
+pub fn memory() -> Result<SecretStoreChoice, hail_core::secrets::UnknownSecretStore> {
     Ok(SecretStoreChoice::Memory)
 }
 

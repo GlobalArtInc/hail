@@ -4,7 +4,7 @@
 (or `apply(&mut self, Input)`). It does no input or output, reads no clock and uses no randomness, so the
 same inputs always give the same model and the same actions. A refused command leaves the model unchanged.
 
-The executor (C7, C12, D3) owns the I/O. It feeds three kinds of input and performs the returned actions:
+The executor (C16, in `hail-client`) owns the I/O. It feeds three kinds of input and performs the returned actions:
 
 | Input | Source | Result |
 |---|---|---|

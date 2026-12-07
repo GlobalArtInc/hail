@@ -42,8 +42,8 @@ the issuer in the same transaction as the profile cache. Manual accounts and row
 
 `History::record` does not know which issuers were wiped. A call that the wipe itself ends (its lines go first, so the
 end reason is `AccountRemoved`) and that is recorded after the wipe has finished would stay on the device until the next
-wipe. The executor (C12, D3) must close this gap: it either records the end before the wipe finishes or drops the
-record of an issuer whose session has ended, and its brief must state which as an acceptance criterion.
+wipe. The executor (C16) closes this gap by dropping the record of an issuer whose session has ended; a session the
+server revokes is still open (see Not covered yet).
 
 ## Directory client
 
@@ -66,7 +66,9 @@ record of an issuer whose session has ended, and its brief must state which as a
 
 ## Not covered yet
 
-- The executor that turns `CallEnded` into `record` (C12, D3), measures the timing and closes the sign-out gap above.
+- The executor (C16, `hail-client`) records `CallEnded` and drops the record of an issuer whose session has ended
+  (BRIDGE.md, C16 notes); a session the server revokes is wiped before the client sees it, so a record queued in
+  that window can still land after the wipe.
 - The directory result is not cached; there is no handling of the `directory_changed` event (not written by the server
   yet).
 - Calls refused by the model are not in the history.

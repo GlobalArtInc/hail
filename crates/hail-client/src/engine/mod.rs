@@ -1,15 +1,19 @@
 mod audio;
+mod calls;
 mod lines;
 mod mapping;
 mod sip;
+mod sip_calls;
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use hail_core::call_model::{EngineCall, EngineInput};
 use hail_sip::{AccountConfig, AudioDevice, AudioRole, EngineConfig, EngineError};
 
 pub(crate) use audio::EngineAudioSink;
+pub use calls::{CallFuture, CallOp, CallView, TransferView, ViewPhase, refused};
 pub(crate) use lines::{LineInfo, Lines};
 pub use sip::start_sip_engine;
 
@@ -48,12 +52,19 @@ pub enum EngineSignal {
     Stopped {
         requested: bool,
     },
+    Call(EngineInput),
+    Muted {
+        call: EngineCall,
+        muted: bool,
+    },
     Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EngineView {
     pub accounts: Vec<(EngineAccount, Option<LineRegistration>)>,
+    pub calls: Vec<CallView>,
+    pub transfers: Vec<TransferView>,
 }
 
 pub trait SipPort: Send + Sync + 'static {
@@ -66,6 +77,8 @@ pub trait SipPort: Send + Sync + 'static {
     fn route_audio(&self, role: AudioRole, device: &AudioDevice) -> Result<(), EngineError>;
 
     fn snapshot(&self) -> PortFuture<'_, EngineView>;
+
+    fn submit(&self, op: CallOp) -> CallFuture;
 
     fn shutdown(&self) -> StopFuture;
 }
@@ -103,6 +116,10 @@ impl SipPort for NoEngine {
 
     fn snapshot(&self) -> PortFuture<'_, EngineView> {
         Box::pin(async { Err(EngineError::Stopped) })
+    }
+
+    fn submit(&self, _: CallOp) -> CallFuture {
+        refused(EngineError::Stopped)
     }
 
     fn shutdown(&self) -> StopFuture {

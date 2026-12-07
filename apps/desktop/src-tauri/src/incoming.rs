@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hail_client::wire::{CallWire, WireState};
+use hail_client::wire::{CallPhaseWire, CallWire, WireState};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 use tokio::sync::watch;
@@ -30,11 +30,27 @@ pub enum IncomingMessage {
 pub type Derive = fn(&WireState) -> Vec<IncomingCallWire>;
 
 pub fn ringing(state: &WireState) -> Vec<IncomingCallWire> {
-    state.calls.iter().map(incoming_call).collect()
+    state
+        .calls
+        .iter()
+        .filter(|call| call.phase == CallPhaseWire::Incoming && !call.ending)
+        .map(|call| incoming_call(state, call))
+        .collect()
 }
 
-fn incoming_call(call: &CallWire) -> IncomingCallWire {
-    match *call {}
+fn incoming_call(state: &WireState, call: &CallWire) -> IncomingCallWire {
+    IncomingCallWire {
+        call_id: call.id.clone(),
+        name: call.display_name.clone(),
+        number: call.peer.clone(),
+        account_label: state
+            .accounts
+            .iter()
+            .find(|account| account.id == call.account_id)
+            .map(|account| account.label.clone())
+            .unwrap_or_default(),
+        waiting: state.calls.iter().any(|other| other.id != call.id),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -131,7 +131,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `manual_update` | `{ id, input: ManualInput }` | null | M | password optional (kept when absent) |
 | `manual_delete` | `{ id }` | null | M | |
 | `call_dial` | `{ accountId, target }` | `{ callId }` | M | target ≤ 256 bytes, no control chars; client turns digits into a URI on the account's domain, `sip:`/`tel:` through the D6 parser |
-| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found` |
+| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found`; for a call that left that phase after the bridge check, the actor answers as in the C16 notes below |
 | `call_hangup`, `call_hold`, `call_resume` | `{ callId }` | null | M | |
 | `call_set_mute` | `{ callId, muted }` | null | M | executor state + engine command (C17), not the reducer |
 | `call_dtmf` | `{ callId, digits }` | null | M | `[0-9*#A-D]`, ≤ `MAX_DTMF_DIGITS` |
@@ -299,6 +299,58 @@ Implementation notes (D5-bridge):
 - `TauriBackend` loads the first history page on every snapshot and new `history.rev`, keeps `newMissedCount`
   as the missed entries of that page that started after `seenUntilMs`, and maps a rejected call to the
   outcome `no-answer` until the screens learn the wire kinds.
+
+Implementation notes (C16):
+
+- Call commands go through the C5 reducer in the actor; while the engine is not running every call command is
+  `unavailable`. Call and transfer ids are decimal without leading zeros: text that is not 1 to 20 ASCII digits
+  is `invalid_argument`, an id the model does not know is `not_found`. Reducer refusals: `UnknownCall` and
+  `UnknownTransfer` are `not_found`, `EmptyTarget` and `InvalidDigits` `invalid_argument`, the rest `refused`.
+- Targets of `call_dial`, `call_consult_start` and `call_transfer_blind`: at most 256 bytes, no control
+  characters, white space at both ends trimmed. With a `sip:`, `sips:`, `tel:` or `callto:` scheme the text
+  goes through `hail_core::uri::parse`; without one it must be a number (digits, `*`, a leading `+`, the
+  separators ` -.()`, at most 32 symbols). A number becomes `sip:<number>@<host of the account address>`. What
+  the engine cannot carry is `invalid_argument`: `#` in a number (also as `%23` in a `tel:` or `callto:`
+  link), URI parameters or headers, a SIP URI without a user part. After parsing, the number and the user part
+  of a `sip:` or `sips:` target must be 1 to 64 bytes of ASCII letters, digits and `-_.!~*'()+`; anything else
+  the parser accepts (`&`, `=`, `$`, `,`, escapes) is `invalid_argument`. An unknown `accountId` is `not_found`; an account without an engine line, or whose
+  registration is neither registered nor registering, is `unavailable`. A blind transfer uses the account of
+  the call.
+- The engine commands a request causes are submitted to the engine in the order the actor runs them; the
+  request resolves after the engine has replied to all of them. It answers with the engine's error for the
+  command on the call it names (`not_found` for a call the engine no longer knows, `refused` for a wrong
+  state, `busy`, `unavailable` for a stopped engine); a failure of another command it caused (holding the
+  other call) only reverts that call's state. `call_dial` and `call_consult_start` answer `{ callId }` once
+  the engine has accepted the dial; a refused dial ends the call, which the history keeps as `outgoing`,
+  reason `failed`.
+- Mute is a per-call flag of the executor. It is set when the command is sent and reverted when the engine
+  refuses it; a new call starts unmuted; an engine `MuteChanged` sets it while no mute command is in flight.
+  Mute needs a call the engine knows that is not ringing and not ending, else `refused`.
+- After `EventsSkipped` the engine snapshot is compared with every call the actor has not touched since it
+  asked for the snapshot: a call missing from it ends (`Terminated`, history reason `other`), an established
+  call takes the engine's hold state (a pending hold or resume completes once the engine reports it and stays
+  pending while the engine still shows the old state), an outgoing call its setup phase, a ringing call the
+  model does not know (and has not seen end lately) is fed as incoming, transfer requests are added or withdrawn
+  and mute flags copied. Then one `snapshot` is sent. The engine snapshot carries no display name, so a call
+  adopted from it has none; its own `IncomingCall` event, if still queued, is ignored because the model already
+  knows the call, so the incoming window and the history show only the number for that call.
+- History: on `CallEnded` the executor records the call (start: when it entered the model; connected: when it
+  was first established; end: the client clock) through the queue that also runs manual requests and
+  sign-out, so a record queued before a sign-out is wiped by it. A provisioned call is dropped when, at its
+  end, the session it started in is no longer the signed-in session (signing out, signed out, revoked,
+  another session). A second end of the same call records nothing.
+- Open: a session the server revokes is wiped inside `hail_core::provisioning` before the client sees
+  `Revoked`, so a record queued in that window can still land after the wipe. Closing it needs a signal or a
+  guarded record from the core.
+- The incoming window's list is derived by the bridge from `calls` in phase `incoming` that are not ending:
+  `callId`, `name` (display name), `number` (peer), `accountLabel` (label of the call's account) and `waiting`
+  (another call exists, as in CALL-MODEL.md). Answer and decline from that window are still checked against
+  the bridge's list; in the actor they go through the reducer. `call_decline` is `refused` for a call that has
+  left phase `incoming`. `call_answer` is idempotent while the call is answering and not ending (success, no
+  second engine command) and `refused` once it is established or ending. A call that has ended is
+  `not_found` for both.
+- Not yet: stream notices, and calls that are live when the app exits (the actor stops before the engine, so
+  they are not recorded).
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.

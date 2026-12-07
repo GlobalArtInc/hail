@@ -82,7 +82,7 @@ impl Actor {
             Request::SessionSignOut => self.sign_out(reply),
             Request::SessionAckRevoked => self.ack_revoked(reply),
             Request::DiagnosticsExportTo(target) => self.export_diagnostics(target, reply),
-            Request::CallDial(_)
+            request @ (Request::CallDial(_)
             | Request::CallAnswer(_)
             | Request::CallDecline(_)
             | Request::CallHangup(_)
@@ -96,9 +96,10 @@ impl Actor {
             | Request::CallConsultCancel(_)
             | Request::CallTransferRequestAccept(_)
             | Request::CallTransferRequestReject(_)
-            | Request::CallSetDnd(_)
-            | Request::DiagnosticsSetTrace(_)
-            | Request::DiagnosticsExport => self.answer(reply, Err(ErrorCode::Unavailable)),
+            | Request::CallSetDnd(_)) => self.call_request(request, reply),
+            Request::DiagnosticsSetTrace(_) | Request::DiagnosticsExport => {
+                self.answer(reply, Err(ErrorCode::Unavailable))
+            }
             Request::HistoryPage(args) => self.history_page(args, reply),
             Request::HistoryDelete(args) => self.history_delete(args, reply),
             Request::HistoryClear => self.history_clear(reply),
