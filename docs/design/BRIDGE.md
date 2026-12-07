@@ -182,8 +182,8 @@ Implementation notes (D9):
   the actor; see ROADMAP D9-open.
 - The desktop `AuthConfig` (used by D2): `Transport::Tls`, the browser wait is 600 s, `ClientInfo.core` is the
   desktop version.
-- An unknown `HAIL_SECRET_STORE` in a debug build fails `core_start` (`failed`); release builds ignore the
-  variable.
+- An unknown `HAIL_SECRET_STORE` in a debug build or a preview build fails `core_start` (`failed`); other release
+  builds ignore the variable.
 - `TauriBackend` keeps every wire value of `signIn` and of the account status (D2 removed the lossy mappings
   of D9): account `registering` is its own status, a `choice` field keeps its kind, options and `required`,
   and `signIn.failure` and `busy` reach the screens as they are, next to the step the screens already render.
@@ -517,8 +517,11 @@ level meter, per-account ring preference, favourites, updates. They come with D4
   `serde_json::Value` are copies outside our control (like the Security.framework copies in ADR-6).
 - The Tauri `tracing` feature stays off (it would log command arguments).
 - The webview clears secret inputs after every submit, whatever the result; mock backends follow the same rule.
-- Secret store: desktop passes `SecretStoreChoice::from_env_in_debug_builds()`; `hail-cli` passes
-  `--secret-store` or `HAIL_SECRET_STORE`. The backend is in `secretStore` from the first snapshot.
+- Secret store: desktop passes `SecretStoreChoice::from_env_in_debug_builds()`, or
+  `from_env_preferring_login_keychain()` when built with the `preview-keychain` feature (RELEASE.md section 9:
+  the login keychain unless `HAIL_SECRET_STORE` says otherwise, `backend` `login_keychain`, no `reason`);
+  `hail-cli` passes `--secret-store` or `HAIL_SECRET_STORE`. The backend is in `secretStore` from the first
+  snapshot.
 - Sign-in state lives in the client actor, not in Tauri state; the bridge holds `Arc<Client>` and no lock across
   an await. A second sign-in request while one runs is `busy` (the UI also disables the control).
 

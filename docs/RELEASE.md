@@ -136,7 +136,7 @@ python3 -m unittest discover -s scripts/release/tests
 | File | Job |
 |---|---|
 | `scripts/release/mode.sh` | Release when all eight secrets are present, dry run when none is, failure otherwise. |
-| `scripts/release/build-app.sh` | `tauri build --no-sign --bundles app` for the target, copies `Hail.app` out. |
+| `scripts/release/build-app.sh` | `tauri build --no-sign --bundles app` for the target, copies `Hail.app` out; with `HAIL_PREVIEW_KEYCHAIN=1` builds the preview of section 9 as `Hail-preview.app`, and in both cases checks the build kind of the bundle. |
 | `scripts/release/signing-setup.sh` | Decodes the profile and checks it, creates a temporary keychain with a random masked password, imports the `.p12`, finds exactly one Application and one Installer identity of the profile's team, and checks that the profile lists the Application certificate. |
 | `scripts/release/sign-app.sh` | Renders the entitlements, embeds the profile, signs (Developer ID or ad-hoc), verifies. |
 | `scripts/release/notarize.sh` | `notarytool submit --wait` with the API key written to a temporary file, prints the log on failure, staples, validates. |
@@ -144,9 +144,10 @@ python3 -m unittest discover -s scripts/release/tests
 | `scripts/release/verify.sh` | `codesign --verify --deep --strict`, `spctl --assess` for the app, the DMG and the PKG, `stapler validate`, `pkgutil --check-signature`, the PKG install location. |
 | `scripts/release/updater.sh` | Update archive, signature, check against the public key, `latest.json`. |
 | `scripts/release/signing-cleanup.sh` | Deletes the keychain and the decoded files. |
+| `scripts/release/preview.py` | The preview marker (section 9): `release_tool.py build-kind` and `refuse-preview`, and the rules that keep the `preview-keychain` feature off. |
 | `scripts/release/release_tool.py` | Helpers for the scripts, and `check`, the static rules CI runs on every push. |
 
-The static rules: the entitlements are exactly the template above; `tauri.conf.json` keeps the identifier, the minimum system stated here, the hardened runtime, and a public (never secret) updater key; secrets appear only in a step's `env` under their own name, never in a `run` line, a job or workflow `env`, or an action input; no shell tracing; no script line prints a secret, and no script or step reads the whole environment (`printenv`, `env`, `set`, `export -p`, `declare`, `compgen`, `ps`, `environ`, `getenv`); a secret is decoded only into a temporary file, and no line reads or copies that file except the tool that needs it; the checks that make a release safe stay in place and in order (`spctl`, `stapler validate` and `pkgutil --check-signature` in `verify.sh`, `minisign -V` before `latest.json` in `updater.sh`, the keychain deletion in `signing-cleanup.sh`, the hardened runtime and the profile comparison in `sign-app.sh`); the release job calls the scripts in the order build, keychain, sign, notarise, installers, notarise, verify, update, clean up; the rendered entitlements, in both modes, equal the reviewed set; the dry run reads no secret, uses no release script and signs only ad-hoc; the release job builds before the first secret, removes the keychain in an `always()` step after the last one, and only `publish` may write, only as a draft; only reviewed actions are used, each pinned to an exact `vX.Y.Z`, and every checkout sets `persist-credentials: false`; pull requests run the dry run for every path that goes into the app; no tracked file holds a minisign secret key or a `.p12`, `.p8` or provisioning profile.
+The static rules: the entitlements are exactly the template above; `tauri.conf.json` keeps the identifier, the minimum system stated here, the hardened runtime, and a public (never secret) updater key; secrets appear only in a step's `env` under their own name, never in a `run` line, a job or workflow `env`, or an action input; no shell tracing; no script line prints a secret, and no script or step reads the whole environment (`printenv`, `env`, `set`, `export -p`, `declare`, `compgen`, `ps`, `environ`, `getenv`); a secret is decoded only into a temporary file, and no line reads or copies that file except the tool that needs it; the checks that make a release safe stay in place and in order (`spctl`, `stapler validate` and `pkgutil --check-signature` in `verify.sh`, `minisign -V` before `latest.json` in `updater.sh`, the keychain deletion in `signing-cleanup.sh`, the hardened runtime and the profile comparison in `sign-app.sh`); the release job calls the scripts in the order build, keychain, sign, notarise, installers, notarise, verify, update, clean up; the rendered entitlements, in both modes, equal the reviewed set; the dry run reads no secret, uses no release script and signs only ad-hoc; the release job builds before the first secret, removes the keychain in an `always()` step after the last one, and only `publish` may write, only as a draft; only reviewed actions are used, each pinned to an exact `vX.Y.Z`, and every checkout sets `persist-credentials: false`; pull requests run the dry run for every path that goes into the app; no tracked file holds a minisign secret key or a `.p12`, `.p8` or provisioning profile; the `preview-keychain` feature is only declared in `Cargo.toml`, never turned on by default, by another feature or by `tauri.conf.json`, the release workflow never mentions it or `HAIL_PREVIEW_KEYCHAIN`, and `sign-app.sh release`, `notarize.sh`, `installers.sh release`, `verify.sh release` and `updater.sh` keep their refusal of a preview build (section 9).
 
 ## 7. Checks on a clean Mac (owner, first release and after any change here)
 
@@ -168,3 +169,53 @@ Before publishing: delete the draft release and the tag (`git push --delete orig
 After publishing: the updater only moves forward, so a bad release is fixed by a new version with a higher number. To stop the bad one from spreading meanwhile, edit the release back to a draft (or delete its `latest.json` asset); `releases/latest/download/latest.json` then serves the previous published release again, and its version is not newer than what updated users run, so they stay where they are until the fix.
 
 A leaked key: for the Developer ID certificate, ask Apple Developer Support to revoke it and agree which existing builds stay valid, then create a new certificate and profile and update the secrets. For the updater key, generate a new pair and ship a release signed with the old key that carries the new public key; the next release is then signed with the new key. Rotate `NOTARY_API_KEY_*` by revoking the key in App Store Connect.
+
+## 9. Preview build with the login keychain
+
+Until the Developer ID certificate and the provisioning profile exist, no build can use the data protection keychain: an ad-hoc signed app keeps its secrets in memory (the warning banner with `Reason: missing_entitlement`) and asks for the sign-in at every start. A preview build lets the owner use the app meanwhile. **It is not a release**: never notarise it, publish it, put it in a store or give it to users.
+
+What it changes. The Cargo feature `preview-keychain` of `apps/desktop/src-tauri` is off by default and in no other feature; nothing in CI turns it on, and `release_tool.py check` fails if `Cargo.toml` or `tauri.conf.json` turns it on or `release.yml` mentions it. Built with it, the app takes its secret store from `SecretStoreChoice::from_env_preferring_login_keychain` in the debug and in the release profile:
+
+| `HAIL_SECRET_STORE` | Preview build | Any other build (unchanged) |
+|---|---|---|
+| unset | the login keychain | `auto` |
+| `memory` | memory | memory in a debug build, `auto` in a release build |
+| `auto` | `auto`: the data protection keychain, so in memory with `missing_entitlement` for an ad-hoc build | `auto` |
+| `login-keychain` | the login keychain | the login keychain in a debug build, `auto` in a release build |
+| anything else | the app does not start the core (`failed`) | the same in a debug build, `auto` in a release build |
+
+The app then shows the info banner "Development keychain in use" instead of the warning, and the snapshot carries `secretStore.backend` `login_keychain` with no `reason`. An app opened from Finder does not see variables set in a shell, so a preview opened from Finder uses the login keychain.
+
+How it differs from a release:
+
+- The secrets (refresh tokens, SIP passwords) are generic-password items of the service `dev.globalart.hail.dev` in the user's file-based login keychain (ADR-6), protected by the login keychain password and the item's access list, not by a Developer ID signature and the `keychain-access-groups` entitlement. The release app never reads them.
+- The access list names the app by its code signature. An ad-hoc signature changes with every build, so after each new build macOS asks again whether `hail-desktop` may use the item: enter the login password and click **Always Allow** (**Allow** grants this one access, and macOS asks again at the next one).
+- The app is ad-hoc signed and not notarised: macOS opens a build made on the same Mac, but refuses a copy downloaded from elsewhere.
+
+Building, on a Mac with the toolchain (the same steps as the dry run of section 5):
+
+```sh
+HAIL_PREVIEW_KEYCHAIN=1 HAIL_RELEASE_TARGET=aarch64-apple-darwin scripts/release/build-app.sh /tmp/hail-preview
+scripts/release/sign-app.sh dry-run /tmp/hail-preview/Hail-preview.app
+scripts/release/installers.sh dry-run /tmp/hail-preview/Hail-preview.app /tmp/hail-preview "$(python3 scripts/release/release_tool.py version)"
+scripts/release/verify.sh dry-run /tmp/hail-preview/Hail-preview.app /tmp/hail-preview/*-preview.dmg /tmp/hail-preview/*-preview.pkg
+```
+
+The results are `Hail-preview.app`, `Hail_<version>_universal-preview.dmg` and `Hail_<version>_universal-preview.pkg`; both installers hold `Hail-preview.app`, so it sits next to a released `Hail.app` in `/Applications`. `verify.sh` prints that the build is a preview.
+
+The marker. The feature compiles the bytes `dev.globalart.hail.build=preview-keychain` into the executable; no other build contains them. `release_tool.py build-kind <app>` prints `preview` when any file of the bundle holds them and `release` otherwise, and fails on a bundle without an executable. The name of a file is never trusted. `build-app.sh` deletes a bundle whose kind is not the one it was asked for (a preview build without the marker, or a release build with it); `sign-app.sh release`, `notarize.sh` for an app, `installers.sh release`, `verify.sh release` and `updater.sh` stop on a preview build before they sign, submit or write anything (`release_tool.py refuse-preview`), and `release_tool.py check` fails if one of these refusals is removed. To look at an installed app:
+
+```sh
+python3 scripts/release/release_tool.py build-kind /Applications/Hail-preview.app
+LC_ALL=C grep -a -c dev.globalart.hail.build=preview-keychain /Applications/Hail-preview.app/Contents/MacOS/hail-desktop
+```
+
+Checks by hand (owner; this session had no login keychain and no window server, so they have not been run):
+
+1. Build and install as above, open Hail-preview from Finder: the blue info banner "Development keychain in use" is shown, not the warning "Hail can't keep your sign-in on this Mac".
+2. Sign in. When macOS asks whether `hail-desktop` may use the keychain, enter the login password and click **Always Allow**.
+3. Quit with Cmd+Q (closing the window keeps the app running), open it again: the session is still there and no sign-in screen appears.
+4. `security find-generic-password -s dev.globalart.hail.dev` lists an item (without `-g` or `-w` it does not print the secret).
+5. Build again, install, open: macOS asks once more; **Always Allow**, and the session is still there.
+
+Going back to the in-memory store: start the preview from Terminal with `HAIL_SECRET_STORE=memory /Applications/Hail-preview.app/Contents/MacOS/hail-desktop`, or install a build made without `HAIL_PREVIEW_KEYCHAIN`. Moving to the release: sign out in the preview, delete `Hail-preview.app`, and remove the leftover items with `security delete-generic-password -s dev.globalart.hail.dev`, repeated until it finds nothing.
