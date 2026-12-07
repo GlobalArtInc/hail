@@ -114,4 +114,36 @@ describe('incoming call window', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('That call or transfer has already ended.');
     expect(screen.getByRole('button', { name: 'Answer' })).toBeEnabled();
   });
+
+  it.each([
+    ['before the list empties', true],
+    ['after the list emptied', false],
+  ])(
+    'drops a refusal that came %s so the next call opens without it',
+    async (_name, errorFirst) => {
+      const user = userEvent.setup();
+      const backend = openWindow([FIRST]);
+      await user.click(screen.getByRole('button', { name: 'Decline' }));
+      const refusal = { error: { code: 'command-failed', detail: 'not_found' } } as const;
+      backend.show(errorFirst ? refusal : { incoming: [] });
+      backend.show(errorFirst ? { incoming: [] } : refusal);
+      expect(backend.call('dismissError')).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps a refusal while a call is still listed', async () => {
+    const user = userEvent.setup();
+    const backend = openWindow([FIRST, SECOND]);
+    await user.click(
+      within(screen.getByRole('alertdialog', { name: '201' })).getByRole('button', {
+        name: 'Decline',
+      }),
+    );
+    backend.show({
+      incoming: [SECOND],
+      error: { code: 'command-failed', detail: 'not_found' },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('That call or transfer has already ended.');
+    expect(backend.call('dismissError')).not.toHaveBeenCalled();
+  });
 });
