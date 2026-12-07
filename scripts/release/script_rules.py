@@ -87,6 +87,7 @@ REQUIRED = {
     "sign-mas.sh": (
         None,
         (
+            f'{REFUSE_PREVIEW} "$app"',
             "trap cleanup EXIT",
             '  curl -fsSL --proto \'=https\' --tlsv1.2 --retry 3 -o "$certificate" "$url"',
             '  printf \'%s  %s\\n\' "${entry##* }" "$certificate" | shasum -a 256 -c -',
@@ -104,6 +105,7 @@ REQUIRED = {
     "verify-mas.sh": (
         None,
         (
+            f'{REFUSE_PREVIEW} "$app"',
             'codesign --verify --deep --strict --verbose=2 "$app"',
             'lipo -archs "$main" > "$work/archs.txt"',
             'python3 "$here/release_tool.py" mas-verify "$work" "$app" --team-id "$APPLE_TEAM_ID" --version "$version" --build "$build"',
