@@ -338,10 +338,11 @@ Implementation notes (C16):
   was first established; end: the client clock) through the queue that also runs manual requests and
   sign-out, so a record queued before a sign-out is wiped by it. A provisioned call is dropped when, at its
   end, the session it started in is no longer the signed-in session (signing out, signed out, revoked,
-  another session). A second end of the same call records nothing.
-- Open: a session the server revokes is wiped inside `hail_core::provisioning` before the client sees
-  `Revoked`, so a record queued in that window can still land after the wipe. Closing it needs a signal or a
-  guarded record from the core.
+  another session) or is ending (`Provisioning::is_ending`: the server ended it and the wipe runs). A second
+  end of the same call records nothing.
+- A session the server revokes is wiped inside `hail_core::provisioning` before the client sees `Revoked`. When
+  the client sees it, the same queue purges the history of that issuer once more after forgetting the session,
+  so a record queued before the revocation, which may land after the wipe, is removed.
 - The incoming window's list is derived by the bridge from `calls` in phase `incoming` that are not ending:
   `callId`, `name` (display name), `number` (peer), `accountLabel` (label of the call's account) and `waiting`
   (another call exists, as in CALL-MODEL.md). Answer and decline from that window are still checked against

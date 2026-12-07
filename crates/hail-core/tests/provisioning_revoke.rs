@@ -125,6 +125,7 @@ async fn signing_out_wipes_and_ends_the_session() {
 
 async fn revoked_while_the_sign_out_is_held() -> Lab {
     let lab = provisioned().await;
+    assert!(!lab.provisioning().is_ending());
     let fake = &lab.server.fake;
     fake.revoke_hold.store(true, Ordering::SeqCst);
     lab.server.push(Push::Event(json!({
@@ -170,6 +171,14 @@ async fn the_wiped_lines_leave_the_snapshot_before_the_sign_out_ends() {
     let lab = revoked_while_the_sign_out_is_held().await;
     lab.settled("the wiped lines", |snapshot| snapshot.accounts.is_empty())
         .await;
+    assert!(!matches!(lab.status(), ProvisioningStatus::Revoked { .. }));
+    release_the_sign_out(&lab);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoked_session_is_ending_before_its_status_turns_revoked() {
+    let lab = revoked_while_the_sign_out_is_held().await;
+    assert!(lab.provisioning().is_ending());
     assert!(!matches!(lab.status(), ProvisioningStatus::Revoked { .. }));
     release_the_sign_out(&lab);
 }

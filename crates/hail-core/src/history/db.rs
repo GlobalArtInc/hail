@@ -184,3 +184,7 @@ pub(crate) fn delete(conn: &Connection, id: HistoryId) -> Result<bool, rusqlite:
 pub(crate) fn clear(conn: &Connection) -> Result<usize, rusqlite::Error> {
     conn.execute("DELETE FROM call_history", [])
 }
+
+pub(crate) fn purge_issuer(conn: &Connection, issuer: &str) -> Result<usize, rusqlite::Error> {
+    conn.execute("DELETE FROM call_history WHERE issuer = ?1", [issuer])
+}

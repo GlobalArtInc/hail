@@ -17,7 +17,7 @@ use super::signin_tests::{Fake, finished_sign_in, serve};
 use super::tests::{Harness, WAIT};
 use crate::error::ErrorCode;
 
-fn ended_calls() -> Vec<CallRecord> {
+pub(super) fn ended_calls() -> Vec<CallRecord> {
     let mut model = CallModel::new(Config::default());
     let mut records = Vec::new();
     for pair in [[1, 2], [3, 4]] {
@@ -56,7 +56,7 @@ fn ended_pair(model: &mut CallModel, pair: [u64; 2]) -> Vec<CallRecord> {
     records
 }
 
-fn meta(owner: Owner) -> CallMeta {
+pub(super) fn meta(owner: Owner) -> CallMeta {
     CallMeta {
         account_id: "first".to_owned(),
         owner,
@@ -69,7 +69,7 @@ fn meta(owner: Owner) -> CallMeta {
     }
 }
 
-async fn queued_work_done(harness: &mut Harness) {
+pub(super) async fn queued_work_done(harness: &mut Harness) {
     let (reply, answer) = oneshot::channel();
     harness.actor.spawn_bound(reply, async { Ok(Value::Null) });
     assert_eq!(harness.drive(answer).await, Ok(Value::Null));
@@ -129,7 +129,7 @@ async fn the_record_of_a_call_whose_session_has_ended_is_dropped() {
     harness.stop().await;
 }
 
-async fn revoked_by_the_server(harness: &Harness, fake: &Fake) {
+pub(super) async fn revoked_by_the_server(harness: &Harness, fake: &Fake) {
     fake.ended.store(true, Ordering::SeqCst);
     let provisioning = Arc::clone(harness.actor.provisioning.as_ref().unwrap());
     let _ = provisioning.sync_now().await;

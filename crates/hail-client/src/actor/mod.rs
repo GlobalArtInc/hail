@@ -1,6 +1,8 @@
 mod call_accounts;
 mod call_engine;
 mod call_history;
+#[cfg(test)]
+mod call_history_tests;
 mod call_reconcile;
 mod call_requests;
 mod call_target;

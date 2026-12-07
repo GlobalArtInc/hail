@@ -1,11 +1,35 @@
 use std::sync::{Arc, Weak};
 
 use hail_core::call_model::CallRecord;
-use hail_core::history::{CallTiming, HistoryAccount, NewEntry};
+use hail_core::history::{CallTiming, History, HistoryAccount, NewEntry};
 use hail_core::provisioning::ProvisioningStatus;
+use hail_proto::discovery::Issuer;
 
 use super::calls::Owner;
 use super::{Actor, SessionState, Work};
+
+pub(super) fn still_running(ending: bool, status: &ProvisioningStatus) -> bool {
+    !ending
+        && !matches!(
+            status,
+            ProvisioningStatus::Revoked { .. } | ProvisioningStatus::SignedOut { .. }
+        )
+}
+
+pub(super) async fn purge_after_wipe(history: &History, issuer: &Issuer) {
+    match history.purge_issuer(issuer.as_str()).await {
+        Ok(0) => {}
+        Ok(removed) => {
+            tracing::info!(
+                removed,
+                "history recorded during the wipe of a session removed"
+            );
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the history of a wiped session could not be purged");
+        }
+    }
+}
 
 impl Actor {
     fn history_account(&mut self, owner: &Owner) -> Option<HistoryAccount> {
@@ -27,10 +51,9 @@ impl Actor {
                     ) => {
                         current == issuer
                             && Weak::ptr_eq(session, &Arc::downgrade(provisioning))
-                            && !matches!(
-                                provisioning.snapshot().status,
-                                ProvisioningStatus::Revoked { .. }
-                                    | ProvisioningStatus::SignedOut { .. }
+                            && still_running(
+                                provisioning.is_ending(),
+                                &provisioning.snapshot().status,
                             )
                     }
                     _ => false,
