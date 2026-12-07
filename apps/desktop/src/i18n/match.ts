@@ -4,9 +4,6 @@ import { SUPPORTED_LOCALES } from './catalogs';
 const SIMPLIFIED_CHINESE_REGIONS: readonly string[] = ['cn', 'sg'];
 
 function chineseLocale(rest: readonly string[]): Locale | null {
-  if (rest.includes('hant')) {
-    return null;
-  }
   const [first] = rest;
   if (first === undefined || rest.includes('hans') || SIMPLIFIED_CHINESE_REGIONS.includes(first)) {
     return 'zh-CN';
