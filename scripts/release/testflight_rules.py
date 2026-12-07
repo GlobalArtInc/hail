@@ -38,6 +38,12 @@ DECIDE_CONDITIONS = (
 UPLOAD_CHOICE = "${{ github.event_name == 'workflow_run' || inputs.upload }}"
 RUN_NUMBER = "${{ github.run_number }}"
 BUILD_MARKERS = ("pnpm install", "build-mas.sh", "cargo ", "brew ")
+PINNED_ACTIONS = re.compile(
+    r"(?:actions/checkout|actions/setup-node|actions/upload-artifact|pnpm/action-setup)@[0-9a-f]{40}"
+)
+UPLOAD_SWITCH = 'if [ "$UPLOAD" = true ]; then'
+UPLOAD_CALL = 'scripts/release/upload-testflight.sh "$pkg" '
+DRY_RUN_CALL = 'scripts/release/upload-testflight.sh --dry-run "$pkg" '
 FORBIDDEN_TEXT = ("pull_request", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG", "~/.private_keys", "$HOME")
 
 
@@ -105,8 +111,8 @@ def _job_problems(name, job) -> list[str]:
         found.append(f"{NAME}: {name} has secrets in the job env")
     for step in _steps(job):
         uses = step.get("uses")
-        if uses is not None and not workflow_rules.ALLOWED_ACTIONS.fullmatch(str(uses)):
-            found.append(f"{NAME}: {name} uses {uses}, not a reviewed action pinned to vX.Y.Z")
+        if uses is not None and not PINNED_ACTIONS.fullmatch(str(uses)):
+            found.append(f"{NAME}: {name} uses {uses}, not a reviewed action pinned to a commit SHA")
         if str(uses).startswith("actions/checkout@") and (step.get("with") or {}).get("persist-credentials") is not False:
             found.append(f"{NAME}: {name} checks out with persist-credentials: false")
         if uses is not None and _step_secrets(step):
@@ -182,6 +188,8 @@ def _testflight_problems(job) -> list[str]:
         found.append(f"{NAME}: the job calls the scripts in this order: {' '.join(SCRIPT_ORDER)}")
     if upload and (steps[upload[0]].get("env") or {}).get("UPLOAD") != UPLOAD_CHOICE:
         found.append(f"{NAME}: every run from ci uploads, a manual run follows its upload input")
+    if upload:
+        found.extend(_upload_branch_problems(runs[upload[0]]))
     numbering = [step for step in steps if 'build-number "$RUN_NUMBER"' in step.get("run", "")]
     if len(numbering) != 1 or (numbering[0].get("env") or {}).get("RUN_NUMBER") != RUN_NUMBER:
         found.append(f"{NAME}: the build number grows with github.run_number")
@@ -195,6 +203,30 @@ def _testflight_problems(job) -> list[str]:
         if settings.get("path") != "${{ runner.temp }}/logs/" or settings.get("retention-days") != 7:
             found.append(f"{NAME}: only the logs are kept, for seven days")
     return found
+
+
+def _upload_branch_problems(run: str) -> list[str]:
+    lines = [line.strip() for line in run.splitlines() if line.strip()]
+    message = (
+        f"{NAME}: the upload step calls upload-testflight.sh once without flags when UPLOAD is true"
+        " and once with --dry-run otherwise, and never sets UPLOAD"
+    )
+    if UPLOAD_SWITCH not in lines or re.search(r"\bUPLOAD=", run):
+        return [message]
+    start = lines.index(UPLOAD_SWITCH)
+    branches = lines[start : start + 5]
+    calls = [line for line in lines if "upload-testflight.sh" in line]
+    if (
+        len(branches) != 5
+        or branches[2] != "else"
+        or branches[4] != "fi"
+        or not branches[1].startswith(UPLOAD_CALL)
+        or "--dry-run" in branches[1]
+        or not branches[3].startswith(DRY_RUN_CALL)
+        or calls != [branches[1], branches[3]]
+    ):
+        return [message]
+    return []
 
 
 def _script_problems(scripts: dict[str, str]) -> list[str]:

@@ -90,6 +90,8 @@ def plan(sha: str, event: str, repo: str, current_run: int, runner: Runner = _ru
     if base is None:
         return True, "no earlier upload from main was found"
     if not _is_ancestor(runner, base, sha):
+        if _is_ancestor(runner, sha, base):
+            return False, f"the last upload {base} already holds {sha}"
         return True, f"the last upload {base} is not an ancestor of {sha}"
     changed = _checked(runner, ["git", "diff", "--name-only", base, sha]).splitlines()
     if touches_app(changed):
