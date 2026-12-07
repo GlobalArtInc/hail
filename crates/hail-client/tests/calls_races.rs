@@ -67,6 +67,32 @@ async fn a_call_commanded_after_the_skip_is_left_out_of_the_reconcile() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pending_hold_or_resume_takes_the_engine_state_once_it_is_done() {
+    let mut phone = Phone::start().await;
+    let id = talking(&mut phone).await;
+    assert_eq!(phone.on("call_hold", &id).await, Ok(json!(null)));
+    let mut seen = phone.view(101, ViewPhase::Established, PEER);
+    phone.skip(vec![seen.clone()], vec![]).await;
+    let state = phone.settle().await;
+    assert_eq!(call(&state, &id).unwrap().media, CallMediaWire::HoldPending);
+    seen.local_hold = true;
+    phone.skip(vec![seen.clone()], vec![]).await;
+    let state = phone.settle().await;
+    assert_eq!(call(&state, &id).unwrap().media, CallMediaWire::Held);
+    assert_eq!(phone.on("call_resume", &id).await, Ok(json!(null)));
+    phone.skip(vec![seen.clone()], vec![]).await;
+    let state = phone.settle().await;
+    assert_eq!(
+        call(&state, &id).unwrap().media,
+        CallMediaWire::ResumePending
+    );
+    seen.local_hold = false;
+    phone.skip(vec![seen], vec![]).await;
+    let state = phone.settle().await;
+    assert_eq!(call(&state, &id).unwrap().media, CallMediaWire::Live);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_snapshot_adds_and_withdraws_transfer_requests() {
     let mut phone = Phone::start().await;
     let id = talking(&mut phone).await;

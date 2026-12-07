@@ -10,11 +10,13 @@ const LOST_REASON: &str = "lost";
 fn settled(call: &Call, seen: &CallView) -> Option<EngineCallState> {
     match seen.phase {
         ViewPhase::Established => {
-            if !matches!(call.media(), Media::Live | Media::Held) {
-                return None;
-            }
+            let held = match call.media() {
+                Media::Live | Media::HoldPending => false,
+                Media::Held | Media::ResumePending => true,
+                _ => return None,
+            };
             let same = call.phase() == Phase::Established
-                && (call.media() == Media::Held) == seen.local_hold
+                && held == seen.local_hold
                 && call.remote_hold() == seen.remote_hold;
             if same {
                 return None;
