@@ -309,7 +309,11 @@ Implementation notes (D2-screens):
   second in the webview, and a `busy` that outlasts it keeps the controls off.
 - `busy` and `refused` answers to a command never open the error banner; every other code does, as its code.
   A secret or code field is cleared when its answer is sent; text and choice values stay, so a wrong password
-  keeps the user name.
+  keeps the user name. The typed values belong to one form, keyed by `stepId`, the field names and kinds, and
+  the option values; a new step or new options start empty. When the controls turn back on, the keyboard
+  returns to the field the server marked wrong, or else to the first field.
+- The shell shows the sign-in screens while the session needs a sign-in or `signIn.step` is `provisioning`,
+  whatever the route, except the settings and diagnostics routes.
 - A `choice` field is drawn as radios up to four options and as a select above, from `options`, with `required`
   as `aria-required`. The answer carries only fields the user filled in.
 - `secretStore.kind` `ephemeral` and `login-keychain` show a banner on the sign-in screens and in the main
