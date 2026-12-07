@@ -307,14 +307,14 @@ export class MockBackend implements HailBackend {
       return;
     }
     const id = this.nextId('call');
-    const call = makeCall(id, target, accountId, { phase: 'ringing' });
+    const call = makeCall(id, target, accountId, { phase: 'ringing', signalling: 'ringing' });
     this.commit({
       calls: [...this.holdTalking(null), call],
       focusedCallId: id,
     });
     this.schedule(() => {
       this.updateCall(id, (entry) =>
-        entry.phase === 'ringing' ? { ...entry, phase: 'talking' } : entry,
+        entry.phase === 'ringing' ? { ...entry, phase: 'talking', signalling: null } : entry,
       );
     }, RING_MS);
   }

@@ -17,6 +17,8 @@
   "devtools.scenario.audio-denied": "Microphone denied",
   "devtools.scenario.audio-granted": "Microphone allowed",
   "devtools.scenario.call": "One call",
+  "devtools.scenario.call-calling": "Outgoing, calling",
+  "devtools.scenario.call-early-media": "Outgoing, early media",
   "devtools.scenario.call-insecure": "Not encrypted",
   "devtools.scenario.call-reconnecting": "Reconnecting",
   "devtools.scenario.call-ringing": "Outgoing ringing",

@@ -94,6 +94,18 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 `newMissedCount` (first history page against `seenUntilMs`), the last command error. Mock-only sign-in steps
 (`locked`, `change`, `otp`) are a `challenge` step with an error or an `otp` field.
 
+### Call sounds
+
+- The webview plays key tones (DTMF pairs, 120 ms) and a local ringback with WebAudio and no audio files. The
+  wire `phase` of an outgoing call reaches the UI as `Call.signalling`: `calling`, `ringing` (`ringing` on the
+  wire) or `early-media` (`early_media`), and `null` for incoming and established calls.
+- Ringback plays while an outgoing call is `ringing`, no call is `early-media` and no call is being talked on;
+  it stops at once on `early-media`, answer, hang-up and unmount. The incoming-call window plays nothing.
+- WebAudio plays on the system default output: the Hail output device setting does not apply to these sounds.
+  The exact device and the incoming-call melody are done in the core later.
+- The three switches (key tones, ringback, ringback region) are webview preferences in `localStorage`, like the
+  language and the theme; they are not in `WireState`.
+
 ## 4. Stream messages, order, resync
 
 ```

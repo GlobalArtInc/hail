@@ -244,4 +244,32 @@ describe('call state mapping', () => {
     );
     expect(view.calls[0]).toMatchObject({ phase: 'ringing', elapsedSeconds: 0 });
   });
+
+  it.each([
+    ['calling', 'calling'],
+    ['ringing', 'ringing'],
+    ['early_media', 'early-media'],
+    ['established', null],
+  ] as const)('maps the outgoing wire stage %s to the signalling %s', (stage, expected) => {
+    const view = viewed(
+      new CallMirror(),
+      base(),
+      [wireCall('1', { phase: stage, answeredAtMs: stage === 'established' ? START : null })],
+      START,
+    );
+    expect(view.calls[0]?.signalling).toBe(expected);
+  });
+
+  it('has no signalling stage for an incoming call that is being answered', () => {
+    const view = viewed(
+      new CallMirror(),
+      base(),
+      [
+        wireCall('1', { direction: 'incoming', phase: 'answering', answeredAtMs: null }),
+        wireCall('2', { direction: 'incoming', phase: 'ringing', answeredAtMs: null }),
+      ],
+      START,
+    );
+    expect(view.calls.map((call) => call.signalling)).toEqual([null, null]);
+  });
 });

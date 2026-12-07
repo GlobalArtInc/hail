@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useKeyTone } from '../../audio/react';
 import { useActions } from '../../backend/react';
 import type { Call } from '../../backend/types';
 import { Button, KeypadKey } from '../../design';
@@ -21,6 +22,7 @@ export function dtmfAllowed(call: Call): boolean {
 export function DtmfPad({ call, suspended, onHide }: DtmfPadProps) {
   const t = useT();
   const actions = useActions();
+  const playKeyTone = useKeyTone();
   const allowed = dtmfAllowed(call);
   const callId = call.id;
 
@@ -33,6 +35,7 @@ export function DtmfPad({ call, suspended, onHide }: DtmfPadProps) {
       const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
       const modified = event.metaKey || event.ctrlKey || event.altKey;
       if (!event.repeat && !typing && !modified && DTMF_PATTERN.test(event.key)) {
+        playKeyTone(event.key);
         actions.sendDtmf(callId, event.key);
       }
     };
@@ -40,7 +43,7 @@ export function DtmfPad({ call, suspended, onHide }: DtmfPadProps) {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [suspended, allowed, callId, actions]);
+  }, [suspended, allowed, callId, actions, playKeyTone]);
 
   return (
     <div className="dtmf">
@@ -55,6 +58,7 @@ export function DtmfPad({ call, suspended, onHide }: DtmfPadProps) {
             letters={key.letters}
             disabled={!allowed}
             onPress={(digit) => {
+              playKeyTone(digit);
               actions.sendDtmf(callId, digit);
             }}
           />

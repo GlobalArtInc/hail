@@ -17,3 +17,9 @@ export const KEYPAD_KEYS: readonly KeySpec[] = [
   { digit: '0', letters: '+' },
   { digit: '#', letters: '' },
 ];
+
+const DIAL_KEY = /^[0-9*#]$/;
+
+export function isDialKey(key: string): boolean {
+  return DIAL_KEY.test(key);
+}

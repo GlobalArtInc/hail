@@ -290,6 +290,7 @@ export function makeCall(
     accountId,
     direction: 'outgoing',
     phase: 'talking',
+    signalling: null,
     holdPending: false,
     remoteHold: false,
     ending: false,

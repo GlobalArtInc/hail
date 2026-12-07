@@ -21,6 +21,7 @@ import { AccountsTab } from './screens/settings/AccountsTab';
 import { AudioTab } from './screens/settings/AudioTab';
 import { LanguageTab } from './screens/settings/LanguageTab';
 import { SignInScreen } from './screens/signin/SignInScreen';
+import { CallSounds } from './shell/CallSounds';
 import { useStagedSections } from './shell/stage';
 import { ThemeProvider } from './theme/ThemeProvider';
 
@@ -148,6 +149,7 @@ function Routes() {
   const showSignIn = route === 'signin' || (signingIn && !OPEN_ROUTES.includes(route));
   return (
     <div className="app">
+      <CallSounds />
       <DialPrefillProvider active={!showSignIn}>
         <Screen route={showSignIn ? 'signin' : route} />
       </DialPrefillProvider>

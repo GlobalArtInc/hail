@@ -53,6 +53,18 @@ describe('calls part of the state', () => {
     ]);
   });
 
+  it.each(['incoming', 'answering', 'calling', 'ringing', 'early_media', 'established'])(
+    'reads the stage %s',
+    (stage) => {
+      const parsed = parseStreamMessage(
+        withFirstCall((call) => {
+          call.phase = stage;
+        }),
+      );
+      expect(parsed?.type === 'slice' && parsed.patch.calls?.[0]?.phase).toBe(stage);
+    },
+  );
+
   it('ignores fields it does not know', () => {
     const parsed = parseStreamMessage(
       withFirstCall((call) => {

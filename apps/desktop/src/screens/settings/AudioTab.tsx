@@ -3,6 +3,7 @@ import { Banner, Button, Checkbox, EmptyState, LevelMeter, Spinner } from '../..
 import { useT } from '../../i18n/react';
 import { AudioDeviceRow } from './AudioDeviceRow';
 import { SettingsFrame } from './SettingsFrame';
+import { SoundsSection } from './SoundsSection';
 import { useUnreleasedControls } from './capabilities';
 
 function AudioContent() {
@@ -143,6 +144,7 @@ export function AudioTab() {
           </Banner>
         ) : null}
         <AudioContent />
+        <SoundsSection />
       </div>
     </SettingsFrame>
   );
