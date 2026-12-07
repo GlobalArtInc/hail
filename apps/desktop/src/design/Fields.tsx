@@ -49,6 +49,7 @@ interface SelectProps {
   readonly options: readonly SelectOption[];
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean | undefined;
+  readonly required?: boolean | undefined;
 }
 
 interface CheckboxProps {
@@ -235,7 +236,7 @@ export function SearchField({ label, compact = false, ...rest }: SearchFieldProp
   );
 }
 
-export function Select({ id, leading, value, options, onChange, disabled }: SelectProps) {
+export function Select({ id, leading, value, options, onChange, disabled, required }: SelectProps) {
   return (
     <span className="popup popup-select">
       {leading}
@@ -243,6 +244,7 @@ export function Select({ id, leading, value, options, onChange, disabled }: Sele
         id={id}
         value={value}
         disabled={disabled}
+        aria-required={required}
         onChange={(event: ChangeEvent<HTMLSelectElement>) => {
           onChange(event.target.value);
         }}

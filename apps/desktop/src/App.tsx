@@ -104,7 +104,7 @@ function Routes() {
   useEffect(() => {
     if (
       route === 'signin' &&
-      snapshot.session !== 'needs-sign-in' &&
+      snapshot.session === 'signed-in' &&
       snapshot.signIn.step === 'address'
     ) {
       navigate('keypad');
@@ -134,8 +134,8 @@ function Routes() {
   if (route === 'incoming') {
     return <IncomingWindow />;
   }
-  const showSignIn =
-    route === 'signin' || (snapshot.session === 'needs-sign-in' && !OPEN_ROUTES.includes(route));
+  const signingIn = snapshot.session === 'needs-sign-in' || snapshot.signIn.step === 'provisioning';
+  const showSignIn = route === 'signin' || (signingIn && !OPEN_ROUTES.includes(route));
   return (
     <div className="app">
       <Screen route={showSignIn ? 'signin' : route} />

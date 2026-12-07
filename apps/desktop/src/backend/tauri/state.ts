@@ -12,6 +12,7 @@ import type {
   SignInFailure,
   SignInState,
   SignInStep,
+  UserProfile,
 } from '../types';
 import { DEFAULT_AUDIO_DEVICE } from '../types';
 import type {
@@ -129,7 +130,7 @@ function signInStep(wire: WireSignIn): SignInStep {
   }
 }
 
-function signIn(wire: WireSignIn, receivedAtMs: number): SignInState {
+function signIn(wire: WireSignIn, receivedAtMs: number, accepted: number): SignInState {
   return {
     step: signInStep(wire),
     address: wire.address,
@@ -141,6 +142,7 @@ function signIn(wire: WireSignIn, receivedAtMs: number): SignInState {
       wire.challenge === null
         ? null
         : {
+            stepId: wire.challenge.stepId,
             intro: wire.challenge.message,
             fields: wire.challenge.fields.map((field) => ({
               name: field.name,
@@ -152,13 +154,17 @@ function signIn(wire: WireSignIn, receivedAtMs: number): SignInState {
           },
     serverMessage: wire.challenge?.error?.message ?? null,
     requiredVersion: wire.requiredVersion,
-    provisioningDone: 0,
-    acceptedAccounts: 0,
+    provisioningDone: accepted > 0 ? 2 : 1,
+    acceptedAccounts: accepted,
     failure: wire.failure === null ? null : FAILURES[wire.failure],
     busy: wire.busy,
     retryAtMs:
       wire.retryAfterSecs === null ? null : receivedAtMs + wire.retryAfterSecs * MS_PER_SECOND,
   };
+}
+
+function profile(server: WireServer): UserProfile {
+  return { name: '', email: '', server: server.domain, organisation: server.name };
 }
 
 function secretStore(wire: WireSecretStore): SecretStoreState {
@@ -180,7 +186,12 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
     devMode: server?.devMode ?? false,
     server: wire.session.reachable ? 'reachable' : 'unreachable',
     accounts: wire.accounts.map((entry) => account(entry, server)),
-    signIn: signIn(wire.signIn, signInAtMs),
+    user: server === null ? null : profile(server),
+    signIn: signIn(
+      wire.signIn,
+      signInAtMs,
+      wire.accounts.filter((entry) => entry.kind === 'provisioned').length,
+    ),
     audio: {
       ...previous.audio,
       available: wire.audio.available,

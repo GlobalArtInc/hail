@@ -143,21 +143,31 @@ describe('TauriBackend sign-in actions', () => {
     expect(JSON.stringify(backend.getSnapshot())).not.toContain(SECRET);
   });
 
-  it('refuses an answer while no step is shown and sends nothing', async () => {
+  it('sends nothing and shows nothing for an answer while no step is shown', async () => {
     const backend = await started(fixture('snapshot-first-run'));
     backend.actions.submitChallenge({ password: SECRET });
     expect(sent()).toEqual([]);
-    expect(backend.getSnapshot().error).toEqual({ code: 'command-failed', detail: 'refused' });
+    expect(backend.getSnapshot().error).toBeNull();
   });
 
-  it('treats only a cancelled request as expected and shows other failures by code', async () => {
+  it('treats cancelled, busy and refused as expected and shows other failures by code', async () => {
     const backend = await started(fixture('snapshot-first-run'));
     backend.actions.chooseSignInMethod('sso');
     await refuse('signin_choose_method', 'cancelled');
     expect(backend.getSnapshot().error).toBeNull();
     backend.actions.submitAddress('alice@example.org');
     await refuse('signin_discover', 'busy');
-    expect(backend.getSnapshot().error).toEqual({ code: 'command-failed', detail: 'busy' });
+    expect(backend.getSnapshot().error).toBeNull();
+    backend.actions.signInBack();
+    await refuse('signin_back', 'refused');
+    expect(backend.getSnapshot().error).toBeNull();
+    backend.actions.signInRestart();
+    await refuse('signin_restart', 'invalid_argument');
+    expect(backend.getSnapshot().error).toEqual({
+      code: 'command-failed',
+      detail: 'invalid_argument',
+    });
+    backend.actions.dismissError();
     backend.actions.signOut();
     await refuse('session_sign_out', new Error(`failed near ${SECRET}`));
     expect(backend.getSnapshot().error).toEqual({ code: 'command-failed', detail: 'failed' });
