@@ -148,6 +148,28 @@ jobs:
         if: steps.packages.outputs.present == 'true'
         run: cargo test -p hail-server --locked --features console-embed --lib --test console_spa --test console_mount --test landing
 
+  notices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: licence generator tests
+        run: python3 -m unittest discover -s scripts/tests
+      - name: licence texts of the server image and the desktop app
+        run: scripts/gen-third-party-licenses.py --check
+      - name: notices of the native components
+        run: scripts/gen-third-party-notices.sh --check
+
   desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 30

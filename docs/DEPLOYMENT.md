@@ -227,26 +227,23 @@ The `.container` files carry the same hardening as the compose file; `scripts/ch
 
 Hail's own code is MIT. Hail modifies none of the components below and links none of them with GPL code of its own.
 
-**Rust dependencies of `hail-server`.** The dependency graph of the Linux build (`cargo tree -p hail-server -e normal --target x86_64-unknown-linux-gnu`, `Cargo.lock` as of this guide) has 215 third-party crates. That is an upper bound for what the image carries: it includes proc macros and their helpers, which run at build time only, and it leaves out the crates of other targets (Windows, WebAssembly, UEFI). `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD. A crate offered under several licences appears under each in this count:
+**Rust dependencies of `hail-server`.** The image carries the Rust crates of the Linux build (`cargo tree -p hail-server -e normal --features console-embed --target x86_64-unknown-linux-gnu` on a Linux host, `Cargo.lock` as locked). The features other workspace members enable do not count, and the crates of other targets (Windows, WebAssembly, UEFI) are left out. The list is an upper bound only in one respect: it includes proc macros and their dependencies, which run at build time only. `cargo deny check` runs in CI with the allow-list in `deny.toml`: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, Unlicense, 0BSD.
 
-| Licence | Crates |
-|---|---|
-| MIT | 189 |
-| Apache-2.0 | 159 |
-| Unicode-3.0 | 21 |
-| ISC | 5 |
-| Zlib | 4 |
-| Unlicense | 2 |
-| BSD-3-Clause | 2 |
-| BSL-1.0 (`ryu`, `whoami`, each also under MIT or Apache-2.0) | 2 |
-
-Regenerate the list, with every crate and its licence, from a checkout:
+**Licence texts.** MIT, BSD and Apache-2.0 require the copyright notice and the licence text to travel with every copy. `THIRD_PARTY_LICENSES_SERVER.md` in the repository root holds them for every Rust crate and npm package of the server image: the licence and notice files of each package, grouped by identical text, each group with the list of packages (name, version, authors) it belongs to. The image carries it, with Hail's own `LICENSE`, as read-only root-owned files (mode 0444) in `/usr/share/doc/hail/`, and the server answers with the same text at `/console/licenses.txt` (plain text, no sign-in needed). Read it from a running installation with:
 
 ```
-cargo tree -p hail-server -e normal --target x86_64-unknown-linux-gnu --prefix none --format '{p} {l}'
+curl --silent http://127.0.0.1:8080/console/licenses.txt
 ```
 
-`cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license` counts the graph for all targets and the development dependencies as well, so its totals are higher; the `r-efi` crate (LGPL-2.1-or-later, also offered under MIT or Apache-2.0) and `wasi` appear only there.
+The image build fails if the file is missing. A crate whose published archive has no licence file takes its text from `third_party/license-texts/`, listed with its upstream source, pinned to a commit, in `third_party/license-fallbacks.tsv`.
+
+Regenerate the file after a change of `Cargo.lock` or `pnpm-lock.yaml`, with the toolchain and `pnpm install --frozen-lockfile` in place:
+
+```
+scripts/gen-third-party-licenses.py
+```
+
+It writes `THIRD_PARTY_LICENSES_SERVER.md` and `THIRD_PARTY_LICENSES_DESKTOP.md` (the desktop app, which is not part of the server image) and is deterministic: no dates, sorted, the same output on every machine. The generator resolves the dependencies of build-time proc macros as if the build host were the target, so a Mac and the Linux CI runner produce the same file. `scripts/gen-third-party-licenses.py --check` regenerates both in memory and fails if a file differs; the CI job `notices` runs it. The CI job `deploy-smoke` checks that the image carries the file as a 0444 file in `/usr/share/doc/hail/`, and the smoke test fetches `/console/licenses.txt`. `cargo deny --manifest-path crates/hail-server/Cargo.toml list --layout license` counts the graph for all targets and the development dependencies as well, so its totals are higher.
 
 **Server image base.** `gcr.io/distroless/cc-debian12:nonroot`, pinned by digest in `Containerfile.server`. Source: https://github.com/GoogleContainerTools/distroless, packages from Debian 12 with sources at https://sources.debian.org/. The image carries these Debian packages, each with its licence text in `/usr/share/doc/<package>/copyright`:
 
@@ -263,22 +260,11 @@ The runtime libraries are dynamically linked system libraries, which is why the 
 
 **PostgreSQL image.** `docker.io/library/postgres:17`, pinned by digest in `compose.yaml` and the Quadlet unit (17.12 on Debian 13 at the time of writing). Hail does not rebuild or redistribute it: your host pulls it from Docker Hub. PostgreSQL is under the PostgreSQL License (a permissive licence similar to MIT/BSD, source https://www.postgresql.org/ftp/source/); the image also holds `gosu` (Apache-2.0, https://github.com/tianon/gosu) and Debian packages, each with its licence in `/usr/share/doc/<package>/copyright`. Image build files: https://github.com/docker-library/postgres.
 
-**Admin console bundle.** The console in `console/dist` is embedded in the `hail-server` binary. Its JavaScript bundle contains these npm packages (`pnpm list --prod --depth Infinity` in `console/`, versions from `pnpm-lock.yaml` as of this guide), all MIT:
-
-| Package | Version | Source |
-|---|---|---|
-| `react` | 19.3.1 | https://github.com/react/react |
-| `react-dom` | 19.3.1 | https://github.com/react/react |
-| `scheduler` | 0.28.0 | https://github.com/react/react |
-| `react-router` | 8.5.3 | https://github.com/remix-run/react-router |
-| `@remix-run/route-pattern` | 0.22.1 | https://github.com/remix-run/remix |
-| `cookie-es` | 3.1.1 | https://github.com/unjs/cookie-es |
-
-`node scripts/check-npm-licenses.mjs` checks the licences of every npm package against the same allow-list as `deny.toml`. The build stage image `docker.io/library/node:24-bookworm-slim`, `pnpm` and the console's development packages (TypeScript, Vite and others) run only while the image is built and are not in it.
+**Admin console bundle.** The console in `console/dist` is embedded in the `hail-server` binary. Its production npm packages (`pnpm licenses list --prod` in `console/`, versions from `pnpm-lock.yaml`) are `react`, `react-dom`, `scheduler`, `react-router`, `@remix-run/route-pattern` and `cookie-es`, all MIT; their licence texts are in `THIRD_PARTY_LICENSES_SERVER.md`. `node scripts/check-npm-licenses.mjs` checks the licences of every npm package against the same allow-list as `deny.toml`. The build stage image `docker.io/library/node:24-bookworm-slim`, `pnpm` and the console's development packages (TypeScript, Vite and others) run only while the image is built and are not in it.
 
 **Tools used by CI only, not shipped.** `podman-compose` (GPL-2.0-only, https://github.com/containers/podman-compose) runs the smoke test; Podman (Apache-2.0) and `jq` (MIT) are installed on the runner.
 
-The native components of the desktop client (`baresip`, `re` and others) are listed in `THIRD_PARTY_NOTICES.md` in the repository root; they are not part of the server image.
+The native components of the desktop client (`baresip`, `re` and others) are listed in `THIRD_PARTY_NOTICES.md` in the repository root, and the Rust crates and npm packages of the desktop app in `THIRD_PARTY_LICENSES_DESKTOP.md`; none of them is part of the server image. `scripts/gen-third-party-notices.sh --check` checks the native list in CI.
 
 ## 11. The smoke test
 

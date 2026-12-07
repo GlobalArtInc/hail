@@ -32,11 +32,20 @@ GUIDE_PHRASES = {
     "2. Requirements": ["only with rootless Podman", "use Quadlet"],
     "4. Install with compose": ["not as root", "keep-id", "podman-restart.service"],
     "9. Install with Quadlet": ["EnvironmentFile=", "%h"],
+    "10. Third-party components": [
+        "THIRD_PARTY_LICENSES_SERVER.md",
+        "/usr/share/doc/hail/",
+        "/console/licenses.txt",
+        "scripts/gen-third-party-licenses.py",
+    ],
 }
 CONSOLE_FEATURE = "--features console-embed"
 CONSOLE_INSTALL = "pnpm install --frozen-lockfile"
 CONSOLE_BUILD = "pnpm --filter @hail/console build"
 CONSOLE_DIST = "COPY --from=console /src/console/dist ./console/dist"
+LICENSES_FILE = "THIRD_PARTY_LICENSES_SERVER.md"
+LICENSES_IN_BUNDLE = f"COPY {LICENSES_FILE} ./console/dist/licenses.txt"
+LICENSES_IN_IMAGE = f"COPY --chown=0:0 --chmod=0444 LICENSE {LICENSES_FILE} /usr/share/doc/hail/"
 PLAIN_REFERENCE = re.compile(r"\$\{[A-Z_]+\}")
 BARE_ASSIGNMENT = re.compile(r"^[A-Z][A-Z0-9_]*=\S*$")
 
@@ -312,6 +321,14 @@ def check_containerfile(path):
         problems.append(f"{path.name}: the build stage must copy the console bundle")
     if not any(line.startswith("RUN cargo build") and CONSOLE_FEATURE in line for line in runs):
         problems.append(f"{path.name}: the server must be built with {CONSOLE_FEATURE}")
+    if lines.count(LICENSES_IN_BUNDLE) != 1 or lines.index(LICENSES_IN_BUNDLE) < lines.index(CONSOLE_DIST):
+        problems.append(f"{path.name}: the build stage must copy the licence texts into the bundle after it: {LICENSES_IN_BUNDLE}")
+    if lines.count(LICENSES_IN_IMAGE) != 1:
+        problems.append(f"{path.name}: the image must carry the licence texts: {LICENSES_IN_IMAGE}")
+    elif lines.index(LICENSES_IN_IMAGE) < max(index for index, line in enumerate(lines) if line.startswith("FROM ")):
+        problems.append(f"{path.name}: the licence texts must be copied into the final stage")
+    if not (ROOT / LICENSES_FILE).is_file():
+        problems.append(f"{LICENSES_FILE} is missing; run scripts/gen-third-party-licenses.py")
     return problems
 
 

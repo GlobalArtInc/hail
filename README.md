@@ -23,4 +23,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Licence texts of third-party components: [THIRD_PARTY_LICENSES_SERVER.md](THIRD_PARTY_LICENSES_SERVER.md) (server image, also at `/console/licenses.txt` and in `/usr/share/doc/hail/`), [THIRD_PARTY_LICENSES_DESKTOP.md](THIRD_PARTY_LICENSES_DESKTOP.md) (desktop app), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (native components).
