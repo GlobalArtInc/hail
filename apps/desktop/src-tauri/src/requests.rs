@@ -77,11 +77,11 @@ routes! {
     audio_select: [MAIN] limits::none;
     diagnostics_set_trace: [MAIN] limits::none;
     diagnostics_export: [MAIN] limits::none;
-    history_page: [MAIN] limits::none;
+    history_page: [MAIN] limits::history_page;
     history_delete: [MAIN] limits::none;
     history_clear: [MAIN] limits::none;
     history_mark_seen: [MAIN] limits::none;
-    directory_search: [MAIN] limits::none;
+    directory_search: [MAIN] limits::directory_search;
 }
 
 pub fn parse(route: &Route, args: &Value) -> Result<Request, ErrorCode> {

@@ -3,6 +3,10 @@ use serde_json::Value;
 
 use crate::error::ErrorCode;
 
+mod lookup;
+
+pub use lookup::{directory_search, history_page};
+
 pub type Check = fn(&Value) -> Result<(), ErrorCode>;
 
 pub const MAX_DEPTH: usize = 3;
