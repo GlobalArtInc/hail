@@ -1132,8 +1132,10 @@ An RFC 9651 Structured Field Dictionary, parsed with a structured-field library,
 - Rust: the `time` crate with its RFC 3339 serde support. `chrono` is not used (RUSTSEC-2026-0543).
 - `ca_pins` (renamed from `ca_pin`; a list so pins can rotate): each item is
   `sha256:<standard base64, padded, of SHA-256 over the DER SubjectPublicKeyInfo>`. A TLS chain is
-  accepted when the host name matches and any certificate in the presented chain matches any pin; with
-  pins set, the OS trust store is not consulted. The MDM server pin (DESIGN §3) uses the same format.
+  accepted when the host name matches and either the chain leads to a presented certificate whose key
+  matches a pin or the leaf itself matches a pin (a pinned CA certificate that merely travels in the
+  chain proves nothing, §6.2); with pins set, the OS trust store is not consulted. The MDM server pin
+  (DESIGN §3) uses the same format.
 - HPKE: suite `x25519-sha256-chacha20poly1305` (RFC 9180 KEM 0x0020, KDF 0x0001, AEAD 0x0003, base
   mode). `hpke_public_key` is the 32-byte raw public key in base64url without padding; `hpke_suite` names
   the suite and has only this value in stages 2 and 3.
