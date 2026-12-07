@@ -169,10 +169,13 @@ pub(crate) fn frame(buffer: &[u8]) -> Frame {
     let Some(length) = parsed.content_length else {
         return Frame::Invalid;
     };
-    let total = end + HEAD_END.len() + length;
-    if total > MAX_RESPONSE_BYTES {
-        Frame::Invalid
-    } else if message.len() < total {
+    let Some(total) = (end + HEAD_END.len())
+        .checked_add(length)
+        .filter(|total| *total <= MAX_RESPONSE_BYTES)
+    else {
+        return Frame::Invalid;
+    };
+    if message.len() < total {
         Frame::Incomplete
     } else {
         Frame::Complete {
@@ -294,6 +297,20 @@ mod tests {
         assert_eq!(matched(&response, &sent, None), Matched::Final(200));
         let unframed = reply(&sent, "SIP/2.0 200 OK", "").replace_last("l: 0\r\n", "");
         assert_eq!(frame(&unframed), Frame::Invalid);
+    }
+
+    #[test]
+    fn a_hostile_content_length_is_invalid_without_overflow() {
+        let sent = Outgoing::new(Method::Options).unwrap();
+        let whole = reply(&sent, "SIP/2.0 200 OK", "");
+        let sized = |length: usize| whole.replace_last("l: 0", &format!("l: {length}"));
+        let hostile = sized(usize::MAX);
+        assert_eq!(frame(&hostile), Frame::Invalid);
+        assert_eq!(datagram(&hostile), Err(Invalid));
+        let limit = MAX_RESPONSE_BYTES - sized(1000).len();
+        assert_eq!(sized(limit).len() + limit, MAX_RESPONSE_BYTES);
+        assert_eq!(frame(&sized(limit)), Frame::Incomplete);
+        assert_eq!(frame(&sized(limit + 1)), Frame::Invalid);
     }
 
     trait ReplaceLast {
