@@ -16,7 +16,7 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tower::ServiceExt;
 
-use crate::admin;
+use crate::admin::{self, SipChecks};
 use crate::api::CredentialsApi;
 use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
@@ -124,7 +124,8 @@ pub fn routers(
         events.clone(),
         !separate,
     )
-    .layer(Extension(secrets));
+    .layer(Extension(secrets))
+    .layer(Extension(Arc::new(SipChecks::system(&config.admin))));
     let metrics = separate
         .then(|| http::app_metrics_router_with(state, tokens.metrics(), credentials.metrics()));
     Routers {

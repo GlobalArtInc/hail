@@ -1,3 +1,4 @@
+mod admin;
 mod audit;
 mod signin;
 
@@ -18,6 +19,7 @@ use tracing::level_filters::LevelFilter;
 use url::Url;
 use zeroize::Zeroizing;
 
+pub use admin::AdminConfig;
 pub use audit::AuditConfig;
 pub use signin::SigninConfig;
 
@@ -99,6 +101,8 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_SIGNIN_KNOWN_NETWORK_TTL_DAYS",
     "HAIL_SIGNIN_KNOWN_NETWORKS_PER_USER",
     "HAIL_AUDIT_RETENTION_DAYS",
+    "HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE",
+    "HAIL_ADMIN_SIP_CHECK_PER_MINUTE",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -171,6 +175,7 @@ pub struct Config {
     pub credentials: CredentialsConfig,
     pub signin: SigninConfig,
     pub audit: AuditConfig,
+    pub admin: AdminConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,6 +351,7 @@ struct RawConfig {
     credentials: RawCredentials,
     signin: signin::RawSignin,
     audit: audit::RawAudit,
+    admin: admin::RawAdmin,
 }
 
 #[derive(Deserialize, Default)]
@@ -535,6 +541,7 @@ impl RawConfig {
             },
             signin: self.signin.overlay(top.signin),
             audit: self.audit.overlay(top.audit),
+            admin: self.admin.overlay(top.admin),
         }
     }
 
@@ -680,6 +687,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
         },
         signin: signin::from_env(env)?,
         audit: audit::from_env(env)?,
+        admin: admin::from_env(env)?,
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
     layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
@@ -1149,6 +1157,7 @@ impl Config {
         let credentials = parse_credentials(&raw.credentials)?;
         let signin = signin::parse(&raw.signin)?;
         let audit = audit::parse(&raw.audit)?;
+        let admin = admin::parse(&raw.admin)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1172,6 +1181,7 @@ impl Config {
             credentials,
             signin,
             audit,
+            admin,
         })
     }
 }

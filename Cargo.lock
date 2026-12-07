@@ -1187,6 +1187,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hail-core",
  "hail-proto",
+ "hail-sipcheck",
  "hyper",
  "hyper-util",
  "include_dir",

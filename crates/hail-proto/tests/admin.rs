@@ -1,5 +1,7 @@
 use hail_proto::admin::{
-    AssignmentVia, CreateUserRequest, GroupRef, PasswordSpec, UpdateUserRequest,
+    AssignmentVia, CreateUserRequest, GroupRef, PasswordSpec, SipCheckAdvice, SipCheckAdviceCode,
+    SipCheckTransport, SipProbe, SipProbeClass, SipProbeOutcome, SipServerCheckRequest,
+    UpdateUserRequest,
 };
 use hail_proto::problem::{FieldError, FieldErrorCode, Problem};
 use serde_json::json;
@@ -68,4 +70,41 @@ fn the_wire_shapes_match_the_console_contract() {
         json!([{"field": "email", "code": "too_long"}])
     );
     assert_eq!(serde_json::from_value::<Problem>(value).unwrap(), problem);
+}
+
+#[test]
+fn sip_checks_speak_in_codes_only() {
+    let request = json!({
+        "domain": "pbx.example",
+        "port": null,
+        "transport": "auto",
+        "srtp": "required",
+        "allow_self_signed": false,
+        "ca_pins": [],
+    });
+    assert!(serde_json::from_value::<SipServerCheckRequest>(request.clone()).is_ok());
+    let mut extra = request;
+    extra["registrar"] = json!("sip.example");
+    assert!(serde_json::from_value::<SipServerCheckRequest>(extra).is_err());
+    let advice = SipCheckAdvice {
+        code: SipCheckAdviceCode::EffectiveTransportRejected,
+        transports: vec![SipCheckTransport::Udp],
+    };
+    assert_eq!(
+        serde_json::to_value(&advice).unwrap(),
+        json!({"code": "effective_transport_rejected", "transports": ["udp"]})
+    );
+    let probe = SipProbe {
+        outcome: SipProbeOutcome::BlockedByGuard,
+        status: None,
+        class: None,
+    };
+    assert_eq!(
+        serde_json::to_value(probe).unwrap(),
+        json!({"outcome": "blocked_by_guard", "status": null, "class": null})
+    );
+    assert_eq!(
+        serde_json::to_value(SipProbeClass::OpenRegistrar).unwrap(),
+        json!("open_registrar")
+    );
 }
