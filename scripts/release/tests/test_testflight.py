@@ -118,6 +118,15 @@ class TestflightWorkflowTest(unittest.TestCase):
         self.assert_caught(replaced("pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115", "pnpm/action-setup@v6.1.1"))
         self.assert_caught(replaced("retention-days: 7", "retention-days: 90"))
 
+    def test_the_build_cache_is_pinned_saved_only_on_main_and_keyed_without_secrets(self):
+        cache = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        save_if = "          save-if: ${{ github.ref == 'refs/heads/main' }}\n"
+        self.assert_caught(replaced(cache, "Swatinem/rust-cache@v2.9.3"))
+        self.assert_caught(replaced(save_if, "          save-if: true\n"))
+        self.assert_caught(replaced(save_if, ""))
+        self.assert_caught(replaced(save_if, save_if + "          key: ${{ secrets.MAS_CERT_PASSWORD }}\n"))
+        self.assert_caught(replaced("          shared-key: testflight-mas\n", ""))
+
 
 def completed(stdout="", code=0):
     return subprocess.CompletedProcess([], code, stdout=stdout, stderr="")

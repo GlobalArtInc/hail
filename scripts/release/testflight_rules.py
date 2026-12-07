@@ -45,8 +45,14 @@ NUMBERING_ENV = {
 NUMBERING_CALL = 'build-number "$RUN_NUMBER" "${OFFSET_INPUT:-$OFFSET_VARIABLE}"'
 BUILD_MARKERS = ("pnpm install", "build-mas.sh", "cargo ", "brew ")
 PINNED_ACTIONS = re.compile(
-    r"(?:actions/checkout|actions/setup-node|actions/upload-artifact|pnpm/action-setup)@[0-9a-f]{40}"
+    r"(?:actions/checkout|actions/setup-node|actions/upload-artifact|pnpm/action-setup|Swatinem/rust-cache)@[0-9a-f]{40}"
 )
+RUST_CACHE = "Swatinem/rust-cache@"
+RUST_CACHE_SETTINGS = {
+    "workspaces": "apps/desktop/src-tauri",
+    "shared-key": "testflight-mas",
+    "save-if": "${{ github.ref == 'refs/heads/main' }}",
+}
 UPLOAD_SWITCH = 'if [ "$UPLOAD" = true ]; then'
 UPLOAD_CALL = 'scripts/release/upload-testflight.sh "$pkg" '
 DRY_RUN_CALL = 'scripts/release/upload-testflight.sh --dry-run "$pkg" '
@@ -184,6 +190,14 @@ def _testflight_problems(job) -> list[str]:
     for index, run in enumerate(runs):
         if any(marker in run for marker in BUILD_MARKERS) and index in secret_steps:
             found.append(f"{NAME}: a build step must not see secrets")
+    caches = [index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith(RUST_CACHE)]
+    if len(caches) > 1 or any(steps[index].get("with") != RUST_CACHE_SETTINGS for index in caches):
+        found.append(
+            f"{NAME}: the build cache is one rust-cache step for apps/desktop/src-tauri under its own key"
+            " that saves only on main"
+        )
+    if caches and (not build or caches[0] > build[0]):
+        found.append(f"{NAME}: the build cache is restored before the build")
     cleanup = [index for index, run in enumerate(runs) if "mas-cleanup.sh" in run]
     if len(cleanup) != 1 or _normal(steps[cleanup[0]].get("if")) != "always()":
         found.append(f"{NAME}: the signing material is removed in an always() step")
