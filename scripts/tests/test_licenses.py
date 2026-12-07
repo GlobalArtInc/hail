@@ -1,5 +1,6 @@
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,21 @@ class CrateGraphTest(unittest.TestCase):
                 names = crate_names(platform)
                 self.assertIn(present, names)
                 self.assertNotIn(absent, names)
+
+
+class FallbackSourceTest(unittest.TestCase):
+    def load(self, source):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fallbacks.tsv"
+            path.write_text(f"name\tfile\tsource\nexample\texample-LICENSE\t{source}\n")
+            return GEN.load_fallbacks(path)
+
+    def test_source_at_a_commit_is_accepted(self):
+        self.assertIn("example", self.load("https://github.com/o/r/blob/" + "0123456789abcdef" * 2 + "01234567/LICENSE"))
+
+    def test_source_on_a_branch_is_refused(self):
+        with self.assertRaises(GEN.Failure):
+            self.load("https://github.com/o/r/blob/main/LICENSE")
 
 
 if __name__ == "__main__":

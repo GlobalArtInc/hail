@@ -16,6 +16,7 @@ FALLBACKS = ROOT / "third_party" / "license-fallbacks.tsv"
 TEXT_FILE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|UNLICENSE|COPYRIGHT)", re.IGNORECASE)
 SKIPPED_SUFFIXES = (".rs", ".toml", ".json", ".yml", ".yaml", ".sh", ".py")
 FENCE_RUN = re.compile(r"~{4,}")
+PINNED_SOURCE = re.compile(r"^https://\S+/[0-9a-f]{40}/\S+$")
 
 PROFILES = {
     "server": {
@@ -111,6 +112,8 @@ def load_fallbacks(path=FALLBACKS):
             continue
         if len(fields) != 3 or not all(fields):
             raise Failure(f"{path.name}: line {number} needs name, file and source")
+        if not PINNED_SOURCE.match(fields[2]):
+            raise Failure(f"{path.name}: line {number} must name its source at a commit, not a branch: {fields[2]}")
         table.setdefault(fields[0], []).append(ROOT / "third_party" / "license-texts" / fields[1])
     return table
 
