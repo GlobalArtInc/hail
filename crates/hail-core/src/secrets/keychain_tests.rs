@@ -235,7 +235,7 @@ fn bytes_that_are_not_utf8_are_an_error_and_not_a_lossy_secret() {
 }
 
 #[test]
-#[ignore = "locking a file keychain blocks without a desktop session, as on a hosted CI runner"]
+#[ignore = "locking a file keychain blocks without a desktop session, as on a hosted CI runner; on a Mac with a screen run: cargo test -p hail-core --lib -- --ignored a_locked_keychain_is_reported_as_locked"]
 fn a_locked_keychain_is_reported_as_locked() {
     let keychain = TempKeychain::new();
     let store = keychain.store();

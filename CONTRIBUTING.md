@@ -114,6 +114,11 @@ Ignored tests in `hail-core`:
   `HAIL_TEST_LOGIN_KEYCHAIN=1 cargo test -p hail-core --lib -- --ignored the_login_keychain_keeps_the_contract`.
   Afterwards `security find-generic-password -s dev.globalart.hail.test` finds nothing.
 
+- macOS, locked keychain: needs a desktop session, because locking a file keychain blocks on a runner
+  without a screen. The test makes its own temporary keychain and touches neither the login keychain
+  nor the data protection keychain. Run
+  `cargo test -p hail-core --lib -- --ignored a_locked_keychain_is_reported_as_locked`.
+
 End-to-end checks once the sign-in screens (D2), `hail-cli` (C12) and packaging (D8) use the store:
 
 1. `pnpm tauri dev` with no settings: sign-in works, the `Ephemeral` banner shows, after a restart the
