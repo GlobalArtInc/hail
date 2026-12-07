@@ -1,56 +1,70 @@
 import { useActions, useSnapshot } from '../../backend/react';
-import type { AudioDevice } from '../../backend/types';
-import { Banner, Button, Checkbox, LevelMeter, Select } from '../../design';
+import { Banner, Button, Checkbox, EmptyState, LevelMeter, Spinner } from '../../design';
 import { useT } from '../../i18n/react';
+import { AudioDeviceRow } from './AudioDeviceRow';
 import { SettingsFrame } from './SettingsFrame';
+import { useUnreleasedControls } from './capabilities';
 
-function options(devices: readonly AudioDevice[]) {
-  return devices.map((device) => ({ value: device.id, label: device.name }));
-}
-
-export function AudioTab() {
+function AudioContent() {
   const t = useT();
   const snapshot = useSnapshot();
   const actions = useActions();
+  const unreleased = useUnreleasedControls();
   const { audio } = snapshot;
   const denied = audio.permission === 'denied';
+  const unavailable = !audio.available;
+  if (snapshot.core.status === 'failed') {
+    return (
+      <EmptyState
+        error
+        icon="circle-alert"
+        title={t('app.audio.core_failed.title')}
+        body={t('app.audio.core_failed.body')}
+      />
+    );
+  }
+  if (snapshot.core.status !== 'running') {
+    return (
+      <p className="row center" role="status">
+        <Spinner />
+        <span>{t('app.audio.loading')}</span>
+      </p>
+    );
+  }
   return (
-    <SettingsFrame route="settings-audio">
-      <div className="prefs-detail prefs-wide">
-        {denied ? (
-          <Banner
-            tone="danger"
-            icon="mic-off"
-            role="alert"
-            title={t('app.audio.denied.title')}
-            actions={<Button size="sm">{t('app.audio.denied.open')}</Button>}
-          >
-            {t('app.audio.denied.body')}
-          </Banner>
-        ) : null}
-        <div className="stack">
-          <div className="audio-row">
-            <label className="label" htmlFor="audio-mic">
-              {t('app.audio.microphone')}
-            </label>
-            <Select
-              id="audio-mic"
-              value={audio.inputId}
-              options={options(audio.inputs)}
-              onChange={actions.setAudioInput}
-            />
+    <div className="stack">
+      {unavailable ? (
+        <Banner
+          tone="warning"
+          icon="mic-off"
+          role="status"
+          title={t('app.audio.unavailable.title')}
+        >
+          {t('app.audio.unavailable.body')}
+        </Banner>
+      ) : null}
+      <AudioDeviceRow
+        id="audio-mic"
+        label={t('app.audio.microphone')}
+        devices={audio.inputs}
+        choice={audio.inputChoice}
+        disabled={unavailable}
+        onSelect={actions.setAudioInput}
+        trailing={
+          unreleased ? (
             <LevelMeter label={t('app.audio.level')} percent={denied ? 0 : audio.levelPercent} />
-          </div>
-          <div className="audio-row">
-            <label className="label" htmlFor="audio-speaker">
-              {t('app.audio.speaker')}
-            </label>
-            <Select
-              id="audio-speaker"
-              value={audio.outputId}
-              options={options(audio.outputs)}
-              onChange={actions.setAudioOutput}
-            />
+          ) : undefined
+        }
+      />
+      <AudioDeviceRow
+        id="audio-speaker"
+        label={t('app.audio.speaker')}
+        devices={audio.outputs}
+        choice={audio.outputChoice}
+        disabled={unavailable}
+        onSelect={actions.setAudioOutput}
+        trailing={
+          unreleased ? (
             <Button
               size="sm"
               icon={audio.test === 'tone' ? 'pause' : 'play'}
@@ -60,17 +74,18 @@ export function AudioTab() {
             >
               {audio.test === 'tone' ? t('app.audio.stop') : t('app.audio.test_tone')}
             </Button>
-          </div>
-          <div className="audio-row">
-            <label className="label" htmlFor="audio-ringer">
-              {t('app.audio.ringer')}
-            </label>
-            <Select
-              id="audio-ringer"
-              value={audio.ringerId}
-              options={options(audio.outputs)}
-              onChange={actions.setAudioRinger}
-            />
+          ) : undefined
+        }
+      />
+      <AudioDeviceRow
+        id="audio-ringer"
+        label={t('app.audio.ringer')}
+        devices={audio.outputs}
+        choice={audio.ringerChoice}
+        disabled={unavailable}
+        onSelect={actions.setAudioRinger}
+        trailing={
+          unreleased ? (
             <Button
               size="sm"
               icon={audio.test === 'ring' ? 'pause' : 'play'}
@@ -80,7 +95,11 @@ export function AudioTab() {
             >
               {audio.test === 'ring' ? t('app.audio.stop') : t('app.audio.test_ring')}
             </Button>
-          </div>
+          ) : undefined
+        }
+      />
+      {unreleased ? (
+        <>
           <div className="audio-row">
             <span />
             <Checkbox checked={audio.noiseReduction} onChange={actions.setNoiseReduction}>
@@ -95,8 +114,35 @@ export function AudioTab() {
             </Checkbox>
             <span />
           </div>
-          <p className="hint">{t('app.audio.hint')}</p>
-        </div>
+        </>
+      ) : null}
+      <p className="hint">{t('app.audio.hint_apply')}</p>
+    </div>
+  );
+}
+
+export function AudioTab() {
+  const t = useT();
+  const snapshot = useSnapshot();
+  const unreleased = useUnreleasedControls();
+  const denied = snapshot.audio.permission === 'denied';
+  return (
+    <SettingsFrame route="settings-audio">
+      <div className="prefs-detail prefs-wide">
+        {denied ? (
+          <Banner
+            tone="danger"
+            icon="mic-off"
+            role="alert"
+            title={t('app.audio.denied.title')}
+            actions={
+              unreleased ? <Button size="sm">{t('app.audio.denied.open')}</Button> : undefined
+            }
+          >
+            {t('app.audio.denied.body')}
+          </Banner>
+        ) : null}
+        <AudioContent />
       </div>
     </SettingsFrame>
   );

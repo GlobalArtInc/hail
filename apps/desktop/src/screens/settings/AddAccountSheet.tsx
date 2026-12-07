@@ -1,41 +1,29 @@
 import { useState } from 'react';
 import { useActions } from '../../backend/react';
-import { Button, SecretField, Sheet, TextField } from '../../design';
+import { Button, Sheet } from '../../design';
 import { useT } from '../../i18n/react';
+import { ManualAccountFields } from './ManualAccountFields';
+import { EMPTY_MANUAL_VALUES, checkManual } from './manualDraft';
+import type { ManualFormValues } from './manualDraft';
 
 interface AddAccountSheetProps {
   readonly onClose: () => void;
 }
 
-const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export function AddAccountSheet({ onClose }: AddAccountSheetProps) {
   const t = useT();
   const actions = useActions();
-  const [address, setAddress] = useState('');
-  const [password, setPassword] = useState('');
+  const [values, setValues] = useState<ManualFormValues>(EMPTY_MANUAL_VALUES);
   const [touched, setTouched] = useState(false);
-  const invalid = touched && !ADDRESS_PATTERN.test(address.trim());
-  const passwordMissing = touched && password === '';
 
   const submit = () => {
-    setTouched(true);
-    const trimmed = address.trim();
-    if (ADDRESS_PATTERN.test(trimmed) && password !== '') {
-      const at = trimmed.lastIndexOf('@');
-      actions.addPersonalAccount({
-        label: null,
-        displayName: null,
-        username: trimmed.slice(0, at),
-        authUser: null,
-        domain: trimmed.slice(at + 1),
-        port: null,
-        transport: 'tls',
-        encryption: 'required',
-        password,
-      });
-      onClose();
+    const check = checkManual(values, null);
+    if (check.draft === null) {
+      setTouched(true);
+      return;
     }
+    actions.addPersonalAccount(check.draft);
+    onClose();
   };
 
   return (
@@ -53,29 +41,14 @@ export function AddAccountSheet({ onClose }: AddAccountSheetProps) {
         </>
       }
     >
-      <TextField
-        label={t('app.settings.accounts.address')}
-        mono
-        data-autofocus
-        autoComplete="off"
-        value={address}
-        error={invalid ? t('app.settings.accounts.address.invalid') : undefined}
-        onChange={(event) => {
-          setAddress(event.target.value);
-        }}
+      <ManualAccountFields
+        values={values}
+        problems={touched ? checkManual(values, null).problems : null}
+        editing={false}
+        row={false}
+        collapse
+        onChange={setValues}
       />
-      <SecretField
-        label={t('app.settings.accounts.password')}
-        value={password}
-        autoComplete="off"
-        error={passwordMissing ? t('app.settings.accounts.password.required') : undefined}
-        onChange={(event) => {
-          setPassword(event.target.value);
-        }}
-      />
-      <details>
-        <summary className="hint">{t('app.settings.accounts.advanced')}</summary>
-      </details>
     </Sheet>
   );
 }

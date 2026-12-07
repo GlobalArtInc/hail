@@ -11,6 +11,7 @@ export type RouteName =
   | 'signin'
   | 'settings-accounts'
   | 'settings-audio'
+  | 'settings-language'
   | 'settings-about'
   | 'diagnostics'
   | 'incoming'
@@ -26,6 +27,7 @@ export const ROUTE_PATHS: Readonly<Record<RouteName, string>> = {
   signin: '/signin',
   'settings-accounts': '/settings/accounts',
   'settings-audio': '/settings/audio',
+  'settings-language': '/settings/language',
   'settings-about': '/settings/about',
   diagnostics: '/diagnostics',
   incoming: '/incoming',

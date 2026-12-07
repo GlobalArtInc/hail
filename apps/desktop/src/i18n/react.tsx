@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createTranslate, resolveLocale } from './index';
 import type { Locale, LocalePreference, Translate } from './index';
+import { getLocalePreference, subscribeLocalePreference } from './preference';
 
 interface I18nValue {
   readonly locale: Locale;
@@ -40,4 +41,8 @@ export function useT(): Translate {
 
 export function useLocale(): Locale {
   return useI18n().locale;
+}
+
+export function useLocalePreference(): LocalePreference {
+  return useSyncExternalStore(subscribeLocalePreference, getLocalePreference);
 }

@@ -16,6 +16,7 @@ interface SettingsFrameProps {
 const TITLE_KEYS: Readonly<Partial<Record<RouteName, TranslationKey>>> = {
   'settings-accounts': 'app.settings.title.accounts',
   'settings-audio': 'app.settings.title.audio',
+  'settings-language': 'app.settings.title.language',
   'settings-about': 'app.settings.title.about',
 };
 
@@ -35,6 +36,12 @@ export function SettingsFrame({ route, children }: SettingsFrameProps) {
       icon: 'volume',
       label: t('app.settings.tab.audio'),
       current: route === 'settings-audio',
+    },
+    {
+      href: hrefFor('settings-language'),
+      icon: 'globe',
+      label: t('app.settings.tab.language'),
+      current: route === 'settings-language',
     },
     {
       href: hrefFor('settings-about'),
