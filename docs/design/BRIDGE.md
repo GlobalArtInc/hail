@@ -130,7 +130,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `manual_update` | `{ id, input: ManualInput }` | null | M | password optional (kept when absent) |
 | `manual_delete` | `{ id }` | null | M | |
 | `call_dial` | `{ accountId, target }` | `{ callId }` | M | target ≤ 256 bytes, no control chars; client turns digits into a URI on the account's domain, `sip:`/`tel:` through the D6 parser |
-| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found`; a call that left that phase after the bridge check but still exists is `refused` by the actor |
+| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found`; for a call that left that phase after the bridge check, the actor answers as in the C16 notes below |
 | `call_hangup`, `call_hold`, `call_resume` | `{ callId }` | null | M | |
 | `call_set_mute` | `{ callId, muted }` | null | M | executor state + engine command (C17), not the reducer |
 | `call_dtmf` | `{ callId, digits }` | null | M | `[0-9*#A-D]`, ≤ `MAX_DTMF_DIGITS` |
@@ -235,8 +235,10 @@ Implementation notes (C16):
   characters, white space at both ends trimmed. With a `sip:`, `sips:`, `tel:` or `callto:` scheme the text
   goes through `hail_core::uri::parse`; without one it must be a number (digits, `*`, a leading `+`, the
   separators ` -.()`, at most 32 symbols). A number becomes `sip:<number>@<host of the account address>`. What
-  the engine cannot carry is `invalid_argument`: `#` in a number, URI parameters or headers, escapes, a SIP
-  URI without a user part. An unknown `accountId` is `not_found`; an account without an engine line, or whose
+  the engine cannot carry is `invalid_argument`: `#` in a number (also as `%23` in a `tel:` or `callto:`
+  link), URI parameters or headers, a SIP URI without a user part. After parsing, the number and the user part
+  of a `sip:` or `sips:` target must be 1 to 64 bytes of ASCII letters, digits and `-_.!~*'()+`; anything else
+  the parser accepts (`&`, `=`, `$`, `,`, escapes) is `invalid_argument`. An unknown `accountId` is `not_found`; an account without an engine line, or whose
   registration is neither registered nor registering, is `unavailable`. A blind transfer uses the account of
   the call.
 - The engine commands a request causes are submitted to the engine in the order the actor runs them; the
@@ -268,8 +270,10 @@ Implementation notes (C16):
 - The incoming window's list is derived by the bridge from `calls` in phase `incoming` that are not ending:
   `callId`, `name` (display name), `number` (peer), `accountLabel` (label of the call's account) and `waiting`
   (another call exists, as in CALL-MODEL.md). Answer and decline from that window are still checked against
-  the bridge's list; in the actor they go through the reducer, which accepts them only for a ringing call and
-  answers `refused` for a call that left phase `incoming` in between (`not_found` if it has ended).
+  the bridge's list; in the actor they go through the reducer. `call_decline` is `refused` for a call that has
+  left phase `incoming`. `call_answer` is idempotent while the call is answering and not ending (success, no
+  second engine command) and `refused` once it is established or ending. A call that has ended is
+  `not_found` for both.
 - Not yet: stream notices, and calls that are live when the app exits (the actor stops before the engine, so
   they are not recorded).
 
