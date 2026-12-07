@@ -210,9 +210,10 @@ describe('TauriBackend', () => {
 
   it('does not start the core from the incoming-call window', async () => {
     bridge.label = 'incoming';
+    bridge.invoke.mockResolvedValue(null);
     const backend = new TauriBackend();
     await backend.start();
-    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.invoke.mock.calls.map(([command]) => command)).toEqual(['incoming_subscribe']);
     expect(backend.getSnapshot().error).toBeNull();
   });
 

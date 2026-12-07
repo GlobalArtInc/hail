@@ -162,7 +162,7 @@ export interface Call {
   readonly heldSeconds: number;
   readonly muted: boolean;
   readonly encrypted: boolean;
-  readonly quality: QualityLevel;
+  readonly quality: QualityLevel | null;
   readonly reconnecting: boolean;
   readonly dtmfSent: string;
 }
@@ -171,6 +171,8 @@ export interface IncomingCall {
   readonly id: string;
   readonly party: Party;
   readonly accountId: string;
+  readonly accountLabel?: string;
+  readonly waiting?: boolean;
 }
 
 export interface TransferConsult {
@@ -340,7 +342,8 @@ export type BackendErrorCode =
   | 'core-event-invalid'
   | 'not-available'
   | 'invalid-account'
-  | 'personal-accounts-off';
+  | 'personal-accounts-off'
+  | 'account-unavailable';
 
 export interface BackendError {
   readonly code: BackendErrorCode;

@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AppSnapshot,
   BackendActions,
+  IncomingCall,
   DirectoryQuery,
   DirectorySearchResult,
   HailBackend,
@@ -13,28 +14,44 @@ import type {
   Unsubscribe,
 } from '../types';
 import { emptySnapshot } from '../snapshot';
+import { CallCommands } from './calls';
+import { CallMirror } from './callState';
 import {
   CORE_START_COMMAND,
+  INCOMING_SUBSCRIBE_COMMAND,
+  INCOMING_WINDOW_LABEL,
   MAIN_WINDOW_LABEL,
   STATE_SUBSCRIBE_COMMAND,
   parseCommandError,
   parseCoreStatus,
 } from './contract';
-import type { CommandErrorCode, RequestCommand, WireState } from './contract';
+import type { CommandErrorCode, IncomingCallPayload, RequestCommand, WireState } from './contract';
 import { exportDiagnostics } from './diagnostics';
 import type { ExportPatch } from './diagnostics';
 import { Queries } from './queries';
 import { settingsActions } from './settings';
 import { applyWire } from './state';
-import { parseStreamMessage } from './wire';
+import { parseIncomingMessage, parseStreamMessage } from './wire';
 
 type ActionName = keyof BackendActions;
+
+const TICK_MS = 1000;
 
 const EXPECTED_ERRORS: ReadonlySet<CommandErrorCode> = new Set<CommandErrorCode>([
   'cancelled',
   'busy',
   'refused',
 ]);
+
+function incomingCall(payload: IncomingCallPayload): IncomingCall {
+  return {
+    id: payload.callId,
+    party: { name: payload.name, number: payload.number, extension: null },
+    accountId: '',
+    accountLabel: payload.accountLabel,
+    waiting: payload.waiting,
+  };
+}
 
 function describe(error: unknown): string {
   const code = parseCommandError(error);
@@ -58,6 +75,25 @@ export class TauriBackend implements HailBackend {
   private readonly windowLabel: string | undefined;
   private readonly queries = new Queries((patch) => {
     this.commit(patch);
+  });
+  private readonly mirror = new CallMirror();
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private incomingRev = -1;
+  private readonly calls = new CallCommands({
+    snapshot: () => this.snapshot,
+    calls: () => this.wire?.calls ?? [],
+    report: (error) => {
+      this.commit({ error });
+    },
+    focus: (callId) => {
+      if (this.snapshot.calls.some((call) => call.id === callId)) {
+        this.commit({ focusedCallId: callId });
+      }
+    },
+    echo: (callId, digits) => {
+      this.mirror.echo(callId, digits);
+      this.refreshCalls();
+    },
   });
 
   constructor(windowLabel?: string) {
@@ -90,18 +126,6 @@ export class TauriBackend implements HailBackend {
       dismissRevoked: () => {
         this.send('session_ack_revoked');
       },
-      placeCall: na('placeCall'),
-      answer: na('answer'),
-      decline: na('decline'),
-      hangUp: na('hangUp'),
-      toggleHold: na('toggleHold'),
-      toggleMute: na('toggleMute'),
-      focusCall: na('focusCall'),
-      sendDtmf: na('sendDtmf'),
-      transferNow: na('transferNow'),
-      transferTalkFirst: na('transferTalkFirst'),
-      completeTransfer: na('completeTransfer'),
-      cancelTransfer: na('cancelTransfer'),
       toggleFavourite: na('toggleFavourite'),
       clearHistory: () => {
         this.run(this.queries.clearHistory());
@@ -110,7 +134,6 @@ export class TauriBackend implements HailBackend {
       markHistorySeen: () => {
         this.run(this.queries.markHistorySeen());
       },
-      setDoNotDisturb: na('setDoNotDisturb'),
       setAccountRing: na('setAccountRing'),
       setNoiseReduction: na('setNoiseReduction'),
       setAutoGain: na('setAutoGain'),
@@ -127,6 +150,7 @@ export class TauriBackend implements HailBackend {
       ...settingsActions((error) => {
         this.commit({ error });
       }),
+      ...this.calls.actions,
     };
   }
 
@@ -144,7 +168,14 @@ export class TauriBackend implements HailBackend {
   async start(): Promise<void> {
     const generation = ++this.generation;
     this.stream += 1;
-    if ((this.windowLabel ?? getCurrentWindow().label) !== MAIN_WINDOW_LABEL) {
+    const label = this.windowLabel ?? getCurrentWindow().label;
+    if (label === INCOMING_WINDOW_LABEL) {
+      await this.subscribeIncoming(generation).catch((error: unknown) => {
+        this.fail(generation, error);
+      });
+      return;
+    }
+    if (label !== MAIN_WINDOW_LABEL) {
       return;
     }
     this.commit({ core: { status: 'starting', dataDirReady: false } });
@@ -176,6 +207,9 @@ export class TauriBackend implements HailBackend {
     this.generation += 1;
     this.stream += 1;
     this.queries.reset();
+    this.calls.reset();
+    this.mirror.reset();
+    this.stopTicker();
     return Promise.resolve();
   }
 
@@ -208,6 +242,30 @@ export class TauriBackend implements HailBackend {
       }
     };
     await invoke(STATE_SUBSCRIBE_COMMAND, { onMessage: channel });
+  }
+
+  private async subscribeIncoming(generation: number): Promise<void> {
+    this.incomingRev = -1;
+    const channel = new Channel<unknown>();
+    channel.onmessage = (message) => {
+      if (generation === this.generation) {
+        this.receiveIncoming(message);
+      }
+    };
+    await invoke(INCOMING_SUBSCRIBE_COMMAND, { onMessage: channel });
+  }
+
+  private receiveIncoming(raw: unknown): void {
+    const message = parseIncomingMessage(raw);
+    if (message === null) {
+      this.commit({ error: { code: 'core-event-invalid', detail: null } });
+      return;
+    }
+    if (message.rev < this.incomingRev) {
+      return;
+    }
+    this.incomingRev = message.rev;
+    this.commit({ incoming: message.calls.map(incomingCall) });
   }
 
   private resubscribe(generation: number): void {
@@ -260,8 +318,33 @@ export class TauriBackend implements HailBackend {
 
   private show(wire: WireState): void {
     this.wire = wire;
-    this.snapshot = applyWire(this.snapshot, wire, this.signInAtMs);
+    const applied = applyWire(this.snapshot, wire, this.signInAtMs);
+    this.snapshot = { ...applied, ...this.mirror.view(applied, wire, Date.now()) };
+    this.tickWhileCalling();
     this.notify();
+  }
+
+  private refreshCalls(): void {
+    if (this.wire !== null) {
+      this.commit(this.mirror.view(this.snapshot, this.wire, Date.now()));
+    }
+  }
+
+  private tickWhileCalling(): void {
+    if (this.snapshot.calls.length === 0) {
+      this.stopTicker();
+    } else {
+      this.ticker ??= setInterval(() => {
+        this.refreshCalls();
+      }, TICK_MS);
+    }
+  }
+
+  private stopTicker(): void {
+    if (this.ticker !== null) {
+      clearInterval(this.ticker);
+      this.ticker = null;
+    }
   }
 
   private answer(values: Readonly<Record<string, string>>): void {

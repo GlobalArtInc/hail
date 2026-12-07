@@ -25,6 +25,10 @@ const ERROR_TEXT: Readonly<Record<BackendErrorCode, ErrorText>> = {
     title: 'error.personal_accounts_off.title',
     body: 'error.personal_accounts_off.body',
   },
+  'account-unavailable': {
+    title: 'error.account_unavailable.title',
+    body: 'app.keypad.reason.account_unavailable',
+  },
 };
 
 export function ErrorBanner() {

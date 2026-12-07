@@ -288,6 +288,11 @@ export class MockBackend implements HailBackend {
   }
 
   private placeCall(accountId: string, target: Party): void {
+    const account = this.snapshot.accounts.find((entry) => entry.id === accountId);
+    if (account?.status !== 'registered') {
+      this.commit({ error: { code: 'account-unavailable', detail: null } });
+      return;
+    }
     const id = this.nextId('call');
     const call = makeCall(id, target, accountId, { phase: 'ringing' });
     this.commit({

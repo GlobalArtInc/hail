@@ -96,6 +96,7 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     accounts: [...base.accounts, LAB_LINE],
   }),
   'call-reconnecting': (base) => withCalls(base, [{ ...marcusTalking(), reconnecting: true }]),
+  'call-unrated': (base) => withCalls(base, [{ ...marcusTalking(), quality: null }]),
   incoming: (base) => ({
     ...base,
     incoming: [makeIncoming('in-priya', PRIYA, SALES_LINE_ID)],
@@ -158,6 +159,7 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'call-two', group: 'call' },
   { id: 'call-insecure', group: 'call' },
   { id: 'call-reconnecting', group: 'call' },
+  { id: 'call-unrated', group: 'call' },
   { id: 'incoming', group: 'call' },
   { id: 'incoming-waiting', group: 'call' },
   { id: 'incoming-stacked', group: 'call' },

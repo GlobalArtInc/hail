@@ -21,6 +21,7 @@
   "devtools.scenario.call-reconnecting": "Reconnecting",
   "devtools.scenario.call-ringing": "Outgoing ringing",
   "devtools.scenario.call-two": "Two lines",
+  "devtools.scenario.call-unrated": "Quality not reported",
   "devtools.scenario.diag-good": "Good network",
   "devtools.scenario.diag-poor": "Poor network",
   "devtools.scenario.directory-error": "Directory error",

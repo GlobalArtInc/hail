@@ -196,7 +196,7 @@ export function Recents() {
                     key={entry.id}
                     entry={entry}
                     accountLabel={accountLabel(entry.accountId)}
-                    callable={target.callable(entry.accountId)}
+                    callable={target.callable()}
                     onCall={() => {
                       target.call(entry.party, entry.accountId);
                     }}

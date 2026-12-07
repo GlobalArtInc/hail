@@ -420,6 +420,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "This account isn't available",
   "error.command_failed.body": "Hail couldn't do that. Try again; if this keeps happening, export diagnostics from Settings.",
   "error.command_failed.title": "That didn't work",
   "error.core_event_invalid.body": "What you see may be out of date. If this keeps happening, restart Hail and export diagnostics from Settings.",

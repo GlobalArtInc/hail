@@ -2,6 +2,8 @@ use serde_json::{Value, json};
 
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+use hail_core::call_model::MAX_DTMF_DIGITS;
+
 use super::*;
 use crate::logging;
 use crate::test_client;
@@ -109,6 +111,52 @@ fn sizes_are_checked_before_the_request_is_built() {
             Some(ErrorCode::InvalidArgument),
             "{command}"
         );
+    }
+}
+
+#[test]
+fn every_call_route_checks_its_target_digits_and_ids() {
+    let refused = |command: &str, key: &str, value: Value| {
+        let mut args = sample(command);
+        args[key] = value;
+        parse(route(command), &args).err() == Some(ErrorCode::InvalidArgument)
+    };
+    for command in ["call_dial", "call_transfer_blind", "call_consult_start"] {
+        assert!(
+            refused(command, "target", json!("2".repeat(257))),
+            "{command}"
+        );
+        assert!(refused(command, "target", json!("201\u{7f}")), "{command}");
+        assert!(
+            !refused(command, "target", json!("2".repeat(256))),
+            "{command}"
+        );
+    }
+    for command in ["call_dial", "call_consult_start"] {
+        assert!(refused(command, "accountId", json!("a\tb")), "{command}");
+    }
+    for digits in ["1E", "", &"1".repeat(MAX_DTMF_DIGITS + 1)] {
+        assert!(refused("call_dtmf", "digits", json!(digits)), "{digits}");
+    }
+    assert!(refused("call_set_mute", "muted", json!("yes")));
+    assert!(refused("call_set_dnd", "enabled", json!(1)));
+    for command in [
+        "call_transfer_request_accept",
+        "call_transfer_request_reject",
+    ] {
+        assert!(refused(command, "transferId", json!("")), "{command}");
+    }
+    for route in ROUTES
+        .iter()
+        .filter(|route| route.command.starts_with("call_"))
+    {
+        if sample(route.command).get("callId").is_some() {
+            assert!(
+                refused(route.command, "callId", json!("4 ")),
+                "{}",
+                route.command
+            );
+        }
     }
 }
 

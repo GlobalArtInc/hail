@@ -309,6 +309,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "Ovaj nalog nije dostupan",
   "error.core_event_invalid.body": "Ono što vidite možda je zastarelo. Ako se ovo ponavlja, ponovo pokrenite Hail i izvezite dijagnostiku iz Podešavanja.",
   "error.core_event_invalid.title": "Hail je dobio neočekivanu poruku od svog jezgra",
   "error.core_failed.body": "Ponovo pokrenite Hail. Ako se ovo ponavlja, izvezite dijagnostiku iz Podešavanja.",

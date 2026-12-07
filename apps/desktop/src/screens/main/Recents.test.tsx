@@ -278,7 +278,12 @@ describe('history actions', () => {
     let place = vi.fn();
     renderApp('empty-history', '#/recents', (backend) => {
       serving(
-        page([historyEntry('1', { party: { name: 'Ana', number: '2001', extension: null } })]),
+        page([
+          historyEntry('1', {
+            accountId: 'acc-sales-line',
+            party: { name: 'Ana', number: '2001', extension: null },
+          }),
+        ]),
       )(backend);
       place = vi.spyOn(backend.actions, 'placeCall');
     });
@@ -290,28 +295,47 @@ describe('history actions', () => {
     });
   });
 
-  it.each([
-    ['the account of the entry', 'empty-history', 'acc-sales-queue', 'acc-sales-queue'],
-    ['the first registered account for an unknown one', 'empty-history', 'gone', 'acc-sales-line'],
-    [
-      'the first registered account for a failed one',
-      'failed',
-      'acc-sales-line',
-      'acc-sales-queue',
-    ],
-  ])('calls back from %s', async (_case, scenario, accountId, expected) => {
+  it('calls back from the registered account of the entry', async () => {
     const user = userEvent.setup();
     let place = vi.fn();
-    renderApp(scenario, '#/recents', (backend) => {
-      serving(page([historyEntry('1', { accountId })]))(backend);
-      place = vi.spyOn(backend.actions, 'placeCall');
+    let backend: MockBackend | null = null;
+    renderApp('empty-history', '#/recents', (mock) => {
+      serving(page([historyEntry('1', { accountId: 'acc-sales-queue' })]))(mock);
+      place = vi.spyOn(mock.actions, 'placeCall');
+      backend = mock;
     });
     await user.click(await screen.findByRole('button', { name: 'Call Caller 1' }));
-    expect(place).toHaveBeenCalledExactlyOnceWith(expected, {
+    expect(place).toHaveBeenCalledExactlyOnceWith('acc-sales-queue', {
       name: 'Caller 1',
       number: '101',
       extension: null,
     });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect((backend as MockBackend | null)?.getSnapshot().calls[0]?.accountId).toBe(
+      'acc-sales-queue',
+    );
+  });
+
+  it.each([
+    ['an unknown account', 'empty-history', 'gone'],
+    ['a failed account', 'failed', 'acc-sales-line'],
+  ])('never calls back from another account than %s', async (_case, scenario, accountId) => {
+    const user = userEvent.setup();
+    let place = vi.fn();
+    let backend: MockBackend | null = null;
+    renderApp(scenario, '#/recents', (mock) => {
+      serving(page([historyEntry('1', { accountId })]))(mock);
+      place = vi.spyOn(mock.actions, 'placeCall');
+      backend = mock;
+    });
+    await user.click(await screen.findByRole('button', { name: 'Call Caller 1' }));
+    expect(place).toHaveBeenCalledExactlyOnceWith(accountId, {
+      name: 'Caller 1',
+      number: '101',
+      extension: null,
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent("This account isn't available");
+    expect((backend as MockBackend | null)?.getSnapshot().calls).toEqual([]);
   });
 
   it.each(['offline', 'no-accounts'])('does not offer a call in the %s state', async (scenario) => {

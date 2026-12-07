@@ -309,6 +309,7 @@
   "app.window.main": "Hail",
   "common.dev.badge": "DEV",
   "common.duration": "{minutes}:{seconds}",
+  "error.account_unavailable.title": "此账号不可用",
   "error.core_event_invalid.body": "您看到的内容可能已过期。如果持续发生，请重新启动 Hail，并在“设置”中导出诊断信息。",
   "error.core_event_invalid.title": "Hail 收到了来自其核心的意外消息",
   "error.core_failed.body": "请重新启动 Hail。如果持续发生，请在“设置”中导出诊断信息。",

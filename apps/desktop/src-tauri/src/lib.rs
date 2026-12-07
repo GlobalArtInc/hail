@@ -2,6 +2,8 @@
 mod acl_tests;
 mod app_menu;
 mod bridge;
+#[cfg(test)]
+mod call_feed_tests;
 mod commands;
 mod error;
 mod export;

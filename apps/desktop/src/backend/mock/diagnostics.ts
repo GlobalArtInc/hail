@@ -46,7 +46,8 @@ function callStats(snapshot: AppSnapshot, tick: number): CallStats | null {
   if (call === undefined || call.phase === 'ringing') {
     return null;
   }
-  const profile = PROFILES[call.quality];
+  const level = call.quality ?? 'good';
+  const profile = PROFILES[level];
   const account = snapshot.accounts.find((entry) => entry.id === call.accountId);
   return {
     codec: 'Opus',
@@ -55,7 +56,7 @@ function callStats(snapshot: AppSnapshot, tick: number): CallStats | null {
     jitterMs: Math.round(sample(tick, profile.jitter, profile.jitterSpread, 2)),
     rttMs: Math.round(sample(tick, profile.rtt, 6, 3)),
     mos: profile.mos,
-    quality: call.quality,
+    quality: level,
     path: 'direct',
     signallingHost: 'pbx.example.com:5061',
     localAddress: '192.0.2.24:52310 · Wi-Fi',

@@ -145,6 +145,13 @@ describe('call screen', () => {
   it('warns when the call is not encrypted', () => {
     renderApp('call-insecure', '#/call');
     expect(screen.getByText("This call isn't encrypted")).toBeInTheDocument();
+    expect(screen.getByText('Quality: Fair')).toBeInTheDocument();
+  });
+
+  it('shows no quality indicator while no quality is reported', () => {
+    renderApp('call-unrated', '#/call');
+    expect(screen.getByText('Encrypted')).toBeInTheDocument();
+    expect(screen.queryByText(/^Quality:/)).not.toBeInTheDocument();
   });
 
   it('sends DTMF digits from the in-call keypad', async () => {

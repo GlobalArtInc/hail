@@ -33,8 +33,9 @@ import type {
   WireTransport,
 } from './contract';
 import { MAX_RETRY_AFTER_SECS } from './contract';
-import { count, fail, fields, flag, guarded, isList, list, nullable, oneOf, text } from './parse';
+import { count, fail, fields, flag, guarded, list, nullable, oneOf, text } from './parse';
 import type { Parse } from './parse';
+import { callId, calls } from './wireCalls';
 import { diagnostics } from './wireDiagnostics';
 
 function retrySeconds(value: unknown): number | null {
@@ -221,10 +222,6 @@ function history(value: unknown): WireHistory {
   return { rev: count(source.rev), seenUntilMs: count(source.seenUntilMs) };
 }
 
-function calls(value: unknown): readonly unknown[] {
-  return isList(value) ? value : fail();
-}
-
 function state(value: unknown): WireState {
   const source = fields(value);
   return {
@@ -280,7 +277,7 @@ function message(value: unknown): StreamMessage {
 function incomingCall(value: unknown): IncomingCallPayload {
   const source = fields(value);
   return {
-    callId: text(source.callId),
+    callId: callId(source.callId),
     name: nullable(text)(source.name),
     number: text(source.number),
     accountLabel: text(source.accountLabel),
