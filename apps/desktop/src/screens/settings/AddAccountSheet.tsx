@@ -20,8 +20,20 @@ export function AddAccountSheet({ onClose }: AddAccountSheetProps) {
 
   const submit = () => {
     setTouched(true);
-    if (ADDRESS_PATTERN.test(address.trim()) && password !== '') {
-      actions.addPersonalAccount({ address: address.trim(), password });
+    const trimmed = address.trim();
+    if (ADDRESS_PATTERN.test(trimmed) && password !== '') {
+      const at = trimmed.lastIndexOf('@');
+      actions.addPersonalAccount({
+        label: null,
+        displayName: null,
+        username: trimmed.slice(0, at),
+        authUser: null,
+        domain: trimmed.slice(at + 1),
+        port: null,
+        transport: 'tls',
+        encryption: 'required',
+        password,
+      });
       onClose();
     }
   };

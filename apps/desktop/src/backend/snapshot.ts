@@ -1,3 +1,4 @@
+import { DEFAULT_AUDIO_DEVICE } from './types';
 import type { AppSnapshot, SignInState } from './types';
 
 export const SIGN_IN_START: SignInState = {
@@ -37,11 +38,15 @@ export function emptySnapshot(): AppSnapshot {
     incoming: [],
     transfer: null,
     audio: {
+      available: false,
       inputs: [],
       outputs: [],
       inputId: '',
       outputId: '',
       ringerId: '',
+      inputChoice: DEFAULT_AUDIO_DEVICE,
+      outputChoice: DEFAULT_AUDIO_DEVICE,
+      ringerChoice: DEFAULT_AUDIO_DEVICE,
       noiseReduction: false,
       autoGain: false,
       permission: 'granted',

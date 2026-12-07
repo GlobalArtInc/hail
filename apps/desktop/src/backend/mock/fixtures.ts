@@ -10,9 +10,11 @@ import type {
   HistoryEntry,
   IncomingCall,
   Party,
+  PersonalAccountDetails,
   UpdateState,
   UserProfile,
 } from '../types';
+import { DEFAULT_AUDIO_DEVICE } from '../types';
 
 export const MOCK_NOW_MS = new Date(2026, 11, 2, 10, 14).getTime();
 export const MOCK_SERVER = 'hail.example.com';
@@ -55,7 +57,20 @@ function account(
     ringEnabled: true,
     extension: null,
     proxy: null,
+    manual: null,
     ...overrides,
+  };
+}
+
+function personalDetails(username: string, domain: string): PersonalAccountDetails {
+  return {
+    displayName: null,
+    username,
+    authUser: null,
+    domain,
+    port: null,
+    transport: 'tls',
+    encryption: 'required',
   };
 }
 
@@ -70,10 +85,12 @@ export const SALES_QUEUE = account(SALES_QUEUE_ID, 'Sales queue', '2000@pbx.exam
 export const PERSONAL = account(PERSONAL_ID, 'Personal', 'ana@sip.example.org', {
   kind: 'personal',
   serverLabel: 'sip.example.org',
+  manual: personalDetails('ana', 'sip.example.org'),
 });
 export const LAB_LINE = account(LAB_LINE_ID, 'Lab line', 'lab@sip.example.org', {
   kind: 'personal',
   serverLabel: 'sip.example.org',
+  manual: personalDetails('lab', 'sip.example.org'),
 });
 
 export const DEFAULT_ACCOUNTS: readonly Account[] = [SALES_LINE, SALES_QUEUE, PERSONAL];
@@ -207,6 +224,7 @@ export const HISTORY: readonly HistoryEntry[] = [
 ];
 
 export const AUDIO: AudioState = {
+  available: true,
   inputs: [
     { id: 'in-macbook', name: 'MacBook Pro Microphone' },
     { id: 'in-evolve', name: 'Evolve 65 Headset' },
@@ -218,6 +236,9 @@ export const AUDIO: AudioState = {
   inputId: 'in-macbook',
   outputId: 'out-evolve',
   ringerId: 'out-macbook',
+  inputChoice: DEFAULT_AUDIO_DEVICE,
+  outputChoice: 'out-evolve',
+  ringerChoice: 'out-macbook',
   noiseReduction: true,
   autoGain: true,
   permission: 'granted',
