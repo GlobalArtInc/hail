@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "连接",
   "app.diag.copy": "复制摘要",
+  "app.diag.core": "核心",
   "app.diag.export": "导出…",
   "app.diag.exported": "已将 {file} 保存到“下载”。密码、令牌和密钥已移除。",
   "app.diag.idle.body": "通话期间，实时通话统计会显示在此处。注册和网络详情见下方。",

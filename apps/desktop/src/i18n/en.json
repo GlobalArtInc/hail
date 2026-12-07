@@ -80,6 +80,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Connection",
   "app.diag.copy": "Copy summary",
+  "app.diag.core": "Core",
   "app.diag.encryption": "Audio encryption",
   "app.diag.encryption.dtls": "SRTP with DTLS",
   "app.diag.encryption.none": "None",

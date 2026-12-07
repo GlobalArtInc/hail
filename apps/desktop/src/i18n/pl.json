@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Połączenie",
   "app.diag.copy": "Kopiuj podsumowanie",
+  "app.diag.core": "Rdzeń",
   "app.diag.export": "Eksportuj…",
   "app.diag.exported": "Zapisano {file} w folderze Pobrane. Hasła, tokeny i klucze zostały usunięte.",
   "app.diag.idle.body": "Statystyki połączenia na żywo pojawią się tutaj podczas rozmowy. Rejestracje i szczegóły sieci znajdziesz poniżej.",

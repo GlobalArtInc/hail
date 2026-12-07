@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "Veza",
   "app.diag.copy": "Kopiraj sažetak",
+  "app.diag.core": "Jezgro",
   "app.diag.export": "Izvezi…",
   "app.diag.exported": "Sačuvano {file} u Preuzimanja. Lozinke, tokeni i ključevi su uklonjeni.",
   "app.diag.idle.body": "Statistika poziva uživo prikazuje se ovde tokom poziva. Registracije i detalji mreže su ispod.",

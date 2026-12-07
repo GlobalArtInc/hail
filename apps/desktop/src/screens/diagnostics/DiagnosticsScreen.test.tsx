@@ -99,7 +99,7 @@ function stageOne(patch: Partial<AppSnapshot> = {}, diagnostics: Partial<Diagnos
   const base = baseSnapshot();
   return {
     ...base,
-    update: { ...base.update, currentVersion: '2.4.1' },
+    update: { ...base.update, currentVersion: '2.4.1', coreVersion: '2.4.0' },
     diagnostics: {
       ...base.diagnostics,
       localAddress: '',
@@ -150,11 +150,16 @@ describe('summary of what the core reports', () => {
     expect(screen.queryByText(/SIP messages/)).not.toBeInTheDocument();
   });
 
-  it('shows the app version from the shell and hides the row when there is none', () => {
+  it('shows the app and core versions from the shell and hides each row when there is none', () => {
     const backend = open(stageOne());
     expect(screen.getByText('2.4.1')).toBeInTheDocument();
+    expect(screen.getByText('2.4.0')).toBeInTheDocument();
     backend.set({ update: { ...backend.getSnapshot().update, currentVersion: '' } });
     expect(screen.queryByText('Version')).not.toBeInTheDocument();
+    expect(screen.getByText('2.4.0')).toBeInTheDocument();
+    backend.set({ update: { ...backend.getSnapshot().update, coreVersion: '' } });
+    expect(screen.queryByText('Core')).not.toBeInTheDocument();
+    expect(screen.queryByText('This app')).not.toBeInTheDocument();
   });
 
   it('shows what the core reports in the network and registration cards', () => {

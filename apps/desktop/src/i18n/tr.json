@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/sn",
   "app.diag.connection": "Bağlantı",
   "app.diag.copy": "Özeti kopyala",
+  "app.diag.core": "Çekirdek",
   "app.diag.export": "Dışa aktar…",
   "app.diag.exported": "{file} İndirilenler'e kaydedildi. Parolalar, belirteçler ve anahtarlar çıkarıldı.",
   "app.diag.idle.body": "Canlı görüşme istatistikleri görüşme sırasında burada görünür. Kayıtlar ve ağ ayrıntıları aşağıdadır.",

@@ -69,6 +69,7 @@
   "app.diag.codec.detail": "48 kHz · {rate} kbit/s",
   "app.diag.connection": "接続",
   "app.diag.copy": "概要をコピー",
+  "app.diag.core": "コア",
   "app.diag.export": "書き出し…",
   "app.diag.exported": "{file}をダウンロードフォルダに保存しました。パスワード、トークン、鍵は削除されています。",
   "app.diag.idle.body": "通話中は、ここにリアルタイムの通話統計が表示されます。登録とネットワークの詳細は以下に表示されます。",
