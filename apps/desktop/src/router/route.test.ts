@@ -9,6 +9,7 @@ describe('parseRoute', () => {
 
   it('resolves product routes either way and falls back for unknown paths', () => {
     expect(parseRoute('#/settings/audio', false)).toBe('settings-audio');
+    expect(parseRoute('#/settings/language', false)).toBe('settings-language');
     expect(parseRoute('#/nowhere', true)).toBe(DEFAULT_ROUTE);
   });
 });

@@ -1,5 +1,3 @@
-import type { LocalePreference } from '../i18n';
-
 export type BackendKind = 'mock' | 'tauri';
 export type NetworkState = 'online' | 'offline';
 export type ServerReachability = 'reachable' | 'unreachable';
@@ -313,7 +311,6 @@ export interface SignInState {
 export interface SettingsState {
   readonly personalAccountsAllowed: boolean;
   readonly doNotDisturb: boolean;
-  readonly language: LocalePreference;
 }
 
 export interface CoreState {

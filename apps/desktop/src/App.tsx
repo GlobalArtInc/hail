@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { BackendProvider, useBackend, useSnapshot } from './backend/react';
 import type { HailBackend } from './backend/types';
 import { DevPanel, MenuBarPreview } from './dev/entry';
-import { I18nProvider } from './i18n/react';
+import { I18nProvider, useLocalePreference } from './i18n/react';
 import { useNavigate, useRoute } from './router/route';
 import type { RouteName } from './router/route';
 import { CallScreen } from './screens/call/CallScreen';
@@ -18,6 +18,7 @@ import { Voicemail } from './screens/main/Voicemail';
 import { AboutTab } from './screens/settings/AboutTab';
 import { AccountsTab } from './screens/settings/AccountsTab';
 import { AudioTab } from './screens/settings/AudioTab';
+import { LanguageTab } from './screens/settings/LanguageTab';
 import { SignInScreen } from './screens/signin/SignInScreen';
 import { ThemeProvider } from './theme/ThemeProvider';
 
@@ -37,6 +38,7 @@ const SHORTCUTS: Readonly<Record<string, RouteName>> = {
 const OPEN_ROUTES: readonly RouteName[] = [
   'settings-accounts',
   'settings-audio',
+  'settings-language',
   'settings-about',
   'diagnostics',
 ];
@@ -67,6 +69,8 @@ function Screen({ route }: ScreenProps) {
       return <AccountsTab />;
     case 'settings-audio':
       return <AudioTab />;
+    case 'settings-language':
+      return <LanguageTab />;
     case 'settings-about':
       return <AboutTab />;
     case 'diagnostics':
@@ -149,8 +153,7 @@ function Routes() {
 }
 
 function Localized({ children }: LocalizedProps) {
-  const snapshot = useSnapshot();
-  return <I18nProvider preference={snapshot.settings.language}>{children}</I18nProvider>;
+  return <I18nProvider preference={useLocalePreference()}>{children}</I18nProvider>;
 }
 
 export function App({ backend, showDevTools }: AppProps) {

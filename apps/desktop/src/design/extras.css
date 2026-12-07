@@ -549,6 +549,11 @@ html.incoming-route body {
 .signin .form-body {
   display: grid;
   gap: var(--space-4);
+}
+
+.choice-list {
+  display: grid;
+  gap: var(--space-3);
   border: 0;
   margin: 0;
   padding: 0;
@@ -558,4 +563,47 @@ html.incoming-route body {
 .choice {
   display: grid;
   gap: var(--space-2);
+}
+
+.choice-list .label {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .prefs-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .prefs-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+    max-height: 40%;
+  }
+
+  .prefs-detail,
+  .prefs-wide {
+    padding: var(--space-4);
+  }
+
+  .form-rows {
+    grid-template-columns: 1fr;
+  }
+
+  .form-rows > .label {
+    text-align: left;
+  }
+
+  .form-rows .full {
+    grid-column: 1;
+  }
+
+  .audio-row {
+    grid-template-columns: 1fr;
+  }
+
+  .audio-row .label {
+    text-align: left;
+  }
 }

@@ -3,7 +3,7 @@ import { Button, Sheet } from '../../design';
 import { useT } from '../../i18n/react';
 
 interface SignOutSheetProps {
-  readonly organisation: string;
+  readonly organisation: string | null;
   readonly onClose: () => void;
 }
 
@@ -14,8 +14,8 @@ export function SignOutSheet({ organisation, onClose }: SignOutSheetProps) {
     <Sheet
       role="alertdialog"
       title={
-        organisation === ''
-          ? t('app.settings.accounts.sign_out.title_plain')
+        organisation === null
+          ? t('app.settings.accounts.sign_out.title_unnamed')
           : t('app.settings.accounts.sign_out.title', { org: organisation })
       }
       description={t('app.settings.accounts.sign_out.body')}
