@@ -77,6 +77,14 @@ class ScriptRulesTest(unittest.TestCase):
             ("sign-app.sh", "--options runtime --timestamp", "--timestamp"),
             ("sign-app.sh", '  || ! cmp -s "$HAIL_PROFILE" "$app/Contents/embedded.provisionprofile"; then', "  ; then"),
             ("notarize.sh", 'xcrun stapler staple "$file"\n', ""),
+            ("sign-mas.sh", 'cp "$profile" "$app/Contents/embedded.provisionprofile"\n', ""),
+            ("build-mas.sh", "bundleVersion\":\"%s\"}}}\\n' \"$build\"", "bundleVersion\":\"1\"}}}\\n'"),
+            ("build-mas.sh", " --features mas", ""),
+            ("sign-mas.sh", "trap cleanup EXIT\n", ""),
+            ("sign-mas.sh", 'pkgutil --check-signature "$dir/Hail.pkg"\n', ""),
+            ("verify-mas.sh", 'lipo -archs "$main" > "$work/archs.txt"\n', ""),
+            ("mas-cleanup.sh", '  security delete-keychain "$keychain"\n', "  true\n"),
+            ("upload-testflight.sh", "trap 'rm -rf \"$dir\"' EXIT\n", ""),
         ):
             with self.subTest(script=script, old=old):
                 self.assertTrue(

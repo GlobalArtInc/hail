@@ -103,14 +103,14 @@ def problems(text: str, scripts: dict[str, str]) -> list[str]:
     return found
 
 
-def _secret_placement(node, path, secret_names, presence_names) -> list[str]:
+def _secret_placement(node, path, secret_names, presence_names, workflow="release.yml") -> list[str]:
     found = []
     if isinstance(node, dict):
         for key, value in node.items():
-            found.extend(_secret_placement(value, path + (key,), secret_names, presence_names))
+            found.extend(_secret_placement(value, path + (key,), secret_names, presence_names, workflow))
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found.extend(_secret_placement(value, path + (index,), secret_names, presence_names))
+            found.extend(_secret_placement(value, path + (index,), secret_names, presence_names, workflow))
     elif isinstance(node, str) and mentions_secrets(node):
         where = ".".join(str(part) for part in path)
         in_step_env = len(path) == 6 and path[0] == "jobs" and path[2] == "steps" and path[4] == "env"
@@ -121,7 +121,7 @@ def _secret_placement(node, path, secret_names, presence_names) -> list[str]:
         elif in_step_env and presence and path[5] == "HAS_" + presence.group(1):
             presence_names.add(presence.group(1))
         else:
-            found.append(f"release.yml: {where}: secrets only go into a step env under their own name")
+            found.append(f"{workflow}: {where}: secrets only go into a step env under their own name")
     return found
 
 

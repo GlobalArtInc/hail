@@ -9,12 +9,16 @@ from pathlib import Path
 
 import artifacts
 import entitlements
+import mas
+import testflight_rules
 import workflow_rules
 from entitlements import ROOT, ReleaseError
 
 DOCS = ROOT / "docs" / "RELEASE.md"
 SCRIPTS = ROOT / "scripts" / "release"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+TESTFLIGHT_WORKFLOW = ROOT / ".github" / "workflows" / "testflight.yml"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 FORBIDDEN_SUFFIXES = (".p12", ".pfx", ".p8", ".mobileprovision", ".provisionprofile")
 SECRET_KEY_COMMENT = r"untrusted comment:[^\n]*(?:encrypted|rsign|minisign)\s+secret\s+key"
 COMMENT_LINE = re.compile(SECRET_KEY_COMMENT, re.IGNORECASE)
@@ -96,16 +100,32 @@ def repository_problems(names: list[str]) -> list[str]:
     return problems
 
 
+def ci_name() -> str:
+    import yaml
+
+    return str(yaml.safe_load(CI_WORKFLOW.read_text()).get("name"))
+
+
 def all_problems() -> list[str]:
     problems = []
     try:
         problems.extend(entitlements.template_problems(entitlements.load(entitlements.TEMPLATE)))
     except (OSError, ValueError, ReleaseError) as error:
         problems.append(f"entitlements: {error}")
+    try:
+        problems.extend(
+            entitlements.template_problems(
+                entitlements.load(entitlements.MAS_TEMPLATE), entitlements.MAS_EXPECTED, "mas entitlements"
+            )
+        )
+    except (OSError, ValueError, ReleaseError) as error:
+        problems.append(f"mas entitlements: {error}")
     conf = json.loads(artifacts.TAURI_CONF.read_text())
     docs = DOCS.read_text() if DOCS.is_file() else ""
     problems.extend(tauri_conf_problems(conf, docs))
+    problems.extend(mas.overlay_problems(conf, json.loads(mas.OVERLAY.read_text())))
     scripts = {path.name: path.read_text() for path in sorted(SCRIPTS.glob("*.sh"))}
     problems.extend(workflow_rules.problems(WORKFLOW.read_text(), scripts))
+    problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts, ci_name()))
     problems.extend(repository_problems(tracked_files()))
     return problems
