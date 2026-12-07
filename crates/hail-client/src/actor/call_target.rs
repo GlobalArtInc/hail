@@ -134,6 +134,84 @@ mod tests {
         }
     }
 
+    const OUTSIDE_THE_ALLOWLIST: [&str; 12] = [
+        "%23", "%3B", "%3F", "%20", "%09", "%00", "%7F", "%25", "&", "=", "$", ",",
+    ];
+
+    #[test]
+    fn the_user_part_keeps_only_letters_digits_and_the_marks() {
+        let longest = "a".repeat(64);
+        for user in ["aZ09", longest.as_str()]
+            .into_iter()
+            .chain(["-", "_", ".", "!", "~", "*", "'", "(", ")", "+"])
+        {
+            assert!(user_safe(user), "{user:?}");
+        }
+        assert!(!user_safe(""));
+        assert!(!user_safe(&"a".repeat(65)));
+        for user in [
+            "#", ";", "?", " ", "\t", "\u{0}", "\u{7f}", "%", "%23", "&", "=", "$", ",", ":", "@",
+            "/", "é",
+        ] {
+            assert!(!user_safe(user), "{user:?}");
+            assert!(!user_safe(&format!("1{user}2")), "{user:?}");
+        }
+    }
+
+    #[test]
+    fn a_sip_target_keeps_its_user_part_only_inside_the_allowlist() {
+        let longest = "a".repeat(MAX_USER_BYTES);
+        for scheme in ["sip", "sips", "callto:sip", "callto:sips"] {
+            let kept = if scheme.ends_with("sips") {
+                "sips"
+            } else {
+                "sip"
+            };
+            for user in ["a-_.!~*'()+9", longest.as_str()] {
+                assert_eq!(
+                    sip_uri(&format!("{scheme}:{user}@pbx.example"), "other.example"),
+                    Some(format!("{kept}:{user}@pbx.example")),
+                    "{scheme} {user}"
+                );
+            }
+            let too_long = format!("{longest}a");
+            for user in OUTSIDE_THE_ALLOWLIST
+                .iter()
+                .map(|symbol| format!("1{symbol}2"))
+                .chain([too_long])
+            {
+                assert_eq!(
+                    sip_uri(&format!("{scheme}:{user}@pbx.example"), "other.example"),
+                    None,
+                    "{scheme} {user}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_target_keeps_only_digits_star_and_a_leading_plus() {
+        for scheme in ["tel:", "callto:", ""] {
+            for (number, expected) in [("*72", "*72"), ("+15550100", "+15550100")] {
+                assert_eq!(
+                    sip_uri(&format!("{scheme}{number}"), "pbx.example"),
+                    Some(format!("sip:{expected}@pbx.example")),
+                    "{scheme}{number}"
+                );
+            }
+            for number in ["12#3", "#12", "12%233", "12;3", "12?3", "12\u{0}3", "12%3"]
+                .into_iter()
+                .chain(OUTSIDE_THE_ALLOWLIST)
+            {
+                assert_eq!(
+                    sip_uri(&format!("{scheme}{number}"), "pbx.example"),
+                    None,
+                    "{scheme}{number}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_target_is_bounded_and_free_of_control_characters() {
         assert!(checked(&"1".repeat(MAX_TARGET_BYTES)).is_some());
