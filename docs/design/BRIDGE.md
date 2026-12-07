@@ -448,11 +448,15 @@ Implementation notes (D3-screens):
   event, but only while the dialer can be shown (not on the sign-in screens) and only with the Tauri backend.
   The dialer fills the number field with `target` and shows `display` for confirmation; nothing is dialled
   until the user presses Call. While a call is live the link stays pending and the route does not change;
-  the dialer shows it when it opens. A link that cannot be taken shows a warning in the dialer.
+  the dialer shows it when it opens, and the keypad opens by itself when the last call ends. Once the dialer
+  has shown a link, leaving the keypad drops it, so an unused link never comes back after a later call.
+  A link that cannot be taken shows a warning in the dialer.
 - Incoming window: a stack of cards, each with its own answer and decline; "Hold and answer" is shown when the
   main window has a call or, in the incoming window, when the core marked the call `waiting`. The window never
   moves the keyboard focus. It does not close itself: Rust hides the panel when the list empties, and the
-  cards disappear with the list. The window shows the error banner, since it has no other place for a refusal.
+  cards disappear with the list. The window shows the error banner, since it has no other place for a refusal;
+  a refusal is dropped once the list is empty (it may arrive before or after the list empties), so the next
+  call never opens under a stale banner. While another card remains, the refusal stays visible.
 - The call screen without a call (a route that outlives the call for a moment) shows an empty state with a
   link to the keypad. A transfer started from the sheet keeps the sheet open until the state moves, so a
   refused target can be shown in it. The consultation bar is shown whatever call has the focus; Complete is
