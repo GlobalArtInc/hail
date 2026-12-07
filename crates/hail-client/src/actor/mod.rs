@@ -4,6 +4,8 @@ mod publish;
 mod restore;
 mod session_end;
 mod signin;
+#[cfg(test)]
+mod signin_tests;
 mod signin_view;
 #[cfg(test)]
 mod tests;

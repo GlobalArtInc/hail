@@ -222,6 +222,10 @@ mod tests {
         assert!(!browser_url_allowed(&downgraded, &issuer));
         let javascript = Url::parse("javascript:alert(1)").unwrap();
         assert!(!browser_url_allowed(&javascript, &issuer));
+        assert!(!allowed(
+            "http://hail.localhost:8080/oauth/authorize",
+            "http://hail.localhost:8080"
+        ));
     }
 
     #[test]

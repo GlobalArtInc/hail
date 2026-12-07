@@ -1,6 +1,5 @@
 mod support;
 
-use std::net::TcpStream;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -13,7 +12,7 @@ use serde_json::Value;
 use url::Url;
 
 use support::signin::{FakeBrowser, SigninServer, bare, choose, discover, signed_in};
-use support::{Rig, TempDir, WAIT, settled, until};
+use support::{QUIET, Rig, TempDir, WAIT, settled, until};
 
 async fn start(
     dir: &TempDir,
@@ -112,11 +111,7 @@ async fn cancel_ends_the_browser_wait_and_a_second_attempt_signs_in() {
     })
     .await
     .unwrap();
-    let port = opened(&browser)
-        .query_pairs()
-        .find(|(name, _)| name == "redirect_uri")
-        .map(|(_, uri)| Url::parse(&uri).unwrap().port().unwrap())
-        .unwrap();
+    let first = opened(&browser);
     assert_eq!(client.execute(bare("signin_cancel")).await, Ok(Value::Null));
     assert_eq!(waiting.await.unwrap(), Err(ErrorCode::Cancelled));
     let state = until(&mut stream, &mut mirror, |state| {
@@ -124,18 +119,22 @@ async fn cancel_ends_the_browser_wait_and_a_second_attempt_signs_in() {
     })
     .await;
     assert_eq!(state.sign_in.failure, None);
-    tokio::time::timeout(WAIT, async {
-        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the loopback listener stayed open after the cancel");
+    let late = Arc::clone(&browser);
+    tokio::task::spawn_blocking(move || late.deliver(&first))
+        .await
+        .unwrap();
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(
+        server.fake.exchanged.load(Ordering::SeqCst),
+        0,
+        "the cancelled wait still took the browser's answer"
+    );
 
     browser.answering.store(true, Ordering::SeqCst);
     assert_eq!(client.execute(choose("sso")).await, Ok(Value::Null));
     until(&mut stream, &mut mirror, signed_in).await;
     assert_eq!(browser.opened.lock().unwrap().len(), 2);
+    assert_eq!(server.fake.exchanged.load(Ordering::SeqCst), 1);
     client.shutdown().await;
 }
 

@@ -1,0 +1,121 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use hail_core::auth::{ChallengeProgress, SecretKey, SecretKind, SecretStore, Session};
+use hail_proto::discovery::Issuer;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+use super::signin::Outcome;
+use super::tests::{Harness, WAIT};
+use super::{SessionState, Work};
+use crate::wire::ServerWire;
+
+struct Fake {
+    issuer: String,
+    revokes: AtomicUsize,
+}
+
+async fn document(State(fake): State<Arc<Fake>>) -> axum::Json<Value> {
+    axum::Json(json!({
+        "issuer": fake.issuer,
+        "name": "Fake Org",
+        "api": [1],
+        "min_client_version": "1.0.0",
+        "auth_methods": [
+            { "id": "local", "type": "password", "label": "Password", "flow": "challenge" }
+        ],
+        "endpoints": {
+            "authorize": "/oauth/authorize",
+            "token": "/oauth/token",
+            "challenge": "/oauth/challenge",
+            "revoke": "/oauth/revoke"
+        }
+    }))
+}
+
+async fn challenge() -> axum::Json<Value> {
+    axum::Json(json!({ "status": "code", "authorization_code": "code-1" }))
+}
+
+async fn token() -> axum::Json<Value> {
+    axum::Json(json!({
+        "access_token": "access-1",
+        "token_type": "Bearer",
+        "expires_in": 600,
+        "refresh_token": "refresh-abandoned",
+        "device_id": "device-1"
+    }))
+}
+
+async fn revoke(State(fake): State<Arc<Fake>>) -> StatusCode {
+    fake.revokes.fetch_add(1, Ordering::SeqCst);
+    StatusCode::OK
+}
+
+async fn serve() -> Arc<Fake> {
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let fake = Arc::new(Fake {
+        issuer: format!("http://{}", listener.local_addr().unwrap()),
+        revokes: AtomicUsize::new(0),
+    });
+    let app = Router::new()
+        .route("/.well-known/hail", get(document))
+        .route("/oauth/challenge", post(challenge))
+        .route("/oauth/token", post(token))
+        .route("/oauth/revoke", post(revoke))
+        .with_state(Arc::clone(&fake));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    fake
+}
+
+async fn finished_sign_in(harness: &Harness, issuer: &str) -> Session {
+    let server = harness.actor.auth.discover(issuer).await.unwrap();
+    let mut signin = harness.actor.auth.challenge(&server, "local").unwrap();
+    match signin.begin().await.unwrap() {
+        ChallengeProgress::SignedIn(session) => session,
+        other => panic!("the fake server did not sign in: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_sign_in_that_finished_is_signed_out_unless_a_session_runs() {
+    let fake = serve().await;
+    let mut harness = Harness::start().await;
+    let issuer: Issuer = fake.issuer.parse().unwrap();
+    let key = SecretKey::new(SecretKind::RefreshToken, &issuer);
+
+    harness.actor.session = SessionState::SignedIn {
+        server: ServerWire {
+            domain: "127.0.0.1".to_owned(),
+            name: "Fake Org".to_owned(),
+            dev_mode: false,
+        },
+        issuer: issuer.clone(),
+    };
+    let kept = finished_sign_in(&harness, &fake.issuer).await;
+    harness.actor.discard(Outcome::Browsed(Ok(kept)));
+    assert!(harness.actor.work.is_empty());
+    assert!(harness.secrets.load(&key).unwrap().is_some());
+
+    harness.actor.session = SessionState::None;
+    let abandoned = finished_sign_in(&harness, &fake.issuer).await;
+    harness.actor.discard(Outcome::Browsed(Ok(abandoned)));
+    let joined = tokio::time::timeout(WAIT, harness.actor.work.join_next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(joined, Ok(Work::Ended)));
+    assert_eq!(fake.revokes.load(Ordering::SeqCst), 1);
+    assert!(harness.secrets.load(&key).unwrap().is_none());
+    harness.stop().await;
+}

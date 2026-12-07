@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -38,6 +39,7 @@ pub struct Fake {
     pub discovered: AtomicUsize,
     pub revoked: AtomicBool,
     pub revokes: AtomicUsize,
+    pub exchanged: AtomicUsize,
 }
 
 pub struct SigninServer {
@@ -163,7 +165,10 @@ async fn challenge(State(fake): State<Arc<Fake>>, body: String) -> Response {
 async fn token(State(fake): State<Arc<Fake>>, body: String) -> Response {
     let form = parse_form(&body);
     let granted = match form.get("grant_type").map(String::as_str) {
-        Some("authorization_code") => form.get("code").map(String::as_str) == Some(CODE),
+        Some("authorization_code") => {
+            fake.exchanged.fetch_add(1, Ordering::SeqCst);
+            form.get("code").map(String::as_str) == Some(CODE)
+        }
         Some("refresh_token") => !fake.revoked.load(Ordering::SeqCst),
         _ => false,
     };
@@ -212,6 +217,7 @@ impl SigninServer {
             discovered: AtomicUsize::new(0),
             revoked: AtomicBool::new(false),
             revokes: AtomicUsize::new(0),
+            exchanged: AtomicUsize::new(0),
         });
         let app = Router::new()
             .route("/.well-known/hail", get(document))
@@ -261,6 +267,9 @@ impl FakeBrowser {
 
 fn call_back(port: u16, head: String) {
     if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port))
+        && stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .is_ok()
         && stream.write_all(head.as_bytes()).is_ok()
     {
         let mut answer = String::new();
@@ -271,9 +280,21 @@ fn call_back(port: u16, head: String) {
 impl BrowserOpener for FakeBrowser {
     fn open(&self, url: &Url) -> Result<(), BrowserOpenError> {
         self.opened.lock().unwrap().push(url.clone());
-        if !self.answering.load(Ordering::SeqCst) {
-            return Ok(());
+        if self.answering.load(Ordering::SeqCst) {
+            let (port, head) = self.callback(url);
+            std::thread::spawn(move || call_back(port, head));
         }
+        Ok(())
+    }
+}
+
+impl FakeBrowser {
+    pub fn deliver(&self, url: &Url) {
+        let (port, head) = self.callback(url);
+        call_back(port, head);
+    }
+
+    fn callback(&self, url: &Url) -> (u16, String) {
         let params = parse_form(url.query().unwrap_or_default());
         let redirect = Url::parse(&params["redirect_uri"]).unwrap();
         let port = redirect.port().unwrap();
@@ -285,8 +306,7 @@ impl BrowserOpener for FakeBrowser {
         let head = format!(
             "GET /cb?{query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
         );
-        std::thread::spawn(move || call_back(port, head));
-        Ok(())
+        (port, head)
     }
 }
 

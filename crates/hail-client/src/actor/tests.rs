@@ -22,13 +22,14 @@ use crate::engine::{Lines, NoEngine, NoSignals, SipPort};
 use crate::error::ErrorCode;
 use crate::wire::Message;
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(super) const WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(100);
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-struct Harness {
-    actor: Actor,
+pub(super) struct Harness {
+    pub(super) actor: Actor,
+    pub(super) secrets: Arc<MemorySecretStore>,
     core: Arc<Core>,
     dir: PathBuf,
 }
@@ -53,7 +54,7 @@ fn auth_config() -> AuthConfig {
 }
 
 impl Harness {
-    async fn start() -> Harness {
+    pub(super) async fn start() -> Harness {
         let dir = std::env::temp_dir().join(format!(
             "hail-client-actor-{}-{}",
             std::process::id(),
@@ -65,7 +66,8 @@ impl Harness {
             .unwrap()
             .unwrap();
         let core = Arc::new(core);
-        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+        let store = Arc::new(MemorySecretStore::new());
+        let secrets: Arc<dyn SecretStore> = store.clone();
         let deps = AuthDeps::system(Arc::clone(&secrets));
         let auth = tokio::task::spawn_blocking(move || AuthClient::new(auth_config(), deps))
             .await
@@ -96,7 +98,12 @@ impl Harness {
             engine_failed: true,
             health: watch::Sender::new(Health::Degraded),
         });
-        Harness { actor, core, dir }
+        Harness {
+            actor,
+            secrets: store,
+            core,
+            dir,
+        }
     }
 
     fn subscribe(&mut self) -> Subscription {
@@ -123,7 +130,7 @@ impl Harness {
         .expect("the request was not answered")
     }
 
-    async fn stop(self) {
+    pub(super) async fn stop(self) {
         let (_, inbox) = mpsc::channel(1);
         self.actor.stop(inbox).await;
         if let Ok(core) = Arc::try_unwrap(self.core) {

@@ -530,7 +530,7 @@ impl Actor {
         }
     }
 
-    fn discard(&mut self, outcome: Outcome) {
+    pub(super) fn discard(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Stepped(_, Ok(ChallengeProgress::SignedIn(session)))
             | Outcome::Browsed(Ok(session)) => {
