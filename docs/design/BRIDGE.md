@@ -225,6 +225,24 @@ Implementation notes (C15):
   (its stored issuer is removed at once) until `session_ack_revoked` or `session_sign_out` makes it
   `personal_only`. `signin_skip` makes it `personal_only` too; it is not stored.
 
+Implementation notes (D4 bridge):
+
+- On top of the D9 limits the bridge refuses with `invalid_argument`, before the request is built: a
+  `manual_create` or `manual_update` input whose `label`, `displayName`, `username`, `authUser` or `domain`
+  holds a control character, or whose `password` is empty, longer than 256 bytes or holds a control
+  character; an `audio_select` `device` that is empty or holds a control character. Everything else about
+  the input is the core's rule (MANUAL-ACCOUNTS.md); a device that is not in the current list of its role
+  (an output for `capture`, an input for `playback` or `ring`) is `not_found`.
+- `TauriBackend`: `addPersonalAccount` sends `manual_create` with the password; `updatePersonalAccount` sends
+  `manual_update` without `password` when the field is empty, so the stored one is kept; `removeAccount`,
+  `retryRegistration` and `setAudioInput`/`setAudioOutput`/`setAudioRinger` (`"default"` or a device id) map
+  to `manual_delete`, `accounts_retry` and `audio_select` with role `capture`, `playback`, `ring`. Empty
+  optional fields go out as `null`. A refusal shows as an error: `invalid_argument` as `invalid-account`,
+  `refused` of a manual request as `personal-accounts-off`, any other code as `core-failed` with the code as
+  detail. `AudioState` carries `available` and the choice of each role (`inputChoice`, `outputChoice`,
+  `ringerChoice`: `"default"` or an id) next to the active device; `Account.manual` carries the details of a
+  manual account (no password) for the edit form.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 
