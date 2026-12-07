@@ -1,5 +1,5 @@
 use hail_core::CoreEvent;
-use hail_core::history::HistoryAccount;
+use hail_core::history::{HistoryAccount, HistoryQuery};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -7,6 +7,7 @@ use super::Subscription;
 use super::history::HISTORY_SEEN_SETTING;
 use super::session_end_tests::record;
 use super::tests::{Harness, WAIT};
+use crate::request::AccountRef;
 use crate::wire::{HistoryWire, Message, Slice};
 
 fn subscribe(harness: &mut Harness) -> Subscription {
@@ -85,5 +86,42 @@ async fn the_seen_mark_never_moves_back() {
         settings.get_int(HISTORY_SEEN_SETTING).await.unwrap(),
         Some(ahead)
     );
+    harness.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_or_clear_publishes_the_change_before_it_resolves() {
+    let mut harness = Harness::start().await;
+    record(&harness, 1, HistoryAccount::manual("home")).await;
+    record(&harness, 2, HistoryAccount::manual("home")).await;
+    let mut stream = subscribe(&mut harness);
+    next(&mut stream).await;
+    let first = harness
+        .actor
+        .core
+        .history()
+        .page(HistoryQuery::first(1))
+        .await
+        .unwrap();
+    let id = first.entries[0].id.get().to_string();
+
+    let (reply, answer) = oneshot::channel();
+    harness.actor.history_delete(AccountRef { id }, reply);
+    assert_eq!(harness.drive(answer).await, Ok(Value::Null));
+    let (reply, answer) = oneshot::channel();
+    harness.actor.history_clear(reply);
+    assert_eq!(harness.drive(answer).await, Ok(Value::Null));
+
+    let mut revs = Vec::new();
+    while let Ok(Some(message)) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), stream.recv()).await
+    {
+        if let Message::Slice { slice, .. } = message
+            && let Slice::History(history) = *slice
+        {
+            revs.push(history.rev);
+        }
+    }
+    assert_eq!(revs, vec![1, 2]);
     harness.stop().await;
 }
