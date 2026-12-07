@@ -120,6 +120,12 @@ class StoreBuildTest(unittest.TestCase):
         moved["bundle"]["macOS"]["entitlements"] = "macos/Hail.entitlements"
         self.assertTrue(mas.overlay_problems(conf, moved))
 
+    def test_the_encryption_declaration_stays_out_of_the_shared_files(self):
+        self.assertEqual(mas.store_only_problems({"Info.plist": "<key>ITSEncryptionExportComplianceCode</key>"}), [])
+        found = mas.store_only_problems({"Info.plist": "<key>ITSAppUsesNonExemptEncryption</key>", "a.sh": "x"})
+        self.assertEqual(len(found), 1)
+        self.assertIn("Info.plist", found[0])
+
     def test_upload_identifiers_are_checked(self):
         good = {
             "ASC_KEY_ID": "ABCDE12345",

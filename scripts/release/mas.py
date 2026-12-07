@@ -36,8 +36,8 @@ UPDATER_MARKERS = (
     b"latest.json",
     b"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk",
 )
+ENCRYPTION_KEY = "ITSAppUsesNonExemptEncryption"
 FORBIDDEN_INFO_KEYS = (
-    "ITSAppUsesNonExemptEncryption",
     "ITSEncryptionExportComplianceCode",
     "SUFeedURL",
     "SUPublicEDKey",
@@ -71,6 +71,14 @@ def overlay_problems(conf: dict, overlay: dict) -> list[str]:
     if not isinstance(path, str) or (TAURI_DIR / path).resolve() != entitlements.MAS_TEMPLATE.resolve():
         problems.append("tauri.mas.conf.json: bundle.macOS.entitlements must name macos/Hail.mas.entitlements")
     return problems
+
+
+def store_only_problems(files: dict[str, str]) -> list[str]:
+    return [
+        f"{name}: the encryption declaration belongs to the store build only, scripts/release/build-mas.sh adds it"
+        for name, text in sorted(files.items())
+        if ENCRYPTION_KEY in text
+    ]
 
 
 def store_version(version: str) -> str:
@@ -144,6 +152,12 @@ def info_problems(info: dict, version: str, build: str, minimum: str) -> list[st
             problems.append(f"Info.plist: {key} must be {value!r}, found {info.get(key)!r}")
     if not isinstance(info.get("NSMicrophoneUsageDescription"), str):
         problems.append("Info.plist: NSMicrophoneUsageDescription is missing")
+    if ENCRYPTION_KEY not in info:
+        problems.append(f"Info.plist: {ENCRYPTION_KEY} is missing, it must be the boolean false")
+    elif info[ENCRYPTION_KEY] is not False:
+        problems.append(
+            f"Info.plist: {ENCRYPTION_KEY} must be the boolean false, found {info[ENCRYPTION_KEY]!r}"
+        )
     for key in FORBIDDEN_INFO_KEYS:
         if key in info:
             problems.append(f"Info.plist: {key} must not be set")

@@ -33,4 +33,10 @@ if [ ! -d "$app" ]; then
   exit 1
 fi
 ditto "$app" "$out/Hail.app"
+info="$out/Hail.app/Contents/Info.plist"
+plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$info"
+if [ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" != false ]; then
+  echo "build-mas: $info does not hold ITSAppUsesNonExemptEncryption false" >&2
+  exit 1
+fi
 echo "build-mas: $out/Hail.app ($target, store build $build)"

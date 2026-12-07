@@ -82,6 +82,9 @@ REQUIRED = {
             "printf '{\"bundle\":{\"macOS\":{\"bundleVersion\":\"%s\"}}}\\n' \"$build\" > \"$work/build.json\"",
             '(cd "$root/apps/desktop" && pnpm tauri build --ci --no-sign --bundles app --target "$target" --features mas \\',
             '  --config "$tauri_dir/tauri.mas.conf.json" --config "$work/build.json")',
+            'ditto "$app" "$out/Hail.app"',
+            'plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$info"',
+            'if [ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" != false ]; then',
         ),
     ),
     "sign-mas.sh": (
