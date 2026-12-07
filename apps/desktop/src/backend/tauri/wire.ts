@@ -368,3 +368,6 @@ export function parseStreamMessage(value: unknown): StreamMessage | null {
 export function parseIncomingMessage(value: unknown): IncomingMessage | null {
   return guarded(incoming, value);
 }
+
+export { count, fields, flag, guarded, list, nullable, oneOf, text };
+export type { Parse };

@@ -110,6 +110,42 @@ export interface HistoryEntry {
   readonly durationSeconds: number;
 }
 
+export interface HistoryPageQuery {
+  readonly cursor: string | null;
+  readonly search: string | null;
+}
+
+export interface HistoryPageResult {
+  readonly entries: readonly HistoryEntry[];
+  readonly nextCursor: string | null;
+}
+
+export interface DirectoryQuery {
+  readonly text: string;
+  readonly cursor: string | null;
+  readonly limit: number | null;
+}
+
+export interface DirectoryPageResult {
+  readonly status: 'ok';
+  readonly contacts: readonly Contact[];
+  readonly nextCursor: string | null;
+}
+
+export type DirectoryWaitStatus = 'rate-limited' | 'unavailable';
+
+export interface DirectoryWaitResult {
+  readonly status: DirectoryWaitStatus;
+  readonly retryAfterSecs: number | null;
+}
+
+export interface DirectorySupersededResult {
+  readonly status: 'superseded';
+}
+
+export type DirectorySearchResult =
+  DirectoryPageResult | DirectoryWaitResult | DirectorySupersededResult;
+
 export interface Call {
   readonly id: string;
   readonly party: Party;

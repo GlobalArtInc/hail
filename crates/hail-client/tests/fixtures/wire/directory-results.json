@@ -1,0 +1,19 @@
+[
+  {
+    "status": "ok",
+    "entries": [
+      {
+        "id": "u1",
+        "name": "Ann Lee",
+        "extensions": ["201"],
+        "email": "ann@example.org",
+        "department": null,
+        "source": "https://hail.example.org"
+      }
+    ],
+    "nextCursor": "opaque-2"
+  },
+  { "status": "rate_limited", "retryAfterSecs": 7 },
+  { "status": "unavailable", "retryAfterSecs": null },
+  { "status": "superseded" }
+]

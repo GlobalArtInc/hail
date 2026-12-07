@@ -8,7 +8,7 @@ mod secret_text;
 mod session;
 pub mod wire;
 
-pub use actor::Subscription;
+pub use actor::{HISTORY_SEEN_SETTING, Subscription};
 pub use client::{Client, Health};
 pub use config::{ClientConfig, ClientDeps, OpenAudio, OpenSecretStore};
 pub use error::{ErrorCode, StartError};

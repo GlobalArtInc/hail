@@ -3,6 +3,9 @@ use serde_json::Value;
 
 use crate::error::ErrorCode;
 
+mod lookup;
+
+pub use lookup::{directory_search, history_page};
 pub use settings::{device, manual, manual_update};
 
 pub type Check = fn(&Value) -> Result<(), ErrorCode>;

@@ -1,5 +1,9 @@
 mod convert;
+mod directory;
 mod dispatch;
+mod history;
+#[cfg(test)]
+mod history_tests;
 mod publish;
 mod restore;
 mod session_end;
@@ -22,6 +26,7 @@ use std::time::Duration;
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, SecretStore};
+use hail_core::directory::Directory;
 use hail_core::provisioning::{Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreEvent, EventSubscription};
@@ -38,9 +43,9 @@ use crate::engine::{EngineSignal, EngineView, Lines, SipEvents, SipPort};
 use crate::error::ErrorCode;
 use crate::request::Request;
 use crate::session::{Restored, SIGN_OUT_STOP_WAIT, Stored};
-use crate::wire::{
-    AudioWire, CoreStatus, CoreWire, DiagnosticsWire, HistoryWire, ServerWire, WireState,
-};
+use crate::wire::{AudioWire, CoreStatus, CoreWire, DiagnosticsWire, ServerWire, WireState};
+pub use history::HISTORY_SEEN_SETTING;
+use history::HistoryMarks;
 use publish::Publisher;
 use signin::{Flow, Outcome};
 
@@ -134,6 +139,8 @@ pub(crate) struct Actor {
     core_open: bool,
     engine_open: bool,
     stop_wait: Duration,
+    history_marks: Arc<HistoryMarks>,
+    directory: Option<Directory>,
 }
 
 impl Actor {
@@ -165,10 +172,13 @@ impl Actor {
             core_open: true,
             engine_open: !parts.engine_failed,
             stop_wait: SIGN_OUT_STOP_WAIT,
+            history_marks: Arc::new(HistoryMarks::default()),
+            directory: None,
         }
     }
 
     pub(crate) async fn run(mut self, stored: Stored, mut inbox: mpsc::Receiver<Input>) {
+        self.history_marks.load(&self.core.settings()).await;
         self.begin(stored);
         loop {
             tokio::select! {
@@ -210,7 +220,14 @@ impl Actor {
 
     fn core_event(&mut self, event: Option<CoreEvent>) {
         match event {
-            Some(CoreEvent::EventsSkipped { .. }) => self.resync(),
+            Some(CoreEvent::EventsSkipped { .. }) => {
+                self.history_marks.changed();
+                self.resync();
+            }
+            Some(CoreEvent::HistoryChanged) => {
+                self.history_marks.changed();
+                self.refresh();
+            }
             Some(_) => self.refresh(),
             None => {
                 self.core_open = false;
@@ -324,10 +341,7 @@ impl Actor {
                     convert::audio(&devices.snapshot())
                 }),
             diagnostics: DiagnosticsWire::default(),
-            history: HistoryWire {
-                rev: 0,
-                seen_until_ms: 0,
-            },
+            history: self.history_marks.wire(),
         }
     }
 

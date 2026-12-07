@@ -54,6 +54,9 @@ function answer(first: unknown): void {
     if (command === 'core_start') {
       return Promise.resolve(RUNNING);
     }
+    if (command === 'history_page') {
+      return Promise.resolve({ entries: [], nextCursor: null });
+    }
     if (command === 'state_subscribe' && isSubscribeArgs(args)) {
       bridge.channels.push(args.onMessage);
       args.onMessage.onmessage(first);
@@ -196,8 +199,11 @@ describe('TauriBackend', () => {
     answer(fixture('snapshot-first-run'));
     const backend = new TauriBackend();
     await backend.start();
-    backend.actions.clearHistory();
-    expect(backend.getSnapshot().error).toEqual({ code: 'not-available', detail: 'clearHistory' });
+    backend.actions.toggleFavourite('u1');
+    expect(backend.getSnapshot().error).toEqual({
+      code: 'not-available',
+      detail: 'toggleFavourite',
+    });
     backend.actions.dismissError();
     expect(backend.getSnapshot().error).toBeNull();
   });

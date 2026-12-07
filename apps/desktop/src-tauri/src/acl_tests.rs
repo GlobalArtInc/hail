@@ -210,3 +210,61 @@ fn an_unknown_window_reaches_nothing() {
         assert!(denied(invoke(&rogue, command, args(command))), "{command}");
     }
 }
+
+#[test]
+fn history_and_directory_answer_the_main_window_only() {
+    let dir = ScratchDir::new("acl-lookup");
+    let bridge = test_client::bridge(&dir);
+    let app = app(Arc::clone(&bridge));
+    let main = window(&app, "main");
+    let incoming = window(&app, "incoming");
+    assert!(invoke(&main, "core_start", json!({})).is_ok());
+
+    assert_eq!(
+        invoke(&main, "history_page", json!({})),
+        Ok(json!({ "entries": [], "nextCursor": null }))
+    );
+    assert_eq!(
+        invoke(&main, "history_mark_seen", json!({})),
+        Ok(Value::Null)
+    );
+    assert_eq!(invoke(&main, "history_clear", json!({})), Ok(Value::Null));
+    assert_eq!(
+        invoke(&main, "history_delete", json!({ "id": "7" })),
+        Err(json!("not_found"))
+    );
+    assert_eq!(
+        invoke(&main, "directory_search", json!({ "text": "ann" })),
+        Err(json!("not_signed_in"))
+    );
+    for (command, args) in [
+        ("history_page", json!({ "search": "a".repeat(65) })),
+        ("directory_search", json!({ "text": "ann", "limit": 51 })),
+    ] {
+        assert_eq!(
+            invoke(&main, command, args),
+            Err(json!("invalid_argument")),
+            "{command}"
+        );
+    }
+    for command in [
+        "history_page",
+        "history_delete",
+        "history_clear",
+        "history_mark_seen",
+        "directory_search",
+    ] {
+        assert!(
+            denied(invoke(
+                &incoming,
+                command,
+                json!({ "id": "7", "text": "a" })
+            )),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        tauri::async_runtime::block_on(bridge.close(STOP)),
+        StopOutcome::Clean
+    );
+}
