@@ -310,8 +310,9 @@ Implementation notes (D5-screens):
   in the address.
 - `superseded` is dropped without a message. `rate_limited` and `unavailable` show a countdown from
   `retryAfterSecs` and keep the field usable; the retry button waits for the countdown. A rejected command shows
-  the generic failure with a retry. Calling back from history uses `placeCall` with the first registered account;
-  in the Tauri backend that is `not-available` until D3.
+  the generic failure with a retry. Calling back from history uses `placeCall` with the account of the entry, or
+  the first registered account when that one is gone or not registered; in the Tauri backend that is
+  `not-available` until D3.
 - Favourites and the voicemail badge stay out of the screens (no star button in the directory); the navigation
   entries for them are untouched.
 

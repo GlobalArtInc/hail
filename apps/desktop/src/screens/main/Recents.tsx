@@ -183,8 +183,8 @@ export function Recents() {
         {groups.length === 0 && view.nextCursor === null ? (
           <EmptyState
             icon="clock"
-            title={t('app.recents.empty.title')}
-            body={t('app.recents.empty.body')}
+            title={t('app.recents.missed.empty.title')}
+            body={t('app.recents.missed.empty.body')}
           />
         ) : (
           groups.map((group) => (
@@ -196,9 +196,9 @@ export function Recents() {
                     key={entry.id}
                     entry={entry}
                     accountLabel={accountLabel(entry.accountId)}
-                    callable={target.callable}
+                    callable={target.callable(entry.accountId)}
                     onCall={() => {
-                      target.call(entry.party);
+                      target.call(entry.party, entry.accountId);
                     }}
                     onRemove={() => {
                       list.remove(entry.id);

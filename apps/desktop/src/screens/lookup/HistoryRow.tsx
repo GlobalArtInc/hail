@@ -49,10 +49,7 @@ export function HistoryRow({ entry, accountLabel, callable, onCall, onRemove }: 
       </span>
       <div>
         <strong>{name}</strong>
-        <span>
-          {where === null ? '' : `${where} · `}
-          {accountLabel}
-        </span>
+        <span>{[where ?? '', accountLabel].filter((part) => part !== '').join(' · ')}</span>
       </div>
       <span className="when">
         {formatClock(entry.startedAtMs, locale)}

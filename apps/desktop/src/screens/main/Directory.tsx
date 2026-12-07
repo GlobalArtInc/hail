@@ -161,7 +161,7 @@ export function Directory() {
                         icon="phone"
                         size="sm"
                         variant="success"
-                        disabled={!target.callable}
+                        disabled={!target.callable()}
                         label={t('app.call_person', { name: entry.name })}
                         onClick={() => {
                           target.call(party);
@@ -192,7 +192,7 @@ export function Directory() {
         {selected === null ? null : (
           <DirectoryDetail
             entry={selected}
-            callable={target.callable}
+            callable={target.callable()}
             onCall={(party) => {
               target.call(party);
             }}

@@ -26,7 +26,7 @@ describe('directory listbox', () => {
     expect(within(listbox).getAllByRole('button', { name: /^Call / }).length).toBeGreaterThan(0);
   });
 
-  it('jumps with Home and End, scrolls the active option into view and calls on Enter', async () => {
+  it('moves with the arrows, jumps with Home and End, scrolls the active option into view and calls on Enter', async () => {
     const user = userEvent.setup();
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const backend = renderApp('ready', '#/directory');
@@ -39,6 +39,13 @@ describe('directory listbox', () => {
     expect(listbox).toHaveAttribute('aria-activedescendant', options[options.length - 1]?.id);
     expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
     await user.keyboard('{Home}');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowDown}');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[0]).toHaveAttribute('aria-selected', 'false');
+    await user.keyboard('{ArrowUp}');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowUp}');
     expect(options[0]).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{Enter}');
     expect(backend.getSnapshot().calls).toHaveLength(1);

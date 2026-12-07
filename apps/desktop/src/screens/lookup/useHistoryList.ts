@@ -90,7 +90,7 @@ export function useHistoryList(
       (page) => {
         if (mine === token.current) {
           show({
-            entries: append(base.entries, page.entries),
+            entries: append(current.current.entries, page.entries),
             nextCursor: page.nextCursor,
             loading: false,
             loaded: true,
@@ -100,7 +100,7 @@ export function useHistoryList(
       },
       () => {
         if (mine === token.current) {
-          show({ ...base, loading: false, problem: 'more' });
+          show({ ...current.current, loading: false, problem: 'more' });
         }
       },
     );

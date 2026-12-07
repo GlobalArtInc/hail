@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -269,13 +269,19 @@ describe('secondary screens', () => {
     expect(screen.getByText('Sales line')).toBeInTheDocument();
   });
 
-  it('shows an empty directory error with a retry', async () => {
+  it('shows an empty directory error with a retry that asks again', async () => {
     const user = userEvent.setup();
-    renderApp('directory-error', '#/directory');
+    const backend = renderApp('directory-error', '#/directory');
+    const search = vi.spyOn(backend, 'searchDirectory');
     await user.type(screen.getByRole('searchbox', { name: 'Search people and numbers' }), 'pr');
     const title = { name: "The directory can't be reached" };
     expect(await screen.findByRole('heading', title)).toBeInTheDocument();
+    expect(search).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(search).toHaveBeenCalledTimes(2);
+    });
+    expect(search).toHaveBeenLastCalledWith({ text: 'pr', cursor: null, limit: null });
     expect(await screen.findByRole('heading', title)).toBeInTheDocument();
   });
 

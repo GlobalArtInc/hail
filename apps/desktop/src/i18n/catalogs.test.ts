@@ -29,6 +29,8 @@ const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
   'app.recents.error.body',
   'app.recents.error.title',
   'app.recents.loading',
+  'app.recents.missed.empty.body',
+  'app.recents.missed.empty.title',
   'app.recents.more',
   'app.recents.search',
   'app.recents.search.empty.body',

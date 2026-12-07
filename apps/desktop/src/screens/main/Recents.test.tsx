@@ -89,6 +89,74 @@ describe('history list', () => {
     expect(screen.queryByRole('button', { name: 'Show older calls' })).not.toBeInTheDocument();
   });
 
+  it('shows only the answer to the latest search when an older one arrives late', async () => {
+    const user = userEvent.setup();
+    const early = deferred<ReturnType<typeof page>>();
+    const late = deferred<ReturnType<typeof page>>();
+    let load = vi.fn();
+    renderApp('empty-history', '#/recents', (backend) => {
+      load = vi.spyOn(backend, 'historyPage').mockImplementation(({ search }) => {
+        if (search === 'a') {
+          return early.promise;
+        }
+        if (search === 'ab') {
+          return late.promise;
+        }
+        return Promise.resolve(page([]));
+      });
+    });
+    const field = screen.getByRole('searchbox', SEARCH);
+    await user.type(field, 'a');
+    await waitFor(() => {
+      expect(load).toHaveBeenLastCalledWith({ cursor: null, search: 'a' });
+    });
+    await user.type(field, 'b');
+    await waitFor(() => {
+      expect(load).toHaveBeenLastCalledWith({ cursor: null, search: 'ab' });
+    });
+    await act(async () => {
+      late.resolve(
+        page([historyEntry('2', { party: { name: 'Abby', number: '1002', extension: null } })]),
+      );
+      await late.promise;
+    });
+    expect(await screen.findByText('Abby')).toBeInTheDocument();
+    await act(async () => {
+      early.resolve(
+        page([historyEntry('1', { party: { name: 'Alan', number: '1001', extension: null } })]),
+      );
+      await early.promise;
+    });
+    expect(screen.queryByText('Alan')).not.toBeInTheDocument();
+    expect(screen.getByText('Abby')).toBeInTheDocument();
+  });
+
+  it('says there are no missed calls when the filter leaves nothing', async () => {
+    const user = userEvent.setup();
+    renderApp('empty-history', '#/recents', serving(page([historyEntry('1')])));
+    await user.click(await screen.findByRole('radio', { name: 'Missed' }));
+    expect(screen.getByText('No missed calls')).toBeInTheDocument();
+    expect(screen.queryByText('No calls yet')).not.toBeInTheDocument();
+  });
+
+  it('joins the place and the account label without a dangling separator', async () => {
+    renderApp(
+      'empty-history',
+      '#/recents',
+      serving(
+        page([
+          historyEntry('1', { party: { name: 'Ana', number: '201', extension: '201' } }),
+          historyEntry('2', {
+            party: { name: 'Bo', number: '202', extension: '202' },
+            accountId: 'acc-sales-line',
+          }),
+        ]),
+      ),
+    );
+    expect(await screen.findByText('Ext. 201')).toBeInTheDocument();
+    expect(screen.getByText('Ext. 202 · Sales line')).toBeInTheDocument();
+  });
+
   it('searches after a pause with the normalised text and starts from the first page', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
@@ -135,6 +203,29 @@ describe('history actions', () => {
     await waitFor(() => {
       expect(screen.queryByText('Caller 1')).not.toBeInTheDocument();
     });
+    expect(screen.getByText('Caller 2')).toBeInTheDocument();
+  });
+
+  it('does not bring back an entry removed while older calls load', async () => {
+    const user = userEvent.setup();
+    const older = deferred<ReturnType<typeof page>>();
+    renderApp('empty-history', '#/recents', (backend) => {
+      vi.spyOn(backend, 'historyPage')
+        .mockResolvedValueOnce(page([historyEntry('1'), historyEntry('2')], 'cursor-1'))
+        .mockReturnValueOnce(older.promise);
+      vi.spyOn(backend, 'deleteHistoryEntry').mockResolvedValue(undefined);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Show older calls' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Caller 1 from history' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Caller 1')).not.toBeInTheDocument();
+    });
+    await act(async () => {
+      older.resolve(page([historyEntry('3')]));
+      await older.promise;
+    });
+    expect(await screen.findByText('Caller 3')).toBeInTheDocument();
+    expect(screen.queryByText('Caller 1')).not.toBeInTheDocument();
     expect(screen.getByText('Caller 2')).toBeInTheDocument();
   });
 
@@ -195,6 +286,30 @@ describe('history actions', () => {
     expect(place).toHaveBeenCalledExactlyOnceWith('acc-sales-line', {
       name: 'Ana',
       number: '2001',
+      extension: null,
+    });
+  });
+
+  it.each([
+    ['the account of the entry', 'empty-history', 'acc-sales-queue', 'acc-sales-queue'],
+    ['the first registered account for an unknown one', 'empty-history', 'gone', 'acc-sales-line'],
+    [
+      'the first registered account for a failed one',
+      'failed',
+      'acc-sales-line',
+      'acc-sales-queue',
+    ],
+  ])('calls back from %s', async (_case, scenario, accountId, expected) => {
+    const user = userEvent.setup();
+    let place = vi.fn();
+    renderApp(scenario, '#/recents', (backend) => {
+      serving(page([historyEntry('1', { accountId })]))(backend);
+      place = vi.spyOn(backend.actions, 'placeCall');
+    });
+    await user.click(await screen.findByRole('button', { name: 'Call Caller 1' }));
+    expect(place).toHaveBeenCalledExactlyOnceWith(expected, {
+      name: 'Caller 1',
+      number: '101',
       extension: null,
     });
   });
