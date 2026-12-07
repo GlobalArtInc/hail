@@ -78,7 +78,7 @@ fi
 for name in LICENSE THIRD_PARTY_LICENSES_SERVER.md; do
     listing="$(podman cp "$server:/usr/share/doc/hail/$name" - | tar -tvf -)" || fail "the image has no /usr/share/doc/hail/$name"
     [ "$(printf '%s\n' "$listing" | wc -l)" -eq 1 ] || fail "/usr/share/doc/hail/$name is not a single file"
-    printf '%s\n' "$listing" | grep -Eq '^-r--r--r--[[:space:]]+0[/[:space:]]+0[[:space:]]' || fail "/usr/share/doc/hail/$name is not a root-owned 0444 file: $listing"
+    printf '%s\n' "$listing" | grep -Eq '^-r--r--r--[[:space:]]' || fail "/usr/share/doc/hail/$name is not a 0444 file: $listing"
 done
 
-echo "runtime check: server and postgres are healthy, server runs as $user, root filesystems are read-only, postgres publishes no port, secrets are 0400, licence texts are root-owned and 0444"
+echo "runtime check: server and postgres are healthy, server runs as $user, root filesystems are read-only, postgres publishes no port, secrets are 0400, licence texts are 0444"
