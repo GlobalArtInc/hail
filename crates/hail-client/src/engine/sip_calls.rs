@@ -63,19 +63,56 @@ impl<K: Ord + Copy> Handles<K> {
     }
 }
 
-#[derive(Default)]
-struct Tables {
-    calls: Handles<CallId>,
-    transfers: Handles<TransferId>,
+struct Tables<C, T> {
+    calls: Handles<C>,
+    transfers: Handles<T>,
+    owners: BTreeMap<u64, u64>,
+}
+
+impl<C: Ord + Copy, T: Ord + Copy> Default for Tables<C, T> {
+    fn default() -> Tables<C, T> {
+        Tables {
+            calls: Handles::default(),
+            transfers: Handles::default(),
+            owners: BTreeMap::new(),
+        }
+    }
+}
+
+impl<C: Ord + Copy, T: Ord + Copy> Tables<C, T> {
+    fn transfer(&mut self, call: C, id: T) -> (u64, u64) {
+        let call = self.calls.handle(call);
+        let id = self.transfers.handle(id);
+        self.owners.insert(id, call);
+        (call, id)
+    }
+
+    fn end_call(&mut self, call: u64) {
+        self.calls.retire(call);
+        let owned: Vec<u64> = self
+            .owners
+            .iter()
+            .filter(|(_, owner)| **owner == call)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in owned {
+            self.end_transfer(id);
+        }
+    }
+
+    fn end_transfer(&mut self, id: u64) {
+        self.owners.remove(&id);
+        self.transfers.retire(id);
+    }
 }
 
 #[derive(Default)]
 pub(super) struct CallIds {
-    tables: Mutex<Tables>,
+    tables: Mutex<Tables<CallId, TransferId>>,
 }
 
 impl CallIds {
-    fn lock(&self) -> MutexGuard<'_, Tables> {
+    fn lock(&self) -> MutexGuard<'_, Tables<CallId, TransferId>> {
         self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -83,8 +120,9 @@ impl CallIds {
         EngineCall::new(self.lock().calls.handle(call))
     }
 
-    fn transfer(&self, id: TransferId) -> TransferRef {
-        TransferRef::new(self.lock().transfers.handle(id))
+    fn transfer(&self, call: CallId, id: TransferId) -> (EngineCall, TransferRef) {
+        let (call, id) = self.lock().transfer(call, id);
+        (EngineCall::new(call), TransferRef::new(id))
     }
 
     fn engine_call(&self, call: EngineCall) -> Result<CallId, EngineError> {
@@ -100,16 +138,16 @@ impl CallIds {
             .transfers
             .key(id.get())
             .ok_or(EngineError::UnknownTransfer)?;
-        tables.transfers.retire(id.get());
+        tables.end_transfer(id.get());
         Ok(key)
     }
 
     fn end_call(&self, call: EngineCall) {
-        self.lock().calls.retire(call.get());
+        self.lock().end_call(call.get());
     }
 
     fn end_transfer(&self, id: TransferRef) {
-        self.lock().transfers.retire(id.get());
+        self.lock().end_transfer(id.get());
     }
 }
 
@@ -192,18 +230,14 @@ pub(super) fn signal(
         },
         EngineEvent::TransferRequested {
             call, target, id, ..
-        } => EngineInput::TransferRequested {
-            call: ids.call(call),
-            target,
-            id: ids.transfer(id),
-        },
+        } => {
+            let (call, id) = ids.transfer(call, id);
+            EngineInput::TransferRequested { call, target, id }
+        }
         EngineEvent::TransferRequestWithdrawn { call, id, .. } => {
-            let id = ids.transfer(id);
+            let (call, id) = ids.transfer(call, id);
             ids.end_transfer(id);
-            EngineInput::TransferRequestWithdrawn {
-                call: ids.call(call),
-                id,
-            }
+            EngineInput::TransferRequestWithdrawn { call, id }
         }
         EngineEvent::MuteChanged { call, muted, .. } => {
             return Some(EngineSignal::Muted {
@@ -248,10 +282,13 @@ pub(super) fn view(
     let transfers = snapshot
         .transfer_requests
         .iter()
-        .map(|request| TransferView {
-            id: ids.transfer(request.id),
-            call: ids.call(request.call),
-            target: request.target.clone(),
+        .map(|request| {
+            let (call, id) = ids.transfer(request.call, request.id);
+            TransferView {
+                id,
+                call,
+                target: request.target.clone(),
+            }
         })
         .collect();
     (calls, transfers)
@@ -324,34 +361,5 @@ pub(super) fn submit(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_ended_handle_is_kept_for_late_replies_then_forgotten() {
-        let mut handles: Handles<u32> = Handles::default();
-        let first = handles.handle(7);
-        assert_eq!(handles.handle(7), first);
-        handles.retire(first);
-        assert_eq!(handles.key(first), Some(7));
-        assert_eq!(handles.handle(7), first);
-        for key in 100..100 + u32::try_from(RETAINED).unwrap() {
-            let handle = handles.handle(key);
-            handles.retire(handle);
-        }
-        assert_eq!(handles.key(first), None);
-        assert_ne!(handles.handle(7), first);
-        assert!(handles.by_engine.len() <= RETAINED + 1);
-    }
-
-    #[test]
-    fn a_live_handle_is_never_forgotten() {
-        let mut handles: Handles<u32> = Handles::default();
-        let live = handles.handle(1);
-        for key in 2..2 + 2 * u32::try_from(RETAINED).unwrap() {
-            let handle = handles.handle(key);
-            handles.retire(handle);
-        }
-        assert_eq!(handles.key(live), Some(1));
-    }
-}
+#[path = "sip_calls_tests.rs"]
+mod tests;
