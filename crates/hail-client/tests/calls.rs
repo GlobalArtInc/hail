@@ -6,6 +6,7 @@ use hail_client::engine::{
 };
 use hail_client::wire::{AccountStatusWire, CallDirectionWire, CallMediaWire, CallPhaseWire};
 use hail_core::call_model::{EndReason, EngineCall, EngineCallState, EngineInput};
+use hail_core::history::HistoryKind;
 use hail_sip::EngineError;
 use serde_json::json;
 
@@ -191,6 +192,10 @@ async fn a_command_on_an_unknown_or_unready_call_is_refused_before_the_engine() 
     );
     let ringing = phone.ring(7, "sip:300@pbx.example").await;
     assert_eq!(
+        phone.on("call_hangup", &format!("0{ringing}")).await,
+        Err(ErrorCode::NotFound)
+    );
+    assert_eq!(
         phone.on("call_hold", &ringing).await,
         Err(ErrorCode::Refused)
     );
@@ -347,4 +352,37 @@ async fn do_not_disturb_refuses_an_incoming_call_without_using_a_line() {
         Ok(json!(null))
     );
     phone.ring(10, "sip:301@pbx.example").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dial_the_engine_refuses_ends_the_call_as_failed() {
+    let mut phone = Phone::start().await;
+    let account = phone.account.clone();
+    phone.rig.port.refuse_next(EngineError::Busy);
+    let dialled = phone
+        .run(
+            "call_dial",
+            json!({ "accountId": account, "target": "201" }),
+        )
+        .await;
+    assert_eq!(dialled, Err(ErrorCode::Busy));
+    assert!(phone.current().await.calls.is_empty());
+    let entries = phone.history().await;
+    let summary: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.kind, entry.reason.as_str()))
+        .collect();
+    assert_eq!(summary, [(HistoryKind::Outgoing, "failed")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_stops_by_itself_ends_every_call() {
+    let mut phone = Phone::start().await;
+    phone.dial("201").await;
+    phone.ring(7, "sip:300@pbx.example").await;
+    phone
+        .rig
+        .port
+        .signal(EngineSignal::Stopped { requested: false });
+    phone.wait(|state| state.calls.is_empty()).await;
 }
