@@ -274,39 +274,29 @@ async fn mute_belongs_to_one_call() {
     let id = phone.dial("201").await;
     phone.state(101, EngineCallState::Established);
     let mute = |muted: bool| json!({ "callId": id, "muted": muted });
-    assert_eq!(
-        phone.run("call_set_mute", mute(true)).await,
-        Ok(json!(null))
-    );
-    assert!(call(&phone.current().await, &id).unwrap().muted);
-    assert_eq!(
-        phone.run("call_set_mute", mute(true)).await,
-        Ok(json!(null))
-    );
     phone.rig.port.refuse_next(EngineError::Stopped);
     assert_eq!(
-        phone.run("call_set_mute", mute(false)).await,
+        phone.run("call_set_mute", mute(true)).await,
         Err(ErrorCode::Unavailable)
     );
+    assert!(!call(&phone.current().await, &id).unwrap().muted);
+    for _ in 0..2 {
+        assert_eq!(
+            phone.run("call_set_mute", mute(true)).await,
+            Ok(json!(null))
+        );
+    }
     assert!(call(&phone.current().await, &id).unwrap().muted);
+    let muted = CallOp::Mute {
+        call: engine(101),
+        muted: true,
+    };
     let mutes: Vec<_> = phone
         .ops()
         .into_iter()
         .filter(|op| matches!(op, CallOp::Mute { .. }))
         .collect();
-    assert_eq!(
-        mutes,
-        [
-            CallOp::Mute {
-                call: engine(101),
-                muted: true
-            },
-            CallOp::Mute {
-                call: engine(101),
-                muted: false
-            }
-        ]
-    );
+    assert_eq!(mutes, [muted.clone(), muted]);
     phone.end(101, EndReason::RemoteHangup);
     phone.wait(|state| state.calls.is_empty()).await;
     let next = phone.dial("202").await;
@@ -315,6 +305,14 @@ async fn mute_belongs_to_one_call() {
         .wait(|state| call(state, &next).is_some_and(|call| call.answered_at_ms.is_some()))
         .await;
     assert!(!call(&phone.current().await, &next).unwrap().muted);
+    assert_eq!(
+        phone
+            .ops()
+            .iter()
+            .filter(|op| matches!(op, CallOp::Mute { .. }))
+            .count(),
+        2
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
