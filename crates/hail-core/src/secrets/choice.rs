@@ -28,11 +28,19 @@ impl SecretStoreChoice {
     }
 
     pub fn from_env() -> Result<SecretStoreChoice, UnknownSecretStore> {
-        from_value(env::var_os(SECRET_STORE_ENV), true)
+        from_value(env::var_os(SECRET_STORE_ENV), true, Self::Auto)
     }
 
     pub fn from_env_in_debug_builds() -> Result<SecretStoreChoice, UnknownSecretStore> {
-        from_value(env::var_os(SECRET_STORE_ENV), cfg!(debug_assertions))
+        from_value(
+            env::var_os(SECRET_STORE_ENV),
+            cfg!(debug_assertions),
+            Self::Auto,
+        )
+    }
+
+    pub fn from_env_preferring_login_keychain() -> Result<SecretStoreChoice, UnknownSecretStore> {
+        from_value(env::var_os(SECRET_STORE_ENV), true, Self::LoginKeychain)
     }
 }
 
@@ -50,13 +58,14 @@ impl FromStr for SecretStoreChoice {
 fn from_value(
     value: Option<OsString>,
     honoured: bool,
+    unset: SecretStoreChoice,
 ) -> Result<SecretStoreChoice, UnknownSecretStore> {
     match value {
         Some(value) if honoured => match value.into_string() {
             Ok(text) => text.parse(),
             Err(raw) => Err(UnknownSecretStore(raw.to_string_lossy().into_owned())),
         },
-        _ => Ok(SecretStoreChoice::Auto),
+        _ => Ok(unset),
     }
 }
 
@@ -88,34 +97,44 @@ mod tests {
     }
 
     #[test]
-    fn an_unset_variable_means_auto() {
-        assert_eq!(from_value(None, true), Ok(SecretStoreChoice::Auto));
-        assert_eq!(from_value(None, false), Ok(SecretStoreChoice::Auto));
-    }
-
-    #[test]
-    fn a_build_that_does_not_read_the_variable_stays_on_auto() {
-        for text in ["login-keychain", "memory", "bogus"] {
-            assert_eq!(from_value(value(text), false), Ok(SecretStoreChoice::Auto));
+    fn an_unset_variable_means_the_default_of_the_caller() {
+        for unset in [SecretStoreChoice::Auto, SecretStoreChoice::LoginKeychain] {
+            assert_eq!(from_value(None, true, unset), Ok(unset));
+            assert_eq!(from_value(None, false, unset), Ok(unset));
         }
     }
 
     #[test]
-    fn a_build_that_reads_the_variable_follows_it() {
-        assert_eq!(
-            from_value(value("login-keychain"), true),
-            Ok(SecretStoreChoice::LoginKeychain)
-        );
-        assert_eq!(
-            from_value(value("bogus"), true),
-            Err(UnknownSecretStore("bogus".to_owned()))
-        );
+    fn a_build_that_does_not_read_the_variable_stays_on_its_default() {
+        for text in ["login-keychain", "memory", "bogus"] {
+            assert_eq!(
+                from_value(value(text), false, SecretStoreChoice::Auto),
+                Ok(SecretStoreChoice::Auto)
+            );
+        }
+    }
+
+    #[test]
+    fn a_build_that_reads_the_variable_follows_it_whatever_its_default() {
+        for unset in [SecretStoreChoice::Auto, SecretStoreChoice::LoginKeychain] {
+            for choice in [
+                SecretStoreChoice::Auto,
+                SecretStoreChoice::LoginKeychain,
+                SecretStoreChoice::Memory,
+            ] {
+                assert_eq!(from_value(value(choice.as_str()), true, unset), Ok(choice));
+            }
+            assert_eq!(
+                from_value(value("bogus"), true, unset),
+                Err(UnknownSecretStore("bogus".to_owned()))
+            );
+        }
     }
 
     const CHILD_ENV: &str = "HAIL_TEST_SECRET_STORE_CHILD";
 
     #[cfg(debug_assertions)]
-    const APP_BUILD_CHOICE: SecretStoreChoice = SecretStoreChoice::LoginKeychain;
+    const APP_BUILD_CHOICE: SecretStoreChoice = SecretStoreChoice::Memory;
 
     #[cfg(not(debug_assertions))]
     const APP_BUILD_CHOICE: SecretStoreChoice = SecretStoreChoice::Auto;
@@ -127,9 +146,10 @@ mod tests {
                 SecretStoreChoice::from_env_in_debug_builds(),
                 Ok(APP_BUILD_CHOICE)
             );
+            assert_eq!(SecretStoreChoice::from_env(), Ok(SecretStoreChoice::Memory));
             assert_eq!(
-                SecretStoreChoice::from_env(),
-                Ok(SecretStoreChoice::LoginKeychain)
+                SecretStoreChoice::from_env_preferring_login_keychain(),
+                Ok(SecretStoreChoice::Memory)
             );
             return;
         }
@@ -138,7 +158,7 @@ mod tests {
         let output = Command::new(env::current_exe().unwrap())
             .args(["--exact", name.as_str(), "--test-threads=1"])
             .env(CHILD_ENV, "1")
-            .env(SECRET_STORE_ENV, "login-keychain")
+            .env(SECRET_STORE_ENV, "memory")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);

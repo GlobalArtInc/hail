@@ -8,6 +8,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+import preview
+
 FAKE_SECRETS = {
     "MACOS_CERTIFICATES_P12": "AAAA",
     "MACOS_CERTIFICATES_P12_PASSWORD": "fake",
@@ -87,6 +91,24 @@ class DryRunTest(unittest.TestCase):
         self.assertIn("no signature", run("pkgutil", "--check-signature", str(pkg)).stdout.lower())
         result = run(str(HERE / "verify.sh"), "dry-run", str(self.app), str(dmg), str(pkg))
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_preview_build_carries_preview_names_and_passes_only_the_dry_run(self):
+        (self.app / "Contents" / "Resources").mkdir()
+        (self.app / "Contents" / "Resources" / "marker").write_bytes(preview.MARKER)
+        self.assertEqual(run(str(HERE / "sign-app.sh"), "dry-run", str(self.app)).returncode, 0)
+        out = self.tmp / "dist"
+        out.mkdir()
+        result = run(str(HERE / "installers.sh"), "dry-run", str(self.app), str(out), "0.0.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dmg = out / "Hail_0.0.1_universal-preview.dmg"
+        pkg = out / "Hail_0.0.1_universal-preview.pkg"
+        self.assertEqual(sorted(out.iterdir()), [dmg, pkg])
+        result = run(str(HERE / "verify.sh"), "dry-run", str(self.app), str(dmg), str(pkg))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PREVIEW build", result.stdout)
+        result = run(str(HERE / "verify.sh"), "release", str(self.app), str(dmg), str(pkg))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is a preview build", result.stderr)
 
     def test_unknown_modes_and_extra_executables_are_refused(self):
         self.assertNotEqual(run(str(HERE / "sign-app.sh"), "adhoc", str(self.app)).returncode, 0)

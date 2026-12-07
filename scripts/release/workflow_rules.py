@@ -50,6 +50,8 @@ FORBIDDEN_TEXT = (
     "ACTIONS_STEP_DEBUG",
     "ACTIONS_RUNNER_DEBUG",
     "pull_request_target",
+    "HAIL_PREVIEW_KEYCHAIN",
+    "preview-keychain",
 )
 RELEASE_ONLY_SCRIPTS = ("signing-setup.sh", "notarize.sh", "updater.sh", "signing-cleanup.sh")
 BUILD_MARKERS = ("pnpm install", "build-app.sh", "cargo ", "brew ")
