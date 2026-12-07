@@ -66,7 +66,9 @@ record of an issuer whose session has ended, and its brief must state which as a
 
 ## Not covered yet
 
-- The executor that turns `CallEnded` into `record` (C12, D3), measures the timing and closes the sign-out gap above.
+- The executor (C16, `hail-client`) records `CallEnded` and drops the record of an issuer whose session has ended
+  (BRIDGE.md, C16 notes); a session the server revokes is wiped before the client sees it, so a record queued in
+  that window can still land after the wipe.
 - The directory result is not cached; there is no handling of the `directory_changed` event (not written by the server
   yet).
 - Calls refused by the model are not in the history.
