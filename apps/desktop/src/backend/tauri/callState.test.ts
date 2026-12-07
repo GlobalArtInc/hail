@@ -200,4 +200,48 @@ describe('call state mapping', () => {
     viewed(mirror, view, [], START);
     expect(viewed(mirror, base(), [wireCall('1')], START).calls[0]?.dtmfSent).toBe('');
   });
+
+  it('carries the line, the pending hold, the far hold, the ending flag and the transfer state', () => {
+    const view = viewed(
+      new CallMirror(),
+      base(),
+      [
+        wireCall('1', { line: 1, media: 'hold_pending', remoteHold: true, ending: true }),
+        wireCall('2', {
+          line: 0,
+          media: 'resume_pending',
+          transfer: { kind: 'blind', stage: 'trying', consultId: null },
+          transferRequest: { id: '9', target: 'sip:204@pbx.example.org' },
+        }),
+        wireCall('3', { line: 2 }),
+      ],
+      START,
+    );
+    expect(view.calls.map((call) => call.id)).toEqual(['2', '1', '3']);
+    const [resuming, holding, plain] = view.calls;
+    expect(resuming).toMatchObject({
+      line: 0,
+      holdPending: true,
+      transfer: { kind: 'blind', stage: 'trying' },
+      transferRequest: { id: '9', target: 'sip:204@pbx.example.org' },
+    });
+    expect(holding).toMatchObject({ line: 1, holdPending: true, remoteHold: true, ending: true });
+    expect(plain).toMatchObject({
+      holdPending: false,
+      remoteHold: false,
+      ending: false,
+      transfer: { kind: 'none', stage: null },
+      transferRequest: null,
+    });
+  });
+
+  it('counts a call that is still being set up from nothing', () => {
+    const view = viewed(
+      new CallMirror(),
+      base(),
+      [wireCall('1', { phase: 'calling', answeredAtMs: null })],
+      START + 90_000,
+    );
+    expect(view.calls[0]).toMatchObject({ phase: 'ringing', elapsedSeconds: 0 });
+  });
 });
