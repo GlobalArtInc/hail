@@ -76,15 +76,21 @@ impl Actor {
             Request::CallConsultStart(args) => self.consult(args, reply),
             Request::CallSetMute(args) => self.set_mute(args, reply),
             Request::CallTransferRequestAccept(args) => match transfer_id(&args.transfer_id) {
-                Ok(id) => self.create(Command::AcceptTransferRequest(id), |_| Value::Null, reply),
+                Ok(id) => {
+                    self.touch_request(id);
+                    self.create(Command::AcceptTransferRequest(id), |_| Value::Null, reply)
+                }
                 Err(code) => Err((reply, code)),
             },
             Request::CallTransferRequestReject(args) => match transfer_id(&args.transfer_id) {
-                Ok(id) => self.command(
-                    Command::RejectTransferRequest(id),
-                    Target::Transfer(id),
-                    reply,
-                ),
+                Ok(id) => {
+                    self.touch_request(id);
+                    self.command(
+                        Command::RejectTransferRequest(id),
+                        Target::Transfer(id),
+                        reply,
+                    )
+                }
                 Err(code) => Err((reply, code)),
             },
             Request::CallSetDnd(args) => {
@@ -94,6 +100,17 @@ impl Actor {
         };
         if let Err((reply, code)) = outcome {
             self.answer(reply, Err(code));
+        }
+    }
+
+    fn touch_request(&mut self, id: TransferRef) {
+        let owner = self.calls.model.calls().find_map(|call| {
+            call.transfer_request()
+                .filter(|request| request.id == id)
+                .map(|_| call.id())
+        });
+        if let Some(owner) = owner {
+            self.calls.touch_call(owner);
         }
     }
 
