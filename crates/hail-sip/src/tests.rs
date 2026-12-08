@@ -10,6 +10,7 @@ use crate::runtime::{Callback, inject, pem_certificate};
 use crate::*;
 
 mod features;
+mod network;
 mod peer;
 
 static ENGINE_TESTS: Mutex<()> = Mutex::new(());
@@ -1513,6 +1514,11 @@ fn failure_texts_map_to_typed_reasons() {
         ),
         (
             errno("No such file or directory", libc::ENOENT),
+            false,
+            RegistrationFailure::Network,
+        ),
+        (
+            errno("Protocol not supported", libc::EPROTONOSUPPORT),
             false,
             RegistrationFailure::Network,
         ),

@@ -6,6 +6,7 @@ mod engine;
 mod error;
 mod event;
 mod reason;
+mod retry;
 mod runtime;
 mod secret;
 mod uri;

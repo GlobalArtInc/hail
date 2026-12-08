@@ -132,6 +132,9 @@ pub(crate) enum Command {
         muted: bool,
         reply: Responder<()>,
     },
+    NetworkChanged {
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -159,7 +162,8 @@ impl Command {
             | Command::TransferAttended { reply, .. }
             | Command::RejectTransfer { reply, .. }
             | Command::SetAudioDevice { reply, .. }
-            | Command::SetMute { reply, .. } => {
+            | Command::SetMute { reply, .. }
+            | Command::NetworkChanged { reply } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -529,6 +533,10 @@ impl SipEngine {
 
     pub fn set_mute(&self, call: CallId, muted: bool) -> Result<Reply<()>, EngineError> {
         self.submit(|reply| Command::SetMute { call, muted, reply })
+    }
+
+    pub fn network_changed(&self) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::NetworkChanged { reply })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

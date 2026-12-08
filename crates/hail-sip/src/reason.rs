@@ -1,6 +1,6 @@
 use crate::event::{RegistrationFailure, TerminationReason};
 
-const NETWORK_ERRORS: [i32; 13] = [
+const NETWORK_ERRORS: [i32; 14] = [
     libc::ECONNREFUSED,
     libc::ECONNRESET,
     libc::ECONNABORTED,
@@ -14,6 +14,7 @@ const NETWORK_ERRORS: [i32; 13] = [
     libc::ENOENT,
     libc::EDESTADDRREQ,
     libc::EBADMSG,
+    libc::EPROTONOSUPPORT,
 ];
 
 const MEDIA_FAILURES: [&str; 2] = ["mediaenc failed", "rtp stream error"];

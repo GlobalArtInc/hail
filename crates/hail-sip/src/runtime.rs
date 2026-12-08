@@ -28,10 +28,12 @@ use crate::event::{
     TransferState,
 };
 use crate::reason;
+use crate::retry::{self, Retry};
 use crate::uri::MAX_URI_LEN;
 
 mod audio;
 mod mute;
+mod network;
 
 #[cfg(test)]
 pub(crate) use audio::configured;
@@ -232,6 +234,7 @@ struct AccountEntry {
     aor: String,
     tls: bool,
     dtmf_mode: DtmfMode,
+    retry: Retry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,6 +391,8 @@ pub(crate) struct EngineCtx {
     dtmf_armed: Cell<bool>,
     timeouts: Timeouts,
     audio: AudioRoutes,
+    network_pending: Cell<bool>,
+    network_retry: Cell<Retry>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -418,6 +423,8 @@ impl EngineCtx {
             dtmf_armed: Cell::new(false),
             timeouts,
             audio,
+            network_pending: Cell::new(false),
+            network_retry: Cell::new(Retry::default()),
         }
     }
 
@@ -486,6 +493,9 @@ impl EngineCtx {
         self.expire_referrals();
         self.expire_transfer_requests();
         self.hang_up_transferred_calls();
+        let now = Instant::now();
+        self.retry_registrations(now);
+        self.apply_network_change(now);
         self.shared.clear_wake();
         self.service();
     }
@@ -631,6 +641,9 @@ impl EngineCtx {
             Command::SetMute { call, muted, reply } => {
                 answer(reply, self.set_mute(call, muted));
             }
+            Command::NetworkChanged { reply } => {
+                answer(reply, self.network_changed());
+            }
             #[cfg(test)]
             Command::Test(job) => job(),
         }
@@ -652,6 +665,7 @@ impl EngineCtx {
                     aor: prepared.aor.clone(),
                     tls: prepared.tls,
                     dtmf_mode: prepared.dtmf_mode,
+                    retry: Retry::default(),
                 },
             );
             account
@@ -697,6 +711,7 @@ impl EngineCtx {
                 return Err(EngineError::UnknownAccount);
             };
             entry.registration = None;
+            entry.retry = Retry::default();
             entry.aor.clone_from(&prepared.aor);
             entry.tls = prepared.tls;
             entry.dtmf_mode = prepared.dtmf_mode;
@@ -1653,6 +1668,14 @@ impl EngineCtx {
                 return;
             };
             let registration = make(entry.tls);
+            match &registration {
+                RegistrationState::Registered => entry.retry.restart(),
+                RegistrationState::Failed { reason, .. } if retry::retries(reason) => {
+                    entry.retry.failed(Instant::now());
+                }
+                RegistrationState::Failed { .. } => entry.retry.cancel(),
+                _ => {}
+            }
             if entry.registration.as_ref() == Some(&registration) {
                 return;
             }
