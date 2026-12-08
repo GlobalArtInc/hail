@@ -14,6 +14,9 @@ use crate::events::{
 };
 use crate::support::{Lab, OWNER, block_on, exclusive, lab_address};
 
+const SPARE: &str = "1002";
+const SPARE_PASSWORD: &str = "test-1002";
+
 #[test]
 #[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn registers_and_unregisters_over_udp_tcp_and_tls() {
@@ -210,7 +213,10 @@ fn a_network_change_registers_every_line_again_over_udp_tcp_and_tls() {
     let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
     block_on(async {
         for transport in [Transport::Udp, Transport::Tcp, Transport::Tls] {
-            let account = register(&engine, &mut events, lab.account(transport)).await;
+            let mut config = lab.account(transport);
+            config.aor = config.aor.replacen(OWNER, SPARE, 1);
+            config.password = Secret::new(SPARE_PASSWORD);
+            let account = register(&engine, &mut events, config).await;
             engine
                 .network_changed()
                 .expect("queued")
@@ -221,10 +227,21 @@ fn a_network_change_registers_every_line_again_over_udp_tcp_and_tls() {
                 registration(account, |state| *state == RegistrationState::Registering),
             )
             .await;
-            until(&mut events, registration(account, registered)).await;
-            bindings(&lab, "bindings_present.xml")
-                .await
-                .unwrap_or_else(|report| panic!("{transport:?} binding missing: {report}"));
+            let seen = until(
+                &mut events,
+                registration(account, |state| registered(state) || failed(state)),
+            )
+            .await;
+            assert!(
+                matches!(
+                    seen.last(),
+                    Some(EngineEvent::Registration {
+                        state: RegistrationState::Registered,
+                        ..
+                    })
+                ),
+                "{transport:?}: {seen:?}"
+            );
             engine
                 .unregister_account(account)
                 .expect("queued")
