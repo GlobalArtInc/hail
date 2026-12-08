@@ -42,6 +42,7 @@ pub struct Fake {
     pub revokes: AtomicUsize,
     pub exchanged: AtomicUsize,
     pub manual_accounts: Mutex<&'static str>,
+    only: Mutex<Option<Vec<String>>>,
 }
 
 pub struct SigninServer {
@@ -127,16 +128,25 @@ async fn document(State(fake): State<Arc<Fake>>) -> Response {
     let mut held = fake.held.subscribe();
     let _ = held.wait_for(|held| !held).await;
     fake.discovered.fetch_add(1, Ordering::SeqCst);
+    let methods = [
+        json!({ "id": "local", "type": "password", "label": "Password", "flow": "challenge" }),
+        json!({ "id": "sso", "type": "oidc", "label": "Company SSO", "flow": "browser" }),
+        json!({ "id": "kerberos", "type": "kerberos", "label": "Windows", "flow": "negotiate" }),
+    ];
+    let only = fake.only.lock().unwrap().clone();
+    let methods: Vec<Value> = methods
+        .into_iter()
+        .filter(|method| {
+            only.as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| method["id"] == id.as_str()))
+        })
+        .collect();
     axum::Json(json!({
         "issuer": fake.issuer,
         "name": "Fake Org",
         "api": [1],
         "min_client_version": "1.0.0",
-        "auth_methods": [
-            { "id": "local", "type": "password", "label": "Password", "flow": "challenge" },
-            { "id": "sso", "type": "oidc", "label": "Company SSO", "flow": "browser" },
-            { "id": "kerberos", "type": "kerberos", "label": "Windows", "flow": "negotiate" }
-        ],
+        "auth_methods": methods,
         "endpoints": {
             "authorize": "/oauth/authorize",
             "token": "/oauth/token",
@@ -225,6 +235,7 @@ impl SigninServer {
             revokes: AtomicUsize::new(0),
             exchanged: AtomicUsize::new(0),
             manual_accounts: Mutex::new("allow"),
+            only: Mutex::new(None),
         });
         let app = Router::new()
             .route("/.well-known/hail", get(document))
@@ -245,6 +256,10 @@ impl SigninServer {
 
     pub fn issuer(&self) -> &str {
         &self.fake.issuer
+    }
+
+    pub fn advertise_only(&self, ids: &[&str]) {
+        *self.fake.only.lock().unwrap() = Some(ids.iter().map(|id| (*id).to_owned()).collect());
     }
 
     pub fn hold_discovery(&self, held: bool) {

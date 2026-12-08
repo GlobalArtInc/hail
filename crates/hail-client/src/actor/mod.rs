@@ -174,6 +174,7 @@ pub(crate) struct Actor {
 
 impl Actor {
     pub(crate) fn start(parts: Parts) -> Actor {
+        let browser = parts.auth.browser_available();
         Actor {
             core: parts.core,
             core_events: parts.core_events,
@@ -188,7 +189,7 @@ impl Actor {
             provisioning_config: parts.provisioning_config,
             provisioning: None,
             session: SessionState::None,
-            signin: Flow::new(),
+            signin: Flow::new(browser),
             engine_failed: parts.engine_failed,
             health: parts.health,
             publisher: Publisher::new(),

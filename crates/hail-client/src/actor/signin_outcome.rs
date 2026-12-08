@@ -9,7 +9,7 @@ use tokio::sync::oneshot;
 use tokio::task::Id;
 use tokio::time::Instant;
 
-use super::signin::{Challenge, Lockout, Outcome, Phase, methods};
+use super::signin::{Challenge, Lockout, Outcome, Phase, methods, sole_method};
 use super::signin_view::{discovery_failure, signin_failure};
 use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
@@ -115,7 +115,13 @@ impl Actor {
         let phase = std::mem::replace(&mut self.signin.phase, Phase::Address);
         match (phase, outcome) {
             (Phase::Resolving { address, .. }, Outcome::Discovered(Ok(server))) => {
-                self.signin.phase = methods(address, server, None);
+                match sole_method(&server) {
+                    Some((method, flow)) => {
+                        let (detached, _) = oneshot::channel();
+                        self.start_method(address, server, method, flow, true, detached);
+                    }
+                    None => self.signin.phase = methods(address, server, None),
+                }
                 Next::Now(Ok(Value::Null))
             }
             (Phase::Resolving { address, domain }, Outcome::Discovered(Err(error))) => {
@@ -130,10 +136,18 @@ impl Actor {
             (Phase::Challenge(challenge), Outcome::Stepped(signin, progress)) => {
                 self.stepped(challenge, *signin, progress)
             }
-            (Phase::Browser { address, server }, Outcome::Browsed(Ok(session))) => {
-                self.signed_in(address, server, session)
-            }
-            (Phase::Browser { address, server }, Outcome::Browsed(Err(error))) => {
+            (
+                Phase::Browser {
+                    address, server, ..
+                },
+                Outcome::Browsed(Ok(session)),
+            ) => self.signed_in(address, server, session),
+            (
+                Phase::Browser {
+                    address, server, ..
+                },
+                Outcome::Browsed(Err(error)),
+            ) => {
                 tracing::info!(%error, "the browser sign-in did not finish");
                 self.signin.phase = methods(address, server, Some(signin_failure(&error)));
                 Next::Now(Ok(Value::Null))

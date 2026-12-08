@@ -70,6 +70,10 @@ impl BrowserOpener for NoBrowser {
     fn open(&self, _: &Url) -> Result<(), BrowserOpenError> {
         Ok(())
     }
+
+    fn available(&self) -> bool {
+        false
+    }
 }
 
 struct NoSrv;
