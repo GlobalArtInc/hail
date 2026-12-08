@@ -1,10 +1,11 @@
 use hail_client::wire::{
-    AccountKind, AccountStatusWire, AccountWire, AudioWire, CallDirectionWire, CallMediaWire,
-    CallPhaseWire, CallWire, ChallengeWire, ChoiceOptionWire, CoreStatus, CoreWire, DeviceWire,
-    DiagnosticsWire, FieldKind, FieldWire, HistoryWire, ManualDetailsWire, ManualPolicyWire,
-    MethodKind, MethodWire, RoleWire, SecretBackendWire, SecretStoreWire, ServerWire, SessionKind,
-    SessionWire, SignInFailure, SignInStep, SignInWire, StepErrorWire, TransferKindWire,
-    TransferRequestWire, TransferWire, WireState,
+    AccountKind, AccountStatusWire, AccountWire, AudioWire, CallDirectionWire,
+    CallFailureReasonWire, CallFailureWire, CallMediaWire, CallPhaseWire, CallWire, ChallengeWire,
+    ChoiceOptionWire, CoreStatus, CoreWire, DeviceWire, DiagnosticsWire, FieldKind, FieldWire,
+    HistoryWire, ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire,
+    SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInFailure,
+    SignInStep, SignInWire, StepErrorWire, TransferKindWire, TransferRequestWire, TransferWire,
+    WireState,
 };
 use hail_proto::profile::{Srtp, Transport};
 
@@ -27,6 +28,7 @@ pub fn first_run_state() -> WireState {
         accounts: Vec::new(),
         manual_policy: ManualPolicyWire::Allow,
         calls: Vec::new(),
+        last_call_failure: None,
         do_not_disturb: false,
         audio: AudioWire::unavailable(),
         diagnostics: DiagnosticsWire::default(),
@@ -34,6 +36,26 @@ pub fn first_run_state() -> WireState {
             rev: 0,
             seen_until_ms: 0,
         },
+    }
+}
+
+pub fn call_failure() -> CallFailureWire {
+    CallFailureWire {
+        seq: 3,
+        peer: text("sip:404@pbx.example.org"),
+        account_id: text("line-1"),
+        reason: CallFailureReasonWire::Rejected,
+        status: Some(404),
+    }
+}
+
+pub fn unanswered_call_failure() -> CallFailureWire {
+    CallFailureWire {
+        seq: 4,
+        peer: text("sip:201@pbx.example.org"),
+        account_id: text("line-1"),
+        reason: CallFailureReasonWire::NoAnswer,
+        status: None,
     }
 }
 
@@ -122,6 +144,7 @@ pub fn sample_state() -> WireState {
             rev: 3,
             seen_until_ms: 1_765_000_000_000,
         },
+        last_call_failure: Some(call_failure()),
         ..first_run_state()
     }
 }

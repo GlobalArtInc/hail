@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use hail_proto::profile::{Srtp, Transport};
 use serde::Serialize;
 
-use crate::wire::calls::CallWire;
+use crate::wire::calls::{CallFailureWire, CallWire};
 use crate::wire::diagnostics::CallStatsWire;
 use crate::wire::signin::SignInWire;
 
@@ -17,6 +17,7 @@ pub struct WireState {
     pub accounts: Vec<AccountWire>,
     pub manual_policy: ManualPolicyWire,
     pub calls: Vec<CallWire>,
+    pub last_call_failure: Option<CallFailureWire>,
     pub do_not_disturb: bool,
     pub audio: AudioWire,
     pub diagnostics: DiagnosticsWire,

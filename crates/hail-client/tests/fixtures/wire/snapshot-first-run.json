@@ -36,6 +36,7 @@
       "rev": 0,
       "seenUntilMs": 0
     },
+    "lastCallFailure": null,
     "manualPolicy": "allow",
     "secretStore": {
       "backend": "ephemeral",

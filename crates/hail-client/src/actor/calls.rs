@@ -3,13 +3,15 @@ use std::sync::Weak;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hail_core::call_model::{
-    Call, CallId, CallModel, Config, Direction, EngineCall, Media, Phase, Transfer, TransferStage,
+    Call, CallId, CallModel, CallRecord, Config, Direction, EngineCall, Media, Phase, Transfer,
+    TransferStage,
 };
 use hail_core::provisioning::Provisioning;
 use hail_proto::discovery::Issuer;
 
+use super::call_failure::classify;
 use crate::wire::{
-    CallDirectionWire, CallMediaWire, CallPhaseWire, CallWire, TransferKindWire,
+    CallDirectionWire, CallFailureWire, CallMediaWire, CallPhaseWire, CallWire, TransferKindWire,
     TransferRequestWire, TransferStageWire, TransferWire,
 };
 
@@ -40,6 +42,8 @@ pub(super) struct Calls {
     pub(super) model: CallModel,
     pub(super) meta: BTreeMap<CallId, CallMeta>,
     pub(super) stamp: u64,
+    pub(super) failure: Option<CallFailureWire>,
+    failures: u64,
     ended: VecDeque<EngineCall>,
 }
 
@@ -49,6 +53,8 @@ impl Calls {
             model: CallModel::new(Config::default()),
             meta: BTreeMap::new(),
             stamp: 0,
+            failure: None,
+            failures: 0,
             ended: VecDeque::new(),
         }
     }
@@ -79,6 +85,25 @@ impl Calls {
 
     pub(super) fn recently_ended(&self, engine: EngineCall) -> bool {
         self.ended.contains(&engine)
+    }
+
+    pub(super) fn note_failure(&mut self, record: &CallRecord, account_id: &str) {
+        let Some(failure) = classify(
+            record.direction,
+            record.answered,
+            &record.reason,
+            record.sip_status,
+        ) else {
+            return;
+        };
+        self.failures += 1;
+        self.failure = Some(CallFailureWire {
+            seq: self.failures,
+            peer: record.peer.clone(),
+            account_id: account_id.to_owned(),
+            reason: failure.reason,
+            status: failure.status,
+        });
     }
 
     pub(super) fn mute_done(&mut self, call: CallId, seq: u64, before: bool, applied: bool) {
