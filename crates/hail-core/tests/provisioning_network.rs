@@ -18,6 +18,10 @@ fn profile_requests(lab: &Lab) -> usize {
 async fn a_network_change_syncs_and_reopens_the_stream_once() {
     let lab = Lab::start(profile(vec![account("first", "pbx.example")]), &[]).await;
     lab.stream_open(1).await;
+    eventually("the sync that follows the first stream connection", || {
+        (profile_requests(&lab) >= 2).then_some(())
+    })
+    .await;
     lab.server.push(Push::Event(json!({
         "id": "41",
         "type": "directory_changed",
