@@ -7,6 +7,14 @@ use super::Launcher;
 
 const CHILD_ENV: &str = "HAIL_TEST_DESKTOP_STORE_CASE";
 
+#[test]
+fn the_sip_user_agent_names_the_app_and_its_version() {
+    let agent = super::user_agent();
+    assert_eq!(agent, format!("Hail/{}", super::VERSION));
+    assert!(agent.bytes().all(|byte| (0x20..0x7f).contains(&byte)));
+    assert!(agent.len() <= 128);
+}
+
 type Case = (Option<&'static str>, Option<SecretStoreChoice>);
 
 #[cfg(feature = "mas")]

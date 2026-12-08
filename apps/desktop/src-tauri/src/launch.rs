@@ -25,6 +25,10 @@ const PLATFORM: Platform = Platform::Linux;
 
 pub type StoreChoice = fn() -> Result<SecretStoreChoice, UnknownSecretStore>;
 
+fn user_agent() -> String {
+    format!("Hail/{VERSION}")
+}
+
 #[cfg(all(feature = "mas", feature = "preview-keychain"))]
 compile_error!("a store build (mas) never keeps secrets in the login keychain (preview-keychain)");
 
@@ -95,6 +99,7 @@ impl Launcher {
         let secret_store = (self.choice)().map_err(LaunchError::SecretStore)?;
         let mut config = ClientConfig::new(data_dir, auth_config());
         config.secret_store = secret_store;
+        config.engine.user_agent = user_agent();
         Client::start(config, self.deps.clone())
             .await
             .map_err(LaunchError::Client)
