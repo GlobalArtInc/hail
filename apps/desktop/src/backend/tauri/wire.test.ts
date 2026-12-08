@@ -148,3 +148,68 @@ describe('stream message parser', () => {
     expect(parseIncomingMessage(fixture('snapshot-first-run'))).toBeNull();
   });
 });
+
+describe('last call failure', () => {
+  const FAILURE = {
+    seq: 3,
+    peer: 'sip:404@pbx.example.org',
+    accountId: 'line-1',
+    reason: 'rejected',
+    status: 404,
+  };
+
+  function stateOf(edit: (state: Json) => void): ReturnType<typeof parseStreamMessage> {
+    return parseStreamMessage(
+      edited('snapshot-first-run', (snapshot) => {
+        edit(part(snapshot, 'state'));
+      }),
+    );
+  }
+
+  it('reads the pinned failure of a snapshot, a slice and a cleared slice', () => {
+    const snapshot = parseStreamMessage(fixture('snapshot-signed-in'));
+    expect(snapshot?.type === 'snapshot' && snapshot.state.lastCallFailure).toEqual(FAILURE);
+    const first = parseStreamMessage(fixture('snapshot-first-run'));
+    expect(first?.type === 'snapshot' && first.state.lastCallFailure).toBeNull();
+    const slice = parseStreamMessage(fixture('slice-last-call-failure'));
+    expect(slice?.type === 'slice' && slice.patch.lastCallFailure).toEqual({
+      seq: 4,
+      peer: 'sip:201@pbx.example.org',
+      accountId: 'line-1',
+      reason: 'no_answer',
+      status: null,
+    });
+    const cleared = parseStreamMessage(fixture('slice-last-call-failure-cleared'));
+    expect(cleared).toMatchObject({ type: 'slice', patch: { lastCallFailure: null } });
+  });
+
+  it('takes a missing field as no failure', () => {
+    const parsed = stateOf((state) => {
+      delete state.lastCallFailure;
+    });
+    expect(parsed?.type === 'snapshot' && parsed.state.lastCallFailure).toBeNull();
+    expect(parseStreamMessage({ type: 'slice', rev: 9, slice: 'lastCallFailure' })).toMatchObject({
+      patch: { lastCallFailure: null },
+    });
+  });
+
+  it('refuses a failure with a wrong type or value', () => {
+    const wrong: readonly Json[] = [
+      { ...FAILURE, seq: '3' },
+      { ...FAILURE, seq: -1 },
+      { ...FAILURE, peer: 7 },
+      { ...FAILURE, reason: 'cancelled' },
+      { ...FAILURE, status: 200 },
+      { ...FAILURE, status: '404' },
+      { ...FAILURE, status: undefined },
+      'failed',
+      [],
+    ] as readonly Json[];
+    for (const value of wrong) {
+      const parsed = stateOf((state) => {
+        state.lastCallFailure = value;
+      });
+      expect(parsed, JSON.stringify(value)).toBeNull();
+    }
+  });
+});
