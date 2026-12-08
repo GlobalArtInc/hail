@@ -13,8 +13,8 @@ use hail_proto::discovery::Issuer;
 use serde_json::Value;
 
 use support::signin::{
-    OTP, PASSWORD, SigninServer, answer, bare, choose, code_reply, credentials_step, discover,
-    otp_step, rate_limited, signed_in, unknown_step,
+    ClosedPort, OTP, PASSWORD, SigninServer, answer, bare, choose, code_reply, credentials_step,
+    discover, otp_step, rate_limited, signed_in, unknown_step,
 };
 use support::{Rig, TempDir, WAIT, settled, until};
 
@@ -322,9 +322,8 @@ async fn an_unreachable_server_fails_the_step_and_back_returns_to_the_address() 
         run.client.execute(discover("not a host/")).await,
         Err(ErrorCode::InvalidArgument)
     );
-    let gone = SigninServer::start(Vec::new()).await;
+    let gone = ClosedPort::bind();
     let address = gone.issuer().to_owned();
-    drop(gone);
     assert_eq!(
         run.client.execute(discover(&address)).await,
         Ok(Value::Null)

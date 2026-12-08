@@ -16,7 +16,7 @@ use hail_client::wire::{
 use hail_client::{Client, Request, Subscription};
 use hail_core::auth::{BrowserOpenError, BrowserOpener};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::watch;
 use url::{Url, form_urlencoded};
 
@@ -53,6 +53,27 @@ pub struct SigninServer {
 impl Drop for SigninServer {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+pub struct ClosedPort {
+    _socket: TcpSocket,
+    issuer: String,
+}
+
+impl ClosedPort {
+    pub fn bind() -> ClosedPort {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let issuer = format!("http://{}", socket.local_addr().unwrap());
+        ClosedPort {
+            _socket: socket,
+            issuer,
+        }
+    }
+
+    pub fn issuer(&self) -> &str {
+        &self.issuer
     }
 }
 
