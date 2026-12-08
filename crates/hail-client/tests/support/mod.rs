@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod directory;
 pub mod engine;
+pub mod network;
 pub mod sample;
 pub mod server;
 pub mod signin;
@@ -29,6 +30,7 @@ use serde_json::Value;
 use url::Url;
 
 pub use engine::{FakePort, fake_engine};
+pub use network::FakeNetwork;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 pub const QUIET: Duration = Duration::from_millis(300);
@@ -125,6 +127,7 @@ pub fn auth_config() -> AuthConfig {
 
 pub struct Rig {
     pub port: Arc<FakePort>,
+    pub network: Arc<FakeNetwork>,
     pub store: Arc<MemorySecretStore>,
     pub choices: Arc<Mutex<Vec<SecretStoreChoice>>>,
     pub config: ClientConfig,
@@ -137,6 +140,7 @@ impl Rig {
         let choices = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&choices);
         let opened = Arc::clone(&store);
+        let network = Arc::new(FakeNetwork::default());
         let deps = ClientDeps {
             secret_store: Arc::new(move |choice| {
                 seen.lock().unwrap().push(choice);
@@ -147,9 +151,11 @@ impl Rig {
             clock: Arc::new(SystemClock),
             browser: Arc::new(NoBrowser),
             srv: Arc::new(NoSrv),
+            network: network.clone(),
         };
         Rig {
             port,
+            network,
             store,
             choices,
             config: ClientConfig::new(dir, auth_config()),

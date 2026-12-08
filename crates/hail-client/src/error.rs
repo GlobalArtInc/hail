@@ -1,6 +1,7 @@
 use hail_core::CoreError;
 use hail_core::accounts::ManualError;
 use hail_core::auth::AuthError;
+use hail_core::network::InvalidWatchSettings;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -49,6 +50,8 @@ pub enum StartError {
     Accounts(#[source] ManualError),
     #[error("a start-up task stopped before it finished")]
     Task,
+    #[error("the network watch did not start: {0}")]
+    Network(#[source] InvalidWatchSettings),
 }
 
 pub(crate) fn manual_error(error: ManualError) -> ErrorCode {

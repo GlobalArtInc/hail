@@ -201,3 +201,37 @@ impl Relay {
         self.thread.join().expect("relay thread")
     }
 }
+
+#[test]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
+fn a_network_change_registers_every_line_again_over_udp_tcp_and_tls() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        for transport in [Transport::Udp, Transport::Tcp, Transport::Tls] {
+            let account = register(&engine, &mut events, lab.account(transport)).await;
+            engine
+                .network_changed()
+                .expect("queued")
+                .await
+                .expect("applied");
+            until(
+                &mut events,
+                registration(account, |state| *state == RegistrationState::Registering),
+            )
+            .await;
+            until(&mut events, registration(account, registered)).await;
+            bindings(&lab, "bindings_present.xml")
+                .await
+                .unwrap_or_else(|report| panic!("{transport:?} binding missing: {report}"));
+            engine
+                .unregister_account(account)
+                .expect("queued")
+                .await
+                .expect("unregistered");
+            until(&mut events, registration(account, unregistered)).await;
+        }
+        engine.shutdown().await;
+    });
+}

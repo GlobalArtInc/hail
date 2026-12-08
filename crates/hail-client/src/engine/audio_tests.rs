@@ -42,6 +42,10 @@ impl SipPort for RoutePort {
         refused(EngineError::Stopped)
     }
 
+    fn network_changed(&self) -> PortFuture<'_, ()> {
+        Box::pin(async { Err(EngineError::Stopped) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(async {})
     }

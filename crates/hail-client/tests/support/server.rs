@@ -27,6 +27,7 @@ struct Fake {
     advertised: String,
     redirect: Option<String>,
     hits: AtomicUsize,
+    profiles: AtomicUsize,
     down: AtomicBool,
 }
 
@@ -54,12 +55,13 @@ impl Discovery {
             advertised: issuer_override.unwrap_or(&issuer).to_owned(),
             redirect: redirect.map(|target| format!("{target}/.well-known/hail")),
             hits: AtomicUsize::new(0),
+            profiles: AtomicUsize::new(0),
             down: AtomicBool::new(false),
         });
         let app = Router::new()
             .route("/.well-known/hail", get(document))
             .route("/oauth/token", post(token))
-            .route("/api/v1/me/profile", get(profile))
+            .route("/api/v1/me/profile", get(counted_profile))
             .route("/api/v1/me/accounts/{id}/credentials", post(credentials))
             .with_state(Arc::clone(&fake));
         let task = tokio::spawn(async move {
@@ -70,6 +72,10 @@ impl Discovery {
 
     pub fn hits(&self) -> usize {
         self.fake.hits.load(Ordering::SeqCst)
+    }
+
+    pub fn profiles(&self) -> usize {
+        self.fake.profiles.load(Ordering::SeqCst)
     }
 
     pub fn set_down(&self, down: bool) {
@@ -116,6 +122,11 @@ async fn token() -> axum::Json<Value> {
         "refresh_token": REFRESH_TOKEN,
         "device_id": "device-1"
     }))
+}
+
+async fn counted_profile(State(fake): State<Arc<Fake>>) -> axum::Json<Value> {
+    fake.profiles.fetch_add(1, Ordering::SeqCst);
+    axum::Json(profile_with("allow"))
 }
 
 pub async fn profile() -> axum::Json<Value> {

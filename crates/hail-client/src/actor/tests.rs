@@ -8,7 +8,8 @@ use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, SecretStore, SystemClock,
     Transport,
 };
-use hail_core::provisioning::ProvisioningConfig;
+use hail_core::network::{NetworkChanges, NetworkState, NetworkWatch, WatchSettings};
+use hail_core::provisioning::{ProvisioningConfig, TokioTimer};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreConfig, CoreEvent};
 use hail_proto::auth::ClientId;
@@ -27,6 +28,14 @@ pub(super) const WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(100);
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+struct StillNetwork;
+
+impl NetworkWatch for StillNetwork {
+    fn current(&self) -> std::io::Result<NetworkState> {
+        Ok(NetworkState::default())
+    }
+}
 
 pub(super) struct Harness {
     pub(super) actor: Actor,
@@ -106,6 +115,13 @@ impl Harness {
             engine_failed: true,
             health: watch::Sender::new(Health::Degraded),
             clock: Arc::new(SystemClock),
+            network: NetworkChanges::start(
+                Arc::new(StillNetwork),
+                Arc::new(TokioTimer),
+                WatchSettings::default(),
+                core.runtime_handle(),
+            )
+            .unwrap(),
         });
         Harness {
             actor,

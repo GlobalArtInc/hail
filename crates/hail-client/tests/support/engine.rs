@@ -29,6 +29,7 @@ pub struct FakePort {
     pub refuse: Mutex<Option<EngineError>>,
     pub calls: Mutex<Vec<CallView>>,
     pub transfers: Mutex<Vec<TransferView>>,
+    pub network_changes: AtomicU64,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -133,6 +134,11 @@ impl SipPort for FakePort {
         })
     }
 
+    fn network_changed(&self) -> PortFuture<'_, ()> {
+        self.network_changes.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         self.stopped.store(true, Ordering::SeqCst);
         self.hold.send_replace(false);
@@ -171,6 +177,7 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         refuse: Mutex::new(None),
         calls: Mutex::new(Vec::new()),
         transfers: Mutex::new(Vec::new()),
+        network_changes: AtomicU64::new(0),
         next_call: AtomicU64::new(100),
         signals,
     });

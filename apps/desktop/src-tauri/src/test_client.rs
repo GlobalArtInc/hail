@@ -15,6 +15,7 @@ use hail_core::auth::{
     BrowserOpenError, BrowserOpener, MemorySecretStore, SecretStore, SrvFuture, SrvLookup,
     SystemClock,
 };
+use hail_core::network::{NetworkState, NetworkWatch};
 use hail_core::secrets::{Backend, SecretStoreChoice};
 use hail_sip::{AccountConfig, AudioDevice, AudioRole, EngineError};
 use serde_json::{Value, json};
@@ -58,6 +59,10 @@ impl SipPort for FakePort {
 
     fn submit(&self, _: CallOp) -> CallFuture {
         Box::pin(std::future::ready(Ok(None)))
+    }
+
+    fn network_changed(&self) -> PortFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -107,6 +112,14 @@ impl BrowserOpener for NoBrowser {
     }
 }
 
+struct StillNetwork;
+
+impl NetworkWatch for StillNetwork {
+    fn current(&self) -> std::io::Result<NetworkState> {
+        Ok(NetworkState::default())
+    }
+}
+
 struct NoSrv;
 
 impl SrvLookup for NoSrv {
@@ -134,6 +147,7 @@ pub fn deps(seen: Arc<Mutex<Vec<SecretStoreChoice>>>) -> ClientDeps {
         clock: Arc::new(SystemClock),
         browser: Arc::new(NoBrowser),
         srv: Arc::new(NoSrv),
+        network: Arc::new(StillNetwork),
     }
 }
 

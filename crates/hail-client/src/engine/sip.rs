@@ -170,6 +170,10 @@ impl SipPort for SipEnginePort {
         sip_calls::submit(&self.engine, &self.calls, op, account)
     }
 
+    fn network_changed(&self) -> PortFuture<'_, ()> {
+        Box::pin(async move { self.engine.network_changed()?.await })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(self.engine.shutdown())
     }
