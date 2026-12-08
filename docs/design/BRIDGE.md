@@ -118,6 +118,12 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 - The four switches (key tones, ringback, ringtone, ringback region) are webview preferences in `localStorage`
   under `hail-desktop-sounds`, shared by the windows of one origin, like the language and the theme; they are
   not in `WireState`.
+- The last choice in the keypad list "Call from" is a webview preference in `localStorage` under
+  `hail-desktop-call-from` (the account id), not in the profile, not on the server and not in `WireState`. It
+  is used for every outgoing call that has no account of its own (keypad, directory, favourites); a call back
+  from the history keeps the account of the entry. A saved id that is no longer among the accounts is ignored:
+  the first registered account is used, then the first account. A saved account that is not registered stays
+  chosen and the call button shows the usual reason.
 
 ## 4. Stream messages, order, resync
 

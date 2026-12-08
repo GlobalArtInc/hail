@@ -51,8 +51,15 @@ export function summarize(snapshot: AppSnapshot): RegistrationSummary {
 
 export type CallBlock = 'offline' | 'no-account' | 'account-unavailable';
 
-export function defaultAccount(snapshot: AppSnapshot): Account | undefined {
-  return snapshot.accounts.find((account) => account.status === 'registered');
+export function pickAccount(
+  accounts: readonly Account[],
+  preferredId: string | null,
+): Account | undefined {
+  return (
+    accounts.find((account) => account.id === preferredId) ??
+    accounts.find((account) => account.status === 'registered') ??
+    accounts[0]
+  );
 }
 
 export function callBlock(snapshot: AppSnapshot, account: Account | undefined): CallBlock | null {
@@ -65,6 +72,6 @@ export function callBlock(snapshot: AppSnapshot, account: Account | undefined): 
   return account.status === 'registered' ? null : 'account-unavailable';
 }
 
-export function canPlaceCall(snapshot: AppSnapshot): boolean {
-  return callBlock(snapshot, defaultAccount(snapshot)) === null;
+export function canPlaceCall(snapshot: AppSnapshot, preferredId: string | null): boolean {
+  return callBlock(snapshot, pickAccount(snapshot.accounts, preferredId)) === null;
 }

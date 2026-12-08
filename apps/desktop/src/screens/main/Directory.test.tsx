@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockBackend } from '../../backend/mock/MockBackend';
 import type { DirectorySearchResult } from '../../backend/types';
+import { CALL_FROM_STORAGE_KEY } from '../../preferences/callFrom';
 import { deferred, found, person, renderApp, watchConsole } from '../../test/lookupHarness';
 
 const SEARCH = { name: 'Search people and numbers' };
@@ -118,6 +119,19 @@ describe('directory results', () => {
       number: '2001',
       extension: '2001',
     });
+  });
+
+  it('places the call from the account last chosen in Call from', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(CALL_FROM_STORAGE_KEY, 'acc-sales-queue');
+    let place = vi.fn();
+    renderApp('ready', '#/directory', (backend) => {
+      answering(found([person('u1', 'Ann Lee')]))(backend);
+      place = vi.spyOn(backend.actions, 'placeCall');
+    });
+    await user.type(screen.getByRole('searchbox', SEARCH), 'ann');
+    await user.click(await screen.findByRole('button', { name: 'Call Ann Lee' }));
+    expect(place.mock.calls[0]?.[0]).toBe('acc-sales-queue');
   });
 
   it('shows an empty result and the loading state', async () => {

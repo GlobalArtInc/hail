@@ -10,6 +10,7 @@ import { StatusBanners } from './StatusBanners';
 import { RevokedSheet } from './RevokedSheet';
 import { useCompact } from './useCompact';
 import { useStagedSections } from './stage';
+import { usePreferredAccount } from '../preferences/react';
 import { canPlaceCall } from './status';
 import { CompactTabs } from './CompactTabs';
 
@@ -27,6 +28,7 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
   const navigate = useNavigate();
   const compact = useCompact();
   const staged = useStagedSections();
+  const preferredId = usePreferredAccount();
   const registered = snapshot.accounts.filter((account) => account.status === 'registered').length;
   const dnd = <DoNotDisturb />;
   const paneClassName = `pane${paneClass === undefined ? '' : ` ${paneClass}`}`;
@@ -68,7 +70,7 @@ export function MainFrame({ route, title, toolbar, children, paneClass }: MainFr
         {snapshot.devMode ? <DevBanner /> : null}
         {compact ? (
           <a className="compact-status" href={hrefFor('settings-accounts')}>
-            <StatusDot tone={canPlaceCall(snapshot) ? 'success' : 'ring'} />
+            <StatusDot tone={canPlaceCall(snapshot, preferredId) ? 'success' : 'ring'} />
             <span>{t('app.compact.status', { count: registered })}</span>
             <span className="spacer" />
             <Icon name="chevron-right" size="sm" />
