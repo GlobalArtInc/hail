@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptySnapshot } from '../backend/snapshot';
 import type { Account, AccountStatus, AppSnapshot } from '../backend/types';
-import { dotFor, pickAccount, summarize } from './status';
+import { canPlaceCall, dotFor, pickAccount, summarize } from './status';
 
 function account(id: string, status: AccountStatus): Account {
   return {
@@ -73,5 +73,14 @@ describe('account picked to call from', () => {
 
   it('is empty without accounts', () => {
     expect(pickAccount([], 'a')).toBeUndefined();
+  });
+});
+
+describe('call availability of the status dot', () => {
+  it('follows the account chosen in Call from', () => {
+    const snapshot = withAccounts('failed', 'registered');
+    expect(canPlaceCall(snapshot, null)).toBe(true);
+    expect(canPlaceCall(snapshot, 'acc-1')).toBe(true);
+    expect(canPlaceCall(snapshot, 'acc-0')).toBe(false);
   });
 });
