@@ -106,6 +106,11 @@ export interface WireSession {
   readonly reachable: boolean;
 }
 
+export interface WireUser {
+  readonly name: string;
+  readonly email: string;
+}
+
 export type WireSignInStep =
   'address' | 'resolving' | 'methods' | 'challenge' | 'browser' | 'provisioning' | 'failed';
 
@@ -313,6 +318,7 @@ export interface WireState {
   readonly core: CoreStatusPayload;
   readonly secretStore: WireSecretStore;
   readonly session: WireSession;
+  readonly user: WireUser | null;
   readonly signIn: WireSignIn;
   readonly accounts: readonly WireAccount[];
   readonly manualPolicy: WireManualPolicy;

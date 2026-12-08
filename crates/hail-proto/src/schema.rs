@@ -45,8 +45,8 @@ use crate::problem::{FieldError, FieldErrorCode, Problem};
 use crate::profile::{
     Account, AutoUpdate, Codec, CodecList, CodecPolicy, CredentialMode, DialPlanRule,
     DirectorySettings, Dtmf, Edge, ManualAccounts, Nat, NatMode, Organisation, Policy, PortRange,
-    PortRanges, Profile, PushSettings, Recording, SipServer, Srtp, Transport, UpdateSettings,
-    VoicemailSettings,
+    PortRanges, Profile, ProfileUser, PushSettings, Recording, SipServer, Srtp, Transport,
+    UpdateSettings, VoicemailSettings,
 };
 
 pub const OPENAPI_COMPONENTS_FILE: &str = "openapi-components.json";
@@ -250,6 +250,7 @@ impl Modify for ConsoleScheme {
         Capability,
         Profile,
         Organisation,
+        ProfileUser,
         DirectorySettings,
         VoicemailSettings,
         UpdateSettings,

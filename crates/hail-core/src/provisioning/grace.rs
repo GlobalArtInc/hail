@@ -48,11 +48,16 @@ impl Actor {
         let accounts = self.accounts();
         let status = self.status;
         let problems = self.problems.clone();
+        let user = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.profile.user.clone());
         self.announce_access();
         self.shared.update(|snapshot| {
             snapshot.status = status;
             snapshot.accounts = accounts;
             snapshot.problems = problems;
+            snapshot.user = user;
         });
     }
 

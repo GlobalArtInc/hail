@@ -485,6 +485,12 @@ unscoped query compiles) until stage 4 adds real tenants.
   settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts, never the secret),
   directory and voicemail settings, update channel and allowed version range; stage 2 adds `push`
   (enabled, relay `server_id`). Required fields, defaults and per-account tolerant parsing: §12 C-10.
+- `user` (optional) holds `display_name` (an empty string when the administrator set none) and `email` of
+  the user the access token belongs to, read from that user's `app_user` row and never from the policy
+  layers. Nothing else about the user (id, roles, attributes) is delivered. The ETag is a hash of the
+  body, so it changes when either value changes and the client sees the change on its next profile fetch.
+  The client shows the value and caches it with the profile; both fields are personal data, so they stay
+  out of logs, metrics and URLs. An old client ignores the field; a client treats a missing one as unknown.
 - Credentials are fetched separately: `POST /api/v1/me/accounts/{id}/credentials` (response shape: §12
   C-8). That keeps the profile safe to cache and log, and makes every secret delivery a distinct
   audited event.

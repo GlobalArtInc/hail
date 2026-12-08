@@ -1,6 +1,6 @@
 use hail_proto::capabilities::Capability;
 use hail_proto::discovery::Branding;
-use hail_proto::profile::{AccountState, CredentialMode, ManualAccounts, Profile};
+use hail_proto::profile::{AccountState, CredentialMode, ManualAccounts, Profile, ProfileUser};
 use hail_proto::tolerant::UpdateReason;
 use hail_server::config::DiscoveryConfig;
 use hail_server::profile::{
@@ -36,9 +36,17 @@ fn row(id: u128, mode: CredentialMode, server_settings: Value) -> ProfileAccount
     }
 }
 
+fn user() -> ProfileUser {
+    ProfileUser {
+        display_name: "Ada Lovelace".to_owned(),
+        email: "ada@own.test".to_owned(),
+    }
+}
+
 fn inputs(accounts: Vec<ProfileAccountRow>, layers: PolicyLayers) -> ProfileInputs {
     ProfileInputs {
         organisation_name: "Own".to_owned(),
+        user: user(),
         layers,
         accounts,
     }
@@ -300,4 +308,11 @@ fn the_body_is_deterministic() {
         serde_json::to_vec(&one.profile).unwrap(),
         serde_json::to_vec(&two.profile).unwrap()
     );
+}
+
+#[test]
+fn the_profile_user_comes_from_the_inputs_and_not_from_policy() {
+    let layers = org_policy(json!({"user": {"display_name": "Mallory", "email": "m@evil.test"}}));
+    let built = assemble(&settings(), &inputs(vec![], layers));
+    assert_eq!(built.profile.user, Some(user()));
 }

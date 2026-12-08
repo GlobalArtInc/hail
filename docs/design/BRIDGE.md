@@ -63,6 +63,7 @@ secretStore: { backend: "data_protection_keychain"|"secret_service"|"login_keych
                reason: string|null }             // banner for ephemeral and login_keychain
 session: { kind: "none"|"signed_in"|"personal_only", revoked: boolean,
            server: { domain, name, devMode }|null, reachable: boolean }
+user: { name: string, email: string }|null   // the signed-in user from the profile; null until the first profile and after sign-out
 signIn: { step: "address"|"resolving"|"methods"|"challenge"|"browser"|"provisioning"|"failed",
           address: string, domain: string|null, organisation: string|null,
           methods: [{ id, label, kind: "challenge"|"browser"|"unsupported" }],
@@ -132,7 +133,7 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 
 ```
 { type: "snapshot", rev, state: WireState }
-{ type: "slice", rev, slice: "core"|"secretStore"|"session"|"signIn"|"accounts"|"calls"|"lastCallFailure"|"audio"|"diagnostics"|"history"|..., value }
+{ type: "slice", rev, slice: "core"|"secretStore"|"session"|"user"|"signIn"|"accounts"|"calls"|"lastCallFailure"|"audio"|"diagnostics"|"history"|..., value }
 { type: "notice", rev, notice: { kind: "incoming_refused"|"call_ended"|"transfer_completed"|"transfer_failed"
                                        |"command_failed"|"transfer_requested", ... } }
 { type: "incoming", rev, calls: [{ callId, name: string|null, number, accountLabel, waiting }] }  // incoming channel only

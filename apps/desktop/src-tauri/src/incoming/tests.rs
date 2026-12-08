@@ -126,6 +126,7 @@ fn with_calls(calls: Vec<CallWire>) -> WireState {
             reason: None,
         },
         session: SessionWire::none(),
+        user: None,
         sign_in: SignInWire::default(),
         accounts: vec![AccountWire {
             id: "line-1".to_owned(),

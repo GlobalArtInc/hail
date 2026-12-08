@@ -118,6 +118,20 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "slice-user.json",
+            json(Message::Slice {
+                rev: 18,
+                slice: Box::new(Slice::User(sample_state().user)),
+            }),
+        ),
+        (
+            "slice-user-cleared.json",
+            json(Message::Slice {
+                rev: 19,
+                slice: Box::new(Slice::User(None)),
+            }),
+        ),
+        (
             "slice-last-call-failure-cleared.json",
             json(Message::Slice {
                 rev: 17,

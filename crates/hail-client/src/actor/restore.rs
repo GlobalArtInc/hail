@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::{Actor, Binding, Reply, SessionState, Work};
 use crate::error::ErrorCode;
 use crate::session::{self, Restored, Stored};
-use crate::wire::{ServerWire, SessionKind, SessionWire};
+use crate::wire::{ServerWire, SessionKind, SessionWire, UserWire};
 
 impl Actor {
     pub(super) fn begin(&mut self, stored: Stored) {
@@ -135,6 +135,17 @@ impl Actor {
             issuer: server.issuer().clone(),
         };
         Ok(())
+    }
+
+    pub(super) fn user_wire(&self) -> Option<UserWire> {
+        if !matches!(self.session, SessionState::SignedIn { .. }) {
+            return None;
+        }
+        let user = self.provisioning.as_ref()?.snapshot().user?;
+        Some(UserWire {
+            name: user.display_name,
+            email: user.email,
+        })
     }
 
     pub(super) fn session_wire(&self) -> SessionWire {

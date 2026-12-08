@@ -2863,6 +2863,16 @@
               }
             ]
           },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProfileUser"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "voicemail": {
             "oneOf": [
               {
@@ -2879,6 +2889,21 @@
           "organisation",
           "policy",
           "accounts"
+        ],
+        "type": "object"
+      },
+      "ProfileUser": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "email"
         ],
         "type": "object"
       },

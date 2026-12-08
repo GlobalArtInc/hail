@@ -31,6 +31,7 @@ import type {
   WireSignIn,
   WireSignInFailure,
   WireState,
+  WireUser,
 } from './contract';
 import { reportedStats } from './diagnostics';
 
@@ -187,8 +188,13 @@ function callFailure(wire: WireCallFailure | null): CallFailure | null {
       };
 }
 
-function profile(server: WireServer): UserProfile {
-  return { name: '', email: '', server: server.domain, organisation: server.name };
+function profile(server: WireServer, user: WireUser | null): UserProfile {
+  return {
+    name: user?.name ?? '',
+    email: user?.email ?? '',
+    server: server.domain,
+    organisation: server.name,
+  };
 }
 
 function secretStore(wire: WireSecretStore): SecretStoreState {
@@ -211,7 +217,7 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
     server: wire.session.reachable ? 'reachable' : 'unreachable',
     accounts: wire.accounts.map((entry) => account(entry, server)),
     callFailure: callFailure(wire.lastCallFailure),
-    user: server === null ? null : profile(server),
+    user: server === null ? null : profile(server, wire.user),
     signIn: signIn(
       wire.signIn,
       signInAtMs,

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use hail_client::wire::{Applied, ManualPolicyWire, Mirror, SessionKind, WireState};
+use hail_client::wire::{Applied, ManualPolicyWire, Mirror, SessionKind, UserWire, WireState};
 use hail_client::{Client, ErrorCode, SESSION_ISSUER_SETTING, Subscription};
 use hail_core::auth::{MemorySecretStore, SecretKey, SecretKind, SecretStore, SecretStoreError};
 use hail_core::history::{HistoryAccount, HistoryKind, NewEntry};
@@ -330,5 +330,35 @@ async fn a_token_without_a_stored_session_is_left_in_the_store() {
     let state = settled(&mut run.stream, &mut run.mirror).await;
     assert_eq!(state.session.kind, SessionKind::None);
     assert!(store.has(&orphan.token));
+    run.client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_of_the_profile_is_in_the_state_while_signed_in_and_gone_after_sign_out() {
+    let server = SigninServer::start(vec![credentials_step(None), code_reply()]).await;
+    let dir = TempDir::new();
+    let store = Guarded::new();
+    let mut run = start(&dir, &store).await;
+    let first = settled(&mut run.stream, &mut run.mirror).await;
+    assert_eq!(first.user, None);
+    let state = sign_in(
+        &run.client,
+        &mut run.stream,
+        &mut run.mirror,
+        server.issuer(),
+    )
+    .await;
+    assert_eq!(
+        state.user,
+        Some(UserWire {
+            name: "Alice Example".to_owned(),
+            email: "alice@example.org".to_owned(),
+        })
+    );
+
+    let outcome = run.client.execute(bare("session_sign_out")).await;
+    assert_eq!(outcome, Ok(Value::Null));
+    let after = until(&mut run.stream, &mut run.mirror, personal).await;
+    assert_eq!(after.user, None);
     run.client.shutdown().await;
 }

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use hail_core::provisioning::{LineState, ProvisioningStatus};
 use provisioning_support::{Lab, account, lock, profile};
+use serde_json::json;
 
 const FIRST: &str = "pbx-first-4c1d97";
 const SECOND: &str = "pbx-second-82ab03";
@@ -129,4 +130,40 @@ async fn a_damaged_cache_is_not_applied_and_does_not_stop_the_start() {
     .await;
     assert!(lab.engine.keys().is_empty());
     assert_eq!(lab.password("first").as_deref(), Some(FIRST));
+}
+
+fn with_user(name: &str, email: &str) -> serde_json::Value {
+    let mut body = profile(vec![account("first", "pbx.example")]);
+    body["user"] = json!({"display_name": name, "email": email});
+    body
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_user_of_the_profile_survives_a_restart_without_the_server_and_follows_changes() {
+    let mut lab = Lab::start(
+        with_user("Ada Lovelace", "ada@example.org"),
+        &[("first", FIRST)],
+    )
+    .await;
+    lab.active(&["first"]).await;
+    let shown = lab.snapshot().user.expect("the user is known");
+    assert_eq!(shown.display_name, "Ada Lovelace");
+    assert_eq!(shown.email, "ada@example.org");
+
+    lab.server.fake.failing.store(true, Ordering::SeqCst);
+    lab.halt().await;
+    lock(&lab.engine.lines).clear();
+    lab.launch();
+    lab.settled("the cached user after the restart", |snapshot| {
+        snapshot.user.as_ref() == Some(&shown)
+    })
+    .await;
+    lab.server.fake.failing.store(false, Ordering::SeqCst);
+    *lock(&lab.server.fake.profile) = with_user("Ada King", "ada@example.org");
+    lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(lab.snapshot().user.unwrap().display_name, "Ada King");
+
+    *lock(&lab.server.fake.profile) = profile(vec![account("first", "pbx.example")]);
+    lab.provisioning().sync_now().await.unwrap();
+    assert_eq!(lab.snapshot().user, None);
 }

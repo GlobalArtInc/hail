@@ -117,6 +117,10 @@
       "organisation": null,
       "requiredVersion": null,
       "step": "address"
+    },
+    "user": {
+      "email": "alice@example.org",
+      "name": "Alice Example"
     }
   },
   "type": "snapshot"

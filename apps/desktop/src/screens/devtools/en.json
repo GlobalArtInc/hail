@@ -53,6 +53,8 @@
   "devtools.scenario.revoked": "Signed out by admin",
   "devtools.scenario.unreachable": "Server unreachable",
   "devtools.scenario.update": "Account needs update",
+  "devtools.scenario.user-email-only": "Signed in, email without name",
+  "devtools.scenario.user-unknown": "Signed in, no name or email",
   "devtools.screen.incoming": "Incoming call window",
   "devtools.screen.menubar": "Menu bar item",
   "devtools.signin.address": "Address",

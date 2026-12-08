@@ -1,0 +1,9 @@
+{
+  "rev": 18,
+  "slice": "user",
+  "type": "slice",
+  "value": {
+    "email": "alice@example.org",
+    "name": "Alice Example"
+  }
+}

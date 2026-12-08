@@ -123,6 +123,14 @@ pub struct Profile {
     pub update: Option<UpdateSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<PushSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<ProfileUser>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+pub struct ProfileUser {
+    pub display_name: String,
+    pub email: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -13,6 +13,7 @@ pub struct WireState {
     pub core: CoreWire,
     pub secret_store: SecretStoreWire,
     pub session: SessionWire,
+    pub user: Option<UserWire>,
     pub sign_in: SignInWire,
     pub accounts: Vec<AccountWire>,
     pub manual_policy: ManualPolicyWire,
@@ -80,6 +81,12 @@ pub struct SessionWire {
     pub revoked: bool,
     pub server: Option<ServerWire>,
     pub reachable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UserWire {
+    pub name: String,
+    pub email: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

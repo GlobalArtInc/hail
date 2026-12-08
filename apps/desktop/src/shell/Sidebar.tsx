@@ -1,4 +1,5 @@
 import { useSnapshot } from '../backend/react';
+import type { UserProfile } from '../backend/types';
 import { Avatar, Counter, Icon, IconButton, SidebarItem, StatusDot } from '../design';
 import { formatDuration } from '../i18n';
 import { useLocale, useT } from '../i18n/react';
@@ -11,6 +12,29 @@ interface SidebarProps {
   readonly route: RouteName;
 }
 
+interface Identity {
+  readonly avatar: string | null;
+  readonly title: string | null;
+  readonly subtitle: string | null;
+}
+
+function identityOf(user: UserProfile | null): Identity | null {
+  if (user === null) {
+    return null;
+  }
+  if (user.name !== '') {
+    return {
+      avatar: user.name,
+      title: user.name,
+      subtitle: user.email === '' ? user.server : user.email,
+    };
+  }
+  if (user.email !== '') {
+    return { avatar: user.email, title: user.email, subtitle: null };
+  }
+  return { avatar: null, title: null, subtitle: user.server };
+}
+
 export function Sidebar({ route }: SidebarProps) {
   const t = useT();
   const locale = useLocale();
@@ -19,6 +43,7 @@ export function Sidebar({ route }: SidebarProps) {
   const staged = useStagedSections();
   const focused = snapshot.calls.find((call) => call.id === snapshot.focusedCallId);
   const onCall = snapshot.calls.length > 0 && route !== 'call';
+  const identity = identityOf(snapshot.user);
   return (
     <nav className="side" aria-label={t('app.sidebar.label')}>
       <div className="side-top" data-tauri-drag-region />
@@ -111,12 +136,16 @@ export function Sidebar({ route }: SidebarProps) {
         ))}
       </div>
       <div className="side-user">
-        {snapshot.user === null ? null : (
+        {identity === null ? null : (
           <>
-            {snapshot.user.name === '' ? null : <Avatar name={snapshot.user.name} />}
+            {identity.avatar === null ? null : <Avatar name={identity.avatar} />}
             <div>
-              {snapshot.user.name === '' ? null : <strong>{snapshot.user.name}</strong>}
-              <span>{snapshot.user.server}</span>
+              {identity.title === null ? null : (
+                <strong title={identity.title}>{identity.title}</strong>
+              )}
+              {identity.subtitle === null ? null : (
+                <span title={identity.subtitle}>{identity.subtitle}</span>
+              )}
             </div>
           </>
         )}

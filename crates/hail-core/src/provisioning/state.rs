@@ -1,5 +1,6 @@
 use std::sync::{Mutex, PoisonError};
 
+use hail_proto::profile::ProfileUser;
 use hail_proto::tolerant::UpdateReason;
 use tokio::sync::{Notify, watch};
 
@@ -41,6 +42,7 @@ pub struct ProvisioningSnapshot {
     pub accounts: Vec<ProvisionedAccount>,
     pub events_connected: bool,
     pub problems: Vec<String>,
+    pub user: Option<ProfileUser>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +76,7 @@ impl Shared {
                 accounts: Vec::new(),
                 events_connected: false,
                 problems: Vec::new(),
+                user: None,
             }),
             bus,
         }
