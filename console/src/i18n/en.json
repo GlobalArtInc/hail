@@ -432,6 +432,8 @@
   "console.policies.manual.allow": "Allow",
   "console.policies.manual.deny": "Don't allow",
   "console.policies.manual.domains": "Allow listed domains only",
+  "console.policies.manual.view_only": "Keep existing, no changes",
+  "console.policies.manual.view_only.hint": "Existing personal accounts stay listed and keep working. People can't add or edit them, only remove them.",
   "console.policies.manual_accounts": "Personal SIP accounts",
   "console.policies.manual_accounts.desc": "Whether people may add their own SIP accounts next to the ones you provide.",
   "console.policies.max_accounts": "SIP accounts per user",

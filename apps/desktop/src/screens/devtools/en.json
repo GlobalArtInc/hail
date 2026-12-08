@@ -49,6 +49,7 @@
   "devtools.scenario.offline": "No network",
   "devtools.scenario.personal-denied": "Personal accounts off",
   "devtools.scenario.personal-only": "Personal accounts only",
+  "devtools.scenario.personal-view-only": "Personal accounts view only",
   "devtools.scenario.ready": "Ready",
   "devtools.scenario.revoked": "Signed out by admin",
   "devtools.scenario.unreachable": "Server unreachable",

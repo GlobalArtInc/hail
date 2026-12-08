@@ -337,6 +337,7 @@ export interface SignInState {
 
 export interface SettingsState {
   readonly personalAccountsAllowed: boolean;
+  readonly personalAccountsViewOnly: boolean;
   readonly doNotDisturb: boolean;
 }
 

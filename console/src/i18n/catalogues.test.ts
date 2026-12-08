@@ -12,7 +12,10 @@ const TRANSLATED: readonly Translated[] = LOCALES.filter(
   (locale): locale is Translated => locale !== 'en',
 );
 
-const NOT_YET_TRANSLATED: readonly MessageKey[] = [];
+const NOT_YET_TRANSLATED: readonly MessageKey[] = [
+  'console.policies.manual.view_only',
+  'console.policies.manual.view_only.hint',
+];
 
 const FORMS: Record<Translated, readonly string[]> = {
   ru: ['one', 'few', 'many', 'other'],

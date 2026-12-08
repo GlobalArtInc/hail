@@ -80,7 +80,12 @@ export const POLICY_ROWS: readonly PolicyRow[] = [
   },
 ];
 
-export const MANUAL_OPTIONS: readonly ManualAccounts[] = ['allow', 'deny', 'allow_domains'];
+export const MANUAL_OPTIONS: readonly ManualAccounts[] = [
+  'allow',
+  'deny',
+  'allow_domains',
+  'view_only',
+];
 export const UPDATE_OPTIONS: readonly AutoUpdate[] = ['auto', 'ask', 'paused'];
 
 export function isOverridden(row: PolicyRow, settings: PolicySettings): boolean {

@@ -59,6 +59,7 @@ const MANUAL_KEYS: Record<ManualAccounts, MessageKey> = {
   allow: 'console.policies.manual.allow',
   deny: 'console.policies.manual.deny',
   allow_domains: 'console.policies.manual.domains',
+  view_only: 'console.policies.manual.view_only',
 };
 
 const UPDATE_KEYS: Record<AutoUpdate, MessageKey> = {
@@ -170,6 +171,11 @@ function RowView({ row, layerType, scope, draft, effective, onDraft, onValidity 
         label={title}
         hideLabel
         disabled={!editable}
+        hint={
+          current('manual_accounts') === 'view_only'
+            ? t('console.policies.manual.view_only.hint')
+            : undefined
+        }
         value={current('manual_accounts')}
         onChange={(event) => {
           const chosen = parseChoice(event.target.value, MANUAL_OPTIONS);

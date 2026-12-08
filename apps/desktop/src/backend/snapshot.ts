@@ -78,7 +78,11 @@ export function emptySnapshot(): AppSnapshot {
       lastExport: null,
     },
     signIn: SIGN_IN_START,
-    settings: { personalAccountsAllowed: true, doNotDisturb: false },
+    settings: {
+      personalAccountsAllowed: true,
+      personalAccountsViewOnly: false,
+      doNotDisturb: false,
+    },
     error: null,
   };
 }

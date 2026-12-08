@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useActions } from '../../backend/react';
 import type { Account, PersonalAccountDetails } from '../../backend/types';
-import { Button, StatusDot } from '../../design';
+import { Banner, Button, StatusDot } from '../../design';
 import { useT } from '../../i18n/react';
 import { ACCOUNT_STATUS_KEYS, dotFor } from '../../shell/status';
 import { RegistrationNotice } from './AccountNotices';
@@ -12,9 +12,10 @@ import type { ManualFormValues } from './manualDraft';
 interface ManualAccountEditorProps {
   readonly account: Account;
   readonly details: PersonalAccountDetails;
+  readonly viewOnly: boolean;
 }
 
-export function ManualAccountEditor({ account, details }: ManualAccountEditorProps) {
+export function ManualAccountEditor({ account, details, viewOnly }: ManualAccountEditorProps) {
   const t = useT();
   const actions = useActions();
   const [values, setValues] = useState<ManualFormValues>(() => valuesOf(account.label, details));
@@ -27,6 +28,9 @@ export function ManualAccountEditor({ account, details }: ManualAccountEditorPro
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (viewOnly) {
+          return;
+        }
         if (check.draft === null) {
           setTouched(true);
           return;
@@ -38,6 +42,11 @@ export function ManualAccountEditor({ account, details }: ManualAccountEditorPro
     >
       <h2>{account.label}</h2>
       <RegistrationNotice account={account} />
+      {viewOnly ? (
+        <Banner tone="info" icon="info">
+          {t('app.settings.accounts.view_only')}
+        </Banner>
+      ) : null}
       <div className="form-rows">
         <span className="label">{t('app.settings.accounts.status')}</span>
         <span className="row">
@@ -50,6 +59,7 @@ export function ManualAccountEditor({ account, details }: ManualAccountEditorPro
           editing
           row
           collapse={false}
+          disabled={viewOnly}
           onChange={setValues}
         />
       </div>
@@ -63,9 +73,11 @@ export function ManualAccountEditor({ account, details }: ManualAccountEditorPro
           {t('app.settings.accounts.remove')}
         </Button>
         <span className="spacer" />
-        <Button variant="primary" type="submit">
-          {t('app.save')}
-        </Button>
+        {viewOnly ? null : (
+          <Button variant="primary" type="submit">
+            {t('app.save')}
+          </Button>
+        )}
       </div>
     </form>
   );

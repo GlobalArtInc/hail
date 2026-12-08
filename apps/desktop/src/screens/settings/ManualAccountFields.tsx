@@ -12,6 +12,7 @@ interface ManualAccountFieldsProps {
   readonly editing: boolean;
   readonly row: boolean;
   readonly collapse: boolean;
+  readonly disabled?: boolean | undefined;
   readonly onChange: (values: ManualFormValues) => void;
 }
 
@@ -20,6 +21,7 @@ interface ChoiceFieldProps {
   readonly row: boolean;
   readonly value: string;
   readonly options: readonly SelectOption[];
+  readonly disabled: boolean;
   readonly onChange: (value: string) => void;
 }
 
@@ -39,9 +41,11 @@ const ENCRYPTION_KEYS: Readonly<Record<EncryptionMode, TranslationKey>> = {
   off: 'app.srtp.off',
 };
 
-function ChoiceField({ label, row, value, options, onChange }: ChoiceFieldProps) {
+function ChoiceField({ label, row, value, options, disabled, onChange }: ChoiceFieldProps) {
   const id = useId();
-  const select = <Select id={id} value={value} options={options} onChange={onChange} />;
+  const select = (
+    <Select id={id} value={value} options={options} disabled={disabled} onChange={onChange} />
+  );
   if (row) {
     return (
       <>
@@ -76,6 +80,7 @@ export function ManualAccountFields({
   editing,
   row,
   collapse,
+  disabled = false,
   onChange,
 }: ManualAccountFieldsProps) {
   const t = useT();
@@ -92,6 +97,7 @@ export function ManualAccountFields({
     <>
       <TextField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.display_name')}
         optionalLabel={t('app.optional')}
         autoComplete="off"
@@ -102,6 +108,7 @@ export function ManualAccountFields({
       />
       <TextField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.auth_user')}
         optionalLabel={t('app.optional')}
         mono
@@ -114,6 +121,7 @@ export function ManualAccountFields({
       />
       <TextField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.port')}
         optionalLabel={t('app.optional')}
         mono
@@ -127,6 +135,7 @@ export function ManualAccountFields({
       />
       <ChoiceField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.transport')}
         value={values.transport}
         options={TRANSPORTS.map((transport) => ({
@@ -141,6 +150,7 @@ export function ManualAccountFields({
       />
       <ChoiceField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.encryption')}
         value={values.encryption}
         options={ENCRYPTIONS.map((encryption) => ({
@@ -159,6 +169,7 @@ export function ManualAccountFields({
     <>
       <TextField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.label')}
         optionalLabel={t('app.optional')}
         autoComplete="off"
@@ -169,6 +180,7 @@ export function ManualAccountFields({
       />
       <TextField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.address')}
         mono
         data-autofocus={editing ? undefined : true}
@@ -181,8 +193,9 @@ export function ManualAccountFields({
       />
       <SecretField
         row={row}
+        disabled={disabled}
         label={t('app.settings.accounts.password')}
-        hint={editing ? t('app.settings.accounts.password.keep') : undefined}
+        hint={editing && !disabled ? t('app.settings.accounts.password.keep') : undefined}
         autoComplete="off"
         value={values.password}
         error={passwordError}
