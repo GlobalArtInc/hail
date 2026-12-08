@@ -80,6 +80,9 @@ calls: [{ id, line, accountId, direction, peer, displayName: string|null, phase,
           muted, ending, startedAtMs, answeredAtMs: number|null,
           transfer: { kind: "none"|"blind"|"consulting"|"attended", stage: string|null, consultId: string|null },
           consultFor: string|null, transferRequest: { id, target }|null }]
+lastCallFailure: { seq: number, peer: string, accountId: string,
+                   reason: "rejected"|"busy"|"no_answer"|"failed"|"network"|"other",
+                   status: number|null }|null     // memory only, one value, see "Implementation notes (CALLFAIL)"
 doNotDisturb: boolean
 audio: { available: boolean, inputs: [{ id, name }], outputs: [{ id, name }],
          capture: Role, playback: Role, ring: Role }   // Role = { choice: "default"|id, active: id|null }
@@ -129,7 +132,7 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 
 ```
 { type: "snapshot", rev, state: WireState }
-{ type: "slice", rev, slice: "core"|"secretStore"|"session"|"signIn"|"accounts"|"calls"|"audio"|"diagnostics"|"history"|..., value }
+{ type: "slice", rev, slice: "core"|"secretStore"|"session"|"signIn"|"accounts"|"calls"|"lastCallFailure"|"audio"|"diagnostics"|"history"|..., value }
 { type: "notice", rev, notice: { kind: "incoming_refused"|"call_ended"|"transfer_completed"|"transfer_failed"
                                        |"command_failed"|"transfer_requested", ... } }
 { type: "incoming", rev, calls: [{ callId, name: string|null, number, accountLabel, waiting }] }  // incoming channel only
@@ -404,6 +407,44 @@ Implementation notes (C16):
   `not_found` for both.
 - Not yet: stream notices, and calls that are live when the app exits (the actor stops before the engine, so
   they are not recorded).
+
+Implementation notes (CALLFAIL):
+
+- `lastCallFailure` tells the UI why the last outgoing call that never connected did not go through. The actor
+  sets it where `Notice::CallEnded` is handled (`record_call`), before the history rule, so it does not depend
+  on a history record. It is one value in memory: a new failure replaces the old one, nothing clears it, it is
+  never written to disk. A change moves `rev` like any other part and travels as the slice `lastCallFailure`
+  (`value` is the object or `null`).
+- `seq` starts at 1 and grows by one for every failure of this `Client`, so the UI tells a repeat of the same
+  reason and number from the one it already showed. `peer` is the call's peer as the engine reports it (a
+  `sip:` URI for a dialled number), `accountId` the account of the call.
+- A call is a failure only when all of this holds: it is outgoing, it never reached `established`
+  (`CallRecord.answered` is false), it ended with `Rejected`, `Busy`, `NoAnswer`, `Failed`, `Network` or `Other`,
+  and its status is not 487. `reason` is `rejected`, `busy`, `no_answer`, `failed`, `network` or `other` in that
+  order. Never a failure: `LocalHangup` (the engine marks a hang up or cancel by the user as `LocalHangup` before
+  it sends the CANCEL, so that is how a cancel by the user shows), `LocalReject`, `RemoteHangup`, `Transferred`,
+  `AccountRemoved`, `EngineShutdown`, every incoming call, every call that was answered, and a 487 under any
+  reason (the engine maps a received 487 to `NoAnswer`). The rule is one pure function, `classify` in
+  `actor/call_failure.rs`, with a table test.
+- `status` is the SIP response code of the failed call when it is 300 to 699: the code of `Rejected`, else the
+  engine's `sip_status` (so a `busy` carries 486 or 600 and a `no_answer` 480 or 408 when the server answered,
+  and a local timeout carries none). Anything else is `null`. The UI maps by `status` first, then by `reason`.
+- Known gap: a hang up by the user before the engine has named the call, followed by a refused dial, ends as
+  `Failed` and is reported.
+- TS: `wireCalls.ts` parses `lastCallFailure` strictly: `seq` a non-negative integer, `peer` and `accountId` text,
+  `reason` one of the six names, `status` null or an integer from 300 to 699 (and present); the field itself may
+  be missing or null (no failure), anything else rejects the message. `applyWire` maps it to
+  `AppSnapshot.callFailure` (`{ seq, number, accountId, reason, status }`, reason `no-answer` with a dash).
+- The main window shows it as a banner (`shell/CallFailureBanner`, between the error banner and the secret
+  store banner, `role="alert"`, title "Call didn't go through", body "{number}: {reason}" with the number
+  through `displayNumber`). The reason comes from `status` first (404 not found, 484 incomplete, 401, 403 and 407
+  not allowed, 480 and 408 no answer or unavailable, 486 and 600 busy, 488 and 606 media settings, 500 to 599
+  server not available, any other 4xx or 6xx refused with the code), then from `reason`. `CallFailureProvider`
+  (around the screens in `App`) keeps the highest `seq` that was closed, timed out (12 s) or overtaken by a new
+  call (a call or incoming call id the window had not seen), so the banner does not come back for the same
+  `seq` after a close, a route change or a repeated snapshot. The provider keeps no copy after a webview
+  reload, so a failure still in the core's memory shows once more then. The incoming window has no provider and
+  shows nothing. Mock scenarios `callfail-404`, `-484`, `-403`, `-503`, `-busy`, `-no-answer`, `-network`.
 
 Implementation notes (D3-bridge):
 

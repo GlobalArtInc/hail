@@ -139,6 +139,7 @@ fn with_calls(calls: Vec<CallWire>) -> WireState {
         }],
         manual_policy: ManualPolicyWire::Allow,
         calls,
+        last_call_failure: None,
         do_not_disturb: false,
         audio: AudioWire::unavailable(),
         diagnostics: DiagnosticsWire::default(),

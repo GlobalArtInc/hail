@@ -35,7 +35,7 @@ import type {
 import { MAX_RETRY_AFTER_SECS } from './contract';
 import { count, fail, fields, flag, guarded, list, nullable, oneOf, text } from './parse';
 import type { Parse } from './parse';
-import { callId, calls } from './wireCalls';
+import { callId, calls, lastCallFailure } from './wireCalls';
 import { diagnostics } from './wireDiagnostics';
 
 function retrySeconds(value: unknown): number | null {
@@ -232,6 +232,7 @@ function state(value: unknown): WireState {
     accounts: list(account)(source.accounts),
     manualPolicy: manualPolicy(source.manualPolicy),
     calls: calls(source.calls),
+    lastCallFailure: lastCallFailure(source.lastCallFailure),
     doNotDisturb: flag(source.doNotDisturb),
     audio: audio(source.audio),
     diagnostics: diagnostics(source.diagnostics),
@@ -250,6 +251,7 @@ const SLICES: ReadonlyMap<string, Parse<Partial<WireState>>> = new Map<
   ['accounts', (value) => ({ accounts: list(account)(value) })],
   ['manualPolicy', (value) => ({ manualPolicy: manualPolicy(value) })],
   ['calls', (value) => ({ calls: calls(value) })],
+  ['lastCallFailure', (value) => ({ lastCallFailure: lastCallFailure(value) })],
   ['doNotDisturb', (value) => ({ doNotDisturb: flag(value) })],
   ['audio', (value) => ({ audio: audio(value) })],
   ['diagnostics', (value) => ({ diagnostics: diagnostics(value) })],

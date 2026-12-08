@@ -1,5 +1,5 @@
 import type { CoreStatus, SecretStoreBackend } from '../types';
-import type { WireCall } from './callContract';
+import type { WireCall, WireCallFailure } from './callContract';
 
 export const CORE_START_COMMAND = 'core_start';
 export const CORE_STATUS_COMMAND = 'core_status';
@@ -317,6 +317,7 @@ export interface WireState {
   readonly accounts: readonly WireAccount[];
   readonly manualPolicy: WireManualPolicy;
   readonly calls: readonly WireCall[];
+  readonly lastCallFailure: WireCallFailure | null;
   readonly doNotDisturb: boolean;
   readonly audio: WireAudio;
   readonly diagnostics: WireDiagnostics;

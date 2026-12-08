@@ -1,0 +1,12 @@
+{
+  "rev": 16,
+  "slice": "lastCallFailure",
+  "type": "slice",
+  "value": {
+    "accountId": "line-1",
+    "peer": "sip:201@pbx.example.org",
+    "reason": "no_answer",
+    "seq": 4,
+    "status": null
+  }
+}

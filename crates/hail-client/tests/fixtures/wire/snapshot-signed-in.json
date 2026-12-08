@@ -85,6 +85,13 @@
       "rev": 3,
       "seenUntilMs": 1765000000000
     },
+    "lastCallFailure": {
+      "accountId": "line-1",
+      "peer": "sip:404@pbx.example.org",
+      "reason": "rejected",
+      "seq": 3,
+      "status": 404
+    },
     "manualPolicy": "allow_domains",
     "secretStore": {
       "backend": "login_keychain",

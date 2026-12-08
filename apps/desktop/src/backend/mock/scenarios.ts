@@ -1,4 +1,4 @@
-import type { AppSnapshot, CallSignalling, DevScenario } from '../types';
+import type { AppSnapshot, CallFailure, CallSignalling, DevScenario } from '../types';
 import {
   CONTACTS,
   DEFAULT_ACCOUNTS,
@@ -33,6 +33,13 @@ function marcusTalking() {
 
 function outgoingSetup(signalling: CallSignalling) {
   return makeCall('call-marcus', MARCUS, SALES_LINE_ID, { phase: 'ringing', signalling });
+}
+
+function withFailure(
+  base: AppSnapshot,
+  failure: Omit<CallFailure, 'seq' | 'accountId'>,
+): AppSnapshot {
+  return { ...base, callFailure: { seq: 1, accountId: SALES_LINE_ID, ...failure } };
 }
 
 function withAccountStatus(
@@ -110,6 +117,20 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
   }),
   'call-reconnecting': (base) => withCalls(base, [{ ...marcusTalking(), reconnecting: true }]),
   'call-unrated': (base) => withCalls(base, [{ ...marcusTalking(), quality: null }]),
+  'callfail-404': (base) =>
+    withFailure(base, { number: 'sip:5551234@pbx.example.com', reason: 'rejected', status: 404 }),
+  'callfail-484': (base) =>
+    withFailure(base, { number: 'sip:55@pbx.example.com', reason: 'rejected', status: 484 }),
+  'callfail-403': (base) =>
+    withFailure(base, { number: 'sip:900123@pbx.example.com', reason: 'rejected', status: 403 }),
+  'callfail-503': (base) =>
+    withFailure(base, { number: 'sip:5551234@pbx.example.com', reason: 'rejected', status: 503 }),
+  'callfail-busy': (base) =>
+    withFailure(base, { number: 'sip:4410@pbx.example.com', reason: 'busy', status: 486 }),
+  'callfail-no-answer': (base) =>
+    withFailure(base, { number: 'sip:4410@pbx.example.com', reason: 'no-answer', status: null }),
+  'callfail-network': (base) =>
+    withFailure(base, { number: 'sip:4410@pbx.example.com', reason: 'network', status: null }),
   incoming: (base) => ({
     ...base,
     incoming: [makeIncoming('in-priya', PRIYA, SALES_LINE_ID)],
@@ -179,6 +200,13 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'call-insecure', group: 'call' },
   { id: 'call-reconnecting', group: 'call' },
   { id: 'call-unrated', group: 'call' },
+  { id: 'callfail-404', group: 'call' },
+  { id: 'callfail-484', group: 'call' },
+  { id: 'callfail-403', group: 'call' },
+  { id: 'callfail-503', group: 'call' },
+  { id: 'callfail-busy', group: 'call' },
+  { id: 'callfail-no-answer', group: 'call' },
+  { id: 'callfail-network', group: 'call' },
   { id: 'incoming', group: 'call' },
   { id: 'incoming-waiting', group: 'call' },
   { id: 'incoming-stacked', group: 'call' },

@@ -7,8 +7,8 @@ mod signin;
 mod state;
 
 pub use calls::{
-    CallDirectionWire, CallMediaWire, CallPhaseWire, CallWire, TransferKindWire,
-    TransferRequestWire, TransferStageWire, TransferWire,
+    CallDirectionWire, CallFailureReasonWire, CallFailureWire, CallMediaWire, CallPhaseWire,
+    CallWire, TransferKindWire, TransferRequestWire, TransferStageWire, TransferWire,
 };
 pub use diagnostics::{
     CallStatsWire, ExportWire, MediaEncryptionWire, MediaPathWire, SignallingWire,

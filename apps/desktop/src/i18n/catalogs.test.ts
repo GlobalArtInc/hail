@@ -10,6 +10,21 @@ const TRANSLATED: readonly Translated[] = SUPPORTED_LOCALES.filter(
 );
 
 const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
+  'app.callfail.body',
+  'app.callfail.dismiss',
+  'app.callfail.reason.busy',
+  'app.callfail.reason.failed',
+  'app.callfail.reason.forbidden',
+  'app.callfail.reason.incomplete',
+  'app.callfail.reason.media',
+  'app.callfail.reason.network',
+  'app.callfail.reason.no_answer',
+  'app.callfail.reason.not_found',
+  'app.callfail.reason.other',
+  'app.callfail.reason.refused',
+  'app.callfail.reason.server',
+  'app.callfail.reason.unavailable',
+  'app.callfail.title',
   'app.audio.sounds.hint',
   'app.audio.sounds.key_tones',
   'app.audio.sounds.region',

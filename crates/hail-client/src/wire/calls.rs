@@ -80,3 +80,24 @@ pub struct CallWire {
     pub consult_for: Option<String>,
     pub transfer_request: Option<TransferRequestWire>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallFailureReasonWire {
+    Rejected,
+    Busy,
+    NoAnswer,
+    Failed,
+    Network,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallFailureWire {
+    pub seq: u64,
+    pub peer: String,
+    pub account_id: String,
+    pub reason: CallFailureReasonWire,
+    pub status: Option<u16>,
+}

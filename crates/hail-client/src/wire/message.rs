@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::wire::calls::CallWire;
+use crate::wire::calls::{CallFailureWire, CallWire};
 use crate::wire::signin::SignInWire;
 use crate::wire::state::{
     AccountWire, AudioWire, CoreWire, DiagnosticsWire, HistoryWire, ManualPolicyWire,
@@ -39,6 +39,7 @@ pub enum Slice {
     Accounts(Vec<AccountWire>),
     ManualPolicy(ManualPolicyWire),
     Calls(Vec<CallWire>),
+    LastCallFailure(Option<CallFailureWire>),
     DoNotDisturb(bool),
     Audio(AudioWire),
     Diagnostics(DiagnosticsWire),
@@ -69,6 +70,9 @@ impl Slice {
         if before.calls != after.calls {
             slices.push(Slice::Calls(after.calls.clone()));
         }
+        if before.last_call_failure != after.last_call_failure {
+            slices.push(Slice::LastCallFailure(after.last_call_failure.clone()));
+        }
         if before.do_not_disturb != after.do_not_disturb {
             slices.push(Slice::DoNotDisturb(after.do_not_disturb));
         }
@@ -93,6 +97,7 @@ impl Slice {
             Slice::Accounts(value) => state.accounts = value,
             Slice::ManualPolicy(value) => state.manual_policy = value,
             Slice::Calls(value) => state.calls = value,
+            Slice::LastCallFailure(value) => state.last_call_failure = value,
             Slice::DoNotDisturb(value) => state.do_not_disturb = value,
             Slice::Audio(value) => state.audio = value,
             Slice::Diagnostics(value) => state.diagnostics = value,
