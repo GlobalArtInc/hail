@@ -637,19 +637,31 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 
 ## 9. `hail-cli` (C12)
 
-- One process model: `hail-cli run [--data-dir D] [--secret-store auto|login-keychain|memory]`. Requests come
-  as JSON lines on stdin `{ "id": "7", "cmd": "call_dial", "args": { ... } }` with the same names and args as
-  section 5 (window rules do not apply); stdout carries JSON lines: the same `snapshot`/`slice`/`notice`
-  messages and `{ "type": "result", "id": "7", "ok": true, "value": ... }` or `{ ..., "ok": false,
-  "error": "refused" }`. Logs go to stderr through the redacting writer. EOF or `{ "cmd": "shutdown" }` stops
-  cleanly.
+Status: implemented in `crates/hail-cli` (C12, 2026-12-08); usage and examples are in [`docs/CLI.md`](../CLI.md).
+Decided while implementing: a line is at most 64 KiB; a request runs on its own task, so a second request while
+one runs follows the actor's rules (`busy` for a sign-in step); a notice is not a separate message yet (the wire
+has `snapshot` and `slice` only); the CLI uses `Transport::Tls`; `--allow-loopback-http` on `run` and `discover`
+switches to `Transport::TlsOrLoopbackHttp` (plain HTTP for loopback hosts only) and logs a warning. It is meant for
+tests and CI against a local server; a password then crosses loopback in clear; a closed stdout (broken pipe)
+is a clean stop (exit 0), any other stdout write error is exit 1.
+
+- One process model: `hail-cli run [--data-dir D] [--secret-store ...] [--audio platform|files:DIR]
+  [--sip-ca FILE]... [--allow-loopback-http]`. Requests come as JSON lines on stdin
+  `{ "id": "7", "cmd": "call_dial", "args": { ... } }` with the same names and args as section 5 (window rules
+  do not apply); stdout carries JSON lines: the same `snapshot`/`slice`/`notice` messages and
+  `{ "type": "result", "id": "7", "ok": true, "value": ... }` or `{ ..., "ok": false, "error": "refused" }`.
+  Logs go to stderr through the redacting writer. EOF or `{ "cmd": "shutdown" }` stops cleanly.
+- Engine settings come only from the command line or the environment (`HAIL_AUDIO`, `HAIL_SIP_CA`; a flag wins
+  over its variable), never from a stdin request; no request names a path. `files:DIR` uses `DIR/source.wav` (must
+  exist) and writes `DIR/sink.wav`. `--sip-ca` replaces the system roots for SIP TLS; the server is always verified.
 - One-shot subcommands only where no session is needed: `hail-cli discover <address>` (methods JSON),
   `hail-cli version`. No daemon, no socket.
 - Secrets between runs: whatever `open_secret_store` gives. Linux CI is `ephemeral` or `memory`, so each `run`
   signs in through stdin; with `login-keychain` on a Mac `run` restores the session at start. Passwords never on
   argv. No file store.
 - Exit codes: 0 clean stop; 1 runtime failure (core or engine stopped); 2 usage; 3 discovery failed (not found,
-  needs a newer version); 4 network or TLS failure. Request failures are JSON results, not exit codes.
+  invalid answer, redirect refused; the `min_client_version` check is not done yet, an unusable method is
+  `kind: unsupported` with exit 0); 4 network or TLS failure. Request failures are JSON results, not exit codes.
 - Accounts: provisioned and manual (C8 is in main), same requests as the desktop.
 
 ## 10. Slices
