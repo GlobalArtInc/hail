@@ -111,8 +111,10 @@ network (re-INVITE, ICE restart) is stage 2, roadmap I7.
 
 - Detection (`hail_core::network`): every 3 seconds the client reads the non-loopback,
   non-link-local addresses of the interfaces that are up and the source addresses of the default
-  IPv4 and IPv6 routes. A different set is reported once it has held for 1 second; a different order
-  of the same addresses, or a change that reverts within that second, is not reported.
+  IPv4 and IPv6 routes. IPv6 addresses are compared by their /64 prefix, so a new privacy address
+  in the same network is not a change. A different set is reported once it has held for 1 second; a
+  different order of the same addresses, or a change that reverts within that second, is not
+  reported.
   `NetworkWatch` is the source; the system one lists interfaces with `getifaddrs`.
 - HTTP: the client drops its connection pool on a change. Requests time out after 30 seconds, idle
   pooled connections are dropped after 30 seconds, and TCP keepalive gives up on a silent connection
@@ -121,7 +123,12 @@ network (re-INVITE, ICE restart) is stage 2, roadmap I7.
 - Sync: a change resets the backoff and syncs at once. The event stream is closed and reopened at
   once with the last event id, and a pending reconnect does not wait for its backoff.
 - SIP engine: a change re-reads the local addresses and DNS servers, rebuilds the SIP transports
-  (new sockets on the current addresses) and registers every line at once. While a call or an
+  (new sockets on the current addresses, skipping an address that cannot be bound yet) and
+  registers every line at once. 35 seconds later (longer than the 32 seconds a REGISTER transaction
+  may run) every line registers once more: a refresh that was in flight during the change can finish
+  on the new transport and be followed by the removal the replaced registration sends, which would
+  otherwise leave the line without a binding until its next refresh. A later change moves this check
+  instead of adding another. While a call or an
   outgoing call attempt exists the rebuild waits until the last one ends, so a false alarm never cuts
   a call's signalling; a call that was really on the old network is lost either way.
 - A REGISTER that fails with a network error or a timeout (the line shows Waiting for network) is
@@ -129,6 +136,12 @@ network (re-INVITE, ICE restart) is stage 2, roadmap I7.
   it succeeds, the line is removed or the engine stops; a success or a network change starts the
   series again. Each line has at most one retry pending. A rejected registration (401, 403, 407) is not
   retried by this rule.
+- PBX requirement: the new sockets use new ephemeral ports, so a line registers a new contact while
+  the PBX keeps the old one until it expires. The PBX must accept several contacts per line or
+  replace the old contact when the line registers from a new address (Asterisk PJSIP: `max_contacts`
+  above 1 and `remove_existing=yes`). Without that a REGISTER after a network change is refused,
+  the line shows a credentials failure, and recovery over UDP can take several minutes until the old
+  contact expires and a later attempt of the SIP stack succeeds.
 
 ## Revocation and sign-out
 
