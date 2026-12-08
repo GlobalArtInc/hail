@@ -80,7 +80,9 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   while the other channels keep working. Until the series ends, a token the server rejects early is
   replaced only when it runs out; an access token that runs out is still renewed when it is next
   needed.
-- Polling: every 6 hours while the event stream is connected, every 60 seconds while it is not, and
+- Polling: every 5 minutes while the event stream is connected (the server does not yet write a
+  `profile_changed` event when an administrator adds or changes an account, so the poll is what
+  delivers it), every 60 seconds while it is not, and
   after a failure with exponential backoff from 1 second to 5 minutes, each delay drawn from the
   upper half of its ceiling and not shorter than a `Retry-After` of the server (up to the maximum).
 

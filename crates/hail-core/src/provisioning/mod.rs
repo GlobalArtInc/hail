@@ -62,7 +62,7 @@ pub struct ProvisioningConfig {
 }
 
 impl ProvisioningConfig {
-    pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+    pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
     pub const DEFAULT_FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(60);
     pub const DEFAULT_RETRY_MIN: Duration = Duration::from_secs(1);
     pub const DEFAULT_RETRY_MAX: Duration = Duration::from_secs(300);

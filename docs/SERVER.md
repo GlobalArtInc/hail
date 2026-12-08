@@ -479,7 +479,8 @@ unscoped query compiles) until stage 4 adds real tenants.
 ## 6. Provisioning
 
 - `GET /api/v1/me/profile` returns the merged profile with an ETag; the client polls on start, on
-  WebSocket `profile_changed` or `resync`, and every 6 hours.
+  WebSocket `profile_changed` or `resync`, and every 5 minutes (a conditional request, so an unchanged
+  profile costs a 304).
 - Profile content: schema version, organisation name and branding, merged policy, accounts (SIP server
   settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts, never the secret),
   directory and voicemail settings, update channel and allowed version range; stage 2 adds `push`
