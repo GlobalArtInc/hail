@@ -22,10 +22,7 @@ async fn eventually(what: &str, check: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("{what} did not happen"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_network_change_reaches_the_engine_and_the_profile_sync_once() {
-    let server = Discovery::start(None).await;
-    let dir = TempDir::new();
+async fn signed_in(server: &Discovery, dir: &TempDir) -> (Rig, hail_client::Client) {
     remember_issuer(dir.path(), &server.issuer).await;
     let mut rig = Rig::new(
         dir.path(),
@@ -37,6 +34,8 @@ async fn a_network_change_reaches_the_engine_and_the_profile_sync_once() {
         poll: Duration::from_millis(20),
         debounce: Duration::from_millis(60),
     };
+    rig.config.provisioning.retry_min = Duration::from_secs(120);
+    rig.config.provisioning.retry_max = Duration::from_secs(120);
     let client = rig.start().await;
     let mut stream = client.subscribe().await.unwrap();
     let mut mirror = Mirror::new();
@@ -48,7 +47,16 @@ async fn a_network_change_reaches_the_engine_and_the_profile_sync_once() {
     })
     .await;
     tokio::time::sleep(SETTLE).await;
+    (rig, client)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_change_reaches_the_engine_the_pool_and_the_profile_sync_once() {
+    let server = Discovery::start(None).await;
+    let dir = TempDir::new();
+    let (rig, client) = signed_in(&server, &dir).await;
     let profiles = server.profiles();
+    let connections = server.connections();
     assert_eq!(rig.port.network_changes.load(Ordering::SeqCst), 0);
 
     rig.network.set(&["2001:db8::5", "10.0.0.5"]);
@@ -64,5 +72,26 @@ async fn a_network_change_reaches_the_engine_and_the_profile_sync_once() {
     tokio::time::sleep(SETTLE).await;
     assert_eq!(rig.port.network_changes.load(Ordering::SeqCst), 1);
     assert_eq!(server.profiles(), profiles + 1);
+    assert_eq!(
+        server.connections(),
+        connections + 2,
+        "the sync did not open a fresh connection next to the reopened event stream"
+    );
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_engine_is_asked_again() {
+    let server = Discovery::start(None).await;
+    let dir = TempDir::new();
+    let (rig, client) = signed_in(&server, &dir).await;
+    rig.port.network_busy.store(2, Ordering::SeqCst);
+    rig.network.set(&["192.168.1.20"]);
+    eventually("the engine takes the change", || {
+        rig.port.network_changes.load(Ordering::SeqCst) == 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(rig.port.network_changes.load(Ordering::SeqCst), 3);
     client.shutdown().await;
 }

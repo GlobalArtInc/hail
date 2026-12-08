@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::ListenerExt;
 use hail_core::Core;
 use hail_core::CoreConfig;
 use serde_json::{Value, json};
@@ -28,6 +29,7 @@ struct Fake {
     redirect: Option<String>,
     hits: AtomicUsize,
     profiles: AtomicUsize,
+    connections: Arc<AtomicUsize>,
     down: AtomicBool,
 }
 
@@ -56,6 +58,7 @@ impl Discovery {
             redirect: redirect.map(|target| format!("{target}/.well-known/hail")),
             hits: AtomicUsize::new(0),
             profiles: AtomicUsize::new(0),
+            connections: Arc::new(AtomicUsize::new(0)),
             down: AtomicBool::new(false),
         });
         let app = Router::new()
@@ -64,6 +67,10 @@ impl Discovery {
             .route("/api/v1/me/profile", get(counted_profile))
             .route("/api/v1/me/accounts/{id}/credentials", post(credentials))
             .with_state(Arc::clone(&fake));
+        let connections = Arc::clone(&fake.connections);
+        let listener = listener.tap_io(move |_| {
+            connections.fetch_add(1, Ordering::SeqCst);
+        });
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -72,6 +79,10 @@ impl Discovery {
 
     pub fn hits(&self) -> usize {
         self.fake.hits.load(Ordering::SeqCst)
+    }
+
+    pub fn connections(&self) -> usize {
+        self.fake.connections.load(Ordering::SeqCst)
     }
 
     pub fn profiles(&self) -> usize {

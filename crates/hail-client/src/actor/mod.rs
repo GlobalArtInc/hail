@@ -70,6 +70,9 @@ use signin::{Flow, Outcome};
 
 pub(crate) type Reply = oneshot::Sender<Result<Value, ErrorCode>>;
 
+const NETWORK_ATTEMPTS: u32 = 5;
+const NETWORK_RETRY: Duration = Duration::from_secs(1);
+
 struct Binding(watch::Sender<usize>);
 
 impl Drop for Binding {
@@ -311,13 +314,20 @@ impl Actor {
         }
         let port = Arc::clone(&self.port);
         self.work.spawn(async move {
-            match port.network_changed().await {
-                Ok(()) => {}
-                Err(EngineError::Stopped) => {
-                    tracing::debug!("no SIP engine runs to take the network change");
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the SIP engine did not take the network change");
+            for attempt in 1..=NETWORK_ATTEMPTS {
+                match port.network_changed().await {
+                    Ok(()) => break,
+                    Err(EngineError::Busy) if attempt < NETWORK_ATTEMPTS => {
+                        tokio::time::sleep(NETWORK_RETRY).await;
+                    }
+                    Err(EngineError::Stopped) => {
+                        tracing::debug!("no SIP engine runs to take the network change");
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "the SIP engine did not take the network change");
+                        break;
+                    }
                 }
             }
             Work::Ended

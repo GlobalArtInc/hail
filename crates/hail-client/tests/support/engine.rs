@@ -30,6 +30,7 @@ pub struct FakePort {
     pub calls: Mutex<Vec<CallView>>,
     pub transfers: Mutex<Vec<TransferView>>,
     pub network_changes: AtomicU64,
+    pub network_busy: AtomicU64,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -136,7 +137,13 @@ impl SipPort for FakePort {
 
     fn network_changed(&self) -> PortFuture<'_, ()> {
         self.network_changes.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
+        let busy = self
+            .network_busy
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        Box::pin(async move { if busy { Err(EngineError::Busy) } else { Ok(()) } })
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -178,6 +185,7 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         calls: Mutex::new(Vec::new()),
         transfers: Mutex::new(Vec::new()),
         network_changes: AtomicU64::new(0),
+        network_busy: AtomicU64::new(0),
         next_call: AtomicU64::new(100),
         signals,
     });
