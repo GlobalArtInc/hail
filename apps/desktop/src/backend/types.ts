@@ -371,6 +371,16 @@ export interface BackendError {
   readonly detail: string | null;
 }
 
+export type CallFailureReason = 'rejected' | 'busy' | 'no-answer' | 'failed' | 'network' | 'other';
+
+export interface CallFailure {
+  readonly seq: number;
+  readonly number: string;
+  readonly accountId: string;
+  readonly reason: CallFailureReason;
+  readonly status: number | null;
+}
+
 export interface AppSnapshot {
   readonly nowMs: number;
   readonly core: CoreState;
@@ -390,6 +400,7 @@ export interface AppSnapshot {
   readonly calls: readonly Call[];
   readonly focusedCallId: string | null;
   readonly incoming: readonly IncomingCall[];
+  readonly callFailure: CallFailure | null;
   readonly transfer: TransferConsult | null;
   readonly audio: AudioState;
   readonly update: UpdateState;

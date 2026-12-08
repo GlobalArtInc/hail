@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use support::sample::{
     accounts, calls, challenge_sign_in, first_run_state, locked_sign_in, sample_state,
-    timed_out_sign_in,
+    timed_out_sign_in, unanswered_call_failure,
 };
 
 const CODES: [ErrorCode; 11] = [
@@ -108,6 +108,20 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             json(Message::Slice {
                 rev: 15,
                 slice: Box::new(Slice::Calls(calls())),
+            }),
+        ),
+        (
+            "slice-last-call-failure.json",
+            json(Message::Slice {
+                rev: 16,
+                slice: Box::new(Slice::LastCallFailure(Some(unanswered_call_failure()))),
+            }),
+        ),
+        (
+            "slice-last-call-failure-cleared.json",
+            json(Message::Slice {
+                rev: 17,
+                slice: Box::new(Slice::LastCallFailure(None)),
             }),
         ),
         ("error-codes.json", serde_json::to_value(CODES).unwrap()),

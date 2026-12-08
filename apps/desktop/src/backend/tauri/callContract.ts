@@ -41,6 +41,17 @@ export interface WireCall {
   readonly transferRequest: WireTransferRequest | null;
 }
 
+export type WireCallFailureReason =
+  'rejected' | 'busy' | 'no_answer' | 'failed' | 'network' | 'other';
+
+export interface WireCallFailure {
+  readonly seq: number;
+  readonly peer: string;
+  readonly accountId: string;
+  readonly reason: WireCallFailureReason;
+  readonly status: number | null;
+}
+
 export interface CallRefArgs {
   readonly callId: string;
 }

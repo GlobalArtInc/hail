@@ -1,6 +1,8 @@
 import type {
   WireCall,
   WireCallDirection,
+  WireCallFailure,
+  WireCallFailureReason,
   WireCallMedia,
   WireCallPhase,
   WireTransfer,
@@ -11,6 +13,8 @@ import type {
 import { count, fail, fields, flag, list, nullable, oneOf, text } from './parse';
 
 const MAX_CALL_ID_DIGITS = 20;
+const MIN_FAILURE_STATUS = 300;
+const MAX_FAILURE_STATUS = 699;
 
 const direction = oneOf<WireCallDirection>(['incoming', 'outgoing']);
 const phase = oneOf<WireCallPhase>([
@@ -24,6 +28,20 @@ const phase = oneOf<WireCallPhase>([
 const media = oneOf<WireCallMedia>(['live', 'hold_pending', 'held', 'resume_pending']);
 const transferKind = oneOf<WireTransferKind>(['none', 'blind', 'consulting', 'attended']);
 const transferStage = oneOf<WireTransferStage>(['requested', 'trying', 'ringing', 'succeeded']);
+
+const failureReason = oneOf<WireCallFailureReason>([
+  'rejected',
+  'busy',
+  'no_answer',
+  'failed',
+  'network',
+  'other',
+]);
+
+function failureStatus(value: unknown): number {
+  const status = count(value);
+  return status >= MIN_FAILURE_STATUS && status <= MAX_FAILURE_STATUS ? status : fail();
+}
 
 export function callId(value: unknown): string {
   const id = text(value);
@@ -67,3 +85,18 @@ function call(value: unknown): WireCall {
 }
 
 export const calls = list(call);
+
+function callFailure(value: unknown): WireCallFailure {
+  const source = fields(value);
+  return {
+    seq: count(source.seq),
+    peer: text(source.peer),
+    accountId: text(source.accountId),
+    reason: failureReason(source.reason),
+    status: nullable(failureStatus)(source.status),
+  };
+}
+
+export function lastCallFailure(value: unknown): WireCallFailure | null {
+  return value === undefined ? null : nullable(callFailure)(value);
+}

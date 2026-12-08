@@ -21,6 +21,7 @@ import { AccountsTab } from './screens/settings/AccountsTab';
 import { AudioTab } from './screens/settings/AudioTab';
 import { LanguageTab } from './screens/settings/LanguageTab';
 import { SignInScreen } from './screens/signin/SignInScreen';
+import { CallFailureProvider } from './shell/callFailure';
 import { CallSounds } from './shell/CallSounds';
 import { IncomingSounds } from './shell/IncomingSounds';
 import { useStagedSections } from './shell/stage';
@@ -156,9 +157,11 @@ function Routes() {
   return (
     <div className="app">
       <CallSounds />
-      <DialPrefillProvider active={!showSignIn}>
-        <Screen route={showSignIn ? 'signin' : route} />
-      </DialPrefillProvider>
+      <CallFailureProvider>
+        <DialPrefillProvider active={!showSignIn}>
+          <Screen route={showSignIn ? 'signin' : route} />
+        </DialPrefillProvider>
+      </CallFailureProvider>
       {backend.kind === 'mock' && !showSignIn ? (
         <div className="incoming-overlay">
           <IncomingStack />

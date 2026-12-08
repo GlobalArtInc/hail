@@ -39,6 +39,7 @@ export function emptySnapshot(): AppSnapshot {
     calls: [],
     focusedCallId: null,
     incoming: [],
+    callFailure: null,
     transfer: null,
     audio: {
       available: false,

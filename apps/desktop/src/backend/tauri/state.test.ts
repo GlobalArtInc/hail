@@ -64,3 +64,42 @@ describe('session and provisioning from the wire', () => {
     expect(signedIn().signIn.displayName).toBeNull();
   });
 });
+
+describe('call failure from the wire', () => {
+  it('maps the failure of the wire onto the snapshot and none onto null', () => {
+    expect(signedIn().callFailure).toEqual({
+      seq: 3,
+      number: 'sip:404@pbx.example.org',
+      accountId: 'line-1',
+      reason: 'rejected',
+      status: 404,
+    });
+    const first = parseStreamMessage(
+      JSON.parse(readFileSync(join(FIXTURES, 'snapshot-first-run.json'), 'utf8')),
+    );
+    if (first?.type !== 'snapshot') {
+      throw new Error('the fixture is not a snapshot');
+    }
+    expect(applyWire(emptySnapshot(), first.state, 0).callFailure).toBeNull();
+  });
+
+  it('writes the no answer reason with a dash and keeps a missing status null', () => {
+    const slice = parseStreamMessage(
+      JSON.parse(readFileSync(join(FIXTURES, 'slice-last-call-failure.json'), 'utf8')),
+    );
+    const snapshot = parseStreamMessage(
+      JSON.parse(readFileSync(join(FIXTURES, 'snapshot-signed-in.json'), 'utf8')),
+    );
+    if (slice?.type !== 'slice' || snapshot?.type !== 'snapshot') {
+      throw new Error('the fixtures are not a slice and a snapshot');
+    }
+    const applied = applyWire(emptySnapshot(), { ...snapshot.state, ...slice.patch }, 0);
+    expect(applied.callFailure).toEqual({
+      seq: 4,
+      number: 'sip:201@pbx.example.org',
+      accountId: 'line-1',
+      reason: 'no-answer',
+      status: null,
+    });
+  });
+});

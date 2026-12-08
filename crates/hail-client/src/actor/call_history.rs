@@ -67,6 +67,7 @@ impl Actor {
         let Some(meta) = self.calls.meta.remove(&record.call) else {
             return;
         };
+        self.calls.note_failure(record, &meta.account_id);
         let Some(account) = self.history_account(&meta.owner) else {
             tracing::info!("the call of an ended session is not recorded in the history");
             return;

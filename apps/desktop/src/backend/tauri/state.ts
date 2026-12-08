@@ -3,6 +3,8 @@ import type {
   AccountKind,
   AccountStatus,
   AppSnapshot,
+  CallFailure,
+  CallFailureReason,
   ChallengeFieldKind,
   SecretStoreBackend,
   SecretStoreKind,
@@ -15,6 +17,7 @@ import type {
   UserProfile,
 } from '../types';
 import { DEFAULT_AUDIO_DEVICE } from '../types';
+import type { WireCallFailure, WireCallFailureReason } from './callContract';
 import type {
   WireAccount,
   WireAccountKind,
@@ -77,6 +80,15 @@ const FIELD_KINDS: Readonly<Record<WireFieldKind, ChallengeFieldKind>> = {
   secret: 'secret',
   otp: 'code',
   choice: 'choice',
+};
+
+const FAILURE_REASONS: Readonly<Record<WireCallFailureReason, CallFailureReason>> = {
+  rejected: 'rejected',
+  busy: 'busy',
+  no_answer: 'no-answer',
+  failed: 'failed',
+  network: 'network',
+  other: 'other',
 };
 
 const SECRET_STORES: Readonly<Record<SecretStoreBackend, SecretStoreKind>> = {
@@ -163,6 +175,18 @@ function signIn(wire: WireSignIn, receivedAtMs: number, accepted: number): SignI
   };
 }
 
+function callFailure(wire: WireCallFailure | null): CallFailure | null {
+  return wire === null
+    ? null
+    : {
+        seq: wire.seq,
+        number: wire.peer,
+        accountId: wire.accountId,
+        reason: FAILURE_REASONS[wire.reason],
+        status: wire.status,
+      };
+}
+
 function profile(server: WireServer): UserProfile {
   return { name: '', email: '', server: server.domain, organisation: server.name };
 }
@@ -186,6 +210,7 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
     devMode: server?.devMode ?? false,
     server: wire.session.reachable ? 'reachable' : 'unreachable',
     accounts: wire.accounts.map((entry) => account(entry, server)),
+    callFailure: callFailure(wire.lastCallFailure),
     user: server === null ? null : profile(server),
     signIn: signIn(
       wire.signIn,

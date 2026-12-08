@@ -1,5 +1,6 @@
 mod call_accounts;
 mod call_engine;
+mod call_failure;
 mod call_history;
 #[cfg(test)]
 mod call_history_tests;
@@ -367,6 +368,7 @@ impl Actor {
             accounts: convert::accounts(&manual, &lines),
             manual_policy: convert::policy(&manual.access),
             calls: self.calls.wire(),
+            last_call_failure: self.calls.failure.clone(),
             do_not_disturb: self.calls.model.do_not_disturb(),
             audio: self
                 .audio
