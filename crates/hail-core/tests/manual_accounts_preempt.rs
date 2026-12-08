@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use hail_core::accounts::{AccountStatus, ENGINE_APPLY_TIMEOUT, ManualAccess};
+use hail_core::accounts::{AccountStatus, ENGINE_APPLY_TIMEOUT, ManualAccess, ManualError};
 use hail_core::auth::{MemorySecretStore, SecretKey, SecretStore, SecretStoreError};
 use hail_core::provisioning::{AccountEngine, EngineFuture, Line, LineState, SipCredentials};
 use hail_proto::Secret;
@@ -162,8 +162,7 @@ impl Drop for Release {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deny_does_not_wait_for_a_secret_store_that_is_still_reading_a_password() {
+async fn slow_store_rig() -> (Rig, Arc<SlowStore>, Release, String) {
     let mut rig = Rig::start(
         profile(vec![account("first", "pbx.example")]),
         &[("first", "pbx-first-4c1d97")],
@@ -180,19 +179,28 @@ async fn deny_does_not_wait_for_a_secret_store_that_is_still_reading_a_password(
         released: Mutex::new(false),
         wake: Condvar::new(),
     });
-    let _release = Release(store.clone());
+    let release = Release(store.clone());
     rig.attach_with(rig.lab.engine.clone(), store.clone()).await;
     let running = rig.manual().create(input("sip.example")).await.unwrap();
     rig.keys(&["first".to_owned(), format!("manual:{running}")])
         .await;
+    (rig, store, release, running)
+}
 
+async fn store_entered(store: &SlowStore) {
+    eventually("the store to start reading", || {
+        store.entered.load(Ordering::SeqCst).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deny_does_not_wait_for_a_secret_store_that_is_still_reading_a_password() {
+    let (rig, store, _release, running) = slow_store_rig().await;
     store.armed.store(true, Ordering::SeqCst);
     let creating = rig.manual().create(input("sip.example"));
     let denying = async {
-        eventually("the store to start reading", || {
-            store.entered.load(Ordering::SeqCst).then_some(())
-        })
-        .await;
+        store_entered(&store).await;
         let mut denied = profile(vec![account("first", "pbx.example")]);
         denied["policy"]["manual_accounts"] = json!("deny");
         *lock(&rig.lab.server.fake.profile) = denied;
@@ -208,4 +216,50 @@ async fn deny_does_not_wait_for_a_secret_store_that_is_still_reading_a_password(
     created.unwrap();
     rig.keys(&["first".to_owned()]).await;
     assert!(rig.lab.log().contains(&format!("remove manual:{running}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_create_or_update_queued_behind_a_switch_to_view_only_is_refused() {
+    let (rig, store, _release, running) = slow_store_rig().await;
+    store.armed.store(true, Ordering::SeqCst);
+    let busy = rig.manual().create(input("sip.example"));
+    let mut renamed = input("sip.example");
+    renamed.username = "grace".to_owned();
+    let updating = rig.manual().update(&running, renamed);
+    let queued = rig.manual().create(input("sip.example"));
+    let switching = async {
+        store_entered(&store).await;
+        store.armed.store(false, Ordering::SeqCst);
+        let mut view_only = profile(vec![account("first", "pbx.example")]);
+        view_only["policy"]["manual_accounts"] = json!("view_only");
+        *lock(&rig.lab.server.fake.profile) = view_only;
+        rig.lab.server.push(Push::Event(json!({
+            "id": "e-1",
+            "type": "profile_changed",
+            "time": "2026-12-05T10:00:00Z"
+        })));
+    };
+    let (busy, updated, queued, ()) = tokio::time::timeout(LIMIT, async {
+        tokio::join!(busy, updating, queued, switching)
+    })
+    .await
+    .expect("the queued requests waited for the secret store");
+    let id = busy.unwrap();
+    assert_eq!(updated, Err(ManualError::Forbidden));
+    assert_eq!(queued, Err(ManualError::Forbidden));
+    let snapshot = rig.manual().snapshot();
+    assert_eq!(snapshot.access, ManualAccess::ViewOnly);
+    let listed = manual_entries(&snapshot);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| entry.id.clone().unwrap())
+            .collect::<Vec<_>>(),
+        vec![running, id]
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|entry| entry.manual.as_ref().unwrap().username == "ada")
+    );
 }

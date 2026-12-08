@@ -33,6 +33,7 @@ pub(crate) fn policy(access: &ManualAccess) -> ManualPolicyWire {
     match access {
         ManualAccess::Standalone | ManualAccess::Allow => ManualPolicyWire::Allow,
         ManualAccess::AllowDomains(_) => ManualPolicyWire::AllowDomains,
+        ManualAccess::ViewOnly => ManualPolicyWire::ViewOnly,
         _ => ManualPolicyWire::Deny,
     }
 }
@@ -230,6 +231,7 @@ mod tests {
             policy(&ManualAccess::AllowDomains(Vec::new())),
             ManualPolicyWire::AllowDomains
         );
+        assert_eq!(policy(&ManualAccess::ViewOnly), ManualPolicyWire::ViewOnly);
         for closed in [
             ManualAccess::Unresolved,
             ManualAccess::Pending,

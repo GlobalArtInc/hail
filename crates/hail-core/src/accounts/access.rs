@@ -11,6 +11,7 @@ pub enum ManualAccess {
     Allow,
     Deny,
     AllowDomains(Vec<String>),
+    ViewOnly,
 }
 
 impl ManualAccess {
@@ -18,6 +19,7 @@ impl ManualAccess {
         match policy.manual_accounts {
             None | Some(Mode::Allow) => ManualAccess::Allow,
             Some(Mode::Deny) => ManualAccess::Deny,
+            Some(Mode::ViewOnly) => ManualAccess::ViewOnly,
             Some(Mode::AllowDomains) => {
                 let mut domains: Vec<String> = Vec::new();
                 for domain in policy
@@ -36,12 +38,16 @@ impl ManualAccess {
 
     pub fn permits(&self, domain: &str) -> bool {
         match self {
-            ManualAccess::Standalone | ManualAccess::Allow => true,
+            ManualAccess::Standalone | ManualAccess::Allow | ManualAccess::ViewOnly => true,
             ManualAccess::Unresolved | ManualAccess::Pending | ManualAccess::Deny => false,
             ManualAccess::AllowDomains(domains) => domains
                 .iter()
                 .any(|allowed| allowed.eq_ignore_ascii_case(domain)),
         }
+    }
+
+    pub fn permits_changes(&self, domain: &str) -> bool {
+        *self != ManualAccess::ViewOnly && self.permits(domain)
     }
 }
 
@@ -108,6 +114,19 @@ mod tests {
         assert!(list.permits("2001:db8::1"));
         assert!(list.permits("192.0.2.7"));
         assert!(!list.permits("2001:db8::2"));
+    }
+
+    #[test]
+    fn view_only_runs_every_account_but_permits_no_change() {
+        let view_only = access(json!({
+            "manual_accounts": "view_only",
+            "manual_account_domains": ["pbx.example"]
+        }));
+        assert_eq!(view_only, ManualAccess::ViewOnly);
+        assert!(view_only.permits("other.example"));
+        assert!(!view_only.permits_changes("pbx.example"));
+        assert!(ManualAccess::Allow.permits_changes("pbx.example"));
+        assert!(!ManualAccess::Deny.permits_changes("pbx.example"));
     }
 
     #[test]

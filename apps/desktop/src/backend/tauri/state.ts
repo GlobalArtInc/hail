@@ -243,6 +243,7 @@ export function applyWire(previous: AppSnapshot, wire: WireState, signInAtMs: nu
     settings: {
       ...previous.settings,
       personalAccountsAllowed: wire.manualPolicy !== 'deny',
+      personalAccountsViewOnly: wire.manualPolicy === 'view_only',
       doNotDisturb: wire.doNotDisturb,
     },
   };

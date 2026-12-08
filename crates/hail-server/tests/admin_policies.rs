@@ -329,6 +329,58 @@ async fn the_user_layer_merges_organisation_groups_and_user() {
 
 #[tokio::test]
 #[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_locked_view_only_holds_over_a_lower_layer_and_reaches_the_profile() {
+    let h = Harness::new(4).await;
+    let ada = admin(&h, "ada@own.test").await;
+    let ana = h.user("ana@own.test").await;
+    let console = sign_in(&h, ada).await;
+
+    let org = put(
+        &h,
+        &console,
+        POLICY_ORG_PATH,
+        layer(
+            json!({"manual_accounts": "view_only"}),
+            &["manual_accounts"],
+        ),
+    )
+    .await;
+    assert_eq!(org.status, StatusCode::OK, "{}", org.summary());
+    assert_eq!(org.body["settings"]["manual_accounts"], "view_only");
+    let user = put(
+        &h,
+        &console,
+        &path(POLICY_USER_PATH, ana),
+        layer(json!({"manual_accounts": "allow"}), &[]),
+    )
+    .await;
+    assert_eq!(user.status, StatusCode::OK, "{}", user.summary());
+    let effective = &user.body["effective"]["manual_accounts"];
+    assert_eq!(effective["value"], "view_only");
+    assert_eq!(effective["locked_by"], json!({"type": "org"}));
+    assert_eq!(
+        user.body["ignored"],
+        json!([{"key": "manual_accounts", "locked_by": {"type": "org"}}])
+    );
+
+    let app = h.sign_in(ana, None).await;
+    let profile = send(
+        &h.router,
+        Request::builder()
+            .uri(PROFILE_PATH)
+            .header(header::AUTHORIZATION, format!("Bearer {}", app.access))
+            .header("Hail-Client", DESKTOP_CLIENT)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(profile.status, StatusCode::OK, "{}", profile.summary());
+    assert_eq!(profile.body["policy"]["manual_accounts"], "view_only");
+    h.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
 async fn preview_computes_the_layer_and_saves_nothing() {
     let h = Harness::new(4).await;
     let ada = admin(&h, "ada@own.test").await;

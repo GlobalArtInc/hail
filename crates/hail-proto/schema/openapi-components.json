@@ -1657,7 +1657,8 @@
           "enum": [
             "allow",
             "deny",
-            "allow_domains"
+            "allow_domains",
+            "view_only"
           ],
           "type": "string"
         }
@@ -2088,7 +2089,8 @@
       "enum": [
         "allow",
         "deny",
-        "allow_domains"
+        "allow_domains",
+        "view_only"
       ],
       "type": "string"
     },

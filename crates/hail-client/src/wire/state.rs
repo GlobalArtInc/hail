@@ -137,6 +137,7 @@ pub enum ManualPolicyWire {
     Allow,
     Deny,
     AllowDomains,
+    ViewOnly,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
