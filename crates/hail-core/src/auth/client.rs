@@ -136,6 +136,10 @@ impl AuthClient {
         Session::restored(self.clone(), server, refresh, device_id).map(Some)
     }
 
+    pub fn reset_connections(&self) -> Result<(), AuthError> {
+        self.inner.http.reset_connections()
+    }
+
     pub(crate) fn http(&self) -> &Http {
         &self.inner.http
     }

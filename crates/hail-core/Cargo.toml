@@ -11,6 +11,7 @@ futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
 hail-proto = { path = "../hail-proto" }
 hickory-resolver = "0.26"
+libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

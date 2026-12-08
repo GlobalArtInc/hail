@@ -199,6 +199,10 @@ impl Provisioning {
         self.shared.snapshot()
     }
 
+    pub fn network_changed(&self) {
+        self.shared.network_changed();
+    }
+
     pub fn is_ending(&self) -> bool {
         self.shared.revocation().is_some()
     }

@@ -1133,6 +1133,7 @@ dependencies = [
  "hail-proto",
  "hail-sip",
  "hickory-resolver",
+ "libc",
  "rcgen",
  "reqwest",
  "rusqlite",

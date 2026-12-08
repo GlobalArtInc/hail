@@ -62,6 +62,7 @@ enum Handshake {
 
 enum Round {
     Revoked(Cause),
+    Reconnect,
     Retry {
         after: Option<Duration>,
         stable: bool,
@@ -138,21 +139,33 @@ impl Listener {
 
     pub(crate) async fn run(mut self) {
         let mut backoff = Backoff::new(self.settings.retry_min, self.settings.retry_max);
+        let mut network = self.shared.network.subscribe();
         loop {
-            let round = self.round().await;
+            network.borrow_and_update();
+            let round = tokio::select! {
+                biased;
+                Ok(()) = network.changed() => Round::Reconnect,
+                round = self.round() => round,
+            };
             self.shared.set_connected(false);
             match round {
                 Round::Revoked(cause) => {
                     self.shared.revoke(cause);
                     return;
                 }
+                Round::Reconnect => backoff.reset(),
                 Round::Retry { after, stable } => {
                     if stable {
                         backoff.reset();
                     }
                     let asked = after.unwrap_or_default().min(self.settings.retry_max);
                     let delay = backoff.next_delay().max(asked);
-                    self.timer.sleep_until(self.timer.now() + delay).await;
+                    let pause = self.timer.sleep_until(self.timer.now() + delay);
+                    tokio::select! {
+                        biased;
+                        Ok(()) = network.changed() => backoff.reset(),
+                        () = pause => {}
+                    }
                 }
             }
         }
@@ -220,7 +233,7 @@ impl Listener {
                                 Ok(_) => self.closed(opened),
                                 Err(error) => match session_error(&error) {
                                     Round::Revoked(cause) => Round::Revoked(cause),
-                                    Round::Retry { .. } => self.closed(opened),
+                                    Round::Reconnect | Round::Retry { .. } => self.closed(opened),
                                 },
                             }
                         }

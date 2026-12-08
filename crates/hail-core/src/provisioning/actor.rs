@@ -145,6 +145,7 @@ impl Actor {
         self.listener = Some(AbortOnDrop(tokio::spawn(listener.run())));
         let mut revoked = self.shared.revoked.subscribe();
         let mut connected = self.shared.connected.subscribe();
+        let mut network = self.shared.network.subscribe();
         self.start_from_cache().await;
         self.sync().await;
         loop {
@@ -164,6 +165,11 @@ impl Actor {
                     None => return Ok(()),
                 },
                 () = self.shared.changed.notified() => self.sync().await,
+                Ok(()) = network.changed() => {
+                    self.failures.reset();
+                    self.line_failures.reset();
+                    self.sync().await;
+                }
                 Ok(()) = connected.changed() => {
                     let now_connected = *connected.borrow_and_update();
                     self.reschedule(now_connected);

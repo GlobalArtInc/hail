@@ -9,6 +9,8 @@ mod discovery;
 mod discovery_srv_tests;
 mod error;
 pub(crate) mod http;
+#[cfg(test)]
+mod http_tests;
 mod loopback;
 mod pkce;
 pub(crate) mod secrets;
