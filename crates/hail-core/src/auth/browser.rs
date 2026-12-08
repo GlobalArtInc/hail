@@ -31,12 +31,20 @@ pub struct BrowserOpenError(pub String);
 
 pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &Url) -> Result<(), BrowserOpenError>;
+
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemBrowser;
 
 impl BrowserOpener for SystemBrowser {
+    fn available(&self) -> bool {
+        OPENER.is_some()
+    }
+
     fn open(&self, url: &Url) -> Result<(), BrowserOpenError> {
         let program = OPENER.ok_or_else(|| {
             BrowserOpenError("no system browser opener on this platform".to_owned())

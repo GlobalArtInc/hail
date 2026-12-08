@@ -1,12 +1,10 @@
-use hail_core::auth::{
-    AuthError, Availability, Server, SignInFlow, StepPrompt, TransportKind, is_loopback,
-};
+use hail_core::auth::{AuthError, Availability, Server, StepPrompt, TransportKind, is_loopback};
 use hail_proto::auth::{ChallengeField, FieldKind as ProtoFieldKind, OAuthErrorCode};
 use hail_proto::discovery::Issuer;
 use tokio::time::Instant;
 use url::Url;
 
-use super::signin::{Flow, Phase};
+use super::signin::{Flow, Phase, Route, route};
 use super::signin_outcome::MAX_RETRY_SECS;
 use crate::wire::{
     ChallengeWire, ChoiceOptionWire, FieldKind, FieldWire, MethodKind, MethodWire, SignInFailure,
@@ -23,6 +21,7 @@ pub(super) fn seconds_left(until: Instant, now: Instant) -> u32 {
 
 pub(super) fn view(flow: &Flow) -> SignInWire {
     let busy = flow.busy();
+    let browser = flow.browser;
     let retry_after_secs = flow
         .locked_until()
         .map(|until| seconds_left(until, Instant::now()));
@@ -40,20 +39,32 @@ pub(super) fn view(flow: &Flow) -> SignInWire {
             failure,
         } => SignInWire {
             failure: *failure,
-            ..found(SignInStep::Methods, address, server)
+            ..found(SignInStep::Methods, address, server, browser)
         },
         Phase::Challenge(challenge) => match &challenge.prompt {
             Some(prompt) => SignInWire {
                 challenge: Some(step(prompt)),
                 failure: challenge.failure,
-                ..found(SignInStep::Challenge, &challenge.address, &challenge.server)
+                ..found(
+                    SignInStep::Challenge,
+                    &challenge.address,
+                    &challenge.server,
+                    browser,
+                )
             },
-            None => found(SignInStep::Methods, &challenge.address, &challenge.server),
+            None => found(
+                SignInStep::Methods,
+                &challenge.address,
+                &challenge.server,
+                browser,
+            ),
         },
-        Phase::Browser { address, server } => found(SignInStep::Browser, address, server),
+        Phase::Browser {
+            address, server, ..
+        } => found(SignInStep::Browser, address, server, browser),
         Phase::Provisioning { address, server } => SignInWire {
             methods: Vec::new(),
-            ..found(SignInStep::Provisioning, address, server)
+            ..found(SignInStep::Provisioning, address, server, browser)
         },
         Phase::Failed {
             address,
@@ -72,26 +83,28 @@ pub(super) fn view(flow: &Flow) -> SignInWire {
     wire
 }
 
-fn found(step: SignInStep, address: &str, server: &Server) -> SignInWire {
+fn found(step: SignInStep, address: &str, server: &Server, browser: bool) -> SignInWire {
     SignInWire {
         step,
         address: address.to_owned(),
         domain: Some(server.domain().to_owned()),
         organisation: Some(server.name().to_owned()),
-        methods: methods(server),
+        methods: methods(server, browser),
         ..SignInWire::default()
     }
 }
 
-pub(super) fn methods(server: &Server) -> Vec<MethodWire> {
+pub(super) fn methods(server: &Server, browser: bool) -> Vec<MethodWire> {
     server
         .methods()
         .into_iter()
         .filter_map(|choice| {
             let id = choice.id?;
             let kind = match choice.availability {
-                Availability::Available(SignInFlow::Challenge) => MethodKind::Challenge,
-                Availability::Available(SignInFlow::Browser) => MethodKind::Browser,
+                Availability::Available(flow) => match route(flow, browser) {
+                    Route::Form => MethodKind::Challenge,
+                    Route::Browser => MethodKind::Browser,
+                },
                 Availability::NeedsNewerVersion => MethodKind::Unsupported,
             };
             Some(MethodWire {

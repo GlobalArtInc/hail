@@ -19,10 +19,18 @@ export const SIGN_IN_STEPS: readonly SignInStep[] = [
   'provisioning',
 ];
 
+const HAIL_BROWSER: SignInMethod = { id: 'hail', label: 'Hail account', kind: 'browser' };
+
 export const SIGN_IN_METHODS: readonly SignInMethod[] = [
-  { id: 'hail', label: 'Hail account', kind: 'challenge' },
+  HAIL_BROWSER,
   { id: 'sso', label: 'Example SSO', kind: 'browser' },
   { id: 'windows', label: 'Windows sign-in', kind: 'unsupported' },
+];
+
+const SINGLE_METHOD: readonly SignInMethod[] = [HAIL_BROWSER];
+
+const FORM_ONLY_METHOD: readonly SignInMethod[] = [
+  { id: 'hail', label: 'Hail account', kind: 'challenge' },
 ];
 
 export const PASSWORD_FORM: ChallengeForm = {
@@ -82,13 +90,28 @@ export function resolveAddress(address: string, offline: boolean): SignInState {
       requiredVersion: '1.2.0',
     };
   }
-  return {
+  const found: SignInState = {
     ...base,
-    step: 'methods',
     domain: MOCK_SERVER,
     organisation: MOCK_ORGANISATION,
-    methods: SIGN_IN_METHODS,
   };
+  if (domain.includes('single')) {
+    return startMethod({ ...found, methods: SINGLE_METHOD }, 'hail');
+  }
+  if (domain.includes('nobrowser')) {
+    return startMethod({ ...found, methods: FORM_ONLY_METHOD }, 'hail');
+  }
+  return { ...found, step: 'methods', methods: SIGN_IN_METHODS };
+}
+
+export function startMethod(current: SignInState, methodId: string): SignInState {
+  const method = current.methods.find((entry) => entry.id === methodId);
+  if (method === undefined || method.kind === 'unsupported') {
+    return current;
+  }
+  return method.kind === 'browser'
+    ? { ...current, step: 'browser', serverMessage: null }
+    : { ...current, step: 'challenge', challenge: PASSWORD_FORM, serverMessage: null };
 }
 
 export function afterChallenge(current: SignInState, password: string): SignInState {

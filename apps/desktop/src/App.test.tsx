@@ -192,13 +192,14 @@ describe('sign-in', () => {
     ).toBeInTheDocument();
     const continueButton = screen.getByRole('button', { name: 'Continue' });
     expect(continueButton).toBeDisabled();
-    await user.type(screen.getByLabelText('Server address or work e-mail'), 'ana@example.com');
+    await user.type(
+      screen.getByLabelText('Server address or work e-mail'),
+      'ana@nobrowser.example',
+    );
     await user.click(continueButton);
     expect(backend.getSnapshot().signIn.step).toBe('resolving');
-    expect(await screen.findByText('Hail account')).toBeInTheDocument();
+    await user.type(await screen.findByLabelText('Username'), 'ana');
     expect(screen.getByText('hail.example.com')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Hail account/ }));
-    await user.type(screen.getByLabelText('Username'), 'ana');
     await user.type(screen.getByLabelText('Password'), 'wrong');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Wrong username or password.')).toBeInTheDocument();

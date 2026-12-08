@@ -415,11 +415,14 @@ Original visual design; mock-ups follow in a separate step, macOS first, then iO
 
 Screens:
 1. **First run**: server address or work e-mail; "use without a server" link (manual SIP account).
-2. **Sign-in method picker**: methods from the server's discovery document, in its order; one method
-   means skip straight to it.
-3. **Challenge step**: fields described by the server (username and password in stage 1; one-time
-   code later).
-4. **Browser sign-in waiting**: "continue in your browser", cancel.
+2. **Sign-in method picker**: methods from the server's discovery document, in its order; one usable
+   method means skip straight to it. A `challenge` method signs in through the browser (the hosted
+   page and the loopback redirect) whenever the system can open one.
+3. **Challenge step**: the in-app form, with fields described by the server (username and password in
+   stage 1; one-time code later). It is the fallback for a `challenge` method on a platform with no
+   browser opener.
+4. **Browser sign-in waiting**: "continue in your browser", cancel. Back and cancel return to the
+   address screen when the method started by itself, and to the picker otherwise.
 5. **Main window**: dialer, history, contacts/directory, voicemail badge, account status strip.
 6. **Incoming call**: always-on-top window on macOS (several stacked when calls overlap), CallKit UI on
    iOS. Shows caller, account it came to, answer / decline / answer-and-hold.

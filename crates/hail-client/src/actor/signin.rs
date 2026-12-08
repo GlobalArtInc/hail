@@ -38,6 +38,7 @@ pub(super) struct Challenge {
     pub(super) prompt: Option<StepPrompt>,
     pub(super) failure: Option<SignInFailure>,
     pub(super) lockout: Option<Lockout>,
+    pub(super) auto: bool,
 }
 
 pub(super) enum Phase {
@@ -55,6 +56,7 @@ pub(super) enum Phase {
     Browser {
         address: String,
         server: Server,
+        auto: bool,
     },
     Provisioning {
         address: String,
@@ -75,6 +77,7 @@ struct Running {
 
 pub(super) struct Flow {
     pub(super) phase: Phase,
+    pub(super) browser: bool,
     running: Option<Running>,
 }
 
@@ -92,9 +95,10 @@ enum Move {
 }
 
 impl Flow {
-    pub(super) fn new() -> Flow {
+    pub(super) fn new(browser: bool) -> Flow {
         Flow {
             phase: Phase::Address,
+            browser,
             running: None,
         }
     }
@@ -130,6 +134,32 @@ impl Flow {
             .as_ref()
             .is_some_and(|running| running.id == id)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Route {
+    Browser,
+    Form,
+}
+
+pub(super) fn route(flow: SignInFlow, browser_available: bool) -> Route {
+    match flow {
+        SignInFlow::Challenge if !browser_available => Route::Form,
+        SignInFlow::Challenge | SignInFlow::Browser => Route::Browser,
+    }
+}
+
+pub(super) fn sole_method(server: &Server) -> Option<(String, SignInFlow)> {
+    let mut usable =
+        server
+            .methods()
+            .into_iter()
+            .filter_map(|choice| match (choice.id, choice.availability) {
+                (Some(id), Availability::Available(flow)) => Some((id, flow)),
+                _ => None,
+            });
+    let first = usable.next()?;
+    usable.next().is_none().then_some(first)
 }
 
 pub(super) fn methods(address: String, server: Server, failure: Option<SignInFailure>) -> Phase {
@@ -222,8 +252,24 @@ impl Actor {
         match availability {
             None => self.answer(reply, Err(ErrorCode::NotFound)),
             Some(Availability::NeedsNewerVersion) => self.answer(reply, Err(ErrorCode::Refused)),
-            Some(Availability::Available(SignInFlow::Challenge)) => {
-                let mut signin = match self.auth.challenge(&server, &args.method_id) {
+            Some(Availability::Available(flow)) => {
+                self.start_method(address, server, args.method_id, flow, false, reply);
+            }
+        }
+    }
+
+    pub(super) fn start_method(
+        &mut self,
+        address: String,
+        server: Server,
+        method: String,
+        flow: SignInFlow,
+        auto: bool,
+        reply: Reply,
+    ) {
+        match route(flow, self.signin.browser) {
+            Route::Form => {
+                let mut signin = match self.auth.challenge(&server, &method) {
                     Ok(signin) => signin,
                     Err(error) => {
                         tracing::warn!(%error, "the challenge sign-in could not start");
@@ -238,19 +284,20 @@ impl Actor {
                     prompt: None,
                     failure: None,
                     lockout: None,
+                    auto,
                 }));
                 self.run_signin(reply, async move {
                     let progress = signin.begin().await;
                     Outcome::Stepped(Box::new(signin), progress)
                 });
             }
-            Some(Availability::Available(SignInFlow::Browser)) => {
+            Route::Browser => {
                 self.signin.phase = Phase::Browser {
                     address,
                     server: server.clone(),
+                    auto,
                 };
                 let auth = self.auth.clone();
-                let method = args.method_id;
                 self.run_signin(reply, async move {
                     Outcome::Browsed(browse(auth, server, method).await)
                 });
@@ -324,12 +371,19 @@ impl Actor {
             (Move::Back, Phase::Challenge(challenge)) if challenge.prompt.is_none() => {
                 Phase::Address
             }
+            (Move::Back | Move::Cancel, Phase::Challenge(challenge)) if challenge.auto => {
+                Phase::Address
+            }
             (Move::Back | Move::Cancel, Phase::Challenge(challenge)) => {
                 methods(challenge.address, challenge.server, None)
             }
-            (Move::Back | Move::Cancel, Phase::Browser { address, server }) => {
-                methods(address, server, None)
-            }
+            (Move::Back | Move::Cancel, Phase::Browser { auto: true, .. }) => Phase::Address,
+            (
+                Move::Back | Move::Cancel,
+                Phase::Browser {
+                    address, server, ..
+                },
+            ) => methods(address, server, None),
             (Move::Back, _) | (Move::Cancel, Phase::Resolving { .. }) => Phase::Address,
             (Move::Cancel, phase) => phase,
         };
@@ -355,5 +409,18 @@ impl Actor {
             let _ = stopped.send(Err(ErrorCode::Cancelled));
         }
         let _ = reply.send(Ok(Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_method_uses_the_browser_when_one_can_open_and_the_form_otherwise() {
+        assert_eq!(route(SignInFlow::Challenge, true), Route::Browser);
+        assert_eq!(route(SignInFlow::Challenge, false), Route::Form);
+        assert_eq!(route(SignInFlow::Browser, true), Route::Browser);
+        assert_eq!(route(SignInFlow::Browser, false), Route::Browser);
     }
 }
