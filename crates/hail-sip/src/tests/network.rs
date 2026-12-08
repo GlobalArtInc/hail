@@ -3,7 +3,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::retry::{RETRY_CEILING, Retry, retries, retry_delay};
+use crate::retry::{CHECK_DELAY, RETRY_CEILING, Retry, check_override, retries, retry_delay};
 use crate::tests::peer::{Message, Peer};
 use crate::tests::{
     EVENT_WAIT, PASSWORD, Scratch, block_on, closed_tcp_address, config, exclusive, start, until,
@@ -59,6 +59,35 @@ fn a_line_holds_one_pending_retry_that_fires_once_and_resets() {
     assert!(!retry.take_due(start + Duration::from_secs(400)));
     retry.restart();
     assert_eq!(retry.failed(start), Duration::from_secs(2));
+}
+
+#[test]
+fn a_line_holds_one_check_that_a_later_change_moves() {
+    let start = Instant::now();
+    let delay = Duration::from_secs(35);
+    let mut retry = Retry::default();
+    retry.check_after(start, delay);
+    retry.check_after(start + Duration::from_secs(10), delay);
+    retry.restart();
+    assert!(!retry.take_check(start + delay));
+    assert!(retry.take_check(start + Duration::from_secs(45)));
+    assert!(!retry.take_check(start + Duration::from_secs(400)));
+    assert!(CHECK_DELAY > Duration::from_secs(32));
+}
+
+struct CheckDelay;
+
+impl CheckDelay {
+    fn set(delay: Duration) -> CheckDelay {
+        check_override::set(delay);
+        CheckDelay
+    }
+}
+
+impl Drop for CheckDelay {
+    fn drop(&mut self) {
+        check_override::set(CHECK_DELAY);
+    }
 }
 
 fn ok_reply(request: &Message) -> String {
@@ -271,6 +300,109 @@ fn a_network_change_waits_until_the_calls_end() {
         engine.hangup(call).expect("queued").await.expect("hung up");
         let after = registrar.next(binding);
         assert_ne!(after.source.port(), before.source.port());
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_network_change_registers_at_once_and_checks_once_later() {
+    let _guard = exclusive();
+    let _delay = CheckDelay::set(Duration::from_millis(1_500));
+    let scratch = Scratch::new();
+    let mut registrar = Peer::new("registrar");
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        registered_line(&engine, &mut events, &mut registrar).await;
+        let mut changed = None;
+        for _ in 0..2 {
+            changed = Some(Instant::now());
+            engine
+                .network_changed()
+                .expect("queued")
+                .await
+                .expect("applied");
+            let at_once = registrar.next(binding);
+            registrar.reply(&at_once, 200, "OK", "Expires: 60\r\n", None);
+            until(&mut events, registration(registered)).await;
+        }
+        let check = registrar.next(binding);
+        let changed = changed.expect("the network changed");
+        assert_pause(changed.elapsed(), Duration::from_millis(1_500));
+        registrar.reply(&check, 200, "OK", "Expires: 60\r\n", None);
+        registrar.quiet(Duration::from_secs(3), binding);
+        engine.shutdown().await;
+    });
+}
+
+fn contact(register: &Message) -> String {
+    let contact = register.header("Contact").unwrap_or_default();
+    let uri = contact
+        .split_once('<')
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map_or(contact, |(uri, _)| uri);
+    uri.to_owned()
+}
+
+#[test]
+fn a_registration_that_succeeds_starts_the_pauses_again() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let mut registrar = Peer::new("registrar");
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        engine
+            .register_account(udp_line(registrar.address()))
+            .expect("queued")
+            .await
+            .expect("created");
+        let first = registrar.next(binding);
+        registrar.reply(&first, 408, "Request Timeout", "", None);
+        let second = registrar.next(binding);
+        registrar.reply(&second, 408, "Request Timeout", "", None);
+        let third = registrar.next(binding);
+        let short = format!("Contact: <{}>;expires=2\r\n", contact(&third));
+        registrar.reply(&third, 200, "OK", &short, None);
+        until(&mut events, registration(registered)).await;
+        let refresh = registrar.next(binding);
+        registrar.reply(&refresh, 408, "Request Timeout", "", None);
+        let failed_at = Instant::now();
+        registrar.next(binding);
+        assert_pause(failed_at.elapsed(), Duration::from_secs(2));
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_removed_line_is_not_retried() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let address = closed_tcp_address();
+    let (engine, mut events) = start(config(&scratch));
+    let mut account = AccountConfig::new(format!("sip:1001@{address}"), Secret::new(PASSWORD));
+    account.transport = Transport::Tcp;
+    account.srtp = SrtpMode::Off;
+    block_on(async {
+        let id = engine
+            .register_account(account)
+            .expect("queued")
+            .await
+            .expect("created");
+        until(&mut events, registration(failed)).await;
+        engine
+            .unregister_account(id)
+            .expect("queued")
+            .await
+            .expect("removed");
+        let listener = TcpListener::bind(address).expect("the registrar comes back");
+        listener.set_nonblocking(true).expect("non-blocking");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            assert!(
+                listener.accept().is_err(),
+                "a removed line registered again"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
         engine.shutdown().await;
     });
 }

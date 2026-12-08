@@ -5,6 +5,8 @@ use hail_sip_sys::ffi;
 use super::{EngineCtx, list_contains};
 use crate::engine::{AccountId, StopKind};
 use crate::error::EngineError;
+use crate::reason;
+use crate::retry::{self, check_delay};
 
 impl EngineCtx {
     pub(super) fn network_changed(&self) -> Result<(), EngineError> {
@@ -36,6 +38,7 @@ impl EngineCtx {
             let mut state = self.state.borrow_mut();
             for entry in state.accounts.values_mut() {
                 entry.retry.restart();
+                entry.retry.check_after(now, check_delay());
             }
             state.accounts.keys().copied().collect()
         };
@@ -53,7 +56,11 @@ impl EngineCtx {
             .borrow_mut()
             .accounts
             .iter_mut()
-            .filter_map(|(account, entry)| entry.retry.take_due(now).then_some(*account))
+            .filter_map(|(account, entry)| {
+                let due = entry.retry.take_due(now);
+                let check = entry.retry.take_check(now);
+                (due || check).then_some(*account)
+            })
             .collect();
         for account in due {
             self.register_again(account, now);
@@ -73,11 +80,13 @@ impl EngineCtx {
         if !list_contains(unsafe { ffi::uag_list() }, ua.as_ptr().cast()) {
             return;
         }
-        if unsafe { ffi::ua_register(ua.as_ptr()) } == 0 {
+        let code = unsafe { ffi::ua_register(ua.as_ptr()) };
+        if code == 0 {
             return;
         }
         if let Some(entry) = self.state.borrow_mut().accounts.get_mut(&account)
             && entry.retry.due().is_none()
+            && retry::retries(&reason::registration_error(code, entry.tls))
         {
             entry.retry.failed(now);
         }
@@ -88,7 +97,6 @@ impl EngineCtx {
     }
 
     fn has_calls(&self) -> bool {
-        let state = self.state.borrow();
-        !state.calls.is_empty() || state.connecting.is_some()
+        !self.state.borrow().calls.is_empty()
     }
 }

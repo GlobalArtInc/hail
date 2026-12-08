@@ -40,6 +40,10 @@ pub(crate) fn status_code(text: &str) -> Option<u16> {
         .filter(|status| (100..=699).contains(status))
 }
 
+pub(crate) fn registration_error(code: i32, tls: bool) -> RegistrationFailure {
+    registration_failure(&format!("[{code}]"), tls)
+}
+
 pub(crate) fn registration_failure(text: &str, tls: bool) -> RegistrationFailure {
     if let Some(status) = status_code(text) {
         return match status {
