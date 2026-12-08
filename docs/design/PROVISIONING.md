@@ -103,6 +103,33 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   `Retry-After` on `429` or `503` is honoured up to the maximum delay. A stream silent for 75 seconds is
   closed (the server pings every 30 seconds).
 
+## Network change
+
+Stage 1 recovers registration and sync after the host moves to another network (another Wi-Fi, a
+VPN coming up, the network coming back) without a restart. Moving a call in progress to the new
+network (re-INVITE, ICE restart) is stage 2, roadmap I7.
+
+- Detection (`hail_core::network`): every 3 seconds the client reads the non-loopback,
+  non-link-local addresses of the interfaces that are up and the source addresses of the default
+  IPv4 and IPv6 routes. A different set is reported once it has held for 1 second; a different order
+  of the same addresses, or a change that reverts within that second, is not reported.
+  `NetworkWatch` is the source; the system one lists interfaces with `getifaddrs`.
+- HTTP: the client drops its connection pool on a change. Requests time out after 30 seconds, idle
+  pooled connections are dropped after 30 seconds, and TCP keepalive gives up on a silent connection
+  after about 30 seconds (first probe after 15 seconds, then three probes 5 seconds apart), so a dead
+  connection is not reused for long when a change goes unnoticed.
+- Sync: a change resets the backoff and syncs at once. The event stream is closed and reopened at
+  once with the last event id, and a pending reconnect does not wait for its backoff.
+- SIP engine: a change re-reads the local addresses and DNS servers, rebuilds the SIP transports
+  (new sockets on the current addresses) and registers every line at once. While a call or an
+  outgoing call attempt exists the rebuild waits until the last one ends, so a false alarm never cuts
+  a call's signalling; a call that was really on the old network is lost either way.
+- A REGISTER that fails with a network error or a timeout (the line shows Waiting for network) is
+  retried after 2, 4, 8, 16, 32 and then every 60 seconds, whatever the registration interval, until
+  it succeeds, the line is removed or the engine stops; a success or a network change starts the
+  series again. Each line has at most one retry pending. A rejected registration (401, 403, 407) is not
+  retried by this rule.
+
 ## Revocation and sign-out
 
 Revocation preempts any request in flight. The wipe deletes the stored password of every account the
