@@ -18,8 +18,8 @@ BASE = "b" * 40
 ON_MAIN_AFTER_BASE = {(SHA, "origin/main"), (BASE, SHA)}
 
 
-def problems(workflow=WORKFLOW, scripts=None, ci_name="ci"):
-    return testflight_rules.problems(workflow, scripts if scripts is not None else SCRIPTS, ci_name)
+def problems(workflow=WORKFLOW, scripts=None):
+    return testflight_rules.problems(workflow, scripts if scripts is not None else SCRIPTS)
 
 
 def replaced(old, new, text=WORKFLOW):
@@ -29,23 +29,44 @@ def replaced(old, new, text=WORKFLOW):
 
 
 class TestflightWorkflowTest(unittest.TestCase):
-    def assert_caught(self, workflow=WORKFLOW, scripts=None, ci_name="ci"):
-        found = problems(workflow, scripts, ci_name)
+    def assert_caught(self, workflow=WORKFLOW, scripts=None):
+        found = problems(workflow, scripts)
         self.assertTrue(found, "the mutation went unnoticed")
         self.assertFalse([problem for problem in found if "not valid YAML" in problem], found)
 
     def test_the_committed_workflow_passes(self):
         self.assertEqual(problems(), [])
-        self.assertEqual(checks.ci_name(), "ci")
 
     def test_the_environment_and_the_trigger_filters_are_required(self):
         self.assert_caught(replaced("    environment: testflight\n", ""))
         self.assert_caught(replaced("    environment: testflight\n", "    environment: release\n"))
-        self.assert_caught(replaced("      && github.event.workflow_run.event == 'push'\n", ""))
-        self.assert_caught(replaced("    branches: [main]\n", "    branches: [main, develop]\n"))
-        self.assert_caught(replaced("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"))
         self.assert_caught(replaced("  cancel-in-progress: false", "  cancel-in-progress: true"))
-        self.assert_caught(ci_name="checks")
+
+    def test_only_a_push_to_main_and_a_manual_run_start_it(self):
+        push = "  push:\n    branches: [main]\n"
+        self.assert_caught(replaced(push, "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n    branches: [main]\n"))
+        self.assert_caught(replaced(push, push + "  workflow_run:\n    workflows: [ci]\n    types: [completed]\n"))
+        self.assert_caught(replaced(push, "  push:\n    branches: [main, develop]\n"))
+        self.assert_caught(replaced(push, "  push:\n    branches: ['**']\n"))
+        self.assert_caught(replaced(push, "  push:\n"))
+        self.assert_caught(replaced(push, "  push:\n    tags: ['v*']\n"))
+        self.assert_caught(replaced(push, push + "    paths: [apps/desktop/**]\n"))
+        self.assert_caught(replaced("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"))
+        self.assert_caught(replaced("  workflow_dispatch:\n", "  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\n"))
+        self.assert_caught(replaced(push, ""))
+
+    def test_decide_runs_only_for_this_repository_on_main_for_a_push_or_a_manual_run(self):
+        self.assert_caught(replaced("      && github.ref == 'refs/heads/main'\n", ""))
+        self.assert_caught(replaced("github.repository == 'GlobalArtInc/hail'", "github.repository != ''"))
+        self.assert_caught(replaced("(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "true"))
+
+    def test_the_commit_comes_from_the_push(self):
+        self.assert_caught(replaced("SHA: ${{ github.sha }}", "SHA: ${{ github.event.workflow_run.head_sha || github.sha }}"))
+        self.assert_caught(replaced("SHA: ${{ github.sha }}", "SHA: ${{ github.event.before }}"))
+        self.assert_caught(replaced("SHA: ${{ github.sha }}", "SHA: main"))
+
+    def test_the_upload_job_keeps_the_name_that_decide_looks_for(self):
+        self.assert_caught(replaced("    name: build, sign and upload\n", "    name: build\n"))
 
     def test_secrets_stay_in_the_steps_that_need_them(self):
         self.assert_caught(
@@ -82,10 +103,10 @@ class TestflightWorkflowTest(unittest.TestCase):
         self.assert_caught(replaced("OFFSET_VARIABLE: ${{ vars.BUILD_NUMBER_OFFSET }}", "OFFSET_VARIABLE: \"\""))
         self.assert_caught(replaced("OFFSET_INPUT: ${{ inputs.build_number_offset }}", "OFFSET_INPUT: \"\""))
 
-    def test_every_run_from_ci_uploads_and_a_dry_run_never_does(self):
+    def test_every_push_uploads_and_a_dry_run_never_does(self):
         self.assert_caught(
             replaced(
-                "          UPLOAD: ${{ github.event_name == 'workflow_run' || inputs.upload }}\n        run: |\n          pkg=",
+                "          UPLOAD: ${{ github.event_name == 'push' || inputs.upload }}\n        run: |\n          pkg=",
                 "          UPLOAD: ${{ inputs.upload }}\n        run: |\n          pkg=",
             )
         )
@@ -132,8 +153,13 @@ def completed(stdout="", code=0):
     return subprocess.CompletedProcess([], code, stdout=stdout, stderr="")
 
 
+UPLOADED = {"name": "build, sign and upload", "conclusion": "success"}
+HOLDS_BASE = {"3": [UPLOADED]}
+BASE_RUNS = [{"databaseId": 3, "displayTitle": f"TestFlight upload {BASE}"}]
+
+
 class PlanTest(unittest.TestCase):
-    def runner(self, runs, jobs, changed, ancestors=ON_MAIN_AFTER_BASE):
+    def runner(self, runs, jobs, ancestors):
         def run(command):
             if command[:3] == ["git", "merge-base", "--is-ancestor"]:
                 return completed(code=0 if tuple(command[3:]) in ancestors else 1)
@@ -141,61 +167,65 @@ class PlanTest(unittest.TestCase):
                 return completed(json.dumps(runs))
             if command[:3] == ["gh", "run", "view"]:
                 return completed(json.dumps({"jobs": jobs.get(command[3], [])}))
-            if command[:2] == ["git", "diff"]:
-                return completed("\n".join(changed))
             raise AssertionError(command)
 
         return run
 
-    def plan(self, runs, jobs, changed, event="workflow_run", ancestors=ON_MAIN_AFTER_BASE):
-        return testflight.plan(SHA, event, "GlobalArtInc/hail", 99, self.runner(runs, jobs, changed, ancestors))
+    def plan(self, runs=(), jobs=None, event="push", ancestors=ON_MAIN_AFTER_BASE, sha=SHA):
+        runner = self.runner(list(runs), jobs or {}, ancestors)
+        return testflight.plan(sha, event, "GlobalArtInc/hail", 99, runner)
 
-    def test_app_paths(self):
-        self.assertTrue(testflight.touches_app(["apps/desktop/src/main.tsx"]))
-        self.assertTrue(testflight.touches_app(["crates/hail-core/src/lib.rs", "docs/x.md"]))
-        self.assertTrue(testflight.touches_app(["Cargo.lock"]))
-        for path in (
-            "scripts/release/sign-mas.sh",
-            ".github/workflows/testflight.yml",
-            "rust-toolchain.toml",
-            "pnpm-workspace.yaml",
-        ):
-            self.assertTrue(testflight.touches_app([path]), path)
-        self.assertFalse(testflight.touches_app(["docs/RELEASE.md", "crates/hail-server/src/main.rs", "console/x.ts"]))
+    def test_the_first_upload_builds(self):
+        self.assertEqual(self.plan(), (True, "no earlier upload from main was found"))
 
-    def test_only_a_run_that_decided_and_uploaded_is_the_baseline(self):
+    def test_a_new_commit_builds_whatever_it_changed(self):
+        self.assertEqual(self.plan(BASE_RUNS, HOLDS_BASE), (True, f"{SHA} is not in the last upload {BASE}"))
+        unrelated = {(SHA, "origin/main")}
+        self.assertTrue(self.plan(BASE_RUNS, HOLDS_BASE, ancestors=unrelated)[0])
+
+    def test_a_commit_the_last_upload_holds_is_skipped(self):
+        held = {(SHA, "origin/main"), (SHA, BASE)}
+        self.assertEqual(self.plan(BASE_RUNS, HOLDS_BASE, ancestors=held), (False, f"the last upload {BASE} already holds {SHA}"))
+        same = [{"databaseId": 3, "displayTitle": f"TestFlight upload {SHA}"}]
+        self.assertFalse(self.plan(same, HOLDS_BASE, ancestors={(SHA, "origin/main"), (SHA, SHA)})[0])
+
+    def test_a_manual_run_always_builds(self):
+        held = {(SHA, "origin/main"), (SHA, BASE)}
+        self.assertEqual(self.plan(BASE_RUNS, HOLDS_BASE, event="workflow_dispatch", ancestors=held), (True, "manual run"))
+        self.assertEqual(self.plan(event="workflow_dispatch"), (True, "manual run"))
+
+    def test_other_events_are_refused(self):
+        for event in ("workflow_run", "pull_request", "schedule", "pull_request_target", ""):
+            with self.assertRaisesRegex(ReleaseError, "unexpected event"):
+                self.plan(event=event)
+
+    def test_a_commit_off_main_is_refused_for_every_event(self):
+        for event in ("push", "workflow_dispatch"):
+            with self.assertRaisesRegex(ReleaseError, "not on main"):
+                self.plan(event=event, ancestors=set())
+
+    def test_the_commit_must_be_a_full_sha(self):
+        for sha in ("HEAD", "main", SHA[:7], SHA.upper(), ""):
+            with self.assertRaises(ReleaseError):
+                self.plan(sha=sha)
+
+    def test_only_a_run_that_really_uploaded_is_the_last_upload(self):
         runs = [
             {"databaseId": 99, "displayTitle": f"TestFlight upload {SHA}"},
-            {"databaseId": 5, "displayTitle": f"TestFlight check {BASE}"},
+            {"databaseId": 6, "displayTitle": f"TestFlight upload {'d' * 40}"},
+            {"databaseId": 5, "displayTitle": f"TestFlight check {'e' * 40}"},
             {"databaseId": 4, "displayTitle": f"TestFlight upload {'c' * 40}"},
             {"databaseId": 3, "displayTitle": f"TestFlight upload {BASE}"},
         ]
         jobs = {
-            "99": [{"name": "decide", "conclusion": "success"}],
-            "4": [{"name": "decide", "conclusion": "skipped"}],
-            "3": [{"name": "decide", "conclusion": "success"}],
+            "99": [UPLOADED],
+            "6": [{"name": "decide", "conclusion": "success"}, {"name": "build, sign and upload", "conclusion": "skipped"}],
+            "5": [UPLOADED],
+            "4": [{"name": "build, sign and upload", "conclusion": "failure"}],
+            "3": [UPLOADED],
         }
-        self.assertEqual(self.plan(runs, jobs, ["docs/x.md"]), (False, f"nothing that goes into the app changed since the last upload {BASE}"))
-        self.assertTrue(self.plan(runs, jobs, ["apps/desktop/src-tauri/Cargo.toml"])[0])
-
-    def test_without_a_baseline_or_off_main_it_builds_or_stops(self):
-        self.assertTrue(self.plan([], {}, [])[0])
-        runs = [{"databaseId": 3, "displayTitle": f"TestFlight upload {BASE}"}]
-        jobs = {"3": [{"name": "decide", "conclusion": "success"}]}
-        self.assertTrue(self.plan(runs, jobs, [], ancestors={(SHA, "origin/main")})[0])
-        self.assertEqual(self.plan(runs, jobs, [], event="workflow_dispatch"), (True, "manual run"))
-        with self.assertRaisesRegex(ReleaseError, "not on main"):
-            self.plan([], {}, [], ancestors=set())
-        with self.assertRaises(ReleaseError):
-            testflight.plan("HEAD", "workflow_run", "GlobalArtInc/hail", 99, self.runner([], {}, []))
-
-    def test_a_commit_behind_the_last_upload_is_not_built(self):
-        runs = [{"databaseId": 3, "displayTitle": f"TestFlight upload {BASE}"}]
-        jobs = {"3": [{"name": "decide", "conclusion": "success"}]}
-        self.assertEqual(
-            self.plan(runs, jobs, ["apps/desktop/src/main.tsx"], ancestors={(SHA, "origin/main"), (SHA, BASE)}),
-            (False, f"the last upload {BASE} already holds {SHA}"),
-        )
+        held = {(SHA, "origin/main"), (SHA, BASE)}
+        self.assertEqual(self.plan(runs, jobs, ancestors=held), (False, f"the last upload {BASE} already holds {SHA}"))
 
 
 if __name__ == "__main__":
