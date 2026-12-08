@@ -177,15 +177,15 @@ html.native-controls .side-top {
 .tooltip {
   position: absolute;
   z-index: 20;
-  top: calc(100% + var(--space-1));
-  left: 50%;
-  translate: -50% 0;
+  bottom: calc(100% + var(--space-1));
+  left: 0;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--color-text);
   color: var(--color-surface);
   font-size: var(--text-data);
-  white-space: nowrap;
+  width: max-content;
+  max-width: 240px;
   visibility: hidden;
   pointer-events: none;
 }

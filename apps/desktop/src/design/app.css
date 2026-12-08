@@ -746,7 +746,9 @@
   background: var(--color-surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--space-4));
 }
 .sheet-head {
   padding: var(--space-5) var(--space-5) var(--space-2);
@@ -763,6 +765,8 @@
 }
 .sheet-body {
   padding: var(--space-2) var(--space-5);
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   gap: var(--space-3);
 }
