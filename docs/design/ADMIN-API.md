@@ -471,9 +471,10 @@ Three layers: organisation, group, user (SERVER §6, policy merge). A layer is i
   the server stores it as a lock on the profile context `codecs.desktop`.
   Locking `auto_update` is stored as locks on both `auto_update` and `allowed_versions` (the console sends
   both).
-- Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`), `srtp_required` (boolean),
-  `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`, `pcmu`, `pcma`;
-  at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
+- Keys and values: `manual_accounts` (`allow`, `deny`, `allow_domains`, `view_only`; `view_only` keeps
+  the user's manual accounts listed and running but refuses adding or editing one), `srtp_required`
+  (boolean), `offline_grace_days` (1 to 365), `codecs.desktop.audio` (ordered list of `opus`, `g722`,
+  `pcmu`, `pcma`; at most 5), `max_accounts` (0 to 100; `0` means no limit), `auto_update` (`auto`, `ask`, `paused`),
   `allowed_versions` (comma-separated version bounds such as `>=1.0.0, <2.0.0`), `session_lifetime_days`
   (1 to 365). Defaults when no layer sets a key: `allow`, `false`, 7, `opus pcmu pcma`, `0` (no limit),
   `ask`, empty, the server's session lifetime (180 days). These are the values the profile delivers for
@@ -1057,7 +1058,7 @@ export type PolicyKey =
   | 'allowed_versions'
   | 'session_lifetime_days';
 
-export type ManualAccounts = 'allow' | 'deny' | 'allow_domains';
+export type ManualAccounts = 'allow' | 'deny' | 'allow_domains' | 'view_only';
 export type AutoUpdate = 'auto' | 'ask' | 'paused';
 export type Codec = 'opus' | 'g722' | 'pcmu' | 'pcma';
 

@@ -496,11 +496,13 @@ unscoped query compiles) until stage 4 adds real tenants.
   C-8). That keeps the profile safe to cache and log, and makes every secret delivery a distinct
   audited event.
 - Policies of note (the names the admin API uses, ADMIN-API §2.8): `manual_accounts` (allow / deny /
-  allow_domains), `offline_grace_days`, `srtp_required`, `codecs.desktop.audio` (in the profile the list
-  `codecs.desktop.audio` inside `codecs`), `max_accounts` (`0` is an explicit "no limit"), `auto_update`
-  (auto / ask / paused), `allowed_versions` (version bounds such as `>=1.0.0, <2.0.0`) and
-  `session_lifetime_days` (§4 "Tokens and sessions"). `recording` (off / on demand / always) is a stage 3
-  key the admin API does not offer yet.
+  allow_domains / view_only), `offline_grace_days`, `srtp_required`, `codecs.desktop.audio` (in the
+  profile the list `codecs.desktop.audio` inside `codecs`), `max_accounts` (`0` is an explicit "no
+  limit"), `auto_update` (auto / ask / paused), `allowed_versions` (version bounds such as
+  `>=1.0.0, <2.0.0`) and `session_lifetime_days` (§4 "Tokens and sessions"). `recording` (off / on
+  demand / always) is a stage 3 key the admin API does not offer yet.
+- `manual_accounts` `view_only` keeps existing manual accounts listed and running but refuses adding or
+  editing one; removing stays possible. A client older than the value reads it as `deny` (§12 C-10).
 - `manual_account_domains` is a list of exact SIP domains. The client compares them case-insensitively,
   IP literals in canonical form, with no wildcards and no suffix matching.
 - Policy merge. Layers are applied in this order: organisation, then the user's groups sorted by group

@@ -381,8 +381,10 @@ and `device` (device-code display), both stage 3.
   preferences such as ring device) and **manual** (entered by the user).
 - The app works without any server (manual-only mode) for users of plain SIP providers.
 - When signed in, server policy `manual_accounts` decides: `allow` (default), `deny` (existing manual
-  accounts are disabled and hidden while signed in; re-enabled after sign-out), or `allow_domains`
-  (only listed SIP domains).
+  accounts are disabled and hidden while signed in; re-enabled after sign-out), `allow_domains`
+  (only listed SIP domains), or `view_only` (existing manual accounts stay listed and keep registering
+  and calling; the user cannot add or edit one but may remove one). Provisioned accounts are not
+  affected by any value.
 - One Hail server per client in stages 1–3. Multiple servers in stage 4.
 
 ## 5. Network behaviour
@@ -431,8 +433,9 @@ Screens:
 8. **Transfer flow**: one control with two paths: "transfer now" (blind) and "talk first" (attended,
    then complete or cancel).
 9. **Conference panel** (stage 3): participants, per-leg mute / drop, split back to lines.
-10. **Settings**: accounts (provisioned with lock icon and source, manual editable), audio devices with
-    mic level meter, test tone, separate ring device; hotkeys (stage 3); network; language;
+10. **Settings**: accounts (provisioned with lock icon and source, manual editable; under `view_only` the add
+    button is disabled with a reason and manual accounts are read-only with remove still available), audio
+    devices with mic level meter, test tone, separate ring device; hotkeys (stage 3); network; language;
     about/update.
 11. **Call diagnostics**: live codec, packet loss, jitter, RTT, estimated MOS, media path (direct /
     TURN), signalling and media encryption state; "export diagnostics" button.

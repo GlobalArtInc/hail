@@ -46,6 +46,7 @@ equal. The API of manual accounts looks ids up in the manual table only; an id o
 | `Allow` | policy `allow`, or the key absent | on |
 | `Deny` | policy `deny`, or an unknown value | off |
 | `AllowDomains(list)` | policy `allow_domains` and `manual_account_domains` | only domains in the list (exact, case-insensitive, IP literals compared in canonical form) |
+| `ViewOnly` | policy `view_only` (`manual_account_domains` is ignored) | all on; create and update refuse with `Forbidden`, delete is allowed |
 
 The app calls `standalone()` when no session exists and `follow(&provisioning)` right after
 `Provisioning::start`. After `follow` the access comes from the provisioning actor: `Pending` from the
@@ -64,7 +65,10 @@ The binding is the app's duty and has a fixed order:
    manual accounts keep the access of the previous binding.
 
 Accounts the access does not permit are removed from the engine; their rows and passwords stay. While
-they are off, create, update and delete refuse with `Forbidden`. A change of access preempts a line that
+they are off, create, update and delete refuse with `Forbidden`. Under `ViewOnly` every stored account
+runs and is listed as under `Allow`, but create and update refuse with `Forbidden`
+(`ManualAccess::permits_changes`); delete works. The actor checks the latest access at the moment it
+handles each request, so a request that waits behind a switch to `ViewOnly` is refused. A change of access preempts a line that
 is still being registered or whose password is still being read from the secret store;
 `ENGINE_APPLY_TIMEOUT` (10 seconds) bounds the password read and the engine apply, and
 `ENGINE_REMOVE_TIMEOUT` bounds the engine removal. A line the engine refused, did not register in time or did not remove is retried with the
