@@ -404,6 +404,10 @@ fn manual_accounts_reads_as_the_profile_delivers_it() {
         };
         let inputs = ProfileInputs {
             organisation_name: "Own".to_owned(),
+            user: hail_proto::profile::ProfileUser {
+                display_name: String::new(),
+                email: "ada@own.test".to_owned(),
+            },
             layers: layers.clone(),
             accounts: vec![],
         };

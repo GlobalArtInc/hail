@@ -446,6 +446,21 @@
       },
       "type": "object"
     },
+    "ProfileUser": {
+      "properties": {
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "display_name",
+        "email"
+      ],
+      "type": "object"
+    },
     "PushSettings": {
       "properties": {
         "enabled": {
@@ -694,6 +709,16 @@
       "anyOf": [
         {
           "$ref": "#/$defs/UpdateSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "user": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileUser"
         },
         {
           "type": "null"

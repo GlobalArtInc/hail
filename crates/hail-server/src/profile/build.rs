@@ -2,7 +2,7 @@ use hail_proto::capabilities::Capability;
 use hail_proto::discovery::Branding;
 use hail_proto::profile::{
     Account, CredentialMode, DirectorySettings, Edge, ManualAccounts, NatMode, Organisation,
-    Profile, SipServer, UpdateSettings, VoicemailSettings,
+    Profile, ProfileUser, SipServer, UpdateSettings, VoicemailSettings,
 };
 use hail_proto::tolerant::{NeedsUpdate, Tolerant, UpdateReason};
 use serde_json::{Value, json};
@@ -53,6 +53,7 @@ impl ProfileSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileInputs {
     pub organisation_name: String,
+    pub user: ProfileUser,
     pub layers: PolicyLayers,
     pub accounts: Vec<ProfileAccountRow>,
 }
@@ -70,12 +71,12 @@ pub async fn load(
     user_id: Uuid,
 ) -> Result<Option<ProfileInputs>, StoreError> {
     let mut tx = pool.begin_with(SNAPSHOT).await?;
-    let active = users::find_by_id(&mut *tx, scope, user_id)
+    let Some(user) = users::find_by_id(&mut *tx, scope, user_id)
         .await?
-        .is_some_and(|user| user.status == UserStatus::Active);
-    if !active {
+        .filter(|user| user.status == UserStatus::Active)
+    else {
         return Ok(None);
-    }
+    };
     let organisation = organisations::get(&mut *tx, scope).await?;
     let stored = policies::layers_for_user(&mut *tx, scope, user_id).await?;
     let accounts = assignments::profile_accounts_for_user(&mut *tx, scope, user_id).await?;
@@ -83,6 +84,10 @@ pub async fn load(
 
     Ok(Some(ProfileInputs {
         organisation_name: organisation.name,
+        user: ProfileUser {
+            display_name: user.display_name.unwrap_or_default(),
+            email: user.email,
+        },
         layers: layers_from(stored)?,
         accounts,
     }))
@@ -246,6 +251,7 @@ pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProf
         }),
         update: Some(settings.update.clone()),
         push: None,
+        user: Some(inputs.user.clone()),
     };
     BuiltProfile {
         profile,

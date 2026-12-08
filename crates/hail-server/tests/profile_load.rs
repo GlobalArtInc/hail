@@ -11,6 +11,7 @@ use hail_proto::tolerant::UpdateReason;
 use hail_server::profile;
 use hail_server::store::policies::PolicyScope;
 use hail_server::store::sip_accounts;
+use hail_server::store::users::{self, NewUser, UserChanges};
 use profile_support::*;
 use serde_json::{Value, json};
 use tokens_support::Harness;
@@ -295,5 +296,75 @@ async fn a_large_profile_builds_quickly() {
     assert_eq!(profile.accounts.len(), 200);
     assert_eq!(profile.policy.offline_grace_days, Some(49));
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    h.finish().await;
+}
+
+fn named(email: &str, name: Option<&str>) -> NewUser {
+    NewUser {
+        email: email.to_owned(),
+        display_name: name.map(str::to_owned),
+        attributes: json!({"team": "private"}),
+        must_change_password: false,
+        dev_seeded: false,
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_profile_carries_only_the_signed_in_users_name_and_email_and_its_etag_follows_them() {
+    let h = Harness::new(4).await;
+    let ada = users::create(
+        &h.pool,
+        &h.scope,
+        &named("ada@own.test", Some("Ada Lovelace")),
+    )
+    .await
+    .unwrap()
+    .id;
+    let bob = users::create(&h.pool, &h.scope, &named("bob@own.test", None))
+        .await
+        .unwrap()
+        .id;
+    let ada_access = h.sign_in(ada, None).await.access;
+    let bob_access = h.sign_in(bob, None).await.access;
+
+    let first = get(&h, &ada_access).await;
+    assert_eq!(
+        first.body["user"],
+        json!({"display_name": "Ada Lovelace", "email": "ada@own.test"})
+    );
+    assert!(!first.raw().contains("bob@own.test"));
+    assert!(!first.raw().contains("private"));
+    let bob_first = get(&h, &bob_access).await;
+    assert_eq!(
+        bob_first.body["user"],
+        json!({"display_name": "", "email": "bob@own.test"})
+    );
+    assert!(!bob_first.raw().contains("Ada"));
+    assert_ne!(etag(&first), etag(&bob_first));
+    assert_eq!(etag(&first), etag(&get(&h, &ada_access).await));
+
+    let mut changes = UserChanges {
+        email: "ada@own.test".to_owned(),
+        display_name: Some("Ada King".to_owned()),
+        attributes: json!({"team": "private"}),
+        must_change_password: false,
+    };
+    users::update(&h.pool, &h.scope, ada, &changes)
+        .await
+        .unwrap();
+    let renamed = get(&h, &ada_access).await;
+    assert_eq!(renamed.body["user"]["display_name"], "Ada King");
+    assert_ne!(etag(&first), etag(&renamed));
+    let stale = fetch(&h, "GET", &ada_access, &[("If-None-Match", &etag(&first))]).await;
+    assert_eq!(stale.status, StatusCode::OK);
+
+    changes.email = "ada.king@own.test".to_owned();
+    users::update(&h.pool, &h.scope, ada, &changes)
+        .await
+        .unwrap();
+    let moved = get(&h, &ada_access).await;
+    assert_eq!(moved.body["user"]["email"], "ada.king@own.test");
+    assert_ne!(etag(&renamed), etag(&moved));
     h.finish().await;
 }

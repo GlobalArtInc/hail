@@ -385,3 +385,29 @@ fn missing_dev_mode_means_false() {
     let parsed = DiscoveryDocument::parse(&discovery.to_string()).unwrap();
     assert!(!parsed.dev_mode);
 }
+
+#[test]
+fn the_profile_user_is_optional_and_ignores_unknown_fields() {
+    let mut profile = common::json("profile");
+    let user = profile["user"].clone();
+    profile["user"]["role"] = json!("admin");
+    let parsed: Profile = serde_json::from_value(profile.clone()).unwrap();
+    let user_part = parsed.user.expect("the user is read");
+    assert_eq!(user_part.display_name, "Alice Example");
+    assert_eq!(user_part.email, "alice@example.org");
+    assert_eq!(
+        serde_json::to_value(&user_part).unwrap(),
+        user,
+        "unknown user fields are dropped"
+    );
+
+    profile.as_object_mut().unwrap().remove("user");
+    let without: Profile = serde_json::from_value(profile).unwrap();
+    assert_eq!(without.user, None);
+    assert!(
+        serde_json::to_value(&without)
+            .unwrap()
+            .get("user")
+            .is_none()
+    );
+}

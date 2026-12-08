@@ -84,5 +84,6 @@
   "directory": { "enabled": true },
   "voicemail": { "enabled": true },
   "update": { "channel": "stable", "min_version": "1.0.0", "max_version": "1.9.9" },
-  "push": { "enabled": true, "server_id": "srv-relay-1" }
+  "push": { "enabled": true, "server_id": "srv-relay-1" },
+  "user": { "display_name": "Alice Example", "email": "alice@example.org" }
 }
