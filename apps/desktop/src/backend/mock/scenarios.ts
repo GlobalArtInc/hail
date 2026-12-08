@@ -74,6 +74,11 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     user: null,
     accounts: [PERSONAL],
   }),
+  'user-email-only': (base) => ({ ...base, user: base.user && { ...base.user, name: '' } }),
+  'user-unknown': (base) => ({
+    ...base,
+    user: base.user && { ...base.user, name: '', email: '' },
+  }),
   'personal-denied': (base) => ({
     ...withAccountStatus(base, PERSONAL_ID, 'off-by-policy'),
     settings: { ...base.settings, personalAccountsAllowed: false },
@@ -190,6 +195,8 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'no-accounts', group: 'app' },
   { id: 'personal-only', group: 'app' },
   { id: 'personal-denied', group: 'app' },
+  { id: 'user-email-only', group: 'app' },
+  { id: 'user-unknown', group: 'app' },
   { id: 'first-run', group: 'app' },
   { id: 'call', group: 'call' },
   { id: 'call-calling', group: 'call' },

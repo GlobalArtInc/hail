@@ -11,6 +11,8 @@ export const SCENARIO_KEYS: Readonly<Record<string, DevKey>> = {
   'no-accounts': 'devtools.scenario.no-accounts',
   'personal-only': 'devtools.scenario.personal-only',
   'personal-denied': 'devtools.scenario.personal-denied',
+  'user-email-only': 'devtools.scenario.user-email-only',
+  'user-unknown': 'devtools.scenario.user-unknown',
   'first-run': 'devtools.scenario.first-run',
   call: 'devtools.scenario.call',
   'call-calling': 'devtools.scenario.call-calling',

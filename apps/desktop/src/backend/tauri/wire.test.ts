@@ -213,3 +213,39 @@ describe('last call failure', () => {
     }
   });
 });
+
+describe('user', () => {
+  it('reads the pinned user of a snapshot, a slice and a cleared slice', () => {
+    const snapshot = parseStreamMessage(fixture('snapshot-signed-in'));
+    expect(snapshot?.type === 'snapshot' && snapshot.state.user).toEqual({
+      name: 'Alice Example',
+      email: 'alice@example.org',
+    });
+    const first = parseStreamMessage(fixture('snapshot-first-run'));
+    expect(first?.type === 'snapshot' && first.state.user).toBeNull();
+    const slice = parseStreamMessage(fixture('slice-user'));
+    expect(slice?.type === 'slice' && slice.patch.user).toEqual({
+      name: 'Alice Example',
+      email: 'alice@example.org',
+    });
+    const cleared = parseStreamMessage(fixture('slice-user-cleared'));
+    expect(cleared).toMatchObject({ type: 'slice', patch: { user: null } });
+  });
+
+  it('takes a missing user as unknown and refuses a user of the wrong shape', () => {
+    const without = parseStreamMessage(
+      edited('snapshot-first-run', (snapshot) => {
+        delete part(snapshot, 'state').user;
+      }),
+    );
+    expect(without?.type === 'snapshot' && without.state.user).toBeNull();
+    for (const value of [{ name: 'Alice' }, { name: 1, email: 'a@b.c' }, 'alice', []]) {
+      const parsed = parseStreamMessage(
+        edited('snapshot-first-run', (snapshot) => {
+          part(snapshot, 'state').user = value;
+        }),
+      );
+      expect(parsed, JSON.stringify(value)).toBeNull();
+    }
+  });
+});

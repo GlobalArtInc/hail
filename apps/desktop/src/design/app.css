@@ -170,6 +170,9 @@
 .side-user strong {
   font-size: var(--text-data);
   font-weight: var(--weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .side-user > div > span {
   font-size: var(--text-data);

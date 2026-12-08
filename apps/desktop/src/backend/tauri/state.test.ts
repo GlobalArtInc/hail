@@ -7,6 +7,10 @@ import { parseStreamMessage } from './wire';
 
 const FIXTURES = join(import.meta.dirname, '../../../../../crates/hail-client/tests/fixtures/wire');
 
+interface SnapshotFile {
+  readonly state: Record<string, unknown>;
+}
+
 function signedIn() {
   const message = parseStreamMessage(
     JSON.parse(readFileSync(join(FIXTURES, 'snapshot-signed-in.json'), 'utf8')),
@@ -48,8 +52,25 @@ describe('settings state from the wire', () => {
 });
 
 describe('session and provisioning from the wire', () => {
-  it('names the signed-in server from the session and leaves the person unknown', () => {
+  it('names the signed-in person from the user and the server from the session', () => {
     expect(signedIn().user).toEqual({
+      name: 'Alice Example',
+      email: 'alice@example.org',
+      server: 'hail.example.org',
+      organisation: 'Example Org',
+    });
+  });
+
+  it('leaves the person unknown while the wire has no user', () => {
+    const message = JSON.parse(
+      readFileSync(join(FIXTURES, 'snapshot-signed-in.json'), 'utf8'),
+    ) as SnapshotFile;
+    message.state.user = null;
+    const parsed = parseStreamMessage(message);
+    if (parsed?.type !== 'snapshot') {
+      throw new Error('the edited fixture is not a snapshot');
+    }
+    expect(applyWire(emptySnapshot(), parsed.state, 0).user).toEqual({
       name: '',
       email: '',
       server: 'hail.example.org',

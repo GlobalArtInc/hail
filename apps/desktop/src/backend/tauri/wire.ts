@@ -31,6 +31,7 @@ import type {
   WireState,
   WireStepError,
   WireTransport,
+  WireUser,
 } from './contract';
 import { MAX_RETRY_AFTER_SECS } from './contract';
 import { count, fail, fields, flag, guarded, list, nullable, oneOf, text } from './parse';
@@ -114,6 +115,16 @@ function session(value: unknown): WireSession {
     server: nullable(server)(source.server),
     reachable: flag(source.reachable),
   };
+}
+
+function user(value: unknown): WireUser | null {
+  if (value === undefined) {
+    return null;
+  }
+  return nullable((entry: unknown): WireUser => {
+    const source = fields(entry);
+    return { name: text(source.name), email: text(source.email) };
+  })(value);
 }
 
 function method(value: unknown): WireMethod {
@@ -228,6 +239,7 @@ function state(value: unknown): WireState {
     core: core(source.core),
     secretStore: secretStore(source.secretStore),
     session: session(source.session),
+    user: user(source.user),
     signIn: signIn(source.signIn),
     accounts: list(account)(source.accounts),
     manualPolicy: manualPolicy(source.manualPolicy),
@@ -247,6 +259,7 @@ const SLICES: ReadonlyMap<string, Parse<Partial<WireState>>> = new Map<
   ['core', (value) => ({ core: core(value) })],
   ['secretStore', (value) => ({ secretStore: secretStore(value) })],
   ['session', (value) => ({ session: session(value) })],
+  ['user', (value) => ({ user: user(value) })],
   ['signIn', (value) => ({ signIn: signIn(value) })],
   ['accounts', (value) => ({ accounts: list(account)(value) })],
   ['manualPolicy', (value) => ({ manualPolicy: manualPolicy(value) })],
