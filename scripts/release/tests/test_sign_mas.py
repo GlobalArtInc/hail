@@ -21,34 +21,59 @@ TEAM = "ABCDE12345"
 APPLE_CERTIFICATE = re.compile(r'"(https://www\.apple\.com/\S+/([A-Za-z0-9-]+\.cer)) ([0-9a-f]{64})"')
 FAKE_SECURITY = """#!/usr/bin/env bash
 set -euo pipefail
-echo "$1" >> "$FAKE/security.log"
-case "$1" in
-  cms) cp "$4" "$6" ;;
-  list-keychains)
-    if [ "${4:-}" = -s ]; then
-      shift 4
-      echo "set $*" >> "$FAKE/history.log"
-      printf '%s\\n' "$@" > "$FAKE/search-list"
-    else
-      sed 's/.*/    "&"/' "$FAKE/search-list"
-    fi
-    ;;
-  create-keychain)
-    touch "$4"
-    echo "$4" >> "$FAKE/search-list"
-    ;;
-  delete-keychain)
-    if [ -n "${FAKE_DELETE_FAILS:-}" ]; then
-      exit 1
-    fi
-    echo "delete $2" >> "$FAKE/history.log"
-    rm -f "$2"
-    grep -vxF "$2" "$FAKE/search-list" > "$FAKE/search-list.new" || true
-    mv "$FAKE/search-list.new" "$FAKE/search-list"
-    ;;
-  find-identity) cat "$FAKE/identities-$4" ;;
-  *) ;;
+echo "$*" >> "$FAKE/argv.log"
+home=user
+case "$HOME" in
+  */hail-mas-signing/home) home=own ;;
 esac
+handle() {
+  echo "$1" >> "$FAKE/security.log"
+  case "$1" in
+    cms) cp "$4" "$6" ;;
+    list-keychains)
+      if [ "${4:-}" = -s ]; then
+        shift 4
+        echo "set $*" >> "$FAKE/history.log"
+        printf '%s\\n' "$@" > "$FAKE/search-list"
+      else
+        sed 's/.*/    "&"/' "$FAKE/search-list"
+      fi
+      ;;
+    default-keychain) echo '    "/Users/runner/Library/Keychains/login.keychain-db"' ;;
+    create-keychain)
+      touch "$4"
+      echo "create home=$home" >> "$FAKE/history.log"
+      if [ "$home" = user ] || [ -n "${FAKE_CREATE_LISTS:-}" ]; then
+        echo "$4" >> "$FAKE/search-list"
+      fi
+      ;;
+    delete-keychain)
+      if [ -n "${FAKE_DELETE_FAILS:-}" ]; then
+        exit 1
+      fi
+      echo "delete $2 home=$home" >> "$FAKE/history.log"
+      rm -f "$2"
+      if [ "$home" = user ]; then
+        grep -vxF "$2" "$FAKE/search-list" > "$FAKE/search-list.new" || true
+        mv "$FAKE/search-list.new" "$FAKE/search-list"
+      fi
+      ;;
+    import)
+      if [ "$6" = pkcs12 ]; then
+        stat -f %Lp "$4" >> "$FAKE/keychain-mode.log"
+      fi
+      ;;
+    find-identity) cat "$FAKE/identities-$4" ;;
+    *) ;;
+  esac
+}
+if [ "$1" = -i ]; then
+  while IFS= read -r line; do
+    eval "handle $line"
+  done
+else
+  handle "$@"
+fi
 """
 FAKE_CODESIGN = """#!/usr/bin/env bash
 set -euo pipefail
@@ -243,6 +268,7 @@ class SignMasTest(FakeTools):
         self.assertFalse((self.runner / "hail-mas-signing").exists())
         self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
         self.assertIn("--timestamp", (self.fake / "productbuild-arguments").read_text().splitlines())
+        self.assertEqual(self.calls("keychain-mode"), ["600", "600"])
 
     def test_a_helper_is_signed_before_the_app_with_the_inherited_sandbox(self):
         helper = self.app / "Contents" / "MacOS" / "helper"
@@ -289,7 +315,7 @@ class SignMasTest(FakeTools):
         shutil.rmtree(self.tmp / "dist", ignore_errors=True)
         shutil.rmtree(self.app / "Contents" / "_CodeSignature", ignore_errors=True)
         (self.app / "Contents" / "embedded.provisionprofile").unlink(missing_ok=True)
-        for name in ("history.log", "listed.log", "codesign.log"):
+        for name in ("history.log", "listed.log", "codesign.log", "argv.log"):
             (self.fake / name).unlink(missing_ok=True)
 
     def keychain_sets(self):
@@ -304,7 +330,7 @@ class SignMasTest(FakeTools):
         self.assertEqual(self.keychain_sets(), [f"set {keychain} {' '.join(self.search_list)}"])
         history = self.calls("history")
         restore = f"set {' '.join(self.search_list)}"
-        self.assertEqual(history[-2:], [restore, f"delete {keychain}"])
+        self.assertEqual(history[-2:], [restore, f"delete {keychain} home=own"])
         self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
         self.assertFalse((self.runner / "hail-mas-signing").exists())
 
@@ -335,6 +361,26 @@ class SignMasTest(FakeTools):
                 self.assertEqual(self.keychain_sets(), [])
                 self.assertEqual(set(self.calls("listed")), {"codesign unlisted", "productbuild unlisted"})
                 self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
+                keychain = self.runner / "hail-mas-signing" / "signing.keychain-db"
+                self.assertEqual(self.calls("history"), ["create home=own", f"delete {keychain} home=own"])
+
+    def test_the_keychain_password_never_reaches_the_arguments_of_security(self):
+        result = self.sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.calls("argv")
+        self.assertEqual(argv.count("-i"), 3)
+        for command in ("create-keychain", "unlock-keychain", "set-key-partition-list"):
+            self.assertIn(command, self.calls("security"))
+            self.assertFalse([line for line in argv if line.startswith(command)], argv)
+        self.assertFalse([line for line in argv if re.search(r"-[pk] [0-9a-f]{64}\b", line)], argv)
+
+    def test_a_keychain_that_joins_the_search_list_anyway_stops_the_signing_without_touching_the_list(self):
+        result = self.sign(FAKE_CREATE_LISTS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed the keychain search list", result.stderr)
+        self.assertEqual(self.calls("codesign"), [])
+        self.assertFalse([line for line in self.calls("history") if line.startswith("set ")])
+        self.assertNotIn("import", self.calls("security"))
 
 
 class MasCleanupTest(FakeTools):
@@ -359,6 +405,24 @@ class MasCleanupTest(FakeTools):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("still in the search list", result.stderr)
         self.assertFalse((self.runner / "hail-mas-upload").exists())
+
+    def test_the_keychain_is_deleted_with_its_own_home_outside_a_hosted_runner_and_a_second_run_is_harmless(self):
+        keychain = self.runner / "hail-mas-signing" / "signing.keychain-db"
+        for environment, home in (
+            ({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}, "own"),
+            ({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}, "user"),
+        ):
+            with self.subTest(environment=environment):
+                (self.fake / "history.log").unlink(missing_ok=True)
+                result = self.cleanup(**environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                again = subprocess.run(
+                    [str(RELEASE / "mas-cleanup.sh")], capture_output=True, text=True, env=self.env(**environment)
+                )
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertEqual(self.calls("history"), [f"delete {keychain} home={home}"])
+                self.assertFalse((self.runner / "hail-mas-signing").exists())
+                self.assertEqual((self.fake / "search-list").read_text().split(), self.search_list)
 
 
 if __name__ == "__main__":
