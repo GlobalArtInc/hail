@@ -122,26 +122,54 @@ describe('MockBackend sign-in', () => {
     vi.useRealTimers();
   });
 
-  it('walks address, methods, password and provisioning to a signed-in session', () => {
+  it('walks address, methods, browser and provisioning to a signed-in session', () => {
     const backend = new MockBackend('first-run');
     backend.actions.submitAddress('ana.ribeiro@example.com');
     expect(backend.getSnapshot().signIn.step).toBe('resolving');
     vi.advanceTimersByTime(600);
     expect(backend.getSnapshot().signIn.step).toBe('methods');
     backend.actions.chooseSignInMethod('hail');
-    expect(backend.getSnapshot().signIn.step).toBe('challenge');
-    backend.actions.submitChallenge({ username: 'ana', password: 'right' });
+    expect(backend.getSnapshot().signIn.step).toBe('browser');
+    vi.advanceTimersByTime(1500);
     expect(backend.getSnapshot().signIn.step).toBe('provisioning');
     vi.advanceTimersByTime(3000);
     expect(backend.getSnapshot().session).toBe('signed-in');
     expect(backend.getSnapshot().accounts.length).toBeGreaterThan(0);
   });
 
-  it('reports a wrong password and a locked account without signing in', () => {
+  it('starts a single method at once and sends back to the address', () => {
+    const backend = new MockBackend('first-run');
+    backend.actions.submitAddress('ana@single.example');
+    vi.advanceTimersByTime(600);
+    expect(backend.getSnapshot().signIn.step).toBe('browser');
+    backend.actions.signInBack();
+    expect(backend.getSnapshot().signIn.step).toBe('address');
+    vi.advanceTimersByTime(3000);
+    expect(backend.getSnapshot().session).toBe('needs-sign-in');
+  });
+
+  it('opens the password form for a single method that cannot use a browser', () => {
+    const backend = new MockBackend('first-run');
+    backend.actions.submitAddress('ana@nobrowser.example');
+    vi.advanceTimersByTime(600);
+    expect(backend.getSnapshot().signIn.step).toBe('challenge');
+    backend.actions.signInBack();
+    expect(backend.getSnapshot().signIn.step).toBe('address');
+  });
+
+  it('returns from a chosen browser method to the methods', () => {
     const backend = new MockBackend('first-run');
     backend.actions.submitAddress('example.com');
     vi.advanceTimersByTime(600);
-    backend.actions.chooseSignInMethod('hail');
+    backend.actions.chooseSignInMethod('sso');
+    backend.actions.signInBack();
+    expect(backend.getSnapshot().signIn.step).toBe('methods');
+  });
+
+  it('reports a wrong password and a locked account without signing in', () => {
+    const backend = new MockBackend('first-run');
+    backend.actions.submitAddress('nobrowser.example');
+    vi.advanceTimersByTime(600);
     backend.actions.submitChallenge({ password: 'wrong' });
     expect(backend.getSnapshot().signIn.step).toBe('challenge-error');
     backend.actions.submitChallenge({ password: 'locked' });

@@ -25,13 +25,13 @@ import { createPersonal, updatePersonal } from './personal';
 import { DEFAULT_ACCOUNTS, MOCK_USER, SIGN_IN_START, makeCall } from './fixtures';
 import { SCENARIOS, buildScenario, hasScenario } from './scenarios';
 import {
-  PASSWORD_FORM,
   PROVISIONING_TARGET,
   SIGN_IN_STEPS,
   advanceProvisioning,
   afterChallenge,
   resolveAddress,
   signInStateFor,
+  startMethod,
   startProvisioning,
 } from './signin';
 
@@ -39,6 +39,7 @@ const TICK_MS = 1000;
 const RESOLVE_MS = 600;
 const RING_MS = 1500;
 const PROVISION_MS = 700;
+const BROWSER_MS = 1500;
 const UPDATE_CHECK_MS = 1200;
 const MOCK_EXPORT_BYTES = 48_640;
 const BROWSER_STEPS: readonly SignInStep[] = [
@@ -60,6 +61,7 @@ export class MockBackend implements HailBackend {
   private tick = 0;
   private serial = 0;
   private signInEpoch = 0;
+  private autoStarted = false;
 
   constructor(initialScenario = 'ready') {
     this.snapshot = this.finish(
@@ -291,6 +293,18 @@ export class MockBackend implements HailBackend {
     }, PROVISION_MS);
   }
 
+  private waitForBrowser(): void {
+    if (this.snapshot.signIn.step !== 'browser') {
+      return;
+    }
+    const epoch = this.signInEpoch;
+    this.schedule(() => {
+      if (epoch === this.signInEpoch) {
+        this.beginProvisioning();
+      }
+    }, BROWSER_MS);
+  }
+
   private beginProvisioning(): void {
     this.setSignIn(startProvisioning(this.snapshot.signIn));
     this.runProvisioning();
@@ -392,29 +406,27 @@ export class MockBackend implements HailBackend {
         if (trimmed === '') {
           return;
         }
+        this.autoStarted = false;
         this.setSignIn({ ...SIGN_IN_START, step: 'resolving', address: trimmed, domain: null });
         const epoch = this.signInEpoch;
         this.schedule(() => {
           if (epoch === this.signInEpoch) {
-            this.setSignIn(resolveAddress(trimmed, this.snapshot.network === 'offline'));
+            const next = resolveAddress(trimmed, this.snapshot.network === 'offline');
+            this.autoStarted = next.step === 'browser' || next.step === 'challenge';
+            this.setSignIn(next);
+            this.waitForBrowser();
           }
         }, RESOLVE_MS);
       },
       chooseSignInMethod: (methodId) => {
-        const method = this.snapshot.signIn.methods.find((entry) => entry.id === methodId);
-        if (method === undefined || method.kind === 'unsupported') {
+        const current = this.snapshot.signIn;
+        const next = startMethod(current, methodId);
+        if (next === current) {
           return;
         }
-        this.setSignIn(
-          method.kind === 'browser'
-            ? { ...this.snapshot.signIn, step: 'browser' }
-            : {
-                ...this.snapshot.signIn,
-                step: 'challenge',
-                challenge: PASSWORD_FORM,
-                serverMessage: null,
-              },
-        );
+        this.autoStarted = false;
+        this.setSignIn(next);
+        this.waitForBrowser();
       },
       submitChallenge: (values) => {
         const step = this.snapshot.signIn.step;
@@ -431,13 +443,17 @@ export class MockBackend implements HailBackend {
       },
       signInBack: () => {
         const current = this.snapshot.signIn;
-        if (BROWSER_STEPS.includes(current.step) && current.methods.length > 0) {
+        if (this.autoStarted && BROWSER_STEPS.includes(current.step)) {
+          this.autoStarted = false;
+          this.setSignIn(SIGN_IN_START);
+        } else if (BROWSER_STEPS.includes(current.step) && current.methods.length > 0) {
           this.setSignIn({ ...current, step: 'methods', serverMessage: null, challenge: null });
         } else {
           this.setSignIn(SIGN_IN_START);
         }
       },
       signInRestart: () => {
+        this.autoStarted = false;
         this.setSignIn(SIGN_IN_START);
       },
       continueWithoutServer: () => {
