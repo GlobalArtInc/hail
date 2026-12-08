@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <string.h>
 #include <errno.h>
+#include <unistd.h>
+#include <sys/socket.h>
 #include <re.h>
 #include <rem.h>
 #include <baresip.h>
@@ -71,6 +73,75 @@ int hail_sip_listen_unhandled(void)
 		return err;
 
 	return sip_listen(NULL, sip, false, hail_sip_unhandled, sip);
+}
+
+struct hail_sip_laddrs {
+	struct network *net;
+	int err;
+};
+
+static bool hail_sip_bindable(const struct sa *sa)
+{
+	struct sa local = *sa;
+	int fd;
+	bool bound;
+
+	sa_set_port(&local, 0);
+	fd = socket(sa_af(&local), SOCK_DGRAM, 0);
+	if (fd < 0)
+		return false;
+
+	bound = bind(fd, &local.u.sa, local.len) == 0;
+	(void)close(fd);
+
+	return bound;
+}
+
+static bool hail_sip_add_laddr(const char *ifname, const struct sa *sa,
+			       void *arg)
+{
+	struct hail_sip_laddrs *laddrs = arg;
+	int err;
+
+	if (!net_ifaddr_filter(laddrs->net, ifname, sa))
+		return false;
+
+	if (!hail_sip_bindable(sa))
+		return false;
+
+	err = net_add_address_ifname(laddrs->net, sa, ifname);
+	if (err) {
+		laddrs->err = err;
+		return true;
+	}
+
+	return false;
+}
+
+int hail_sip_network_reset(void)
+{
+	struct hail_sip_laddrs laddrs = {
+		.net = baresip_network(),
+		.err = 0,
+	};
+	int err;
+
+	if (!laddrs.net || !uag_sip())
+		return EINVAL;
+
+	net_dns_refresh(laddrs.net);
+
+	err = net_flush_addresses(laddrs.net);
+	if (err)
+		return err;
+
+	err = net_if_apply(hail_sip_add_laddr, &laddrs);
+	if (err)
+		return err;
+	if (laddrs.err)
+		return laddrs.err;
+
+	return uag_reset_transp(false, false);
 }
 
 enum {

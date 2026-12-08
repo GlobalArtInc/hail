@@ -43,6 +43,7 @@ use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, Clock, SecretStore};
 use hail_core::call_model::{EngineInput, Input as CallInput};
 use hail_core::directory::Directory;
+use hail_core::network::NetworkChanges;
 use hail_core::provisioning::{Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreEvent, EventSubscription};
@@ -68,6 +69,9 @@ use publish::Publisher;
 use signin::{Flow, Outcome};
 
 pub(crate) type Reply = oneshot::Sender<Result<Value, ErrorCode>>;
+
+const NETWORK_ATTEMPTS: u32 = 5;
+const NETWORK_RETRY: Duration = Duration::from_secs(1);
 
 struct Binding(watch::Sender<usize>);
 
@@ -130,6 +134,7 @@ pub(crate) struct Parts {
     pub(crate) engine_failed: bool,
     pub(crate) health: watch::Sender<Health>,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) network: NetworkChanges,
 }
 
 pub(crate) struct Actor {
@@ -163,6 +168,8 @@ pub(crate) struct Actor {
     directory: Option<Directory>,
     calls: Calls,
     clock: Arc<dyn Clock>,
+    network: NetworkChanges,
+    network_open: bool,
 }
 
 impl Actor {
@@ -198,6 +205,8 @@ impl Actor {
             directory: None,
             calls: Calls::new(),
             clock: parts.clock,
+            network: parts.network,
+            network_open: true,
         }
     }
 
@@ -213,6 +222,7 @@ impl Actor {
                 },
                 event = self.core_events.recv(), if self.core_open => self.core_event(event),
                 signal = self.engine_events.recv(), if self.engine_open => self.engine_signal(signal),
+                changed = self.network.changed(), if self.network_open => self.network_changed(changed),
                 Some(joined) = self.work.join_next_with_id(), if !self.work.is_empty() => {
                     self.finished(joined);
                 }
@@ -288,6 +298,40 @@ impl Actor {
                 self.fail("the SIP engine event stream ended");
             }
         }
+    }
+
+    fn network_changed(&mut self, changed: bool) {
+        if !changed {
+            self.network_open = false;
+            tracing::warn!("the network watch stopped");
+            return;
+        }
+        if let Err(error) = self.auth.reset_connections() {
+            tracing::warn!(%error, "the HTTP connections could not be reset");
+        }
+        if let Some(provisioning) = &self.provisioning {
+            provisioning.network_changed();
+        }
+        let port = Arc::clone(&self.port);
+        self.work.spawn(async move {
+            for attempt in 1..=NETWORK_ATTEMPTS {
+                match port.network_changed().await {
+                    Ok(()) => break,
+                    Err(EngineError::Busy) if attempt < NETWORK_ATTEMPTS => {
+                        tokio::time::sleep(NETWORK_RETRY).await;
+                    }
+                    Err(EngineError::Stopped) => {
+                        tracing::debug!("no SIP engine runs to take the network change");
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "the SIP engine did not take the network change");
+                        break;
+                    }
+                }
+            }
+            Work::Ended
+        });
     }
 
     fn fail(&mut self, reason: &'static str) {

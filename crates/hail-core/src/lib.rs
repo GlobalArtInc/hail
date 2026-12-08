@@ -9,6 +9,7 @@ mod error;
 mod events;
 pub mod history;
 mod migrations;
+pub mod network;
 mod plain_settings;
 pub mod provisioning;
 pub mod secrets;

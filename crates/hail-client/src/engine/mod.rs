@@ -80,6 +80,8 @@ pub trait SipPort: Send + Sync + 'static {
 
     fn submit(&self, op: CallOp) -> CallFuture;
 
+    fn network_changed(&self) -> PortFuture<'_, ()>;
+
     fn shutdown(&self) -> StopFuture;
 }
 
@@ -120,6 +122,10 @@ impl SipPort for NoEngine {
 
     fn submit(&self, _: CallOp) -> CallFuture {
         refused(EngineError::Stopped)
+    }
+
+    fn network_changed(&self) -> PortFuture<'_, ()> {
+        Box::pin(async { Err(EngineError::Stopped) })
     }
 
     fn shutdown(&self) -> StopFuture {

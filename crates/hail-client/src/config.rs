@@ -6,6 +6,7 @@ use hail_core::audio::{AudioBackend, AudioError, platform_backend};
 use hail_core::auth::{
     AuthConfig, BrowserOpener, Clock, SecretStore, SrvLookup, SystemBrowser, SystemClock, SystemSrv,
 };
+use hail_core::network::{NetworkWatch, SystemNetwork, WatchSettings};
 use hail_core::provisioning::ProvisioningConfig;
 use hail_core::secrets::{Backend, SecretStoreChoice, open_secret_store};
 use hail_sip::EngineConfig;
@@ -24,6 +25,7 @@ pub struct ClientConfig {
     pub engine: EngineConfig,
     pub provisioning: ProvisioningConfig,
     pub manual: ManualConfig,
+    pub network: WatchSettings,
 }
 
 impl ClientConfig {
@@ -35,6 +37,7 @@ impl ClientConfig {
             engine: EngineConfig::default(),
             provisioning: ProvisioningConfig::default(),
             manual: ManualConfig::default(),
+            network: WatchSettings::default(),
         }
     }
 }
@@ -47,6 +50,7 @@ pub struct ClientDeps {
     pub clock: Arc<dyn Clock>,
     pub browser: Arc<dyn BrowserOpener>,
     pub srv: Arc<dyn SrvLookup>,
+    pub network: Arc<dyn NetworkWatch>,
 }
 
 impl ClientDeps {
@@ -58,6 +62,7 @@ impl ClientDeps {
             clock: Arc::new(SystemClock),
             browser: Arc::new(SystemBrowser),
             srv: Arc::new(SystemSrv),
+            network: Arc::new(SystemNetwork),
         }
     }
 }

@@ -14,6 +14,9 @@ use crate::events::{
 };
 use crate::support::{Lab, OWNER, block_on, exclusive, lab_address};
 
+const SPARE: &str = "1002";
+const SPARE_PASSWORD: &str = "test-1002";
+
 #[test]
 #[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
 fn registers_and_unregisters_over_udp_tcp_and_tls() {
@@ -200,4 +203,52 @@ impl Relay {
         self.stop.store(true, Ordering::SeqCst);
         self.thread.join().expect("relay thread")
     }
+}
+
+#[test]
+#[ignore = "needs the interop lab: run scripts/sip-lab-tests.sh"]
+fn a_network_change_registers_every_line_again_over_udp_tcp_and_tls() {
+    let _guard = exclusive();
+    let lab = Lab::new();
+    let (engine, mut events) = SipEngine::start(lab.trusted()).expect("engine start");
+    block_on(async {
+        for transport in [Transport::Udp, Transport::Tcp, Transport::Tls] {
+            let mut config = lab.account(transport);
+            config.aor = config.aor.replacen(OWNER, SPARE, 1);
+            config.password = Secret::new(SPARE_PASSWORD);
+            let account = register(&engine, &mut events, config).await;
+            engine
+                .network_changed()
+                .expect("queued")
+                .await
+                .expect("applied");
+            until(
+                &mut events,
+                registration(account, |state| *state == RegistrationState::Registering),
+            )
+            .await;
+            let seen = until(
+                &mut events,
+                registration(account, |state| registered(state) || failed(state)),
+            )
+            .await;
+            assert!(
+                matches!(
+                    seen.last(),
+                    Some(EngineEvent::Registration {
+                        state: RegistrationState::Registered,
+                        ..
+                    })
+                ),
+                "{transport:?}: {seen:?}"
+            );
+            engine
+                .unregister_account(account)
+                .expect("queued")
+                .await
+                .expect("unregistered");
+            until(&mut events, registration(account, unregistered)).await;
+        }
+        engine.shutdown().await;
+    });
 }

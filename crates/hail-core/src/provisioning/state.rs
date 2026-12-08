@@ -56,6 +56,7 @@ pub(crate) struct Shared {
     pub(crate) connected: watch::Sender<bool>,
     pub(crate) revoked: watch::Sender<Option<Cause>>,
     pub(crate) access: watch::Sender<ManualAccess>,
+    pub(crate) network: watch::Sender<u64>,
     snapshot: Mutex<ProvisioningSnapshot>,
     bus: EventBus,
 }
@@ -67,6 +68,7 @@ impl Shared {
             connected: watch::Sender::new(false),
             revoked: watch::Sender::new(None),
             access: watch::Sender::new(ManualAccess::Pending),
+            network: watch::Sender::new(0),
             snapshot: Mutex::new(ProvisioningSnapshot {
                 status: ProvisioningStatus::Starting,
                 accounts: Vec::new(),
@@ -75,6 +77,11 @@ impl Shared {
             }),
             bus,
         }
+    }
+
+    pub(crate) fn network_changed(&self) {
+        self.network
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     pub(crate) fn history_purged(&self) {

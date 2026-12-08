@@ -4,6 +4,8 @@ use std::time::Duration;
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, AuthDeps};
+use hail_core::network::NetworkChanges;
+use hail_core::provisioning::TokioTimer;
 use hail_core::{Core, CoreConfig};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -86,6 +88,7 @@ impl Client {
             engine,
             provisioning,
             manual,
+            network,
         } = config;
         let open = Arc::clone(&deps.secret_store);
         let (secrets, backend) = blocking(move || open(secret_store)).await?;
@@ -93,6 +96,13 @@ impl Client {
             .await?
             .map_err(StartError::Core)?;
         let core = Arc::new(core);
+        let network = NetworkChanges::start(
+            Arc::clone(&deps.network),
+            Arc::new(TokioTimer),
+            network,
+            core.runtime_handle(),
+        )
+        .map_err(StartError::Network)?;
         let core_events = core.subscribe().map_err(StartError::Core)?;
         let auth_deps = AuthDeps {
             secrets: Arc::clone(&secrets),
@@ -143,6 +153,7 @@ impl Client {
             engine_failed,
             health: health_sender.clone(),
             clock: Arc::clone(&deps.clock),
+            network,
         });
         let (inbox, receiver) = mpsc::channel(INBOX);
         let runtime = core.runtime_handle().clone();

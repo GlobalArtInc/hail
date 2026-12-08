@@ -300,6 +300,7 @@ unsafe extern "C" {
     pub fn hail_sip_tmr_layout(field: usize) -> usize;
     pub fn hail_sip_uuid_clear();
     pub fn hail_sip_listen_unhandled() -> c_int;
+    pub fn hail_sip_network_reset() -> c_int;
     pub fn hail_sip_audio_config_set(
         role: c_int,
         module: *const c_char,

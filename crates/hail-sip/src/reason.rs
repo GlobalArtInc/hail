@@ -1,6 +1,6 @@
 use crate::event::{RegistrationFailure, TerminationReason};
 
-const NETWORK_ERRORS: [i32; 13] = [
+const NETWORK_ERRORS: [i32; 14] = [
     libc::ECONNREFUSED,
     libc::ECONNRESET,
     libc::ECONNABORTED,
@@ -14,6 +14,7 @@ const NETWORK_ERRORS: [i32; 13] = [
     libc::ENOENT,
     libc::EDESTADDRREQ,
     libc::EBADMSG,
+    libc::EPROTONOSUPPORT,
 ];
 
 const MEDIA_FAILURES: [&str; 2] = ["mediaenc failed", "rtp stream error"];
@@ -37,6 +38,10 @@ pub(crate) fn status_code(text: &str) -> Option<u16> {
         .parse()
         .ok()
         .filter(|status| (100..=699).contains(status))
+}
+
+pub(crate) fn registration_error(code: i32, tls: bool) -> RegistrationFailure {
+    registration_failure(&format!("[{code}]"), tls)
 }
 
 pub(crate) fn registration_failure(text: &str, tls: bool) -> RegistrationFailure {

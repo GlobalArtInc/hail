@@ -1,6 +1,6 @@
 use std::error::Error as _;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hail_proto::Secret;
@@ -21,13 +21,18 @@ use crate::auth::error::{AuthError, TransportKind};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TCP_KEEPALIVE: Duration = Duration::from_secs(15);
+pub(crate) const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const TCP_KEEPALIVE_RETRIES: u32 = 3;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 const BEARER: &str = "Bearer ";
 
 pub(crate) struct Http {
-    client: Client,
+    client: Mutex<Client>,
+    request_timeout: Duration,
     transport: Transport,
     trust_anchors: usize,
     hail_client: HeaderValue,
@@ -103,6 +108,28 @@ fn classify(error: &reqwest::Error) -> TransportKind {
     }
 }
 
+fn build_client(
+    tls: &rustls::ClientConfig,
+    transport: Transport,
+    request_timeout: Duration,
+) -> Result<Client, AuthError> {
+    Client::builder()
+        .use_preconfigured_tls(tls.clone())
+        .https_only(transport == Transport::Tls)
+        .redirect(Policy::none())
+        .referer(false)
+        .no_proxy()
+        .http1_only()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(request_timeout)
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .tcp_keepalive(TCP_KEEPALIVE)
+        .tcp_keepalive_interval(TCP_KEEPALIVE_INTERVAL)
+        .tcp_keepalive_retries(TCP_KEEPALIVE_RETRIES)
+        .build()
+        .map_err(|_| AuthError::InvalidConfig("the HTTP client cannot be built"))
+}
+
 impl Http {
     pub(crate) fn new(transport: Transport, client_info: &ClientInfo) -> Result<Http, AuthError> {
         Http::build(transport, client_info, Vec::new())
@@ -129,24 +156,40 @@ impl Http {
             .map_err(|_| AuthError::InvalidConfig("client_info cannot be encoded"))?;
         let (tls, trust_anchors) = tls_config(extra_roots)?;
         let tls = Arc::new(tls);
-        let client = Client::builder()
-            .use_preconfigured_tls(rustls::ClientConfig::clone(&tls))
-            .https_only(transport == Transport::Tls)
-            .redirect(Policy::none())
-            .referer(false)
-            .no_proxy()
-            .http1_only()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|_| AuthError::InvalidConfig("the HTTP client cannot be built"))?;
+        let client = build_client(&tls, transport, REQUEST_TIMEOUT)?;
         Ok(Http {
-            client,
+            client: Mutex::new(client),
+            request_timeout: REQUEST_TIMEOUT,
             transport,
             trust_anchors,
             hail_client,
             tls,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_request_timeout(
+        transport: Transport,
+        client_info: &ClientInfo,
+        request_timeout: Duration,
+    ) -> Result<Http, AuthError> {
+        let mut http = Http::build(transport, client_info, Vec::new())?;
+        http.request_timeout = request_timeout;
+        http.client = Mutex::new(build_client(&http.tls, transport, request_timeout)?);
+        Ok(http)
+    }
+
+    pub(crate) fn reset_connections(&self) -> Result<(), AuthError> {
+        let fresh = build_client(&self.tls, self.transport, self.request_timeout)?;
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
+        Ok(())
+    }
+
+    fn client(&self) -> Client {
+        self.client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn hail_client(&self) -> &HeaderValue {
@@ -174,7 +217,7 @@ impl Http {
 
     pub(crate) async fn get(&self, url: &Url, endpoint: &'static str) -> Result<Reply, AuthError> {
         self.check(url)?;
-        let request = self.client.get(url.clone()).header(ACCEPT, JSON);
+        let request = self.client().get(url.clone()).header(ACCEPT, JSON);
         self.send(request, endpoint, MAX_RESPONSE_BYTES).await
     }
 
@@ -188,7 +231,7 @@ impl Http {
     ) -> Result<Reply, AuthError> {
         self.check(url)?;
         let mut request = self
-            .client
+            .client()
             .get(url.clone())
             .header(ACCEPT, JSON)
             .header(AUTHORIZATION, bearer(token)?)
@@ -210,7 +253,7 @@ impl Http {
     ) -> Result<Reply, AuthError> {
         self.check(url)?;
         let request = self
-            .client
+            .client()
             .post(url.clone())
             .header(CONTENT_TYPE, JSON)
             .header(ACCEPT, JSON)
@@ -229,7 +272,7 @@ impl Http {
         self.check(url)?;
         let body = std::mem::take(&mut *form).into_bytes();
         let request = self
-            .client
+            .client()
             .post(url.clone())
             .header(CONTENT_TYPE, FORM)
             .header(ACCEPT, JSON)
