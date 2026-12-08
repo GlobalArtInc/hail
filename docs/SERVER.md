@@ -344,7 +344,8 @@ account leave no event.
    iOS uses `ASWebAuthenticationSession` with a callback scheme; Android (stage 3) Custom Tabs with a
    verified App Link (`https://<server>/app/callback`).
 3. Stage 1: the server shows its own password page. It accepts any password method, including
-   methods discovery lists with `flow: challenge`, so a client may offer browser sign-in for them. Stage 3 OIDC: the server, as confidential relying
+   methods discovery lists with `flow: challenge`; the desktop client uses it for them by default and keeps
+   the in-app form only for platforms that cannot open a browser. Stage 3 OIDC: the server, as confidential relying
    party, redirects to the IdP with its own PKCE and nonce; the IdP returns to
    `/oauth/callback/<id>`; the server validates the ID token and maps the identity.
 4. The server redirects to the loopback URI with a one-time Hail code; the client exchanges code +
