@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 import script_rules
+import testflight
 import workflow_rules
 
 NAME = "testflight.yml"
@@ -19,7 +20,7 @@ SCRIPT_ORDER = [
     "mas-cleanup.sh",
 ]
 TRIGGERS = {
-    "workflow_run": {"workflows": ["ci"], "types": ["completed"], "branches": ["main"]},
+    "push": {"branches": ["main"]},
     "workflow_dispatch": {
         "inputs": {
             "upload": {"type": "boolean", "default": True},
@@ -29,13 +30,11 @@ TRIGGERS = {
 }
 DECIDE_CONDITIONS = (
     "github.repository == 'GlobalArtInc/hail'",
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
-    "github.event.workflow_run.conclusion == 'success'",
-    "github.event.workflow_run.event == 'push'",
-    "github.event.workflow_run.head_branch == 'main'",
-    "github.event.workflow_run.head_repository.full_name == github.repository",
+    "github.ref == 'refs/heads/main'",
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
 )
-UPLOAD_CHOICE = "${{ github.event_name == 'workflow_run' || inputs.upload }}"
+UPLOAD_CHOICE = "${{ github.event_name == 'push' || inputs.upload }}"
+PUSH_SHA = "${{ github.sha }}"
 RUN_NUMBER = "${{ github.run_number }}"
 NUMBERING_ENV = {
     "RUN_NUMBER": RUN_NUMBER,
@@ -56,10 +55,10 @@ RUST_CACHE_SETTINGS = {
 UPLOAD_SWITCH = 'if [ "$UPLOAD" = true ]; then'
 UPLOAD_CALL = 'scripts/release/upload-testflight.sh "$pkg" '
 DRY_RUN_CALL = 'scripts/release/upload-testflight.sh --dry-run "$pkg" '
-FORBIDDEN_TEXT = ("pull_request", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG", "~/.private_keys", "$HOME")
+FORBIDDEN_TEXT = ("pull_request", "workflow_run", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG", "~/.private_keys", "$HOME")
 
 
-def problems(text: str, scripts: dict[str, str], ci_name: str) -> list[str]:
+def problems(text: str, scripts: dict[str, str]) -> list[str]:
     import yaml
 
     try:
@@ -72,7 +71,7 @@ def problems(text: str, scripts: dict[str, str], ci_name: str) -> list[str]:
     found.extend(workflow_rules._secret_placement(data, (), secret_names, presence, NAME))
     if presence or secret_names != SECRETS:
         found.append(f"{NAME}: the secrets used must be exactly {sorted(SECRETS)}")
-    found.extend(_trigger_problems(data, ci_name))
+    found.extend(_trigger_problems(data))
     if data.get("permissions") != {"contents": "read"}:
         found.append(f"{NAME}: the default permissions must be contents: read")
     if data.get("concurrency") != {"group": "testflight", "cancel-in-progress": False}:
@@ -91,13 +90,13 @@ def problems(text: str, scripts: dict[str, str], ci_name: str) -> list[str]:
     return found
 
 
-def _trigger_problems(data, ci_name: str) -> list[str]:
+def _trigger_problems(data) -> list[str]:
     triggers = data.get("on", data.get(True))
     if not isinstance(triggers, dict) or set(triggers) != set(TRIGGERS):
-        return [f"{NAME}: only workflow_run of ci and workflow_dispatch start it"]
+        return [f"{NAME}: only a push to main and workflow_dispatch start it"]
     found = []
-    if triggers["workflow_run"] != TRIGGERS["workflow_run"] or ci_name != "ci":
-        found.append(f"{NAME}: workflow_run waits for the ci workflow on main to complete")
+    if triggers["push"] != TRIGGERS["push"]:
+        found.append(f"{NAME}: push starts it for the branch main only, with no other filter")
     inputs = (triggers.get("workflow_dispatch") or {}).get("inputs") or {}
     expected = TRIGGERS["workflow_dispatch"]["inputs"]
     shown = {name: {key: value.get(key) for key in ("type", "default")} for name, value in inputs.items()}
@@ -159,6 +158,9 @@ def _decide_problems(job) -> list[str]:
         found.append(f"{NAME}: decide reads no secrets")
     if "release_tool.py testflight-plan" not in "\n".join(step.get("run", "") for step in _steps(job)):
         found.append(f"{NAME}: decide asks release_tool.py testflight-plan")
+    planning = [step for step in _steps(job) if "release_tool.py testflight-plan" in step.get("run", "")]
+    if any((step.get("env") or {}).get("SHA") != PUSH_SHA for step in planning):
+        found.append(f"{NAME}: decide takes the commit from github.sha")
     return found
 
 
@@ -166,6 +168,8 @@ def _testflight_problems(job) -> list[str]:
     found = []
     if job.get("environment") != "testflight":
         found.append(f"{NAME}: the testflight job uses the testflight environment")
+    if job.get("name") != testflight.UPLOAD_JOB:
+        found.append(f"{NAME}: the testflight job is named {testflight.UPLOAD_JOB!r}, the name that decide looks for")
     if job.get("needs") not in ("decide", ["decide"]) or _normal(job.get("if")) != "needs.decide.outputs.build == 'true'":
         found.append(f"{NAME}: the testflight job runs only when decide says build")
     if job.get("permissions") not in (None, {"contents": "read"}):
@@ -207,7 +211,7 @@ def _testflight_problems(job) -> list[str]:
     if called != SCRIPT_ORDER:
         found.append(f"{NAME}: the job calls the scripts in this order: {' '.join(SCRIPT_ORDER)}")
     if upload and (steps[upload[0]].get("env") or {}).get("UPLOAD") != UPLOAD_CHOICE:
-        found.append(f"{NAME}: every run from ci uploads, a manual run follows its upload input")
+        found.append(f"{NAME}: every push uploads, a manual run follows its upload input")
     if upload:
         found.extend(_upload_branch_problems(runs[upload[0]]))
     numbering = [step for step in steps if 'build-number "$RUN_NUMBER"' in step.get("run", "")]

@@ -2,12 +2,10 @@ name: testflight
 
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && !inputs.upload && format('TestFlight check {0}', github.sha)
-  || format('TestFlight upload {0}', github.event.workflow_run.head_sha || github.sha) }}
+  || format('TestFlight upload {0}', github.sha) }}
 
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -35,13 +33,9 @@ jobs:
   decide:
     name: decide
     if: >-
-      github.repository == 'GlobalArtInc/hail' && (
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_run'
-      && github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.event == 'push'
-      && github.event.workflow_run.head_branch == 'main'
-      && github.event.workflow_run.head_repository.full_name == github.repository))
+      github.repository == 'GlobalArtInc/hail'
+      && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -56,13 +50,13 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - name: Decide whether the app changed since the last upload
+      - name: Decide whether this commit is already uploaded
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
         run: python3 scripts/release/release_tool.py testflight-plan --sha "$SHA" --event "$EVENT" --repo "$REPOSITORY" --run-id "$RUN_ID"
 
@@ -138,7 +132,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_APP_ID: ${{ vars.APPLE_APP_ID }}
           APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID }}
-          UPLOAD: ${{ github.event_name == 'workflow_run' || inputs.upload }}
+          UPLOAD: ${{ github.event_name == 'push' || inputs.upload }}
         run: |
           pkg="$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_mas.pkg"
           if [ "$UPLOAD" = true ]; then
@@ -152,7 +146,7 @@ jobs:
       - name: Summary
         if: always()
         env:
-          UPLOAD: ${{ github.event_name == 'workflow_run' || inputs.upload }}
+          UPLOAD: ${{ github.event_name == 'push' || inputs.upload }}
           OUTCOME: ${{ steps.upload.outcome }}
         run: |
           {

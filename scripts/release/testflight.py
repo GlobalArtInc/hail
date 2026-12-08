@@ -8,30 +8,12 @@ from typing import Callable
 from entitlements import ROOT, ReleaseError
 
 WORKFLOW = "testflight.yml"
-DECIDE_JOB = "decide"
+UPLOAD_JOB = "build, sign and upload"
 UPLOAD_TITLE = re.compile(r"TestFlight upload ([0-9a-f]{40})")
 SHA = re.compile(r"[0-9a-f]{40}")
-APP_PREFIXES = ("apps/desktop/", "crates/", "third_party/", "scripts/release/")
-APP_FILES = (
-    ".github/workflows/testflight.yml",
-    "Cargo.lock",
-    "Cargo.toml",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "rust-toolchain.toml",
-)
-NOT_IN_APP = ("crates/hail-server/",)
 RUNS_LOOKED_AT = "50"
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess]
-
-
-def touches_app(paths: list[str]) -> bool:
-    return any(
-        (path in APP_FILES or path.startswith(APP_PREFIXES)) and not path.startswith(NOT_IN_APP)
-        for path in paths
-    )
 
 
 def last_upload(runs: list[dict], current_run: int, decided: Callable[[int], bool]) -> str | None:
@@ -68,7 +50,7 @@ def plan(sha: str, event: str, repo: str, current_run: int, runner: Runner = _ru
         raise ReleaseError(f"{sha} is not on main")
     if event == "workflow_dispatch":
         return True, "manual run"
-    if event != "workflow_run":
+    if event != "push":
         raise ReleaseError(f"unexpected event {event}")
     runs = json.loads(
         _checked(
@@ -84,16 +66,11 @@ def plan(sha: str, event: str, repo: str, current_run: int, runner: Runner = _ru
         jobs = json.loads(
             _checked(runner, ["gh", "run", "view", str(number), "--repo", repo, "--json", "jobs"])
         ).get("jobs", [])
-        return any(job.get("name") == DECIDE_JOB and job.get("conclusion") == "success" for job in jobs)
+        return any(job.get("name") == UPLOAD_JOB and job.get("conclusion") == "success" for job in jobs)
 
     base = last_upload(runs, current_run, decided)
     if base is None:
         return True, "no earlier upload from main was found"
-    if not _is_ancestor(runner, base, sha):
-        if _is_ancestor(runner, sha, base):
-            return False, f"the last upload {base} already holds {sha}"
-        return True, f"the last upload {base} is not an ancestor of {sha}"
-    changed = _checked(runner, ["git", "diff", "--name-only", base, sha]).splitlines()
-    if touches_app(changed):
-        return True, f"the app changed since the last upload {base}"
-    return False, f"nothing that goes into the app changed since the last upload {base}"
+    if _is_ancestor(runner, sha, base):
+        return False, f"the last upload {base} already holds {sha}"
+    return True, f"{sha} is not in the last upload {base}"

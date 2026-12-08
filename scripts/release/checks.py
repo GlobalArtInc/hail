@@ -19,7 +19,6 @@ DOCS = ROOT / "docs" / "RELEASE.md"
 SCRIPTS = ROOT / "scripts" / "release"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 TESTFLIGHT_WORKFLOW = ROOT / ".github" / "workflows" / "testflight.yml"
-CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 FORBIDDEN_SUFFIXES = (".p12", ".pfx", ".p8", ".mobileprovision", ".provisionprofile")
 SECRET_KEY_COMMENT = r"untrusted comment:[^\n]*(?:encrypted|rsign|minisign)\s+secret\s+key"
 COMMENT_LINE = re.compile(SECRET_KEY_COMMENT, re.IGNORECASE)
@@ -101,12 +100,6 @@ def repository_problems(names: list[str]) -> list[str]:
     return problems
 
 
-def ci_name() -> str:
-    import yaml
-
-    return str(yaml.safe_load(CI_WORKFLOW.read_text()).get("name"))
-
-
 def all_problems() -> list[str]:
     problems = []
     try:
@@ -137,6 +130,6 @@ def all_problems() -> list[str]:
     shared["apps/desktop/src-tauri/tauri.mas.conf.json"] = overlay_text
     shared["apps/desktop/src-tauri/Info.plist"] = (mas.TAURI_DIR / "Info.plist").read_text()
     problems.extend(mas.store_only_problems(shared))
-    problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts, ci_name()))
+    problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts))
     problems.extend(repository_problems(tracked_files()))
     return problems
