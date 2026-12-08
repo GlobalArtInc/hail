@@ -156,6 +156,10 @@ impl AuthClient {
         &self.inner.deps.clock
     }
 
+    pub fn browser_available(&self) -> bool {
+        self.inner.deps.browser.available()
+    }
+
     pub(crate) fn browser_opener(&self) -> &Arc<dyn BrowserOpener> {
         &self.inner.deps.browser
     }
