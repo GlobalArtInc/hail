@@ -16,6 +16,7 @@ the server, client core and apps are being added slice by slice.
 - [docs/DESIGN.md](docs/DESIGN.md): system overview, client architecture, security, decisions.
 - [docs/SERVER.md](docs/SERVER.md): server, authentication, provisioning, push, deployment.
 - [docs/ROADMAP.md](docs/ROADMAP.md): stages, slicing, test strategy.
+- [docs/CLI.md](docs/CLI.md): the scriptable command line client `hail-cli`.
 - [docs/I18N.md](docs/I18N.md): interface languages, catalogues and how to translate.
 
 ## Contributing
