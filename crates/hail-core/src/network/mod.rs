@@ -6,7 +6,7 @@ mod tests;
 
 use std::collections::BTreeSet;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -26,8 +26,19 @@ impl NetworkState {
         routes: impl IntoIterator<Item = IpAddr>,
     ) -> NetworkState {
         NetworkState {
-            addresses: addresses.into_iter().filter(usable).collect(),
-            routes: routes.into_iter().filter(usable).collect(),
+            addresses: addresses.into_iter().filter(usable).map(network).collect(),
+            routes: routes.into_iter().filter(usable).map(network).collect(),
+        }
+    }
+}
+
+fn network(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(v6) => {
+            let mut segments = v6.segments();
+            segments[4..].fill(0);
+            IpAddr::V6(Ipv6Addr::from(segments))
         }
     }
 }

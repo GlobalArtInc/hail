@@ -36,6 +36,33 @@ fn reordered_addresses_and_link_local_or_loopback_churn_are_not_a_change() {
 }
 
 #[test]
+fn a_new_ipv6_privacy_address_in_the_same_prefix_is_not_a_change() {
+    let start = Instant::now();
+    let mut detector = Detector::new(DEBOUNCE);
+    let routes = |text: &str| NetworkState::new([ip(text), ip("10.0.0.5")], [ip(text)]);
+    detector.observe(routes("2001:db8:1:2:a1b2:c3d4:e5f6:1"), start);
+    let rotated = routes("2001:db8:1:2:9999:8888:7777:2");
+    assert_eq!(detector.observe(rotated, start), Step::Quiet);
+    let moved = routes("2001:db8:1:3:a1b2:c3d4:e5f6:1");
+    assert_eq!(
+        detector.observe(moved.clone(), start),
+        Step::Settle(start + DEBOUNCE)
+    );
+    assert_eq!(detector.observe(moved, start + DEBOUNCE), Step::Changed);
+}
+
+#[test]
+fn ipv4_addresses_are_compared_whole() {
+    let start = Instant::now();
+    let mut detector = Detector::new(DEBOUNCE);
+    detector.observe(state(&["10.0.0.5"]), start);
+    assert_eq!(
+        detector.observe(state(&["10.0.0.6"]), start),
+        Step::Settle(start + DEBOUNCE)
+    );
+}
+
+#[test]
 fn a_new_address_set_is_reported_once_after_the_debounce() {
     let start = Instant::now();
     let mut detector = Detector::new(DEBOUNCE);
