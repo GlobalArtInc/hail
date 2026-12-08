@@ -8,7 +8,9 @@ import { Banner, EmptyState, Icon, IconButton, KeypadKey, Select, StatusDot } fr
 import { useLocale, useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
 import { hrefFor } from '../../router/route';
-import { callBlock, dotFor } from '../../shell/status';
+import { setPreferredAccountId } from '../../preferences/callFrom';
+import { usePreferredAccount } from '../../preferences/react';
+import { callBlock, dotFor, pickAccount } from '../../shell/status';
 import { KEYPAD_KEYS, isDialKey } from '../keypadKeys';
 import { useActionGuard } from '../useActionGuard';
 import { SuggestionRow, uniqueRecent } from './DialerSuggestions';
@@ -25,7 +27,7 @@ export function Dialer() {
   const actions = useActions();
   const playKeyTone = useKeyTone();
   const [number, setNumber] = useState('');
-  const [chosenAccount, setChosenAccount] = useState<string | null>(null);
+  const preferredId = usePreferredAccount();
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const linked = useDialPrefill();
@@ -45,12 +47,8 @@ export function Dialer() {
     inputRef.current?.focus();
   }, [linkId]);
   const query = number.trim();
-  const accountId =
-    snapshot.accounts.find((account) => account.id === chosenAccount)?.id ??
-    snapshot.accounts.find((account) => account.status === 'registered')?.id ??
-    snapshot.accounts[0]?.id ??
-    '';
-  const account = snapshot.accounts.find((entry) => entry.id === accountId);
+  const account = pickAccount(snapshot.accounts, preferredId);
+  const accountId = account?.id ?? '';
   const block = callBlock(snapshot, account);
   const callable = block === null;
 
@@ -165,7 +163,7 @@ export function Dialer() {
               value={accountId}
               options={accountOptions}
               leading={account === undefined ? undefined : <StatusDot tone={dotFor(account)} />}
-              onChange={setChosenAccount}
+              onChange={setPreferredAccountId}
             />
           </div>
           <div className="dial-number">

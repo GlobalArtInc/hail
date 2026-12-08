@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockBackend } from '../../backend/mock/MockBackend';
+import { CALL_FROM_STORAGE_KEY } from '../../preferences/callFrom';
 import { deferred, historyEntry, page, renderApp, watchConsole } from '../../test/lookupHarness';
 
 const SEARCH = { name: 'Search calls by name or number' };
@@ -317,6 +318,18 @@ describe('history actions', () => {
     expect((backend as MockBackend | null)?.getSnapshot().calls[0]?.accountId).toBe(
       'acc-sales-queue',
     );
+  });
+
+  it('calls back from the account of the entry whatever Call from remembers', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(CALL_FROM_STORAGE_KEY, 'acc-sales-queue');
+    let place = vi.fn();
+    renderApp('empty-history', '#/recents', (backend) => {
+      serving(page([historyEntry('1', { accountId: 'acc-sales-line' })]))(backend);
+      place = vi.spyOn(backend.actions, 'placeCall');
+    });
+    await user.click(await screen.findByRole('button', { name: 'Call Caller 1' }));
+    expect(place.mock.calls[0]?.[0]).toBe('acc-sales-line');
   });
 
   it.each([
