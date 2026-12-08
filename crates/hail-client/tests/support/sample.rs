@@ -5,7 +5,7 @@ use hail_client::wire::{
     HistoryWire, ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire,
     SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInFailure,
     SignInStep, SignInWire, StepErrorWire, TransferKindWire, TransferRequestWire, TransferWire,
-    WireState,
+    UserWire, WireState,
 };
 use hail_proto::profile::{Srtp, Transport};
 
@@ -24,6 +24,7 @@ pub fn first_run_state() -> WireState {
             reason: Some(text("missing_entitlement")),
         },
         session: SessionWire::none(),
+        user: None,
         sign_in: SignInWire::default(),
         accounts: Vec::new(),
         manual_policy: ManualPolicyWire::Allow,
@@ -118,6 +119,10 @@ pub fn sample_state() -> WireState {
             }),
             reachable: false,
         },
+        user: Some(UserWire {
+            name: text("Alice Example"),
+            email: text("alice@example.org"),
+        }),
         accounts: accounts(),
         manual_policy: ManualPolicyWire::AllowDomains,
         audio: AudioWire {

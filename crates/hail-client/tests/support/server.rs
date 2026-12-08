@@ -148,6 +148,7 @@ pub fn profile_with(manual_accounts: &str) -> Value {
     json!({
         "schema_version": 1,
         "organisation": { "name": "Fake Org" },
+        "user": { "display_name": "Alice Example", "email": "alice@example.org" },
         "policy": { "offline_grace_days": 7, "manual_accounts": manual_accounts },
         "accounts": [{
             "id": LINE_ID,

@@ -408,6 +408,7 @@ impl Actor {
             },
             secret_store: convert::secret_store(self.backend),
             session: self.session_wire(),
+            user: self.user_wire(),
             sign_in: signin_view::view(&self.signin),
             accounts: convert::accounts(&manual, &lines),
             manual_policy: convert::policy(&manual.access),

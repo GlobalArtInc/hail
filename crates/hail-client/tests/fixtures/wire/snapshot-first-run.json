@@ -58,7 +58,8 @@
       "organisation": null,
       "requiredVersion": null,
       "step": "address"
-    }
+    },
+    "user": null
   },
   "type": "snapshot"
 }

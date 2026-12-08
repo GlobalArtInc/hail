@@ -4,7 +4,7 @@ use crate::wire::calls::{CallFailureWire, CallWire};
 use crate::wire::signin::SignInWire;
 use crate::wire::state::{
     AccountWire, AudioWire, CoreWire, DiagnosticsWire, HistoryWire, ManualPolicyWire,
-    SecretStoreWire, SessionWire, WireState,
+    SecretStoreWire, SessionWire, UserWire, WireState,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -35,6 +35,7 @@ pub enum Slice {
     Core(CoreWire),
     SecretStore(SecretStoreWire),
     Session(SessionWire),
+    User(Option<UserWire>),
     SignIn(SignInWire),
     Accounts(Vec<AccountWire>),
     ManualPolicy(ManualPolicyWire),
@@ -57,6 +58,9 @@ impl Slice {
         }
         if before.session != after.session {
             slices.push(Slice::Session(after.session.clone()));
+        }
+        if before.user != after.user {
+            slices.push(Slice::User(after.user.clone()));
         }
         if before.sign_in != after.sign_in {
             slices.push(Slice::SignIn(after.sign_in.clone()));
@@ -93,6 +97,7 @@ impl Slice {
             Slice::Core(value) => state.core = value,
             Slice::SecretStore(value) => state.secret_store = value,
             Slice::Session(value) => state.session = value,
+            Slice::User(value) => state.user = value,
             Slice::SignIn(value) => state.sign_in = value,
             Slice::Accounts(value) => state.accounts = value,
             Slice::ManualPolicy(value) => state.manual_policy = value,

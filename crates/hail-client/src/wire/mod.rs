@@ -26,5 +26,6 @@ pub use signin::{
 pub use state::{
     AccountKind, AccountStatusWire, AccountWire, AudioWire, CoreStatus, CoreWire, DEFAULT_ROLE,
     DeviceWire, DiagnosticsWire, HistoryWire, ManualDetailsWire, ManualPolicyWire, RoleWire,
-    SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, TraceWire, WireState,
+    SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, TraceWire, UserWire,
+    WireState,
 };
