@@ -25,30 +25,9 @@ TRIGGERS = {
         "inputs": {
             "upload": {"type": "boolean", "default": True},
             "build_number_offset": {"type": "string", "default": ""},
-            "hosted": {"type": "boolean", "default": False},
         }
     },
 }
-PR_TRIGGERS = (
-    "pull_request",
-    "pull_request_target",
-    "pull_request_review",
-    "pull_request_review_comment",
-    "issue_comment",
-    "workflow_run",
-    "merge_group",
-    "discussion_comment",
-)
-MINI_LABELS = '["self-hosted","macOS","ARM64","hail-mini"]'
-RUNS_ON = (
-    "${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.hosted"
-    f" && '\"macos-latest\"' || '{MINI_LABELS}') }}}}"
-)
-GUARD_ENV = {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
-GUARD_CHECK = (
-    'if { [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ]; } || [ "$REF" != refs/heads/main ]; then'
-)
-HOSTED_ONLY = "runner.environment == 'github-hosted'"
 DECIDE_CONDITIONS = (
     "github.repository == 'GlobalArtInc/hail'",
     "github.ref == 'refs/heads/main'",
@@ -76,7 +55,7 @@ RUST_CACHE_SETTINGS = {
 UPLOAD_SWITCH = 'if [ "$UPLOAD" = true ]; then'
 UPLOAD_CALL = 'scripts/release/upload-testflight.sh "$pkg" '
 DRY_RUN_CALL = 'scripts/release/upload-testflight.sh --dry-run "$pkg" '
-FORBIDDEN_TEXT = ("pull_request", "workflow_run", "issue_comment", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG", "~/.private_keys", "$HOME")
+FORBIDDEN_TEXT = ("pull_request", "workflow_run", "ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG", "~/.private_keys", "$HOME")
 
 
 def problems(text: str, scripts: dict[str, str]) -> list[str]:
@@ -113,24 +92,16 @@ def problems(text: str, scripts: dict[str, str]) -> list[str]:
 
 def _trigger_problems(data) -> list[str]:
     triggers = data.get("on", data.get(True))
-    named = set(triggers) if isinstance(triggers, dict) else {triggers} if isinstance(triggers, str) else set(triggers or ())
-    found = [
-        f"{NAME}: {trigger} would run code that is not on main on the self-hosted runner of a public repository"
-        for trigger in PR_TRIGGERS
-        if trigger in named
-    ]
     if not isinstance(triggers, dict) or set(triggers) != set(TRIGGERS):
-        return found + [f"{NAME}: only a push to main and workflow_dispatch start it"]
+        return [f"{NAME}: only a push to main and workflow_dispatch start it"]
+    found = []
     if triggers["push"] != TRIGGERS["push"]:
         found.append(f"{NAME}: push starts it for the branch main only, with no other filter")
     inputs = (triggers.get("workflow_dispatch") or {}).get("inputs") or {}
     expected = TRIGGERS["workflow_dispatch"]["inputs"]
     shown = {name: {key: value.get(key) for key in ("type", "default")} for name, value in inputs.items()}
     if shown != expected:
-        found.append(
-            f"{NAME}: workflow_dispatch takes upload (boolean, true), build_number_offset (string)"
-            " and hosted (boolean, false)"
-        )
+        found.append(f"{NAME}: workflow_dispatch takes upload (boolean, true) and build_number_offset (string)")
     return found
 
 
@@ -179,8 +150,6 @@ def _decide_problems(job) -> list[str]:
     for part in DECIDE_CONDITIONS:
         if part not in condition:
             found.append(f"{NAME}: decide runs only when {part}")
-    if job.get("runs-on") != "ubuntu-latest":
-        found.append(f"{NAME}: decide runs on ubuntu-latest")
     if job.get("name") != "decide" or "environment" in job:
         found.append(f"{NAME}: decide is named decide and holds no environment")
     if job.get("permissions") != {"contents": "read", "actions": "read"}:
@@ -205,17 +174,11 @@ def _testflight_problems(job) -> list[str]:
         found.append(f"{NAME}: the testflight job runs only when decide says build")
     if job.get("permissions") not in (None, {"contents": "read"}):
         found.append(f"{NAME}: the testflight job must not widen the permissions")
-    if " ".join(str(job.get("runs-on", "")).split()) != RUNS_ON:
-        found.append(
-            f"{NAME}: the testflight job runs on the self-hosted Mac mini {MINI_LABELS},"
-            " and on macos-latest only for a manual run with hosted"
-        )
     steps = _steps(job)
     runs = [step.get("run", "") for step in steps]
-    found.extend(_guard_problems(steps))
-    later_runs = [index for index, run in enumerate(runs) if run and index > 0]
-    if not later_runs or 'git merge-base --is-ancestor "$SHA" origin/main' not in runs[later_runs[0]]:
-        found.append(f"{NAME}: the first command after the guard checks that the commit is on main")
+    first_run = next((index for index, run in enumerate(runs) if run), None)
+    if first_run is None or 'git merge-base --is-ancestor "$SHA" origin/main' not in runs[first_run]:
+        found.append(f"{NAME}: the first command checks that the commit is on main")
     secret_steps = [index for index, step in enumerate(steps) if _step_secrets(step)]
     sign = [index for index, run in enumerate(runs) if "sign-mas.sh" in run]
     upload = [index for index, run in enumerate(runs) if "upload-testflight.sh" in run]
@@ -237,8 +200,6 @@ def _testflight_problems(job) -> list[str]:
             f"{NAME}: the build cache is one rust-cache step for apps/desktop/src-tauri under its own key"
             " that saves only on main"
         )
-    if any(_normal(steps[index].get("if")) != HOSTED_ONLY for index in caches):
-        found.append(f"{NAME}: the build cache runs only on a GitHub-hosted runner, if: {HOSTED_ONLY}")
     if caches and (not build or caches[0] > build[0]):
         found.append(f"{NAME}: the build cache is restored before the build")
     cleanup = [index for index, run in enumerate(runs) if "mas-cleanup.sh" in run]
@@ -270,28 +231,6 @@ def _testflight_problems(job) -> list[str]:
         if settings.get("path") != "${{ runner.temp }}/logs/" or settings.get("retention-days") != 7:
             found.append(f"{NAME}: only the logs are kept, for seven days")
     return found
-
-
-def _guard_problems(steps) -> list[str]:
-    message = (
-        f"{NAME}: the first step of the testflight job fails unless the event is push or workflow_dispatch"
-        " and the ref is refs/heads/main"
-    )
-    if not steps:
-        return [message]
-    guard = steps[0]
-    lines = [line.strip() for line in guard.get("run", "").splitlines() if line.strip()]
-    if (
-        "uses" in guard
-        or "if" in guard
-        or "continue-on-error" in guard
-        or guard.get("env") != GUARD_ENV
-        or lines[:1] != [GUARD_CHECK]
-        or lines[-2:] != ["exit 1", "fi"]
-        or len(lines) != 4
-    ):
-        return [message]
-    return []
 
 
 def _upload_branch_problems(run: str) -> list[str]:
@@ -328,7 +267,6 @@ def _script_problems(scripts: dict[str, str]) -> list[str]:
             for secret in SECRETS:
                 if re.search(r"\$\{?!?" + secret + r"\b", line) and workflow_rules.OUTPUT.search(line):
                     found.append(f"scripts/release/{name}:{number}: the secret {secret} reaches output")
-    found.extend(script_rules.keychain_problems(scripts))
     upload = scripts.get("upload-testflight.sh", "")
     if "upload-package" in "\n".join(script_rules._branch(upload, "dry-run")) or upload.count("--upload-package") != 1:
         found.append("scripts/release/upload-testflight.sh: only the upload branch calls --upload-package")

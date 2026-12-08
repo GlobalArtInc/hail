@@ -5,13 +5,8 @@ set -euo pipefail
 signing="$RUNNER_TEMP/hail-mas-signing"
 upload="$RUNNER_TEMP/hail-mas-upload"
 keychain="$signing/signing.keychain-db"
-home="$signing/home"
 if [ -e "$keychain" ]; then
-  if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-    security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2
-  else
-    HOME="$home" security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2
-  fi
+  security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2
 fi
 rm -rf "$signing" "$upload"
 if security list-keychains -d user | grep -qF "$keychain"; then

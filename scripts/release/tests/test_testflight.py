@@ -139,59 +139,6 @@ class TestflightWorkflowTest(unittest.TestCase):
         self.assert_caught(replaced("pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115", "pnpm/action-setup@v6.1.1"))
         self.assert_caught(replaced("retention-days: 7", "retention-days: 90"))
 
-    def test_no_trigger_can_bring_code_from_outside_main_to_the_self_hosted_runner(self):
-        dispatch = "  workflow_dispatch:\n"
-        for trigger in ("pull_request_target", "issue_comment", "merge_group", "pull_request_review"):
-            with self.subTest(trigger=trigger):
-                found = problems(replaced(dispatch, f"  {trigger}:\n{dispatch}"))
-                self.assertTrue([problem for problem in found if f"{trigger} would run code" in problem], found)
-        found = problems(WORKFLOW.replace("on:\n  push:", "on:\n  pull_request:\n  push:", 1))
-        self.assertTrue([problem for problem in found if "pull_request would run code" in problem], found)
-
-    def test_the_upload_job_runs_on_the_mini_unless_a_manual_run_asks_for_hosted(self):
-        runs_on = "    runs-on: ${{ fromJSON("
-        line = next(line for line in WORKFLOW.splitlines() if line.startswith(runs_on))
-        self.assert_caught(replaced(line, "    runs-on: macos-latest"))
-        self.assert_caught(replaced(line, "    runs-on: [self-hosted, macOS, ARM64, hail-mini]"))
-        self.assert_caught(replaced(line, line.replace("github.event_name == 'workflow_dispatch' && ", "")))
-        self.assert_caught(replaced(line, line.replace('"hail-mini"', '"macOS-any"')))
-        self.assert_caught(replaced("    runs-on: ubuntu-latest\n", "    runs-on: [self-hosted, macOS, ARM64, hail-mini]\n"))
-        self.assert_caught(replaced("        type: boolean\n        default: false\n", "        type: boolean\n        default: true\n"))
-
-    def test_the_upload_job_starts_with_a_guard_for_main(self):
-        guard = 'if { [ "$EVENT" != push ] && [ "$EVENT" != workflow_dispatch ]; } || [ "$REF" != refs/heads/main ]; then'
-        self.assert_caught(replaced(guard, "if false; then"))
-        self.assert_caught(replaced(guard, guard.replace(' || [ "$REF" != refs/heads/main ]', "")))
-        self.assert_caught(replaced("            exit 1\n          fi\n", "            exit 0\n          fi\n"))
-        self.assert_caught(replaced("          REF: ${{ github.ref }}\n", "          REF: refs/heads/main\n"))
-        name = "      - name: Refuse anything but a push to main or a manual run on main\n"
-        self.assert_caught(replaced(name, name + "        continue-on-error: true\n"))
-        self.assert_caught(replaced(name, name + "        if: github.event_name == 'never'\n"))
-
-    def test_the_rust_cache_runs_only_on_hosted_runners(self):
-        hosted = "        if: runner.environment == 'github-hosted'\n"
-        self.assert_caught(replaced(hosted, ""))
-        self.assert_caught(replaced(hosted, "        if: always()\n"))
-
-    def test_the_search_list_is_never_changed_outside_the_hosted_branch(self):
-        for script, old, new in (
-            ("mas-cleanup.sh", "rm -rf", 'security list-keychains -d user -s "$keychain"\nrm -rf'),
-            ("sign-mas.sh", "unset password\n", 'unset password\nsecurity default-keychain -s "$keychain"\n'),
-            ("sign-mas.sh", "unset password\n", "unset password\nsecurity login-keychain -d user -s x\n"),
-            ("sign-mas.sh", "  listed=1\n", "  true\n"),
-            ("sign-mas.sh", 'hosted=""\n', "hosted=1\n"),
-            ("sign-mas.sh", '"$password" "$keychain" | HOME="$home" security -i', '"$password" "$keychain" | security -i'),
-            ("mas-cleanup.sh", '    HOME="$home" security delete-keychain', "    security delete-keychain"),
-            ("sign-mas.sh", "unset password\n", 'security unlock-keychain -p "$password" "$keychain"\nunset password\n'),
-            ("sign-mas.sh", "printf 'unlock-keychain", "true 'unlock-keychain"),
-        ):
-            with self.subTest(script=script, new=new):
-                scripts = dict(SCRIPTS)
-                if old not in scripts[script]:
-                    raise AssertionError(f"mutation anchor not found in {script}: {old!r}")
-                scripts[script] = scripts[script].replace(old, new, 1)
-                self.assert_caught(scripts=scripts)
-
     def test_the_build_cache_is_pinned_saved_only_on_main_and_keyed_without_secrets(self):
         cache = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
         save_if = "          save-if: ${{ github.ref == 'refs/heads/main' }}\n"

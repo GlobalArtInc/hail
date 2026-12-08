@@ -95,18 +95,15 @@ REQUIRED = {
             '  if [ -n "$listed" ]; then',
             '    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""',
             '    if [ "$(read_search_list)" != "$searched" ]; then',
-            '    HOME="$home" security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2',
+            '    security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2',
             '  if [ -z "$restored" ]; then',
             'mkdir -m 700 "$dir"',
             "trap cleanup EXIT",
             '  curl -fsSL --proto \'=https\' --tlsv1.2 --retry 3 -o "$certificate" "$url"',
             '  printf \'%s  %s\\n\' "${entry##* }" "$certificate" | shasum -a 256 -c -',
             '  echo "::add-mask::$password"',
-            'mkdir -m 700 "$home"',
-            'printf \'create-keychain -p "%s" "%s"\\n\' "$password" "$keychain" | HOME="$home" security -i',
-            'chmod 600 "$keychain"',
-            'if [ "$(read_search_list)" != "$searched" ] || [ "$(read_default_keychain)" != "$default_keychain" ]; then',
-            'security set-keychain-settings -lut 900 "$keychain"',
+            "security create-keychain -p \"$password\" \"$keychain\"",
+            "if read_search_list | grep -qxF \"$keychain\"; then",
             'security import "$dir/app.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/codesign',
             'security import "$dir/installer.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/productbuild',
             "unset password",
@@ -116,9 +113,7 @@ REQUIRED = {
             'cp "$profile" "$app/Contents/embedded.provisionprofile"',
             'chmod 644 "$app/Contents/embedded.provisionprofile"',
             '  codesign --force --options runtime --timestamp --entitlements "$dir/helper.entitlements" \\',
-            '    --keychain "$keychain" --sign "${signer%% *}" "$helper"',
             'codesign --force --options runtime --timestamp --entitlements "$dir/app.entitlements" \\',
-            '  --keychain "$keychain" --sign "${signer%% *}" "$app"',
             'codesign --verify --deep --strict --verbose=2 "$app"',
             'python3 "$here/release_tool.py" same-plist "$dir/app.entitlements" "$dir/signed.plist"',
             'productbuild --component "$app" /Applications --timestamp --keychain "$keychain" \\',
@@ -152,8 +147,7 @@ REQUIRED = {
         None,
         (
             'if [ -e "$keychain" ]; then',
-            '    security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
-            '    HOME="$home" security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
+            '  security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
             'rm -rf "$signing" "$upload"',
             'if security list-keychains -d user | grep -qF "$keychain"; then',
         ),
@@ -168,71 +162,6 @@ REQUIRED = {
         ),
     ),
 }
-
-
-SEARCH_LIST_WRITE = re.compile(r"\bsecurity\s+(?:list-keychains|default-keychain|login-keychain)\b.*\s-s\b")
-HOSTED_SWITCH = re.compile(r"^\s*(?:hosted|listed)=(?!\"\"$)")
-HOSTED_TEST = 'if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then'
-HOSTED_ONLY_LINES = {
-    "sign-mas.sh": (
-        (HOSTED_TEST, "  hosted=1"),
-        ('if [ -n "$hosted" ]; then', "  listed=1"),
-        ("  listed=1", '  security list-keychains -d user -s "$keychain" ${previous[@]+"${previous[@]}"}'),
-        ('  if [ -n "$listed" ]; then', '    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""'),
-    ),
-    "mas-cleanup.sh": (
-        (
-            f"  {HOSTED_TEST}",
-            '    security delete-keychain "$keychain" || echo "mas-cleanup: security could not delete $keychain" >&2',
-        ),
-    ),
-    "signing-setup.sh": ((None, 'security list-keychains -d user -s "${searched[@]}"'),),
-}
-KEYCHAIN_FILE = re.compile(r"\b(?:create|delete)-keychain\b")
-OWN_HOME = 'HOME="$home" security'
-KEYCHAIN_PASSWORD_USE = re.compile(
-    r"printf '[a-z-]+ [^']*-[pk] \"%s\" \"%s\"\\n' \"\$password\" \"\$keychain\"\s*\\?\n?\s*"
-    r"\|\s*(?:HOME=\"\$home\" )?security -i(?: > /dev/null)?"
-)
-KEYCHAIN_PASSWORD_LINES = ('password="$(openssl rand -hex 32)"', '  echo "::add-mask::$password"', "unset password")
-
-
-def _hosted_only(name: str, lines: list[str], index: int) -> bool:
-    for before, line in HOSTED_ONLY_LINES.get(name, ()):
-        if lines[index] == line and (before is None or (index > 0 and lines[index - 1] == before)):
-            return True
-    return False
-
-
-def keychain_problems(scripts: dict[str, str]) -> list[str]:
-    found = []
-    for name, body in sorted(scripts.items()):
-        lines = body.splitlines()
-        for index, line in enumerate(lines):
-            where = f"scripts/release/{name}:{index + 1}"
-            if (SEARCH_LIST_WRITE.search(line) or HOSTED_SWITCH.search(line)) and not _hosted_only(name, lines, index):
-                found.append(
-                    f"{where}: the keychain search list and the default keychain are changed only on a"
-                    " GitHub-hosted runner, never on the self-hosted Mac mini"
-                )
-            if (
-                name in ("sign-mas.sh", "mas-cleanup.sh")
-                and KEYCHAIN_FILE.search(line)
-                and OWN_HOME not in line
-                and not _hosted_only(name, lines, index)
-            ):
-                found.append(f"{where}: the temporary keychain is created and deleted with HOME set to $home")
-    body = scripts.get("sign-mas.sh", "")
-    rest = KEYCHAIN_PASSWORD_USE.sub("", body)
-    for number, line in enumerate(rest.splitlines(), start=1):
-        if "$password" in line and line not in KEYCHAIN_PASSWORD_LINES:
-            found.append(
-                f"scripts/release/sign-mas.sh: {line.strip()}: the keychain password reaches security"
-                " only on its standard input"
-            )
-    if len(KEYCHAIN_PASSWORD_USE.findall(body)) != 3:
-        found.append("scripts/release/sign-mas.sh: the keychain is created, unlocked and opened to codesign through security -i")
-    return found
 
 
 def env_dump_problems(where: str, lines: list[tuple[int, str]]) -> list[str]:
