@@ -10,6 +10,7 @@ python3 "$here/release_tool.py" refuse-preview "$app"
 : "${RUNNER_TEMP:?}" "${APPLE_TEAM_ID:?}" "${MAS_CERT_PASSWORD:?}"
 dir="$RUNNER_TEMP/hail-mas-signing"
 keychain="$dir/signing.keychain-db"
+home="$dir/home"
 main="$app/Contents/MacOS/hail-desktop"
 pkg="$out/Hail_${version}_mas.pkg"
 apple_certificates=(
@@ -25,6 +26,12 @@ if [ ! -f "$main" ] || [ -e "$app/Contents/Frameworks" ] || [ -e "$app/Contents/
   echo "sign-mas: expected an unsigned $app with hail-desktop and no frameworks" >&2
   exit 1
 fi
+case "$dir" in
+  *[!A-Za-z0-9/._-]*)
+    echo "sign-mas: $dir may hold only letters, digits, /, ., _ and -" >&2
+    exit 1
+    ;;
+esac
 for path in "$dir" "$pkg"; do
   if [ -e "$path" ]; then
     echo "sign-mas: $path already exists" >&2
@@ -47,6 +54,10 @@ read_search_list() {
   done < <(security list-keychains -d user)
 }
 
+read_default_keychain() {
+  security default-keychain -d user 2> /dev/null || echo none
+}
+
 cleanup() {
   local restored=1
   if [ -n "$listed" ]; then
@@ -56,7 +67,7 @@ cleanup() {
     fi
   fi
   if [ -e "$keychain" ]; then
-    security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2
+    HOME="$home" security delete-keychain "$keychain" || echo "sign-mas: could not delete $keychain" >&2
   fi
   rm -rf "$dir"
   if [ -z "$restored" ]; then
@@ -83,6 +94,7 @@ for entry in "${apple_certificates[@]}"; do
 done
 
 searched="$(read_search_list)"
+default_keychain="$(read_default_keychain)"
 previous=()
 while IFS= read -r line; do
   if [ -n "$line" ]; then
@@ -93,16 +105,15 @@ password="$(openssl rand -hex 32)"
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
   echo "::add-mask::$password"
 fi
-security create-keychain -p "$password" "$keychain"
-if [ "$(read_search_list)" != "$searched" ]; then
-  security list-keychains -d user -s ${previous[@]+"${previous[@]}"}
-fi
-if read_search_list | grep -qxF "$keychain"; then
-  echo "sign-mas: the temporary keychain must stay out of the search list" >&2
+mkdir -m 700 "$home"
+printf 'create-keychain -p "%s" "%s"\n' "$password" "$keychain" | HOME="$home" security -i
+chmod 600 "$keychain"
+if [ "$(read_search_list)" != "$searched" ] || [ "$(read_default_keychain)" != "$default_keychain" ]; then
+  echo "sign-mas: creating the temporary keychain changed the keychain search list or the default keychain" >&2
   exit 1
 fi
-security set-keychain-settings -lut 3600 "$keychain"
-security unlock-keychain -p "$password" "$keychain"
+security set-keychain-settings -lut 900 "$keychain"
+printf 'unlock-keychain -p "%s" "%s"\n' "$password" "$keychain" | security -i
 for entry in "${apple_certificates[@]}"; do
   url="${entry% *}"
   security import "$dir/apple/${url##*/}" -k "$keychain" -t cert
@@ -113,7 +124,8 @@ rm -f "$dir/app.p12"
 python3 "$here/release_tool.py" decode-secret MAS_INSTALLER_CERT_P12 "$dir/installer.p12"
 security import "$dir/installer.p12" -k "$keychain" -f pkcs12 -P "$MAS_CERT_PASSWORD" -T /usr/bin/productbuild
 rm -f "$dir/installer.p12"
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+printf 'set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "%s" "%s"\n' "$password" "$keychain" \
+  | security -i > /dev/null
 unset password
 if [ -n "$hosted" ]; then
   listed=1
