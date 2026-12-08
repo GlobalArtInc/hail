@@ -396,6 +396,7 @@ fn manual_accounts_reads_as_the_profile_delivers_it() {
         json!({}),
         json!({"manual_accounts": "deny"}),
         json!({"manual_accounts": "allow_domains"}),
+        json!({"manual_accounts": "view_only"}),
         json!({"manual_accounts": "sometimes"}),
     ] {
         let layers = PolicyLayers {
@@ -596,6 +597,11 @@ fn invalid_drafts_name_every_field() {
         ),
         (
             json!({"settings": {"manual_accounts": "sometimes"}, "locked_keys": []}),
+            "settings.manual_accounts",
+            "invalid",
+        ),
+        (
+            json!({"settings": {"manual_accounts": "View_Only"}, "locked_keys": []}),
             "settings.manual_accounts",
             "invalid",
         ),

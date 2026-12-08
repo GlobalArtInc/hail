@@ -369,7 +369,7 @@ export class MockBackend implements HailBackend {
   }
 
   private addPersonal(draft: PersonalAccountDraft): void {
-    if (!this.snapshot.settings.personalAccountsAllowed) {
+    if (!this.personalChangesAllowed()) {
       this.commit({ error: { code: 'personal-accounts-off', detail: null } });
       return;
     }
@@ -381,8 +381,13 @@ export class MockBackend implements HailBackend {
     this.commit({ accounts: [...this.snapshot.accounts, account] });
   }
 
+  private personalChangesAllowed(): boolean {
+    const { personalAccountsAllowed, personalAccountsViewOnly } = this.snapshot.settings;
+    return personalAccountsAllowed && !personalAccountsViewOnly;
+  }
+
   private changePersonal(accountId: string, draft: PersonalAccountDraft): void {
-    if (!this.snapshot.settings.personalAccountsAllowed) {
+    if (!this.personalChangesAllowed()) {
       this.commit({ error: { code: 'personal-accounts-off', detail: null } });
       return;
     }

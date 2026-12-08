@@ -196,7 +196,7 @@ export interface WireAccount {
   readonly manual: WireManualDetails | null;
 }
 
-export type WireManualPolicy = 'allow' | 'deny' | 'allow_domains';
+export type WireManualPolicy = 'allow' | 'deny' | 'allow_domains' | 'view_only';
 
 export interface WireDevice {
   readonly id: string;

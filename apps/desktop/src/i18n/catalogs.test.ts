@@ -10,6 +10,8 @@ const TRANSLATED: readonly Translated[] = SUPPORTED_LOCALES.filter(
 );
 
 const NOT_YET_TRANSLATED: readonly TranslationKey[] = [
+  'app.settings.accounts.add_view_only',
+  'app.settings.accounts.view_only',
   'app.callfail.body',
   'app.callfail.dismiss',
   'app.callfail.reason.busy',

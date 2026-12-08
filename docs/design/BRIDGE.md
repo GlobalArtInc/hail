@@ -76,7 +76,7 @@ signIn: { step: "address"|"resolving"|"methods"|"challenge"|"browser"|"provision
 accounts: [{ id, kind: "provisioned"|"manual", label, address, authUser: string|null, locked: boolean,
              status: "registered"|"registering"|"failed"|"waiting_network"|"off_by_policy",
              manual: ManualDetails|null }]       // no password, ever
-manualPolicy: "allow"|"deny"|"allow_domains"
+manualPolicy: "allow"|"deny"|"allow_domains"|"view_only"   // view_only: listed and registered, no add or edit
 calls: [{ id, line, accountId, direction, peer, displayName: string|null, phase, media, remoteHold,
           muted, ending, startedAtMs, answeredAtMs: number|null,
           transfer: { kind: "none"|"blind"|"consulting"|"attended", stage: string|null, consultId: string|null },
@@ -300,7 +300,8 @@ Implementation notes (D4 bridge):
   `retryRegistration` and `setAudioInput`/`setAudioOutput`/`setAudioRinger` (`"default"` or a device id) map
   to `manual_delete`, `accounts_retry` and `audio_select` with role `capture`, `playback`, `ring`. Empty
   optional fields go out as `null`. A refusal shows as an error: `invalid_argument` as `invalid-account`,
-  `refused` of a manual request as `personal-accounts-off`, any other code as `core-failed` with the code as
+  `refused` of a manual request (also `manual_create` and `manual_update` under `view_only`) as
+  `personal-accounts-off`, any other code as `core-failed` with the code as
   detail. `AudioState` carries `available` and the choice of each role (`inputChoice`, `outputChoice`,
   `ringerChoice`: `"default"` or an id) next to the active device; `Account.manual` carries the details of a
   manual account (no password) for the edit form.

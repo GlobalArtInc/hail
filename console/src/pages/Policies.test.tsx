@@ -38,6 +38,22 @@ describe('policies', () => {
     expect(await screen.findByText('Policies saved.')).toBeInTheDocument();
   });
 
+  it('offers view-only personal accounts with its help text and saves it', async () => {
+    const { user } = renderRoute('/policies');
+    await screen.findByText('manual_accounts');
+    const control = within(row('manual_accounts')).getByRole('combobox');
+    expect(within(row('manual_accounts')).queryByText(/can't add or edit/)).not.toBeInTheDocument();
+    await user.selectOptions(control, 'Keep existing, no changes');
+    expect(
+      within(row('manual_accounts')).getByText(
+        "Existing personal accounts stay listed and keep working. People can't add or edit them, only remove them.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Policies saved.')).toBeInTheDocument();
+    expect(control).toHaveValue('view_only');
+  });
+
   it('rejects an invalid number and keeps Save disabled', async () => {
     const { user } = renderRoute('/policies');
     await screen.findByText('offline_grace_days');

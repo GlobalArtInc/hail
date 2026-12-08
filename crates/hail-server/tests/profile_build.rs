@@ -91,6 +91,7 @@ fn manual_accounts_is_data_and_defaults_to_allow() {
         (json!("deny"), ManualAccounts::Deny),
         (json!("allow"), ManualAccounts::Allow),
         (json!("allow_domains"), ManualAccounts::AllowDomains),
+        (json!("view_only"), ManualAccounts::ViewOnly),
         (json!("bogus"), ManualAccounts::Deny),
     ] {
         let built = assemble(

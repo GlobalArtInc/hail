@@ -90,7 +90,7 @@ const accountStatus = oneOf<WireAccountStatus>([
 ]);
 const transport = oneOf<WireTransport>(['auto', 'udp', 'tcp', 'tls']);
 const srtp = oneOf<WireSrtp>(['off', 'optional', 'required']);
-const manualPolicy = oneOf<WireManualPolicy>(['allow', 'deny', 'allow_domains']);
+const manualPolicy = oneOf<WireManualPolicy>(['allow', 'deny', 'allow_domains', 'view_only']);
 
 function core(value: unknown): CoreStatusPayload {
   const source = fields(value);

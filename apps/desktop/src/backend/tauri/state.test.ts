@@ -39,6 +39,29 @@ describe('settings state from the wire', () => {
     expect(hidden?.manual).toBeNull();
   });
 
+  it('tells the view only manual policy from deny', () => {
+    const message = parseStreamMessage(
+      JSON.parse(readFileSync(join(FIXTURES, 'snapshot-signed-in.json'), 'utf8')),
+    );
+    if (message?.type !== 'snapshot') {
+      throw new Error('the fixture is not a snapshot');
+    }
+    const settings = (policy: 'allow' | 'deny' | 'view_only') =>
+      applyWire(emptySnapshot(), { ...message.state, manualPolicy: policy }, 0).settings;
+    expect(settings('view_only')).toMatchObject({
+      personalAccountsAllowed: true,
+      personalAccountsViewOnly: true,
+    });
+    expect(settings('deny')).toMatchObject({
+      personalAccountsAllowed: false,
+      personalAccountsViewOnly: false,
+    });
+    expect(settings('allow')).toMatchObject({
+      personalAccountsAllowed: true,
+      personalAccountsViewOnly: false,
+    });
+  });
+
   it('keeps the chosen device of each role apart from the active one', () => {
     const { audio } = signedIn();
     expect(audio.available).toBe(true);

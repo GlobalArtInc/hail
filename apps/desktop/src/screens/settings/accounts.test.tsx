@@ -191,13 +191,54 @@ describe('the personal accounts policy', () => {
   it('hides manual accounts that look registered and disables adding when denied', () => {
     show({
       accounts: [SALES_LINE, ANA, LAB_LINE],
-      settings: { personalAccountsAllowed: false, doNotDisturb: false },
+      settings: {
+        personalAccountsAllowed: false,
+        personalAccountsViewOnly: false,
+        doNotDisturb: false,
+      },
     });
     expect(screen.queryByText('Personal')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('SIP address')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Lab line/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add personal account' })).toBeDisabled();
     expect(screen.getByText('Personal accounts are off')).toBeInTheDocument();
+  });
+
+  describe('view only', () => {
+    const VIEW_ONLY = {
+      personalAccountsAllowed: true,
+      personalAccountsViewOnly: true,
+      doNotDisturb: false,
+    };
+
+    it('lists the personal account read-only and disables adding with the reason', async () => {
+      const user = userEvent.setup();
+      show({ accounts: [SALES_LINE, ANA], settings: VIEW_ONLY });
+      await user.click(screen.getByRole('link', { name: /Personal/ }));
+      expect(screen.getByLabelText('SIP address')).toBeDisabled();
+      expect(screen.getByLabelText(/^Name/)).toBeDisabled();
+      expect(screen.getByLabelText('Password')).toBeDisabled();
+      expect(screen.getByLabelText('Transport')).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add personal account' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      expect(
+        screen.getByText("Your organisation doesn't allow adding personal accounts."),
+      ).toHaveAttribute('role', 'tooltip');
+      expect(screen.queryByText('Personal accounts are off')).not.toBeInTheDocument();
+    });
+
+    it('still removes the personal account and leaves the managed one locked', async () => {
+      const user = userEvent.setup();
+      const backend = show({ accounts: [SALES_LINE, ANA], settings: VIEW_ONLY });
+      await user.click(screen.getByRole('link', { name: /Personal/ }));
+      await user.click(screen.getAllByRole('button', { name: 'Remove account' })[0]!);
+      expect(onlyCall(backend, 'removeAccount')).toEqual(['m1']);
+      await user.click(screen.getByRole('link', { name: /Sales line/ }));
+      expect(screen.getByText('Managed by your organisation')).toBeInTheDocument();
+    });
   });
 
   it('hides a manual account the core reports as off by policy', () => {

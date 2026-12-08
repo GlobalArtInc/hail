@@ -168,7 +168,7 @@ impl Actor {
             .password
             .ok_or(ManualError::Invalid(Field::Password))?;
         self.sync_access();
-        if !self.access.permits(&validated.fields.domain) {
+        if !self.access.permits_changes(&validated.fields.domain) {
             return Err(ManualError::Forbidden);
         }
         if self.accounts.len() >= MAX_MANUAL_ACCOUNTS {
@@ -196,11 +196,14 @@ impl Actor {
     async fn update(&mut self, id: &str, input: ManualAccountInput) -> Result<(), ManualError> {
         let index = self.index_of(id)?;
         self.sync_access();
-        if !self.access.permits(&self.accounts[index].fields.domain) {
+        if !self
+            .access
+            .permits_changes(&self.accounts[index].fields.domain)
+        {
             return Err(ManualError::Forbidden);
         }
         let validated = input.validate()?;
-        if !self.access.permits(&validated.fields.domain) {
+        if !self.access.permits_changes(&validated.fields.domain) {
             return Err(ManualError::Forbidden);
         }
         let stored = Stored {

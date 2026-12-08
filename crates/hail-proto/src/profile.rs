@@ -70,6 +70,7 @@ pub enum ManualAccounts {
     Allow,
     Deny,
     AllowDomains,
+    ViewOnly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]

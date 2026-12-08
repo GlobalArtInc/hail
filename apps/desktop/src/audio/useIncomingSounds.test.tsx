@@ -65,7 +65,11 @@ describe('incoming melody', () => {
 
   it('is silent while do not disturb is on', () => {
     const { backend, tones } = windowWith([FIRST], {
-      settings: { personalAccountsAllowed: true, doNotDisturb: true },
+      settings: {
+        personalAccountsAllowed: true,
+        personalAccountsViewOnly: false,
+        doNotDisturb: true,
+      },
     });
     expect(tones.voices).toHaveLength(0);
     backend.show({ incoming: [FIRST, SECOND] });
@@ -147,7 +151,13 @@ describe('incoming melody while the core marks calls as waiting', () => {
     setSoundPreferences({ ...DEFAULT_SOUND_PREFERENCES, ringtone: false });
     expect(windowWith([WAITING]).tones.voices).toHaveLength(0);
     setSoundPreferences(DEFAULT_SOUND_PREFERENCES);
-    const dnd = { settings: { personalAccountsAllowed: true, doNotDisturb: true } };
+    const dnd = {
+      settings: {
+        personalAccountsAllowed: true,
+        personalAccountsViewOnly: false,
+        doNotDisturb: true,
+      },
+    };
     expect(windowWith([WAITING], dnd).tones.voices).toHaveLength(0);
   });
 });

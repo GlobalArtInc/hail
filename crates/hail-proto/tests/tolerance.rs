@@ -263,6 +263,16 @@ fn policy_with(changes: Value) -> Profile {
 }
 
 #[test]
+fn view_only_is_a_known_manual_accounts_value() {
+    let parsed = policy_with(json!({"manual_accounts": "view_only"}));
+    assert_eq!(
+        parsed.policy.manual_accounts,
+        Some(ManualAccounts::ViewOnly)
+    );
+    assert!(!parsed.policy.needs_update());
+}
+
+#[test]
 fn a_policy_value_of_the_wrong_shape_falls_back_only_for_its_key() {
     let parsed = policy_with(json!({
         "session_lifetime_days": {},

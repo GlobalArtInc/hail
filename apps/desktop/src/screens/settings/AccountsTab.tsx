@@ -139,7 +139,12 @@ function AccountDetail({ snapshot, selected, blockedByPolicy }: DetailProps) {
     );
   }
   return selected.manual === null ? null : (
-    <ManualAccountEditor key={accountKey(selected)} account={selected} details={selected.manual} />
+    <ManualAccountEditor
+      key={accountKey(selected)}
+      account={selected}
+      details={selected.manual}
+      viewOnly={snapshot.settings.personalAccountsViewOnly}
+    />
   );
 }
 
@@ -186,6 +191,7 @@ export function AccountsTab() {
   const [adding, setAdding] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const policyDenied = !snapshot.settings.personalAccountsAllowed;
+  const viewOnly = !policyDenied && snapshot.settings.personalAccountsViewOnly;
   const hiddenByPolicy = (account: Account) =>
     account.kind === 'personal' && (policyDenied || account.status === 'off-by-policy');
   const shown = snapshot.accounts.filter((account) => !hiddenByPolicy(account));
@@ -221,15 +227,34 @@ export function AccountsTab() {
             onSelect={select}
           />
           <div className="list-foot">
-            <IconButton
-              icon="plus"
-              size="sm"
-              label={t('app.settings.accounts.add')}
-              disabled={policyDenied}
-              onClick={() => {
-                setAdding(true);
-              }}
-            />
+            {viewOnly ? (
+              <Tooltip
+                text={t('app.settings.accounts.add_view_only')}
+                label={t('app.settings.accounts.add')}
+                disabled
+              >
+                {(describedBy) => (
+                  <IconButton
+                    icon="plus"
+                    size="sm"
+                    label={t('app.settings.accounts.add')}
+                    aria-disabled="true"
+                    aria-describedby={describedBy}
+                    disabled
+                  />
+                )}
+              </Tooltip>
+            ) : (
+              <IconButton
+                icon="plus"
+                size="sm"
+                label={t('app.settings.accounts.add')}
+                disabled={policyDenied}
+                onClick={() => {
+                  setAdding(true);
+                }}
+              />
+            )}
             <RemoveSelected account={selected} />
           </div>
         </nav>

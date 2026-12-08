@@ -65,6 +65,18 @@ describe('stream message parser', () => {
     }
   });
 
+  it('reads the view_only manual policy and refuses an unknown one', () => {
+    expect(parseStreamMessage(fixture('slice-manual-policy-view-only'))).toEqual({
+      type: 'slice',
+      rev: 20,
+      patch: { manualPolicy: 'view_only' },
+    });
+    const unknown = edited('slice-manual-policy-view-only', (slice) => {
+      slice.value = 'view-only';
+    });
+    expect(parseStreamMessage(unknown)).toBeNull();
+  });
+
   it('knows every error code of the client', () => {
     const codes = JSON.parse(
       readFileSync(join(FIXTURES, 'error-codes.json'), 'utf8'),

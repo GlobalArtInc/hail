@@ -29,6 +29,10 @@ fn allowing() -> Value {
     profile(vec![account("first", "pbx.example")])
 }
 
+fn view_only() -> Value {
+    with_policy(allowing(), json!({"manual_accounts": "view_only"}))
+}
+
 async fn change_profile(rig: &Rig, next: Value) {
     *lock(&rig.lab.server.fake.profile) = next;
     rig.lab.server.push(Push::Event(json!({
@@ -40,6 +44,93 @@ async fn change_profile(rig: &Rig, next: Value) {
 
 fn keys(id: &str) -> Vec<String> {
     vec!["first".to_owned(), format!("manual:{id}")]
+}
+
+async fn switched_to_view_only() -> (Rig, String) {
+    let rig = Rig::start(allowing(), &[("first", FIRST)]).await;
+    rig.online().await;
+    let id = rig.manual().create(input("sip.example")).await.unwrap();
+    rig.keys(&keys(&id)).await;
+    change_profile(&rig, view_only()).await;
+    rig.access("view_only", ManualAccess::ViewOnly).await;
+    rig.manual().sync_now().await.unwrap();
+    (rig, id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_only_keeps_existing_manual_accounts_listed_and_registered() {
+    let (rig, id) = switched_to_view_only().await;
+    rig.keys(&keys(&id)).await;
+    assert!(
+        !rig.lab
+            .log()
+            .iter()
+            .any(|line| line == &format!("remove manual:{id}"))
+    );
+    let snapshot = rig.manual().snapshot();
+    assert_eq!(snapshot.access, ManualAccess::ViewOnly);
+    let listed = manual_entries(&snapshot)[0];
+    assert!(listed.visible());
+    assert_eq!(listed.status, AccountStatus::Line(LineState::Active));
+    assert_eq!(listed.manual.as_ref().unwrap().domain, "sip.example");
+    assert_eq!(
+        snapshot.accounts[0].status,
+        AccountStatus::Line(LineState::Active)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_only_refuses_to_add_or_edit_a_manual_account() {
+    let (rig, id) = switched_to_view_only().await;
+    assert_eq!(
+        rig.manual().create(input("sip.example")).await,
+        Err(ManualError::Forbidden)
+    );
+    let mut renamed = input("sip.example");
+    renamed.username = "grace".to_owned();
+    assert_eq!(
+        rig.manual().update(&id, renamed).await,
+        Err(ManualError::Forbidden)
+    );
+    assert_eq!(manual_entries(&rig.manual().snapshot()).len(), 1);
+    assert_eq!(
+        lock(&rig.lab.engine.lines)[&format!("manual:{id}")]
+            .line
+            .account
+            .aor,
+        "sip:ada@sip.example"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn view_only_lets_the_user_remove_a_manual_account() {
+    let (rig, id) = switched_to_view_only().await;
+    rig.manual().delete(&id).await.unwrap();
+    rig.keys(&["first".to_owned()]).await;
+    assert!(manual_entries(&rig.manual().snapshot()).is_empty());
+    assert_eq!(
+        rig.lab
+            .store
+            .load(&SecretKey::manual_password(&id))
+            .unwrap()
+            .map(|secret| secret.expose().to_owned()),
+        None
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_under_view_only_registers_the_stored_manual_accounts() {
+    let (mut rig, id) = switched_to_view_only().await;
+    rig.lab.server.stop();
+    rig.restart().await;
+    rig.access("view_only from the cache", ManualAccess::ViewOnly)
+        .await;
+    rig.manual().sync_now().await.unwrap();
+    rig.keys(&keys(&id)).await;
+    assert_eq!(
+        rig.lab.engine.password(&format!("manual:{id}")).as_deref(),
+        Some(PASSWORD)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

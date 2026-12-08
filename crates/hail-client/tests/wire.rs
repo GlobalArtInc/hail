@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hail_client::ErrorCode;
-use hail_client::wire::{CallStatsWire, DiagnosticsWire, Message, Slice, TraceWire};
+use hail_client::wire::{
+    CallStatsWire, DiagnosticsWire, ManualPolicyWire, Message, Slice, TraceWire,
+};
 use hail_core::diagnostics::{CallStats, MediaEncryption, MediaPath, SignallingSecurity};
 use serde_json::Value;
 
@@ -136,6 +138,13 @@ fn fixtures() -> Vec<(&'static str, Value)> {
             json(Message::Slice {
                 rev: 17,
                 slice: Box::new(Slice::LastCallFailure(None)),
+            }),
+        ),
+        (
+            "slice-manual-policy-view-only.json",
+            json(Message::Slice {
+                rev: 20,
+                slice: Box::new(Slice::ManualPolicy(ManualPolicyWire::ViewOnly)),
             }),
         ),
         ("error-codes.json", serde_json::to_value(CODES).unwrap()),

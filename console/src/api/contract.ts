@@ -518,7 +518,7 @@ export type PolicyKey =
   | 'allowed_versions'
   | 'session_lifetime_days';
 
-export type ManualAccounts = 'allow' | 'deny' | 'allow_domains';
+export type ManualAccounts = 'allow' | 'deny' | 'allow_domains' | 'view_only';
 export type AutoUpdate = 'auto' | 'ask' | 'paused';
 export type Codec = 'opus' | 'g722' | 'pcmu' | 'pcma';
 

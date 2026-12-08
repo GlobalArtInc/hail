@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SIGN_IN_STEP_KEYS, SCENARIO_KEYS } from '../../screens/devtools/labels';
 import { partyFromContact } from '../party';
-import { CONTACTS, MARCUS, PRIYA, SALES_LINE_ID } from './fixtures';
+import { CONTACTS, MARCUS, PERSONAL_ID, PRIYA, SALES_LINE_ID } from './fixtures';
 import { MockBackend } from './MockBackend';
 import { SCENARIOS } from './scenarios';
 
@@ -225,6 +225,28 @@ describe('MockBackend scenarios', () => {
     const call = new MockBackend(scenario).getSnapshot().calls[0];
     expect(call?.signalling ?? null).toBe(signalling);
     expect(call?.direction ?? 'outgoing').toBe('outgoing');
+  });
+
+  it('refuses adding and editing a personal account in the view only scenario', () => {
+    const backend = new MockBackend('personal-view-only');
+    const before = backend.getSnapshot().accounts;
+    const draft = {
+      label: null,
+      displayName: null,
+      username: 'lab',
+      authUser: null,
+      domain: 'sip.example.net',
+      port: null,
+      transport: 'tls',
+      encryption: 'required',
+      password: 'pw',
+    } as const;
+    backend.actions.addPersonalAccount(draft);
+    expect(backend.getSnapshot().error?.code).toBe('personal-accounts-off');
+    backend.actions.updatePersonalAccount(PERSONAL_ID, draft);
+    expect(backend.getSnapshot().accounts).toEqual(before);
+    backend.actions.removeAccount(PERSONAL_ID);
+    expect(backend.getSnapshot().accounts.some((entry) => entry.id === PERSONAL_ID)).toBe(false);
   });
 
   it('labels every sign-in step and can jump to each', () => {
