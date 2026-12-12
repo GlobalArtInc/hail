@@ -1,0 +1,62 @@
+name: Hail
+options:
+  bundleIdPrefix: dev.globalart
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+configs:
+  Debug: debug
+  Release: release
+configFiles:
+  Debug: Config/Debug.xcconfig
+  Release: Config/Release.xcconfig
+packages:
+  HailKit:
+    path: Packages/HailKit
+targets:
+  Hail:
+    type: application
+    platform: iOS
+    sources:
+      - path: Hail
+    dependencies:
+      - package: HailKit
+        product: HailModel
+    info:
+      path: Hail/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Hail
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        NSLocalNetworkUsageDescription: Hail connects to phone systems on your local network.
+        NSMicrophoneUsageDescription: Hail uses the microphone for calls.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - audio
+          - voip
+        UILaunchScreen:
+          UIColorName: Surface
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    entitlements:
+      path: Hail/Resources/Hail.entitlements
+      properties: {}
+schemes:
+  Hail:
+    build:
+      targets:
+        Hail: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
