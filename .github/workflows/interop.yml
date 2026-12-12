@@ -1,0 +1,64 @@
+name: interop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interop-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  interop:
+    name: interop (asterisk, freeswitch, kamailio)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: Install the compose provider
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet podman-compose==1.6.0
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "PODMAN_COMPOSE_PROVIDER=$RUNNER_TEMP/tools/bin/podman-compose" >> "$GITHUB_ENV"
+      - name: Run the interop suite
+        timeout-minutes: 75
+        run: scripts/interop-tests.sh
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: interop-report
+          path: |
+            interop/.generated/report/report.json
+            interop/.generated/report/report.md
+            interop/.generated/report/records
+            interop/.generated/report/test.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload the lab logs
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: interop-lab-logs
+          path: |
+            interop/.generated/report/lab-logs
+            interop/.generated/report/artifacts
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

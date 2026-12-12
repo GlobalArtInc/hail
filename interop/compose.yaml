@@ -8,6 +8,8 @@ services:
   asterisk:
     image: docker.io/andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
     container_name: hail-interop-asterisk
+    logging:
+      driver: k8s-file
     command: ["/usr/sbin/asterisk", "-vvvdddf", "-T", "-W", "-p"]
     hostname: asterisk.lab
     networks:
@@ -34,6 +36,8 @@ services:
   freeswitch:
     image: docker.io/safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     container_name: hail-interop-freeswitch
+    logging:
+      driver: k8s-file
     hostname: freeswitch.lab
     platform: linux/amd64
     networks:
@@ -57,6 +61,8 @@ services:
   kamailio:
     image: ghcr.io/kamailio/kamailio:6.0.9-trixie@sha256:d8adf3853e23d58701a52ddc606443fb9eaf6b646143b40958a9080f8cdb39bf
     container_name: hail-interop-kamailio
+    logging:
+      driver: k8s-file
     hostname: kamailio.lab
     platform: linux/amd64
     command: ["kamailio", "-DD", "-E", "-f", "/etc/kamailio/kamailio.cfg"]

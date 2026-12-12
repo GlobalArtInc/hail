@@ -9,7 +9,9 @@ CATALOGS = {
     'console': ROOT / 'console' / 'src' / 'i18n',
     'desktop': ROOT / 'apps' / 'desktop' / 'src' / 'i18n',
     'server': ROOT / 'crates' / 'hail-server' / 'locales',
+    'ios': ROOT / 'apps' / 'ios' / 'i18n',
 }
+ENGLISH_ONLY = {'ios'}
 SOURCE_TAG = 'en'
 PLURALS = {
     'ru': {'one', 'few', 'many', 'other'},
@@ -154,7 +156,7 @@ def check_catalogue(name, directory, source, tag):
     return errors, warnings
 
 
-def check_directory(name, directory):
+def check_directory(name, directory, english_only=False):
     errors = []
     warnings = []
     try:
@@ -168,11 +170,14 @@ def check_directory(name, directory):
             errors.append(f'{name}: {tag}.json is not a known language tag')
             continue
         if tag not in shipped:
-            errors.append(f'{name}: {tag}.json is missing')
+            if not english_only:
+                errors.append(f'{name}: {tag}.json is missing')
             continue
         found, noted = check_catalogue(name, directory, source, tag)
         errors.extend(found)
         warnings.extend(noted)
+    if english_only and not shipped:
+        warnings.append(f'{name}: English only, other languages are not translated yet')
     return errors, warnings
 
 
@@ -180,7 +185,7 @@ def main():
     errors = []
     warnings = []
     for name, directory in CATALOGS.items():
-        found, noted = check_directory(name, directory)
+        found, noted = check_directory(name, directory, name in ENGLISH_ONLY)
         errors.extend(found)
         warnings.extend(noted)
     for line in warnings:
