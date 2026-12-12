@@ -54,6 +54,7 @@ Inside the compose network the names `asterisk.lab`, `freeswitch.lab`, `kamailio
 | 1003 | `test-1003` |
 | 1004 | `test-1004` |
 | 1005 | `test-1005` |
+| 1006 | none |
 
 User 1004 is the SRTP-only far end of the interop suite: Asterisk offers it `RTP/SAVP` (the endpoint has
 `media_encryption_optimistic=no`) and FreeSWITCH bridges calls to it with `rtp_secure_media=true`.
@@ -61,6 +62,7 @@ User 1005 is the far end of the hold scenario of the interop suite: its Asterisk
 `moh_passthrough=yes`, so a hold re-INVITE of the other party reaches it as `a=sendonly`. The option is
 not in the shared endpoint template, because it changes what Asterisk does on every hold and breaks the
 Asterisk transfer tests of `scripts/sip-lab-tests.sh` (verified: with it on the template, two of them fail).
+User 1006 is the SIPp peer of the end-to-end slice (T2): it never registers and has no password; its AOR holds the static contact `sip:sipp.lab:5070` (UDP), so a call to 1006 goes to the SIPp container started by the slice.
 Users 1001 to 1003 take plain RTP and optimistic SDES.
 
 Digest authentication on all three PBXs (realm `<pbx>.lab`). Asterisk and FreeSWITCH route 1000-1009
@@ -253,6 +255,70 @@ fails. `HAIL_INTEROP_WAIT_SECONDS` (default 30) is the wait of one step.
 CI: `.github/workflows/interop.yml` runs the script on `ubuntu-latest` on pushes to main, pull requests
 and by hand, shows the table in the job summary and uploads `report.json`; the lab logs are uploaded when
 the job fails.
+
+## End-to-end slice (T2)
+
+One run of the whole chain: the Hail server from `deploy/compose.yaml` in production mode, the lab Asterisk,
+`hail-cli` and a SIPp peer.
+
+```
+scripts/e2e-tests.sh        # up, run, logs, down; the lab lock is held for the whole run
+scripts/e2e-tests.sh up     # secrets, Asterisk, images, Postgres, admin init, server; waits until ready
+scripts/e2e-tests.sh run    # build hail-cli for Linux, run crates/hail-cli/tests/e2e, write the report
+scripts/e2e-tests.sh logs   # server and PBX logs into the report directory, then a secret scan
+scripts/e2e-tests.sh down   # removes what 'up' created, including the generated secrets
+```
+
+Needs Podman with a compose provider, `curl`, `openssl`, Python 3 and a Rust toolchain on the host, like the
+interop suite, and the same lab lock: it never runs together with `interop-tests.sh` or `sip-lab-tests.sh`.
+`run` works once per `up`: the first step signs the administrator in and changes the generated password, and the
+seed creates the user, so a second `run` on the same stack fails; run `up` again. `HAIL_IMAGE` names a ready server
+image; without it `up` builds `deploy/Containerfile.server` as `localhost/hail-server:e2e`. The server is published on
+`127.0.0.1:18080` (`HAIL_E2E_PORT`). `E2E_WAIT_SECONDS` (default 180) is the start-up wait and `HAIL_E2E_WAIT_SECONDS` (default 30) the wait of one test step. The report goes to `interop/.generated/e2e-report` (`E2E_REPORT_DIR`):
+`report.json`, `report.md`, `test.log`, the `hail-cli` logs, the SIPp trace in `sipp/` and `lab-logs/`.
+
+Secrets. `deploy/make-secrets.sh` writes the Postgres password, the database URL, the KEK and the administrator
+password into a mode 0700 directory of the lab state, and `up` adds the password of the seeded user and the new
+administrator password that the test sets at the forced change. In GitHub
+Actions every value is registered with `::add-mask::` before anything uses it; nothing prints them, the test reads them
+from the files, and the scan fails the run and deletes the file when a generated value appears anywhere in the report
+directory (it runs after `run` before the report is printed, and in `logs`; it also fails when the secrets directory
+is missing or a secret file is empty, so it cannot switch itself off). The lab passwords (`test-1001`) are not secrets.
+
+How it is wired. `interop/e2e/compose.yaml` adds the lab network to the `server` service, so the server container
+resolves `asterisk.lab`. The public URL is `http://127.0.0.1:8080` (production mode accepts `http` for loopback
+addresses; `HAIL_DEV_MODE` is not set), and `hail-cli` runs with `--network container:<server>`,
+`--allow-loopback-http` and `--sip-ca` (the lab CA reaches `hail-cli` through that flag; the seeded server entry has no `ca_pins`): it shares the network namespace of the server container, so `127.0.0.1:8080` is the server
+and the same container reaches Asterisk and the SIPp peer. The test on the host reaches the server through the
+published port and sends `Origin: http://127.0.0.1:8080` as the console requires. `hail-cli` uses the memory secret
+store, an empty-state data directory mounted from the host, and a tone as audio source.
+
+Steps (each one is a row in the report; a step that did not run is reported as `not run`):
+
+| Step | What has to be true |
+|---|---|
+| `seed` | the administrator signs in on the hosted console page (forced password change included, session cookie and CSRF token as the API requires) and creates through `/api/v1/admin` only: the SIP server `asterisk.lab:5061` over TLS, a user (password set, change not forced), the SIP account 1001 (password `test-1001`), its assignment to the user, the enabled password method and an organisation policy (`manual_accounts` deny, `srtp_required` false, `offline_grace_days` 7); no SQL |
+| `production_mode` | `GET /.well-known/hail`: `dev_mode` false, the issuer is the public URL, method `local` with flow `challenge` |
+| `wrong_password` | `signin_answer` with a wrong password stays on the password step (`signIn.step` `challenge`) and the error code is asserted to be `invalid_credentials`, so a rate limit or a server error does not pass; session `none`, no account, and the Asterisk log has no new REGISTER for 1001 three seconds later |
+| `sign_in` | the right password through the same step: session `signed_in`, server `devMode` false |
+| `account_received` | one provisioned account `sip:1001@asterisk.lab` with the label from the server, the user's e-mail and `manualPolicy` `deny` (the organisation policy reached the client) |
+| `registered` | status `registered`; `asterisk -rx 'pjsip show contacts'` lists `1001/sip:...;transport=TLS` and the PBX log holds the REGISTER requests and a 200 for 1001 |
+| `call` | `call_dial` to `1006`: the PBX logs the INVITE, the call is `established` in `hail-cli`, hang-up ends it with no failure, and the SIPp peer (`interop/sipp/uas.xml`) saw ACK and BYE and exited 0. Media is not asserted: the peer sends no RTP |
+| `old_token` | a second device signs in over raw HTTP (`/oauth/challenge` and `/oauth/token` with PKCE, because `hail-cli` exposes no tokens) and, as a positive control, rotates its refresh token once (200) and uses the new access token (200); after the administrator revokes it, `GET /api/v1/me/profile` with that access token is 401 and the rotated refresh token is refused with 400 `invalid_grant` |
+| `revoke` | before the revocation `hail-cli` reports the account `registered` and Asterisk holds the contact; the administrator revokes the `hail-cli` device (`POST /devices/{id}/revoke`); the contact of 1001 is gone from Asterisk within 5 seconds (polled every 100 ms, so the measured time includes the poll; the budget is asserted after the poll too), and the log must show an unregister REGISTER (`Expires: 0`), otherwise the step fails |
+| `wiped` | in `hail-cli`, `session.revoked` is true and `accounts` is empty within 5 seconds |
+| `restart` | (the memory secret store forgets tokens on every start, so this row does not prove the revocation cleared a cache; `wiped` and the PBX unregister do) `hail-cli` stopped with exit 0 and started again on the same data directory: session `none`, no accounts, sign-in step `address`; no file in the data directory holds the SIP password or the user's password; Asterisk holds no contact |
+
+Out of the slice, on purpose. The browser flow: the server refuses it for the `hail-cli` client and `hail-cli` has no
+browser, so only the challenge form is run (`docs/CLI.md`, Known limits). A persistent secret store: `hail-cli` has none
+on Linux (`ephemeral` or `memory`), so "the cached password is gone" is asserted on the state and on the data directory,
+not on a deleted keychain item. Media between `hail-cli` and the peer.
+
+Observed on 2026-12-12 (Apple silicon, Podman 6.1.4 machine, arm64 containers; two full runs of
+`scripts/e2e-tests.sh`, one with the `docker-compose` v5 provider and one with `podman-compose` 1.6.0): 11 of 11 steps
+passed in about 24 seconds of test time. The contact left Asterisk 0.3 s and 0.7 s after the revocation was answered, with
+one unregister REGISTER in the log, and `hail-cli` had dropped its accounts by the time the revocation request returned
+or 0.1 s later. The GitHub job (`.github/workflows/e2e.yml`) has not run yet.
 
 ## Known limitations of the Hail SIP engine
 

@@ -276,6 +276,8 @@ HAIL_IMAGE=localhost/hail-server:local deploy/run-smoke.sh
 
 It creates a throw-away secrets directory and a compose project of its own (`hail-smoke-<pid>`), so it does not touch a real installation, then: starts PostgreSQL, runs `admin init --password-file`, starts the server, runs `check-runtime.sh` (read-only filesystems, dropped capabilities, no secret in the environment, non-root user, no PostgreSQL port, 0400 secrets), runs `smoke.sh` (discovery answers 200 with the expected issuer, `/console/` answers 200 with the console index, `no-cache` and the content security policy, and the first script and stylesheet it references answer 200 as immutable with `text/javascript` and `text/css`, password sign-in through `/oauth/challenge` with the forced password change, code exchange at `/oauth/token`), stops both containers and checks that they exit with 0.
 
+The end-to-end job (`.github/workflows/e2e.yml`, `scripts/e2e-tests.sh`) starts this same compose file in production mode, with the secrets generated at the start of the job and masked in the log, together with the lab Asterisk, seeds it through the admin API, and signs `hail-cli` in with a password, registers it, calls a SIPp peer and revokes the device; the steps are in `interop/README.md`. It adds only `interop/e2e/compose.yaml` to the compose file (the server joins the lab network); `deploy/compose.yaml` is unchanged.
+
 Extension point: when `hail-cli` exists, point `HAIL_SMOKE_EXTRA` at an executable. After the curl sign-in `smoke.sh` runs it with the base URL and the user name as arguments and the path of a file with the current password in `HAIL_SMOKE_PASSWORD_FILE`. Its failure fails the test.
 
 ## 12. Checking SIP servers from the console
