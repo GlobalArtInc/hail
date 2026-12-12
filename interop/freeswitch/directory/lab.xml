@@ -36,6 +36,16 @@
               <variable name="effective_caller_id_number" value="1003"/>
             </variables>
           </user>
+          <user id="1004">
+            <params>
+              <param name="password" value="test-1004"/>
+            </params>
+            <variables>
+              <variable name="user_context" value="lab"/>
+              <variable name="effective_caller_id_name" value="1004"/>
+              <variable name="effective_caller_id_number" value="1004"/>
+            </variables>
+          </user>
         </users>
       </group>
     </groups>

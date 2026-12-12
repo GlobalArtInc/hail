@@ -14,11 +14,10 @@ far_end="hail-interop-baresip"
 far_end_user="1003"
 toolchain="1.99.1"
 wait_seconds="${SIP_LAB_WAIT_SECONDS:-180}"
-state_dir="${TMPDIR:-/tmp}/hail-sip-lab-$(id -u)"
-lock_dir="$state_dir/lock"
-owned_file="$state_dir/owned"
 run_container="hail-sip-lab-run-$$"
 export PODMAN_COMPOSE_WARNING_LOGS=false
+
+. "$repo/scripts/lab-lock.sh"
 
 compose() {
     podman compose -f "$interop/compose.yaml" "$@"
@@ -39,30 +38,6 @@ usage: sip-lab-tests.sh [up|run|down|clean]
 SIP_LAB_TARGET_VOLUME and SIP_LAB_REGISTRY_VOLUME name other build cache volumes,
 for example to build a modified copy of the tree without touching the shared cache.
 USAGE
-}
-
-take_lock() {
-    local holder
-    mkdir -p "$state_dir"
-    if ! mkdir "$lock_dir" 2>/dev/null; then
-        holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-        if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-            echo "lab is busy: sip-lab-tests.sh is already running as pid $holder (lock $lock_dir)" >&2
-            exit 3
-        fi
-        rm -rf "$lock_dir"
-        if ! mkdir "$lock_dir" 2>/dev/null; then
-            echo "lab is busy: another sip-lab-tests.sh took the lock $lock_dir" >&2
-            exit 3
-        fi
-    fi
-    echo "$$" >"$lock_dir/pid"
-}
-
-release_lock() {
-    if [ "$(cat "$lock_dir/pid" 2>/dev/null || true)" = "$$" ]; then
-        rm -rf "$lock_dir"
-    fi
 }
 
 remove_run_container() {
@@ -123,12 +98,6 @@ wait_far_end() {
         fi
         sleep 2
     done
-}
-
-remember() {
-    if ! grep -qx "$1" "$owned_file" 2>/dev/null; then
-        echo "$1" >>"$owned_file"
-    fi
 }
 
 cmd_up() {

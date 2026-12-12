@@ -52,6 +52,11 @@ Inside the compose network the names `asterisk.lab`, `freeswitch.lab`, `kamailio
 | 1001 | `test-1001` |
 | 1002 | `test-1002` |
 | 1003 | `test-1003` |
+| 1004 | `test-1004` |
+
+User 1004 is the SRTP-only far end of the interop suite: Asterisk offers it `RTP/SAVP` (the endpoint has
+`media_encryption_optimistic=no`) and FreeSWITCH bridges calls to it with `rtp_secure_media=true`.
+Users 1001 to 1003 take plain RTP and optimistic SDES.
 
 Digest authentication on all three PBXs (realm `<pbx>.lab`). Asterisk and FreeSWITCH route 1000-1009
 to registered users; Kamailio does `lookup("location")` for registered users and nothing else.
@@ -78,8 +83,16 @@ clients do not present certificates. Outgoing TLS verification is on where it ex
   `a=crypto` and `RTP/SAVP` offers with SDES; FreeSWITCH answers `RTP/SAVP` offers with SDES. Verified
   by a run: FreeSWITCH rejects `a=crypto` inside an `RTP/AVP` media line (answer `m=audio 0`), so clients
   must use `RTP/SAVP` for SRTP there (baresip `mediaenc=srtp-mand`; `mediaenc=srtp` works on Asterisk
-  only). Not verified: that Asterisk offers SDES optimistically on calls it originates; any SDES offer
-  made by FreeSWITCH.
+  only). Verified by the interop suite: Asterisk offers `RTP/AVP` with `a=crypto` optimistically to users
+  1001 to 1003 and `RTP/SAVP` to 1004; FreeSWITCH offers `RTP/SAVP` with SDES to 1004 and plain RTP to
+  the others; hail-cli with `srtp: optional` offers `a=crypto` inside `RTP/AVP`, which FreeSWITCH
+  rejects with 488, so the suite uses `srtp: off` for plain calls and `srtp: required` for SRTP.
+- Hold: Asterisk endpoints have `moh_passthrough=yes`, so a hold re-INVITE of one party reaches the
+  other party as `a=sendonly`; without it Asterisk plays music on hold and the far end sees nothing.
+- SIP traces for the suite: Asterisk `debug=yes` in `pjsip.conf`, FreeSWITCH `sip-trace` in the profile
+  with the console level mapped into `logfile.conf.xml`, Kamailio `xlog` of every received message. They
+  all end up in the container log. The logs hold the SDES keys of the test calls; the suite removes them
+  before it saves a log.
 - NAT-friendly settings are configured, not verified in a NAT scenario: Asterisk `rtp_symmetric`,
   `force_rport`, `rewrite_contact`, `direct_media=no`; FreeSWITCH `NDLB-force-rport` and
   `aggressive-nat-detection`; Kamailio `force_rport` and contact aliases (`add_contact_alias`,
@@ -128,8 +141,105 @@ podman compose -f interop/compose.yaml --profile baresip up -d baresip
 interop/run.sh logs baresip
 ```
 
+The interop suite does not use this container: it starts its own baresip per scenario with
+`baresip/interop.config` (received audio in `/rx`, commands on stdin, SIP trace on) and one account on one
+PBX, so the compose container must not run next to it.
+
 One-off calls from another user: mount your own `config` and `accounts` over `/etc/baresip` and run
 `baresip -e "/dial sip:1003@asterisk.lab" -t 15` in the lab network (`hail-interop_lab`).
+
+## Interop suite (T1)
+
+`hail-cli` against each PBX, with a baresip far end, one test per PBX and scenario.
+
+```
+scripts/interop-tests.sh              # up, run, logs, down; the lab lock is held for the whole run
+scripts/interop-tests.sh up           # certificates, the three PBXs, the far end image, the Linux build image
+scripts/interop-tests.sh run [filter] # build hail-cli for Linux, run the suite, write the report; filter example: asterisk::register
+scripts/interop-tests.sh logs         # PBX logs into the report directory, SDES keys removed
+scripts/interop-tests.sh down         # removes only what 'up' created
+```
+
+The lab lock is the one of `scripts/sip-lab-tests.sh` (`scripts/lab-lock.sh`), so the two scripts never
+run together. The compose `baresip` container must not run during the suite: it registers 1003 too and
+would answer for it (`run` refuses to start). The suite needs Podman, a Rust toolchain on the host (the
+test harness is `crates/hail-cli/tests/interop/`, run with `cargo test -p hail-cli --test interop --
+--ignored`) and Python 3.
+
+How it works. The harness runs on the host. For each scenario it starts `hail-cli run` in a container on
+the lab network (a Linux build from the builder container, mounted from the build cache volume) and talks
+JSON lines to it through `podman run --interactive`. The far end is a baresip container per scenario
+(`baresip/interop.config`, a SIP trace, commands on its stdin, received audio in `/rx`). Every
+`hail-cli` instance gets its own mode 700 audio directory with `source.wav` (a tone) and `--audio
+files:DIR`. The PBX log (`podman logs`) is read for the SIP messages of the scenario.
+
+| Scenario | What has to be true |
+|---|---|
+| `register` | `hail-cli` registers over TLS (account `registered`); a second instance without the lab CA does not (account `failed`) |
+| `outbound_call` | `hail-cli` calls the far end; both are established; each side's recorded audio carries the other side's tone (`hail-cli` 1000 Hz, far end 440 Hz); hang up ends the far end |
+| `inbound_call` | the far end calls `hail-cli`; answered; tones both ways; the far end hangs up and the call ends in `hail-cli` |
+| `hold_resume` | after `call_hold` the call is `held` and the far end gets a re-INVITE with `sendonly` or `inactive`; after `call_resume` the call is `live`, the far end gets `sendrecv`, and audio flows again both ways |
+| `dtmf_rfc4733` | the digits `1*5#D` sent with `call_dtmf` arrive at the far end in order; the report notes how the far end got them (RFC 4733 or SIP INFO) |
+| `dtmf_sip_info`, `dtmf_inband` | skipped on every PBX, see below |
+| `blind_transfer` | `call_transfer_blind` to a second `hail-cli` (1002): the PBX sees a REFER, 1002 receives a call and answers, the original leg of the first `hail-cli` ends, 1002 hears the far end and the far end hears 1002 (1500 Hz) |
+| `attended_transfer` | consultation call to 1002 (answered), then `call_transfer_complete`: the REFER carries `Replaces=`, the first `hail-cli` ends both calls, 1002 hears the far end, the far end hears 1002 |
+| `srtp_sdes` | account `srtp: required` calls the SRTP-only far end (user 1004, baresip `mediaenc=srtp-mand`); the call connects and carries audio; every audio SDP seen by the PBX and by the far end has `a=crypto`, with an offer and an answer on each leg |
+
+What a scenario means on Kamailio. Kamailio is a registrar and proxy and does not touch media or SDP:
+the dialog runs end to end between the two user agents, so there is one leg and the PBX trace has one
+offer and one answer. Hold, DTMF, SRTP and the transfers are therefore tested between the endpoints
+(a REFER is relayed to the far end, which makes the new call itself). On Asterisk and FreeSWITCH
+(back-to-back user agents) each call has two legs; a transfer is done by the PBX or by the far end,
+and the suite checks the result at the endpoints, not who did it.
+
+Matrix observed on 2026-12-12 (Apple silicon, arm64 containers, FreeSWITCH and Kamailio under qemu
+emulation; one full run of `scripts/interop-tests.sh`, 22 pass, 0 fail, 8 skip):
+
+| scenario | asterisk | freeswitch | kamailio |
+|---|---|---|---|
+| register | pass | pass | pass |
+| outbound_call | pass | pass | pass |
+| inbound_call | pass | pass | pass |
+| hold_resume | pass | skip | pass |
+| dtmf_rfc4733 | pass | pass (far end got SIP INFO) | pass |
+| dtmf_sip_info | skip | skip | skip |
+| dtmf_inband | skip | skip | skip |
+| blind_transfer | pass | pass | pass |
+| attended_transfer | pass | pass | skip |
+| srtp_sdes | pass | pass | pass |
+
+Findings behind the skips and notes:
+
+- Asterisk does hold, REFER and REFER with Replaces itself (back-to-back): the far end sees a re-INVITE
+  after a transfer, never a REFER. Hold reaches the far end only with `moh_passthrough=yes`.
+- FreeSWITCH keeps a hold on the holder's leg (it answers `sendonly` with `recvonly`), so `hold_resume`
+  is skipped there. FreeSWITCH also delivers the RFC 4733 digits of `hail-cli` to baresip as SIP INFO:
+  the bridged leg ends up on Opus and baresip's answer has no `telephone-event`. The DTMF record says
+  which carrier the far end saw.
+- Kamailio relays the REFER and the far end makes the new call. With `Replaces` the target `hail-cli`
+  drops the replaced call and answers the new INVITE 486 Busy Here (see `docs/ROADMAP.md`, T1-open).
+
+Not asserted: the call state of `hail-cli` has no field for the media encryption (`diagnostics.stats` is
+empty until C18), so the SRTP scenario cannot check that the state says so; DTMF from the far end to
+`hail-cli`, because `hail-cli` shows no received digits; media after a transfer is checked from the far
+end and the target only.
+
+Skipped scenarios (always reported, with the reason, never left out):
+
+- `dtmf_sip_info`: a manual account always uses the RFC 4733 mode, `manual_create` has no DTMF field, so
+  `hail-cli` cannot select SIP INFO. The engine supports it (`hail-sip` lab tests).
+- `dtmf_inband`: the engine has no in-band DTMF (profile value `inband` maps to its automatic mode).
+
+The report. `interop/.generated/report/` (`INTEROP_REPORT_DIR`): `report.json` (machine readable: counts
+and one entry per PBX and scenario with `status` pass, fail or skip, `reason`, `seconds`), `report.md`
+(the table, also appended to the GitHub job summary), `records/` (one file per test, with notes such as
+the DTMF carrier), `artifacts/` (SIP traces and logs of failed scenarios, SDES keys removed), `test.log`.
+A scenario with no record is a failure (`no result was recorded`). The exit code is 1 when any scenario
+fails. `HAIL_INTEROP_WAIT_SECONDS` (default 30) is the wait of one step.
+
+CI: `.github/workflows/interop.yml` runs the script on `ubuntu-latest` on pushes to main, pull requests
+and by hand, shows the table in the job summary and uploads `report.json`; the lab logs are uploaded when
+the job fails.
 
 ## Known limitations of the Hail SIP engine
 
@@ -201,18 +311,17 @@ the configuration directory, provide `fs_cli` for the healthcheck, and change th
 `debian:trixie-slim`, pinned by digest. These are test containers: they are not linked into Hail and
 not shipped (several are GPL).
 
-## Notes for the future interop suite
+## Notes for running the lab
 
 - Media from the host does not work yet. The published RTP ports are reachable, but the SDP carries
   container addresses. Asterisk needs `external_media_address` and `external_signaling_address` (plus
   `local_net`) on the transport and FreeSWITCH needs `ext-rtp-ip` and `ext-sip-ip` in the profile, set to
-  an address the host can reach; neither is configured.
+  an address the host can reach; neither is configured. The interop suite does not need it: `hail-cli` and
+  baresip run inside the compose network.
 - `kamailio.lab` does not resolve from the host and Kamailio advertises it in `Record-Route`; a client
   on the host would need a hosts entry. `asterisk.lab` and `freeswitch.lab` are not advertised that way.
-- Recommended: run the client under test inside the compose network (`hail-interop_lab`), like SIPp and
-  baresip, so names, ports and media addresses are the real ones.
 - FreeSWITCH start time: about 20 seconds to about 4 minutes under qemu emulation on Apple silicon;
   not measured natively.
-- Compose provider in CI: `podman compose` needs `docker-compose` or `podman-compose` installed. With
-  rootless Podman the `docker-compose` binary talks to the Podman socket through `podman compose`; not
-  verified in a CI environment. Published ports are bound to `127.0.0.1`.
+- Compose provider in CI: `podman compose` needs `docker-compose` or `podman-compose` installed. The
+  interop workflow installs `podman-compose` 1.6.0 like the deploy smoke job; `run.sh up` has been run
+  with `docker-compose` v5 only. Published ports are bound to `127.0.0.1`.
