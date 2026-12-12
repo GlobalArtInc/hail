@@ -16,6 +16,7 @@ export PODMAN_COMPOSE_WARNING_LOGS=false
 
 . "$repo/scripts/lab-lock.sh"
 owned_file="$state_dir/owned-interop"
+logs_written=0
 
 usage() {
     cat <<'USAGE'
@@ -104,9 +105,12 @@ build_cli() {
 }
 
 cmd_run() {
-    local executable status=0 summary=()
-    require_lab
-    executable="$(build_cli)"
+    local executable status=0 summary=() matrix=()
+    require_lab || return
+    executable="$(build_cli)" || return
+    if [ "$#" -eq 0 ]; then
+        matrix=(--require-matrix)
+    fi
     if [ -z "$executable" ]; then
         echo "building hail-cli produced no executable" >&2
         return 1
@@ -121,9 +125,9 @@ cmd_run() {
     export HAIL_INTEROP_CA="$interop/.generated/ca.pem"
     export HAIL_INTEROP_REPORT_DIR="$report_dir"
     export CARGO_INCREMENTAL=0
-    cargo test -p hail-cli --test interop --locked --no-run
+    cargo test -p hail-cli --test interop --locked --no-run || return
     cargo test -p hail-cli --test interop --locked -- --ignored --list "$@" \
-        | grep ': test$' >"$report_dir/expected.txt"
+        | grep ': test$' >"$report_dir/expected.txt" || true
     cargo test -p hail-cli --test interop --locked -- --ignored --test-threads=1 "$@" \
         2>&1 | tee "$report_dir/test.log" || status=$?
     sweep_suite_containers
@@ -134,12 +138,14 @@ cmd_run() {
         --records "$report_dir/records" \
         --expected "$report_dir/expected.txt" \
         --out "$report_dir" \
+        ${matrix[@]+"${matrix[@]}"} \
         ${summary[@]+"${summary[@]}"} || status=$?
     return "$status"
 }
 
 cmd_logs() {
     local pbx
+    logs_written=1
     mkdir -p "$report_dir/lab-logs"
     for pbx in "${pbxs[@]}"; do
         podman logs "hail-interop-$pbx" 2>&1 \
@@ -174,6 +180,14 @@ cmd_clean() {
 finish() {
     local status=$?
     trap - EXIT
+    if [ "$status" -ne 0 ]; then
+        if [ "$logs_written" -eq 0 ]; then
+            cmd_logs || true
+        fi
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf '\n## Interop run failed\n\ninterop-tests.sh exited with status %s. Lab logs: the interop-lab-logs artifact (when the lab got as far as starting containers).\n' "$status" >>"$GITHUB_STEP_SUMMARY" || true
+        fi
+    fi
     if ! cmd_down; then
         echo "bringing the lab down failed" >&2
         if [ "$status" -eq 0 ]; then

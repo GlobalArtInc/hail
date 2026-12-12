@@ -1,14 +1,29 @@
 #!/usr/bin/env python3
 import argparse
+import html
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+PBXS = ("asterisk", "freeswitch", "kamailio")
+SCENARIOS = (
+    "register",
+    "outbound_call",
+    "inbound_call",
+    "hold_resume",
+    "dtmf_rfc4733",
+    "dtmf_sip_info",
+    "dtmf_inband",
+    "blind_transfer",
+    "attended_transfer",
+    "srtp_sdes",
+)
 PASS = "pass"
 FAIL = "fail"
 SKIP = "skip"
 MISSING_REASON = "no result was recorded: the test did not finish or never started"
+UNLISTED_REASON = "the scenario is not in the test binary: it was removed from the suite"
 STATUS_LABEL = {PASS: "pass", FAIL: "FAIL", SKIP: "skip"}
 
 
@@ -32,11 +47,18 @@ def read_record(path):
     return record
 
 
-def collect(expected, records_dir):
+def matrix_pairs(expected):
+    matrix = [(pbx, scenario) for pbx in PBXS for scenario in SCENARIOS]
+    return matrix + [pair for pair in expected if pair not in matrix]
+
+
+def collect(pairs, listed, records_dir):
     results = []
-    for pbx, scenario in expected:
+    for pbx, scenario in pairs:
         path = records_dir / f"{pbx}-{scenario}.json"
-        if path.is_file():
+        if (pbx, scenario) not in listed:
+            record = {"status": FAIL, "reason": UNLISTED_REASON}
+        elif path.is_file():
             record = read_record(path)
         else:
             record = {"status": FAIL, "reason": MISSING_REASON}
@@ -75,7 +97,8 @@ def table(results):
 
 
 def one_line(text):
-    return " ".join(text.split()).replace("|", "\\|")
+    escaped = html.escape(" ".join(text.split()), quote=False)
+    return escaped.replace("|", "\\|")
 
 
 def markdown(results, counts):
@@ -104,13 +127,15 @@ def main(argv):
     parser.add_argument("--expected", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--require-matrix", action="store_true")
     args = parser.parse_args(argv)
 
     expected = parse_expected(args.expected.read_text(encoding="utf-8"))
-    if not expected:
+    pairs = matrix_pairs(expected) if args.require_matrix else expected
+    if not pairs:
         print("the expected test list is empty", file=sys.stderr)
         return 2
-    results = collect(expected, args.records)
+    results = collect(pairs, set(expected), args.records)
     counts = {status: sum(1 for r in results if r["status"] == status) for status in STATUS_LABEL}
     report = {
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
