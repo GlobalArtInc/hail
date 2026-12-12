@@ -50,12 +50,9 @@ impl Audio {
     }
 
     pub fn after(self, skip: usize) -> Audio {
-        if skip >= self.samples.len() {
-            return self;
-        }
         Audio {
             rate: self.rate,
-            samples: self.samples[skip..].to_vec(),
+            samples: self.samples.get(skip..).unwrap_or_default().to_vec(),
         }
     }
 
@@ -68,6 +65,10 @@ impl Audio {
             .iter()
             .filter(|sample| sample.unsigned_abs() > LOUD)
             .count()
+    }
+
+    pub fn loud_seconds(&self) -> f64 {
+        self.loud() as f64 / self.rate
     }
 
     pub fn share_of(&self, hz: f64) -> f64 {
@@ -113,5 +114,20 @@ mod tests {
         assert!(audio.share_of(1000.0) > 0.8);
         assert!(audio.share_of(440.0) < 0.1);
         assert!(audio.loud() > 100_000);
+        assert!(audio.loud_seconds() > 10.0);
+    }
+
+    #[test]
+    fn nothing_new_after_the_end_is_empty_not_everything() {
+        let dir = std::env::temp_dir().join(format!("hail-interop-after-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("tone.wav");
+        write_tone(&path, 1000.0);
+        let audio = Audio::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let length = audio.len();
+        let beyond = audio.after(length + 1);
+        assert_eq!(beyond.len(), 0);
+        assert_eq!(beyond.share_of(1000.0), 0.0);
     }
 }

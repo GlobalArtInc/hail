@@ -101,9 +101,8 @@ impl Work {
             std::env::temp_dir().join(format!("hail-interop-{}-{unique}", std::process::id()));
         std::fs::DirBuilder::new()
             .mode(0o700)
-            .recursive(true)
             .create(&path)
-            .expect("work directory");
+            .expect("work directory: it must not exist yet");
         Work { path }
     }
 
@@ -111,9 +110,8 @@ impl Work {
         let path = self.path.join(name);
         std::fs::DirBuilder::new()
             .mode(0o700)
-            .recursive(true)
             .create(&path)
-            .expect("private directory");
+            .expect("private directory: it must not exist yet");
         path
     }
 }

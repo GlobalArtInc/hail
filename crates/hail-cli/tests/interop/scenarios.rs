@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,10 @@ use crate::world::World;
 
 const FAR_USER: &str = "1003";
 const SECURE_USER: &str = "1004";
+const HOLD_USER: &str = "1005";
 const SETTLE: Duration = Duration::from_secs(2);
-const LOUD_SAMPLES: usize = 1_000;
+const LOUD_SECONDS: f64 = 0.25;
+const QUIET_SECONDS: f64 = 0.1;
 const TONE_SHARE: f64 = 0.3;
 
 fn heard(world: &World, what: &str, hz: f64, read: impl Fn() -> Option<Audio>) {
@@ -22,12 +25,12 @@ fn heard(world: &World, what: &str, hz: f64, read: impl Fn() -> Option<Audio>) {
         if let Some(audio) = read() {
             let share = audio.share_of(hz);
             last = format!(
-                "{} samples, {} loud, {:.2} of the energy at {hz} Hz",
+                "{} samples, {:.2} s loud, {:.2} of the energy at {hz} Hz",
                 audio.len(),
-                audio.loud(),
+                audio.loud_seconds(),
                 share
             );
-            if audio.loud() >= LOUD_SAMPLES && share >= TONE_SHARE {
+            if audio.loud_seconds() >= LOUD_SECONDS && share >= TONE_SHARE {
                 return;
             }
         }
@@ -48,13 +51,16 @@ fn media_both_ways(world: &World, hail: &Cli, far: &FarEnd) {
     });
 }
 
-fn grew(world: &World, what: &str, read: impl Fn() -> Option<Audio>) {
-    let before = read().map_or(0, |audio| audio.len());
-    world.eventually(&format!("{what} to grow"), || {
-        read()
-            .filter(|audio| audio.len() > before + 8_000)
-            .map(|_| ())
-    });
+fn quiet(what: &str, mark: usize, read: impl Fn() -> Option<Audio>) {
+    sleep(SETTLE);
+    let heard_since = read()
+        .unwrap_or_else(|| panic!("{what}: no audio file"))
+        .after(mark)
+        .loud_seconds();
+    assert!(
+        heard_since < QUIET_SECONDS,
+        "{what} carried {heard_since:.2} s of sound while the call was held"
+    );
 }
 
 fn answer_and_check(world: &World, hail: &mut Cli, far: &FarEnd) -> String {
@@ -88,15 +94,31 @@ fn finish(hail: Cli, far: FarEnd) {
     far.stop();
 }
 
+fn register_seen(messages: &[Message], number: &str) -> bool {
+    let wanted = format!("sip:{number}@");
+    messages.iter().any(|message| {
+        message.is_request("REGISTER")
+            && message.header("To").is_some_and(|to| to.contains(&wanted))
+    })
+}
+
 pub fn register(world: &mut World) {
     let pbx = world.pbx;
     let mut trusted = Cli::start(world, "trusted", true, HAIL_HZ);
     trusted.register(pbx, "1001", "off");
+    world.eventually("the PBX trace to hold the REGISTER of 1001", || {
+        register_seen(&world.trace.messages(), "1001").then_some(())
+    });
     let mut untrusted = Cli::start(world, "untrusted", false, HAIL_HZ);
     untrusted.create_account(pbx, "1002", "off");
     untrusted.wait_for("the registration without the lab CA to fail", |state| {
         state["accounts"][0]["status"] == "failed"
     });
+    sleep(SETTLE);
+    assert!(
+        !register_seen(&world.trace.messages(), "1002"),
+        "the PBX saw a REGISTER for 1002 from the instance that does not trust the lab CA: the TLS handshake did not abort before SIP"
+    );
     assert_eq!(untrusted.stop(), Some(0));
     assert_eq!(trusted.stop(), Some(0));
 }
@@ -139,10 +161,10 @@ fn sdp_direction_seen(messages: &[Message], wanted: &[&str]) -> bool {
 
 pub fn hold_resume(world: &mut World) {
     let pbx = world.pbx;
-    let far = FarEnd::start(world, pbx, FAR_USER, None);
+    let far = FarEnd::start(world, pbx, HOLD_USER, None);
     let mut hail = Cli::start(world, "holder", true, HAIL_HZ);
     let account = hail.register(pbx, "1001", "off");
-    let call = outbound(world, &mut hail, &far, &account, FAR_USER);
+    let call = outbound(world, &mut hail, &far, &account, HOLD_USER);
     media_both_ways(world, &hail, &far);
 
     let before_hold = far.mark();
@@ -153,6 +175,14 @@ pub fn hold_resume(world: &mut World) {
             .then_some(())
     });
 
+    let sink = hail.sink();
+    sleep(SETTLE);
+    let held_mark = sink_len(&hail);
+    quiet("the audio received by hail-cli", held_mark, || {
+        Audio::read(&sink)
+    });
+    let hail_mark = sink_len(&hail);
+    let far_mark = far.received().map_or(0, |audio| audio.len());
     let before_resume = far.mark();
     hail.must("call_resume", json!({ "callId": call }));
     hail.wait_media(&call, "live");
@@ -160,16 +190,17 @@ pub fn hold_resume(world: &mut World) {
         "the far end to see a re-INVITE that resumes the call",
         || sdp_direction_seen(&far.messages_since(before_resume), &["sendrecv"]).then_some(()),
     );
-    let sink = hail.sink();
-    grew(
+    heard(
         world,
         "the audio received by hail-cli after the resume",
-        || Audio::read(&sink),
+        FAR_HZ,
+        || Audio::read(&sink).map(|audio| audio.after(hail_mark)),
     );
-    grew(
+    heard(
         world,
         "the audio received by the far end after the resume",
-        || far.received(),
+        HAIL_HZ,
+        || far.received().map(|audio| audio.after(far_mark)),
     );
 
     hail.must("call_hangup", json!({ "callId": call }));
@@ -330,14 +361,25 @@ fn assert_all_audio_sdp_encrypted(who: &str, messages: &[Message], legs: usize) 
         plain.is_empty(),
         "{who} saw audio SDP without a=crypto: {plain:?}"
     );
-    let offers = audio.iter().filter(|m| m.method().is_some()).count();
-    let answers = audio
-        .iter()
-        .filter(|m| m.status().is_some_and(|code| code / 100 == 2))
+    let mut per_leg: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for message in &audio {
+        let id = message
+            .header("Call-ID")
+            .unwrap_or_else(|| panic!("{who} saw audio SDP without a Call-ID: {}", message.start));
+        let (offers, answers) = per_leg.entry(id).or_default();
+        if message.method().is_some() {
+            *offers += 1;
+        } else if message.status().is_some_and(|code| code / 100 == 2) {
+            *answers += 1;
+        }
+    }
+    let encrypted_legs = per_leg
+        .values()
+        .filter(|(offers, answers)| *offers >= 1 && *answers >= 1)
         .count();
     assert!(
-        offers >= legs && answers >= legs,
-        "{who} saw {offers} offers and {answers} answers with a=crypto, expected at least {legs} of each"
+        encrypted_legs >= legs,
+        "{who} saw {encrypted_legs} legs with an offer and an answer carrying a=crypto, expected {legs}: {per_leg:?}"
     );
 }
 
@@ -358,8 +400,9 @@ pub fn srtp_sdes(world: &mut World) {
             .messages()
             .iter()
             .filter(|m| m.offers_audio() && m.status().is_some_and(|code| code / 100 == 2))
-            .count();
-        (answers >= legs).then_some(())
+            .filter_map(|m| m.header("Call-ID").map(str::to_owned))
+            .collect::<BTreeSet<String>>();
+        (answers.len() >= legs).then_some(())
     });
     assert_all_audio_sdp_encrypted("the PBX", &world.trace.messages(), legs);
     assert_all_audio_sdp_encrypted("the far end", &far.messages_since(0), 1);
