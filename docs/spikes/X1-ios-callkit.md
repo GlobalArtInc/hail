@@ -2,13 +2,14 @@
 
 Status: **partial, no verdict.** Written 2026-12-06. ROADMAP X1 asks for a go / no-go backed by
 measurements on a real iPhone. None exist yet, so this document records what was built, what was
-checked on a Mac without Xcode, and exactly what a person with an iPhone has to measure.
+checked on a Mac (first without Xcode, then the iOS build with Xcode but no device), and exactly what
+a person with an iPhone has to measure.
 
 ## 1. What is in the repository
 
 | Piece | Where | What it does |
 |---|---|---|
-| iOS targets for the engine crate | `crates/hail-sip-sys/build.rs` | `aarch64-apple-ios` and `aarch64-apple-ios-sim` build libre, baresip, opus, libg722 and the vendored OpenSSL with the stage 1 module set plus `audiounit`. CMake gets `CMAKE_SYSTEM_NAME=iOS` (from the `cmake` crate), `CMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator` from the target ABI, `CMAKE_OSX_ARCHITECTURES=arm64` and `CMAKE_OSX_DEPLOYMENT_TARGET` from `IPHONEOS_DEPLOYMENT_TARGET` (rustc default when unset). Other iOS architectures fail the build. |
+| iOS targets for the engine crate | `crates/hail-sip-sys/build.rs` | `aarch64-apple-ios` and `aarch64-apple-ios-sim` build libre, baresip, opus, libg722 and the vendored OpenSSL with the stage 1 module set plus `audiounit`. CMake gets `CMAKE_SYSTEM_NAME=iOS` (from the `cmake` crate), `CMAKE_OSX_SYSROOT=iphoneos` or `iphonesimulator` from the target ABI, `CMAKE_OSX_ARCHITECTURES=arm64`, `CMAKE_MACOSX_BUNDLE=OFF` and `CMAKE_OSX_DEPLOYMENT_TARGET` from `IPHONEOS_DEPLOYMENT_TARGET` (rustc default when unset). Other iOS architectures fail the build. |
 | xcframework build | `scripts/ios-xcframework.sh` | Builds both targets with `cargo build -p hail-sip-sys --release --locked`, takes the static libraries from Cargo's build-script messages, merges them per target with `libtool`, adds the libre headers and `baresip.h`, and runs `xcodebuild -create-xcframework`. Output: `spikes/ios-callkit/Frameworks/HailBaresip.xcframework`, ignored by git. |
 | Script test | `scripts/ios-xcframework-test.sh` | Runs the script against a stub toolchain in a throwaway git repository: both slices are built; a missing SDK, a missing slice, a library that is not arm64 only, a slice with the wrong Mach-O platform and each missing required symbol fail and write nothing; an output directory git does not ignore is refused before anything is built. |
 | Call flow | `spikes/ios-callkit/CallFlow` | Pure Swift package with `CallCoordinator`: the one place that decides when the engine may dial or answer. Tested with `swift test`. |
@@ -50,13 +51,19 @@ audio.
 
 ## 2. What was checked, and on what
 
-The build host is a Mac with only the Command Line Tools (no Xcode, so no iOS SDK and no
-`xcodebuild`) and no iPhone.
+The first checks ran on a Mac with only the Command Line Tools (no Xcode, so no iOS SDK and no
+`xcodebuild`) and no iPhone. The iOS build was run on 2026-12-12 on a Mac mini (arm64, macOS 27.0)
+with Xcode 27.2 selected through `DEVELOPER_DIR` and the iPhoneOS and iPhoneSimulator 27.2 SDKs, no
+simulator runtime and no iPhone, with `IPHONEOS_DEPLOYMENT_TARGET=15.0`.
 
 | Check | Result |
 |---|---|
-| `scripts/ios-xcframework.sh` | Stops with `xcrun cannot find xcodebuild; install Xcode ...`, exit 1. **The iOS build itself has not run anywhere.** |
-| `cargo build -p hail-sip-sys --release --target aarch64-apple-ios` | Fails in `cc` at `xcrun --show-sdk-path --sdk iphoneos`, as expected without Xcode. |
+| `cargo build -p hail-sip-sys --release --locked --target aarch64-apple-ios`, empty target directory | Passes in 2 min 19 s, OpenSSL included, on a machine busy with other builds. The first run failed in baresip's CMake configuration: on iOS CMake makes every executable a `MACOSX_BUNDLE`, and baresip's `install(TARGETS baresip_exe ...)` has no `BUNDLE DESTINATION`. `build.rs` now sets `CMAKE_MACOSX_BUNDLE=OFF` for iOS; only the `baresip` library target is built, so no executable or bundle is produced either way. |
+| The same for `aarch64-apple-ios-sim` | Passes in 3 min 3 s. `openssl-src` configures OpenSSL as `iossimulator-xcrun`, which has no assembler code; the device build (`ios64-cross`) has it. |
+| opus `ERRORRuntime cpu capability detection needed for MAY_HAVE_NEON` | Not an error: opus calls `message(ERROR ...)`, which CMake prints as a plain notice, and configuration goes on. On iOS opus sets `OPUS_PRESUME_NEON`, so the library is built with `OPUS_ARM_PRESUME_NEON_INTR` and without run-time detection: `nm` shows the generic objects (`bands.c.o`, `celt_lpc.c.o`, `NSQ.c.o`, ...) calling the `*_neon` functions directly. |
+| `scripts/ios-xcframework.sh` | Exit 0 (14 s with both targets already built). Slices: `ios-arm64/libHailBaresip.a` 12 370 744 bytes, `ios-arm64-simulator/libHailBaresip.a` 11 501 952 bytes. |
+| Slice contents | `lipo -info`: arm64 only in both. `otool -l`: all 1555 members of the device slice have `LC_BUILD_VERSION` platform 2 (iOS), all 1532 members of the simulator slice platform 7 (iOS simulator), minimum OS 15.0 everywhere. `nm -gU` finds every symbol the script requires. |
+| Throwaway link of the whole archive (`-force_load`) into a C `main` that calls `baresip_init`, per slice | Links with no undefined symbols and no warnings against CoreFoundation, CoreAudio, AudioToolbox and libresolv only; the binaries carry platform IOS and IOSSIMULATOR. Nothing was run. |
 | `scripts/ios-xcframework-test.sh` | Passes. |
 | `swift test` in `spikes/ios-callkit/CallFlow` | 15 tests pass. |
 | Mac Catalyst stand-in (`-target arm64-apple-ios15.0-macabi`, macOS SDK with iOS support, where `TARGET_OS_IPHONE` is 1) | `engine.c` and baresip's `audiounit` sources compile without warnings (`-Wall -Wextra`); the three Swift modules type-check in Swift 6 mode against CallKit and AVFAudio. Nothing was linked. This only shows that the code is consistent with the APIs; it says nothing about iOS behaviour. Run by hand; no script in the repository repeats it. |
@@ -152,7 +159,8 @@ Risks found while reading the code, to watch during the measurements:
   TLS context and allocated the user agent. That time is inside the 3 s of item 1 and freezes the UI
   while it lasts. Accepted for the spike; stage 2 starts the engine off the main thread.
 - **Linking**: the package links AudioToolbox, CoreAudio, CoreFoundation and libresolv for the
-  engine; whether the iOS link needs more (for example SystemConfiguration) shows up only with Xcode.
+  engine. A throwaway link of the whole xcframework archive with exactly these succeeded for both
+  slices (section 2); the Xcode build of the package itself has not run.
 
 ## 6. Measurements (to be filled in on a device)
 

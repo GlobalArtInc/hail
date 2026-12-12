@@ -248,7 +248,8 @@ fn cmake_config(env: &Env, source: &str, out: &str) -> cmake::Config {
             .env(apple.deployment_env, &apple.deployment_target);
         if let Some(sdk) = &apple.sdk {
             cfg.define("CMAKE_OSX_SYSROOT", sdk.name)
-                .define("CMAKE_OSX_ARCHITECTURES", sdk.architecture);
+                .define("CMAKE_OSX_ARCHITECTURES", sdk.architecture)
+                .define("CMAKE_MACOSX_BUNDLE", "OFF");
         }
     }
     cfg.out_dir(env.out_dir.join(out))
