@@ -13,8 +13,20 @@ struct FixtureTests {
         } else if name == "directory-results.json" {
             let results = try JSONDecoder().decode(
                 [WireDirectoryResult].self, from: Fixtures.data(name))
-            #expect(results.count == 4)
-            #expect(results.last == .superseded)
+            let ann = WireDirectoryEntry(
+                id: "u1",
+                name: "Ann Lee",
+                extensions: ["201"],
+                email: "ann@example.org",
+                department: nil,
+                source: "https://hail.example.org")
+            #expect(
+                results == [
+                    .page(WireDirectoryPage(entries: [ann], nextCursor: "opaque-2")),
+                    .rateLimited(retryAfterSecs: 7),
+                    .unavailable(retryAfterSecs: nil),
+                    .superseded,
+                ])
             return
         } else if name == "history-page.json" {
             encoded = try JSONValue(
