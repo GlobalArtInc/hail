@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ SPEC.loader.exec_module(GEN)
 
 ENGLISH = {
     "a.plain": "Sign in",
+    "a.percent": "Battery at 50% now",
     "a.named": "Hail looked at {url} and for {srv}, 100% sure",
     "a.count": "Got {count, plural, one {# file} other {# files}} from {server}",
     "a.zero": "{count, plural, =0 {Nothing} one {# item} other {# items}}",
@@ -40,6 +43,7 @@ class GeneratorTest(unittest.TestCase):
     def test_placeholders_become_positional_and_percent_is_escaped(self):
         document = generate({"en": ENGLISH})
         self.assertEqual(value(document, "a.plain"), "Sign in")
+        self.assertEqual(value(document, "a.percent"), "Battery at 50% now")
         self.assertEqual(value(document, "a.named"), "Hail looked at %1$@ and for %2$@, 100%% sure")
 
     def test_plural_keeps_source_categories_and_folds_in_the_surrounding_text(self):
@@ -63,6 +67,7 @@ class GeneratorTest(unittest.TestCase):
             "{count, plural, =5 {# a} other {# b}}",
             "{a, plural, one {# x} other {# y}} {b, plural, one {# x} other {# y}}",
             "{count, plural, one {{count, plural, other {#}}} other {#}}",
+            "{count, plural, one {a} other {b}}",
             "{open",
             "close}",
             "{a b}",
@@ -77,6 +82,11 @@ class GeneratorTest(unittest.TestCase):
             with self.subTest(translation=translation):
                 with self.assertRaises(ValueError):
                     generate({"en": ENGLISH, "ru": translation})
+
+
+def run_main(arguments):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return GEN.main(arguments)
 
 
 class FileTest(unittest.TestCase):
@@ -95,11 +105,11 @@ class FileTest(unittest.TestCase):
             (source / "en.json").write_text(json.dumps({"a.key": "One"}), encoding="utf-8")
             output = Path(directory) / "Localizable.xcstrings"
             arguments = ["--source-dir", str(source), "--output", str(output)]
-            self.assertEqual(GEN.main(["--check", *arguments]), 1)
-            self.assertEqual(GEN.main(arguments), 0)
-            self.assertEqual(GEN.main(["--check", *arguments]), 0)
+            self.assertEqual(run_main(["--check", *arguments]), 1)
+            self.assertEqual(run_main(arguments), 0)
+            self.assertEqual(run_main(["--check", *arguments]), 0)
             (source / "en.json").write_text(json.dumps({"a.key": "Two"}), encoding="utf-8")
-            self.assertEqual(GEN.main(["--check", *arguments]), 1)
+            self.assertEqual(run_main(["--check", *arguments]), 1)
 
 
 if __name__ == "__main__":

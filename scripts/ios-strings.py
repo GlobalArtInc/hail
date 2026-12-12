@@ -103,10 +103,23 @@ def parse_tokens(text, in_plural):
     return tokens
 
 
+def references_count(tokens, block):
+    name = block[1]
+    if any(token[0] == 'var' and token[1] == name for token in tokens):
+        return True
+    for branch in block[2].values():
+        if any(token[0] == 'count' or (token[0] == 'var' and token[1] == name) for token in branch):
+            return True
+    return False
+
+
 def parse(text):
     tokens = parse_tokens(text, False)
-    if sum(1 for token in tokens if token[0] == 'plural') > 1:
+    blocks = [token for token in tokens if token[0] == 'plural']
+    if len(blocks) > 1:
         raise ValueError('more than one plural block')
+    if blocks and not references_count(tokens, blocks[0]):
+        raise ValueError('plural block does not reference the number')
     return tokens
 
 
@@ -136,11 +149,11 @@ def plural_variable(tokens):
     return None
 
 
-def render_tokens(tokens, order, count_name):
+def render_tokens(tokens, order, count_name, escape):
     parts = []
     for token in tokens:
         if token[0] == 'text':
-            parts.append(token[1].replace('%', '%%'))
+            parts.append(token[1].replace('%', '%%') if escape else token[1])
         elif token[0] == 'count':
             parts.append(f'%{order[count_name]}$lld')
         elif token[1] == count_name:
@@ -156,8 +169,9 @@ def string_unit(value):
 
 def localization(tokens, order):
     count_name = plural_variable(tokens)
+    escape = any(token[0] != 'text' for token in tokens)
     if count_name is None:
-        return string_unit(render_tokens(tokens, order, None))
+        return string_unit(render_tokens(tokens, order, None, escape))
     index = next(position for position, token in enumerate(tokens) if token[0] == 'plural')
     before, after = tokens[:index], tokens[index + 1:]
     branches = tokens[index][2]
@@ -165,7 +179,7 @@ def localization(tokens, order):
     for category in CATEGORIES:
         if category in branches:
             joined = before + branches[category] + after
-            plural[category] = string_unit(render_tokens(joined, order, count_name))
+            plural[category] = string_unit(render_tokens(joined, order, count_name, escape))
     return {'variations': {'plural': plural}}
 
 
