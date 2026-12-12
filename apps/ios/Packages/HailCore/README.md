@@ -1,0 +1,39 @@
+# HailCore
+
+Swift package that wraps the Rust core (`crates/hail-ffi`) for the iPhone app. It holds the
+`HailCoreFFI.xcframework` binary target, the generated UniFFI bindings and host tests that start the real
+core on macOS.
+
+## Build order
+
+The xcframework and `Sources/HailCoreFFI/hail_ffi.swift` are build outputs and are not in git, so the
+package does not resolve on a clean checkout. Build them first, from the repository root:
+
+```
+scripts/ios-core.sh
+(cd apps/ios/Packages/HailCore && swift test)
+(cd apps/ios/Packages/HailCore && xcodebuild build -scheme HailCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO)
+(cd apps/ios/Packages/HailCore && xcodebuild build -scheme HailCore -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO)
+```
+
+Run the script again after any change to `crates/**`: the bindings check the library's API checksums on the
+first call, and stale bindings stop the process.
+
+The Xcode scheme is `HailCore`, the package name. The library product is `HailCoreFFI`.
+
+The xcframework has three slices, all arm64: `ios-arm64`, `ios-arm64-simulator` and `macos-arm64`. An app that
+links it excludes x86_64 for the simulator.
+
+## SCDynamicStore on iOS
+
+The script fails when a linked iOS probe imports `SCDynamicStore*`. SRV lookup in `hail-core` still pulls it
+in through `hickory-resolver` until SRV on iOS moves to dnssd. Until then `HAIL_IOS_ALLOW_SCDYNAMICSTORE=1`
+turns the failure into a warning. The script warns again when the variable is set but no longer needed.
+
+## API notes
+
+- One core runs per process. A second `startCore` fails with `refused`. If a core did not stop within its
+  timeout, `shutdown` fails with `failed` and every later `startCore` in that process fails with `failed`.
+- `subscribe` replaces the previous listener. A listener hears `onClosed` once when its stream ends: after
+  `shutdown`, when it is replaced, when it falls too far behind, or when the core fails. Subscribe again to
+  get a fresh snapshot.
