@@ -93,6 +93,14 @@ class DirectoryCheckTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("pl.json", errors[0])
 
+    def test_an_english_only_catalogue_has_no_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "en.json").write_text(json.dumps(SOURCE), encoding="utf-8")
+            errors, warnings = CHECK.check_directory("test", folder, True)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 1)
+
 
 class RepositoryTest(unittest.TestCase):
     def test_the_shipped_catalogues_pass(self):
