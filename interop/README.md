@@ -53,9 +53,14 @@ Inside the compose network the names `asterisk.lab`, `freeswitch.lab`, `kamailio
 | 1002 | `test-1002` |
 | 1003 | `test-1003` |
 | 1004 | `test-1004` |
+| 1005 | `test-1005` |
 
 User 1004 is the SRTP-only far end of the interop suite: Asterisk offers it `RTP/SAVP` (the endpoint has
 `media_encryption_optimistic=no`) and FreeSWITCH bridges calls to it with `rtp_secure_media=true`.
+User 1005 is the far end of the hold scenario of the interop suite: its Asterisk endpoint has
+`moh_passthrough=yes`, so a hold re-INVITE of the other party reaches it as `a=sendonly`. The option is
+not in the shared endpoint template, because it changes what Asterisk does on every hold and breaks the
+Asterisk transfer tests of `scripts/sip-lab-tests.sh` (verified: with it on the template, two of them fail).
 Users 1001 to 1003 take plain RTP and optimistic SDES.
 
 Digest authentication on all three PBXs (realm `<pbx>.lab`). Asterisk and FreeSWITCH route 1000-1009
@@ -87,11 +92,13 @@ clients do not present certificates. Outgoing TLS verification is on where it ex
   1001 to 1003 and `RTP/SAVP` to 1004; FreeSWITCH offers `RTP/SAVP` with SDES to 1004 and plain RTP to
   the others; hail-cli with `srtp: optional` offers `a=crypto` inside `RTP/AVP`, which FreeSWITCH
   rejects with 488, so the suite uses `srtp: off` for plain calls and `srtp: required` for SRTP.
-- Hold: Asterisk endpoints have `moh_passthrough=yes`, so a hold re-INVITE of one party reaches the
-  other party as `a=sendonly`; without it Asterisk plays music on hold and the far end sees nothing.
+- Hold: the Asterisk endpoint of user 1005 has `moh_passthrough=yes`, so a hold re-INVITE of the other
+  party reaches it as `a=sendonly`; without it Asterisk plays music on hold and the far end sees nothing.
 - SIP traces for the suite: Asterisk `debug=yes` in `pjsip.conf`, FreeSWITCH `sip-trace` in the profile
   with the console level mapped into `logfile.conf.xml`, Kamailio `xlog` of every received message. They
-  all end up in the container log. The logs hold the SDES keys of the test calls; the suite removes them
+  all end up in the container log, which the compose file pins to the `k8s-file` log driver for the
+  three PBXs, so `podman logs` does not depend on the default driver of the host (journald rate limits
+  would lose trace lines). The logs hold the SDES keys of the test calls; the suite removes them
   before it saves a log.
 - NAT-friendly settings are configured, not verified in a NAT scenario: Asterisk `rtp_symmetric`,
   `force_rport`, `rewrite_contact`, `direct_media=no`; FreeSWITCH `NDLB-force-rport` and
@@ -175,15 +182,15 @@ files:DIR`. The PBX log (`podman logs`) is read for the SIP messages of the scen
 
 | Scenario | What has to be true |
 |---|---|
-| `register` | `hail-cli` registers over TLS (account `registered`); a second instance without the lab CA does not (account `failed`) |
+| `register` | `hail-cli` registers over TLS (account `registered`); a second instance without the lab CA does not (account `failed`, and the PBX trace holds no REGISTER for its user) |
 | `outbound_call` | `hail-cli` calls the far end; both are established; each side's recorded audio carries the other side's tone (`hail-cli` 1000 Hz, far end 440 Hz); hang up ends the far end |
 | `inbound_call` | the far end calls `hail-cli`; answered; tones both ways; the far end hangs up and the call ends in `hail-cli` |
-| `hold_resume` | after `call_hold` the call is `held` and the far end gets a re-INVITE with `sendonly` or `inactive`; after `call_resume` the call is `live`, the far end gets `sendrecv`, and audio flows again both ways |
+| `hold_resume` | after `call_hold` the call is `held` and the far end gets a re-INVITE with `sendonly` or `inactive`; after `call_resume` the call is `live`, the far end gets `sendrecv`; `hail-cli` hears nothing while the call is held; after the resume the audio received after that moment carries the far end's tone at `hail-cli` and `hail-cli`'s tone at the far end (user 1005 is the far end) |
 | `dtmf_rfc4733` | the digits `1*5#D` sent with `call_dtmf` arrive at the far end in order; the report notes how the far end got them (RFC 4733 or SIP INFO) |
 | `dtmf_sip_info`, `dtmf_inband` | skipped on every PBX, see below |
 | `blind_transfer` | `call_transfer_blind` to a second `hail-cli` (1002): the PBX sees a REFER, 1002 receives a call and answers, the original leg of the first `hail-cli` ends, 1002 hears the far end and the far end hears 1002 (1500 Hz) |
 | `attended_transfer` | consultation call to 1002 (answered), then `call_transfer_complete`: the REFER carries `Replaces=`, the first `hail-cli` ends both calls, 1002 hears the far end, the far end hears 1002 |
-| `srtp_sdes` | account `srtp: required` calls the SRTP-only far end (user 1004, baresip `mediaenc=srtp-mand`); the call connects and carries audio; every audio SDP seen by the PBX and by the far end has `a=crypto`, with an offer and an answer on each leg |
+| `srtp_sdes` | account `srtp: required` calls the SRTP-only far end (user 1004, baresip `mediaenc=srtp-mand`); the call connects and carries audio; every audio SDP seen by the PBX and by the far end has `a=crypto`, with an offer and an answer on each leg (legs are told apart by Call-ID: two on Asterisk and FreeSWITCH, one on Kamailio) |
 
 What a scenario means on Kamailio. Kamailio is a registrar and proxy and does not touch media or SDP:
 the dialog runs end to end between the two user agents, so there is one leg and the PBX trace has one
@@ -193,7 +200,8 @@ offer and one answer. Hold, DTMF, SRTP and the transfers are therefore tested be
 and the suite checks the result at the endpoints, not who did it.
 
 Matrix observed on 2026-12-12 (Apple silicon, arm64 containers, FreeSWITCH and Kamailio under qemu
-emulation; one full run of `scripts/interop-tests.sh`, 22 pass, 0 fail, 8 skip):
+emulation; the last of two full runs of `scripts/interop-tests.sh`, the first with the FreeSWITCH
+`proxy-hold` experiment below; 22 pass, 0 fail, 8 skip):
 
 | scenario | asterisk | freeswitch | kamailio |
 |---|---|---|---|
@@ -211,9 +219,14 @@ emulation; one full run of `scripts/interop-tests.sh`, 22 pass, 0 fail, 8 skip):
 Findings behind the skips and notes:
 
 - Asterisk does hold, REFER and REFER with Replaces itself (back-to-back): the far end sees a re-INVITE
-  after a transfer, never a REFER. Hold reaches the far end only with `moh_passthrough=yes`.
-- FreeSWITCH keeps a hold on the holder's leg (it answers `sendonly` with `recvonly`), so `hold_resume`
-  is skipped there. FreeSWITCH also delivers the RFC 4733 digits of `hail-cli` to baresip as SIP INFO:
+  after a transfer, never a REFER. Hold reaches the far end only with `moh_passthrough=yes` on the far end's endpoint (1005).
+- FreeSWITCH keeps a hold on the holder's leg by default (it answers `sendonly` with `recvonly`) and sends
+  nothing to the far end, so `hold_resume` fails there (observed). With `proxy-hold=true` in the profile
+  the hold re-INVITE reaches the far end and `hold_resume` passes, but then the attended transfer
+  fails: the far end stays held and the transfer target hears nothing (observed on 2026-12-12, and
+  `proxy-hold=false` passes it again). One profile cannot do both, so `hold_resume` is skipped on
+  FreeSWITCH; a second profile with `proxy-hold` on its own port would remove the skip (question for the
+  coordinator). FreeSWITCH also delivers the RFC 4733 digits of `hail-cli` to baresip as SIP INFO:
   the bridged leg ends up on Opus and baresip's answer has no `telephone-event`. The DTMF record says
   which carrier the far end saw.
 - Kamailio relays the REFER and the far end makes the new call. With `Replaces` the target `hail-cli`
