@@ -11,6 +11,7 @@
       </domains>
       <settings>
         <param name="user-agent-string" value="Hail-Interop-FreeSWITCH"/>
+        <param name="sip-trace" value="yes"/>
         <param name="context" value="lab"/>
         <param name="dialplan" value="XML"/>
         <param name="sip-ip" value="$${local_ip_v4}"/>
