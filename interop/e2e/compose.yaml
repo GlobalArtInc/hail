@@ -1,0 +1,11 @@
+services:
+  server:
+    networks:
+      - backend
+      - edge
+      - lab
+
+networks:
+  lab:
+    name: hail-interop_lab
+    external: true

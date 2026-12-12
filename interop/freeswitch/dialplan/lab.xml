@@ -1,5 +1,13 @@
 <include>
   <context name="lab">
+    <extension name="secure-user">
+      <condition field="destination_number" expression="^(1004)$">
+        <action application="set" data="hangup_after_bridge=true"/>
+        <action application="set" data="continue_on_fail=false"/>
+        <action application="set" data="call_timeout=30"/>
+        <action application="bridge" data="{rtp_secure_media=true}user/$1@freeswitch.lab"/>
+      </condition>
+    </extension>
     <extension name="local-users">
       <condition field="destination_number" expression="^(100[0-9])$">
         <action application="set" data="hangup_after_bridge=true"/>
