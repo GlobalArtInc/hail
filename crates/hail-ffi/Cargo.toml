@@ -1,0 +1,26 @@
+[package]
+name = "hail-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["lib"]
+
+[dependencies]
+hail-client = { path = "../hail-client" }
+hail-core = { path = "../hail-core" }
+hail-proto = { path = "../hail-proto" }
+hail-sip = { path = "../hail-sip" }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+url = "2"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

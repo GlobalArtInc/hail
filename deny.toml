@@ -20,6 +20,9 @@ allow = [
     "Unlicense",
     "0BSD",
 ]
+exceptions = [
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+]
 
 [bans]
 multiple-versions = "warn"
