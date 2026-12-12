@@ -4,9 +4,11 @@ use std::path::Path;
 use hail_sip_sys::ffi;
 
 use crate::config::{AudioConfig, audio_path};
-use crate::error::{EngineError, Limit};
+use crate::error::EngineError;
+#[cfg(not(target_os = "ios"))]
+use crate::error::Limit;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const DEFAULT_DEVICE: &CStr = c"default";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -93,13 +95,31 @@ fn platform() -> Result<PreparedAudio, EngineError> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+fn platform() -> Result<PreparedAudio, EngineError> {
+    Ok(PreparedAudio {
+        files: false,
+        module: c"audiounit".to_owned(),
+        capture_default: DEFAULT_DEVICE.to_owned(),
+        playback_default: DEFAULT_DEVICE.to_owned(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn platform() -> Result<PreparedAudio, EngineError> {
     Err(EngineError::Unsupported(
         "no platform audio driver is built for this OS; use file audio",
     ))
 }
 
+#[cfg(target_os = "ios")]
+fn platform_name(_name: &str) -> Result<CString, EngineError> {
+    Err(EngineError::Unsupported(
+        "only the default audio device is available on iOS",
+    ))
+}
+
+#[cfg(not(target_os = "ios"))]
 fn platform_name(name: &str) -> Result<CString, EngineError> {
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err(EngineError::InvalidArgument(

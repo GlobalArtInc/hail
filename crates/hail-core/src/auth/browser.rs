@@ -20,9 +20,9 @@ const ENDPOINT: &str = "authorize";
 
 #[cfg(target_os = "macos")]
 const OPENER: Option<&str> = Some("/usr/bin/open");
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 const OPENER: Option<&str> = Some("xdg-open");
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "ios"))]
 const OPENER: Option<&str> = None;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

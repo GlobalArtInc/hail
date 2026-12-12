@@ -440,7 +440,15 @@ fn platform_audio() -> Result<(String, String), EngineError> {
     ))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+fn platform_audio() -> Result<(String, String), EngineError> {
+    Ok((
+        "audiounit,default".to_owned(),
+        "audiounit,default".to_owned(),
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn platform_audio() -> Result<(String, String), EngineError> {
     Err(EngineError::Unsupported(
         "no platform audio driver is built for this OS; use file audio",
