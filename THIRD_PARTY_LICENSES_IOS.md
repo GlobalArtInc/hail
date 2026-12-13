@@ -9,7 +9,7 @@ run only while building, are included.
 The native components are those of `third_party/sources.tsv`, with their licence files, and the
 linked files of `third_party/embedded.tsv` that carry a notice of their own.
 
-Contents: 176 Rust crates, 6 native entries, 138 distinct licence texts.
+Contents: 174 Rust crates, 6 native entries, 137 distinct licence texts.
 A package that ships several licence files appears under each of them.
 
 ## Licence text 1
@@ -4123,11 +4123,9 @@ Packages:
 - crate lazy_static 1.5.1; authors: Marvin Löbel
 - crate log 0.4.35; authors: The Rust Project Developers
 - crate once_cell 1.21.4; authors: Aleksey Kladov
-- crate openssl-probe 0.2.2; authors: Alex Crichton
 - crate percent-encoding 2.3.2; authors: The rust-url developers
 - crate rustix 1.1.6; authors: Dan Gohman, Jakub Konka
 - crate rustls 0.23.47
-- crate rustls-native-certs 0.8.5
 - crate security-framework 3.7.0; authors: Steven Fackler, Kornel
 - crate security-framework-sys 2.17.0; authors: Steven Fackler, Kornel
 - crate sfv 0.16.1; authors: Tania Batieva
@@ -5825,7 +5823,6 @@ Declared as: MIT, MIT OR Apache-2.0
 Packages:
 
 - crate cfg-if 1.0.5; authors: Alex Crichton
-- crate openssl-probe 0.2.2; authors: Alex Crichton
 - crate openssl-sys 0.9.118; authors: Alex Crichton, Steven Fackler
 - crate socket2 0.6.5; authors: Alex Crichton, Thomas de Zeeuw
 
@@ -6311,7 +6308,6 @@ Packages:
 
 - crate hyper-rustls 0.27.10
 - crate rustls 0.23.47
-- crate rustls-native-certs 0.8.5
 
 ~~~~ text
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -8366,7 +8362,6 @@ Packages:
 
 - crate hyper-rustls 0.27.10
 - crate rustls 0.23.47
-- crate rustls-native-certs 0.8.5
 
 ~~~~ text
 ISC License (ISC)
@@ -9107,26 +9102,6 @@ SOFTWARE.
 
 ## Licence text 124
 
-Declared as: Apache-2.0 OR ISC OR MIT
-
-Packages:
-
-- crate rustls-native-certs 0.8.5
-
-~~~~ text
-Rustls is distributed under the following three licenses:
-
-- Apache License version 2.0.
-- MIT license.
-- ISC license.
-
-These are included as LICENSE-APACHE, LICENSE-MIT and LICENSE-ISC
-respectively.  You may use this software under the terms of any
-of these licenses, at your option.
-~~~~
-
-## Licence text 125
-
 Declared as: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 
 Packages:
@@ -9165,7 +9140,7 @@ is licensed under:
 at your option.
 ~~~~
 
-## Licence text 126
+## Licence text 125
 
 Declared as: MIT OR Apache-2.0
 
@@ -9197,7 +9172,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 127
+## Licence text 126
 
 Declared as: MIT OR Apache-2.0
 
@@ -9229,7 +9204,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 128
+## Licence text 127
 
 Declared as: Unlicense OR MIT
 
@@ -9261,7 +9236,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 129
+## Licence text 128
 
 Declared as: MIT
 
@@ -9293,7 +9268,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 130
+## Licence text 129
 
 Declared as: MIT OR Apache-2.0
 
@@ -9325,7 +9300,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 131
+## Licence text 130
 
 Declared as: MIT
 
@@ -9358,7 +9333,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## Licence text 132
+## Licence text 131
 
 Declared as: MIT OR Apache-2.0
 
@@ -9390,7 +9365,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 133
+## Licence text 132
 
 Declared as: MIT OR Apache-2.0
 
@@ -9424,7 +9399,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## Licence text 134
+## Licence text 133
 
 Declared as: Unlicense OR MIT
 
@@ -9459,7 +9434,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ~~~~
 
-## Licence text 135
+## Licence text 134
 
 Declared as: Unlicense OR MIT
 
@@ -9473,7 +9448,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ~~~~
 
-## Licence text 136
+## Licence text 135
 
 Declared as: MIT OR Apache-2.0
 
@@ -9510,7 +9485,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## Licence text 137
+## Licence text 136
 
 Declared as: (MIT OR Apache-2.0) AND Unicode-3.0
 
@@ -9560,7 +9535,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ~~~~
 
-## Licence text 138
+## Licence text 137
 
 Declared as: Unicode-3.0
 

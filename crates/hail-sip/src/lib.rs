@@ -1,5 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod apple_trust;
 mod audio;
 mod config;
 mod engine;

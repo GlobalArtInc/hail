@@ -340,6 +340,14 @@ contract is in `docs/design/BRIDGE.md`.
 - **Signalling and media.** TLS for SIP by default with certificate verification. SDES-SRTP keys are
   only offered over TLS; SDES over UDP/TCP is refused unless policy explicitly allows it (and the UI
   then shows the call as unencrypted). DTLS-SRTP preferred when the far end supports it (stage 3).
+- **SIP TLS trust.** With `TlsTrust::SystemRoots` the desktop engine loads the OS roots
+  (`rustls-native-certs`) into libre's OpenSSL store. On iOS the engine instead sets a certificate
+  verification callback on libre's SIP TLS context: it builds a `SecTrust` from the chain the server sent,
+  with the SSL policy for the name libre verifies (the host or IP address given to `tls_set_verify_server`),
+  and accepts only when `SecTrustEvaluateWithError` succeeds, so roots installed by a profile or MDM and
+  Apple's distrust decisions apply. A missing name, an unreadable chain or any Security framework error
+  refuses the handshake. CA files and `AllowInsecureTls` work as on desktop. The evaluation runs
+  synchronously on the engine thread and may use the network, for example to fetch a missing intermediate.
 - **Untrusted input.** SIP messages, SDP, discovery documents, profiles, URI-handler arguments and
   push payloads are untrusted. Rust parsers are fuzzed with `cargo fuzz`; the libre SIP/SDP parsers get
   a libFuzzer harness in CI (ROADMAP T4). URI-handler invocations never dial silently; they pre-fill
