@@ -8,6 +8,7 @@ enum BrowserFinish: Sendable {
 
     case callback(String)
     case cancelled
+    case failed
 }
 
 protocol SignInBrowser: BrowserLauncher, Sendable {
@@ -218,6 +219,8 @@ actor CoreSession {
                 try await core.browserCallback(url: url)
             case .cancelled:
                 _ = try await core.execute(request: RustBackend.encode(.signinCancel))
+            case .failed:
+                try await core.browserFailed()
             }
         } catch {
             Self.logger.error(

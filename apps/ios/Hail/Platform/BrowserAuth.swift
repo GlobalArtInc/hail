@@ -28,12 +28,21 @@ final class BrowserAuth: SignInBrowser, Sendable {
         let sheet = self.sheet
         if Thread.isMainThread {
             return MainActor.assumeIsolated {
-                sheet.present(target, callbackScheme: callbackScheme, report: report)
+                sheet.present(target, address: url, callbackScheme: callbackScheme, report: report)
             }
         }
         return DispatchQueue.main.sync {
             MainActor.assumeIsolated {
-                sheet.present(target, callbackScheme: callbackScheme, report: report)
+                sheet.present(target, address: url, callbackScheme: callbackScheme, report: report)
+            }
+        }
+    }
+
+    func close(url: String) {
+        let sheet = self.sheet
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                sheet.close(url)
             }
         }
     }
@@ -62,17 +71,16 @@ final class BrowserSheet {
     private var attempt: UInt64 = 0
     private var running: ASWebAuthenticationSession?
     private var presenter: BrowserPresenter?
+    private var address: String?
 
     nonisolated init() {}
 
     func present(
-        _ target: URL, callbackScheme: String,
+        _ target: URL, address: String, callbackScheme: String,
         report: @escaping @Sendable (BrowserFinish) -> Void
     ) -> Bool {
-        if let stale = running {
+        if let stale = clear() {
             Self.logger.error("a sign-in sheet was still open; it is closed")
-            running = nil
-            presenter = nil
             stale.cancel()
         }
         guard let anchor = BrowserPresenter.foregroundWindow() else {
@@ -94,13 +102,30 @@ final class BrowserSheet {
         session.prefersEphemeralWebBrowserSession = true
         running = session
         self.presenter = presenter
+        self.address = address
         guard session.start() else {
             Self.logger.error("the sign-in sheet did not start")
-            running = nil
-            self.presenter = nil
+            clear()
             return false
         }
         return true
+    }
+
+    func close(_ address: String) {
+        guard self.address == address, let session = clear() else {
+            return
+        }
+        Self.logger.info("the core stopped waiting for the sign-in sheet; it is closed")
+        session.cancel()
+    }
+
+    @discardableResult
+    private func clear() -> ASWebAuthenticationSession? {
+        let session = running
+        running = nil
+        presenter = nil
+        address = nil
+        return session
     }
 
     private nonisolated static func completion(url: URL?, error: (any Error)?) -> Completion {
@@ -120,11 +145,9 @@ final class BrowserSheet {
         _ number: UInt64, _ completion: Completion,
         report: @Sendable (BrowserFinish) -> Void
     ) {
-        guard number == attempt, running != nil else {
+        guard number == attempt, clear() != nil else {
             return
         }
-        running = nil
-        presenter = nil
         switch completion {
         case .callback(let url):
             report(.callback(url))
@@ -133,7 +156,7 @@ final class BrowserSheet {
         case .failed(let domain, let code):
             Self.logger.error(
                 "the sign-in sheet failed: \(domain, privacy: .public) \(code, privacy: .public)")
-            report(.cancelled)
+            report(.failed)
         }
     }
 }
@@ -147,9 +170,10 @@ final class BrowserPresenter: NSObject, ASWebAuthenticationPresentationContextPr
     }
 
     static func foregroundWindow() -> UIWindow? {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene =
+            scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first { $0.activationState == .foregroundInactive }
         return scene?.keyWindow
     }
 
