@@ -2,7 +2,10 @@ import Foundation
 import HailCoreFFI
 import Testing
 
-func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T?) async -> T? {
+func within<T: Sendable>(
+    _ seconds: Double,
+    _ work: @escaping @Sendable () async -> T?
+) async -> T? {
     await withTaskGroup(of: T?.self) { group in
         group.addTask { await work() }
         group.addTask {
