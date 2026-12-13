@@ -55,7 +55,9 @@ struct RootView: View {
                 MainTabView(
                     state: state, callActions: model.callActions, initialTab: model.initialTab,
                     opensSettings: model.opensSettings,
-                    signOut: model.signOut)
+                    signOut: model.signOut
+                )
+                .callPresentation(state: state, model: model)
             }
         }
     }

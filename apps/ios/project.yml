@@ -78,6 +78,8 @@ targets:
       - path: Hail/Platform/RustBackend.swift
       - path: Hail/Platform/CoreEnvironment.swift
       - path: Hail/Platform/CoreLog.swift
+      - path: Hail/Calls/CallFormat.swift
+      - path: Hail/Calls/CallModel.swift
     dependencies:
       - package: HailKit
         product: HailModel

@@ -21,6 +21,19 @@
         case mainConnecting = "main-connecting"
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
+        case callOutgoing = "call-outgoing"
+        case callActive = "call-active"
+        case callControls = "call-controls"
+        case callHold = "call-hold"
+        case callTwo = "call-two"
+        case callIncoming = "call-incoming"
+        case callWaiting = "call-waiting"
+        case callUnencrypted = "call-unencrypted"
+        case callDiagnostics = "call-diagnostics"
+        case callConsult = "call-consult"
+        case callBlind = "call-blind"
+        case callEnded = "call-ended"
+        case callFailed = "call-failed"
 
         var startFailure: CoreFailure? {
             self == .coreUnavailable ? .code(.unavailable) : nil
@@ -99,6 +112,10 @@
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []
+            case .callOutgoing, .callActive, .callControls, .callHold, .callTwo, .callIncoming,
+                .callWaiting, .callUnencrypted, .callDiagnostics, .callConsult, .callBlind,
+                .callEnded, .callFailed:
+                state = CallMocks.state(for: self)
             }
             return state
         }

@@ -3,10 +3,10 @@
     import HailModel
 
     actor ScenarioBackend: CoreBackend {
-        private var state: WireState
+        var state: WireState
         private var rev: UInt64 = 0
         private var live: AsyncStream<String>.Continuation?
-        private var pending: Task<Void, Never>?
+        var pending: Task<Void, Never>?
         private let startFailure: CoreFailure?
         private var provisionsOnSubscribe: Bool
 
@@ -65,7 +65,7 @@
             case .sessionSignOut:
                 try signOut()
             default:
-                break
+                return try executeCall(request)
             }
             return .null
         }
@@ -84,13 +84,13 @@
             }
         }
 
-        private func publish(_ slice: WireSlice) throws(CoreFailure) {
+        func publish(_ slice: WireSlice) throws(CoreFailure) {
             slice.apply(to: &state)
             rev += 1
             try send(.slice(rev: rev, slice: slice))
         }
 
-        private func schedule(
+        func schedule(
             after seconds: Double,
             _ step: @escaping @Sendable (isolated ScenarioBackend) async -> Void
         ) {

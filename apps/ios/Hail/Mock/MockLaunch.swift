@@ -21,8 +21,12 @@
             let backend = ScenarioBackend(
                 initial: scenario.initialState, startFailure: scenario.startFailure,
                 provisions: scenario == .setupLive)
+            if scenario.hasCallScript {
+                Task { await backend.runCallScript(scenario) }
+            }
             let model = AppModel(
-                backend: backend, audioRoutes: MockAudioRoutes(), diagnostics: MockDiagnostics()
+                backend: backend, audioRoutes: CallMocks.routes(for: scenario) ?? MockAudioRoutes(),
+                diagnostics: MockDiagnostics()
             ) { MockCallActions(store: $0) }
             if let name = value(of: tabFlag, in: arguments) {
                 if name == "settings" {
