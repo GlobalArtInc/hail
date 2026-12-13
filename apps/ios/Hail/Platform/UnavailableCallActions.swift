@@ -2,6 +2,8 @@ import HailModel
 
 @MainActor
 final class UnavailableCallActions: CallActions {
+    let settingUpCall = false
+
     func dial(accountId: String, target: String) async throws(CoreFailure) {
         throw CoreFailure.code(.unavailable)
     }

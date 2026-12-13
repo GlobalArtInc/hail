@@ -28,6 +28,12 @@ public enum CallEndReason: Equatable, Sendable {
     case unanswered
 }
 
+public enum StartOutcome: Equatable, Sendable {
+    case placed
+    case failed(CallFlowFailure)
+    case ended
+}
+
 public enum CallFlowFailure: Equatable, Sendable {
     case unknownCall(UUID)
     case notAllowed(UUID)

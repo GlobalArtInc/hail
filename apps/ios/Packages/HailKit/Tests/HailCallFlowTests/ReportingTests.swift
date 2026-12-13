@@ -77,6 +77,48 @@ struct ReportingTests {
         #expect(recorder.events.last == .connected(consult))
     }
 
+    @Test func callOfAnAcceptedTransferRequestIsStartedInCallKitWithoutADial() throws {
+        _ = try establishedOutgoing()
+        coordinator.stateChanged(snapshot([askedToTransfer()]))
+        recorder.clear()
+        coordinator.stateChanged(
+            snapshot([
+                wireCall("c1", .outgoing, .established, media: .held),
+                wireCall("c2", .outgoing, .calling, peer: "sip:300@lab"),
+            ]))
+        guard case .requestOutgoing(let transferred, let identity) = recorder.events.last else {
+            throw MissingEvent()
+        }
+        #expect(identity.handle == "300")
+        let start = CallAction(call: transferred, kind: .start(accountId: "", target: "300"))
+        coordinator.perform(start)
+        #expect(recorder.commands.isEmpty)
+        #expect(recorder.events.contains(.fulfilled(start.id)))
+        #expect(coordinator.call(forCallId: "c2") == transferred)
+    }
+
+    @Test func otherOutgoingCallsAreNotTakenForTransferredCalls() throws {
+        _ = try establishedOutgoing()
+        coordinator.stateChanged(snapshot([askedToTransfer()]))
+        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
+        coordinator.perform(CallAction(call: UUID(), kind: .start(accountId: "a1", target: "201")))
+        let dialling = snapshot([
+            wireCall("c1", .outgoing, .established), wireCall("c2", .outgoing, .calling),
+        ])
+        coordinator.stateChanged(dialling)
+        let id = try #require(recorder.id(of: dial("201")))
+        coordinator.commandCompleted(id, outcome: .failed(.code(.refused)))
+        coordinator.stateChanged(dialling)
+        #expect(!recorder.events.contains { if case .requestOutgoing = $0 { true } else { false } })
+        #expect(coordinator.callCount == 1)
+    }
+
+    private func askedToTransfer() -> WireCall {
+        var call = wireCall("c1", .outgoing, .established)
+        call.transferRequest = WireTransferRequest(id: "t1", target: "sip:300@lab")
+        return call
+    }
+
     @Test func startForAConsultationThatAlreadyEndedDialsNothing() throws {
         _ = try establishedOutgoing()
         coordinator.stateChanged(
@@ -107,6 +149,7 @@ struct ReportingTests {
         let third = CallAction(call: UUID(), kind: .start(accountId: "a1", target: "201"))
         coordinator.perform(third)
         #expect(recorder.events.last == .failed(third.id))
+        #expect(coordinator.takeStartOutcomes()[third.call] == .failed(.tooManyCalls))
         #expect(coordinator.call(forCallId: "c3") == nil)
         coordinator.stateChanged(snapshot(Array(calls.dropFirst())))
         #expect(coordinator.call(forCallId: "c3") != nil)

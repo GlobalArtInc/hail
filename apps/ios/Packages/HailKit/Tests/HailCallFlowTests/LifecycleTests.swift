@@ -66,6 +66,29 @@ struct LifecycleTests {
         #expect(!recorder.events.contains(.failed(start.id)))
         #expect(coordinator.callId(for: start.call) == nil)
         #expect(coordinator.callCount == 0)
+        #expect(
+            coordinator.takeStartOutcomes()
+                == [
+                    start.call: .failed(.commandFailed(command: "call_dial", failure: .streamEnded))
+                ])
+    }
+
+    @Test func aStartSettlesOnceWhenTheCoreNamesTheCallOrItEnds() throws {
+        let placed = CallAction(call: UUID(), kind: .start(accountId: "a1", target: "200"))
+        let ended = CallAction(call: UUID(), kind: .start(accountId: "a1", target: "201"))
+        coordinator.perform(placed)
+        coordinator.perform(ended)
+        #expect(coordinator.takeStartOutcomes().isEmpty)
+        coordinator.perform(CallAction(call: ended.call, kind: .end))
+        coordinator.audioSessionActivated()
+        #expect(coordinator.takeStartOutcomes() == [ended.call: .ended])
+        let id = try #require(recorder.id(of: dial()))
+        coordinator.commandCompleted(id, outcome: .succeeded(dialled))
+        #expect(coordinator.takeStartOutcomes() == [placed.call: .placed])
+        coordinator.stateChanged(snapshot([]))
+        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .calling)]))
+        coordinator.stateChanged(snapshot([]))
+        #expect(coordinator.takeStartOutcomes().isEmpty)
     }
 
     @Test func actionsOnUnknownCallsFail() {
