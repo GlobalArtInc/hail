@@ -65,6 +65,10 @@ impl SipPort for FakePort {
         Box::pin(async { Ok(()) })
     }
 
+    fn audio_session(&self, _: bool) -> PortFuture<'static, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(async {})
     }

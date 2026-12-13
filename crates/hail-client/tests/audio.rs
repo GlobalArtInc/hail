@@ -7,7 +7,7 @@ use hail_client::wire::{AudioWire, Mirror};
 use hail_client::{Client, ErrorCode, Subscription};
 use hail_core::auth::MemorySecretStore;
 use hail_core::secrets::Backend;
-use hail_sip::{AudioDevice, AudioRole};
+use hail_sip::{AudioDevice, AudioRole, EngineError};
 use serde_json::{Value, json};
 
 use support::{QUIET, Rig, TempDir, WAIT, request, settled, until};
@@ -146,5 +146,57 @@ async fn an_audio_session_change_reaches_the_engine_in_order_and_answers_null() 
         *rig.port.audio_sessions.lock().unwrap(),
         [true, false, true]
     );
+    client.shutdown().await;
+}
+
+fn session_change(active: bool) -> hail_client::Request {
+    request(json!({ "cmd": "audio_session", "args": { "active": active } }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_engine_is_asked_the_audio_session_change_five_times_at_most() {
+    let dir = TempDir::new();
+    let rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    let (client, _stream, _mirror) = ready(&rig).await;
+    rig.port
+        .audio_refusals
+        .lock()
+        .unwrap()
+        .push_back(EngineError::Busy);
+    assert_eq!(client.execute(session_change(true)).await, Ok(Value::Null));
+    assert_eq!(*rig.port.audio_sessions.lock().unwrap(), [true, true]);
+    rig.port
+        .audio_refusals
+        .lock()
+        .unwrap()
+        .extend((0..5).map(|_| EngineError::Busy));
+    assert_eq!(
+        client.execute(session_change(false)).await,
+        Err(ErrorCode::Busy)
+    );
+    assert_eq!(rig.port.audio_sessions.lock().unwrap().len(), 7);
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audio_session_change_without_a_running_engine_answers_null() {
+    let dir = TempDir::new();
+    let rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    let (client, _stream, _mirror) = ready(&rig).await;
+    rig.port
+        .audio_refusals
+        .lock()
+        .unwrap()
+        .push_back(EngineError::Stopped);
+    assert_eq!(client.execute(session_change(false)).await, Ok(Value::Null));
+    assert_eq!(*rig.port.audio_sessions.lock().unwrap(), [false]);
     client.shutdown().await;
 }

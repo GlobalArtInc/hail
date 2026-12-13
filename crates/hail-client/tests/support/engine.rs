@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,6 +33,7 @@ pub struct FakePort {
     pub network_changes: AtomicU64,
     pub network_busy: AtomicU64,
     pub audio_sessions: Mutex<Vec<bool>>,
+    pub audio_refusals: Mutex<VecDeque<EngineError>>,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -149,7 +151,8 @@ impl SipPort for FakePort {
 
     fn audio_session(&self, active: bool) -> PortFuture<'static, ()> {
         self.audio_sessions.lock().unwrap().push(active);
-        Box::pin(std::future::ready(Ok(())))
+        let outcome = self.audio_refusals.lock().unwrap().pop_front();
+        Box::pin(std::future::ready(outcome.map_or(Ok(()), Err)))
     }
 
     fn shutdown(&self) -> StopFuture {
@@ -193,6 +196,7 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         network_changes: AtomicU64::new(0),
         network_busy: AtomicU64::new(0),
         audio_sessions: Mutex::new(Vec::new()),
+        audio_refusals: Mutex::new(VecDeque::new()),
         next_call: AtomicU64::new(100),
         signals,
     });

@@ -46,6 +46,10 @@ impl SipPort for RoutePort {
         Box::pin(async { Err(EngineError::Stopped) })
     }
 
+    fn audio_session(&self, _: bool) -> PortFuture<'static, ()> {
+        Box::pin(async { Err(EngineError::Stopped) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(async {})
     }

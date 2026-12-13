@@ -593,17 +593,23 @@ Implementation notes (I4c):
 - `audio_session` carries the CallKit audio session state (`didActivate` is `active: true`, `didDeactivate` is
   `active: false`). `active` must be a boolean; a missing or other value does not parse (`invalid_argument`).
   The actor hands it to the engine when the request arrives, so changes reach the engine in the order the actor
-  received them, and answers `null` once the engine thread has applied it. On iOS the engine thread calls
+  received them, and answers `null` once the engine thread has applied it. `HailCore::execute` runs each call
+  on its own task, so two calls in flight at once have no order, and a change retried after a full queue (below)
+  can land after a newer one: the app sends one `audio_session` change at a time and waits for its answer
+  before it sends the next. On iOS the engine thread calls
   `audiosess_interrupt(!active)` of the `audiounit` module, which stops the audio units of the running calls on
   deactivation and starts them again on activation; with no call audio it does nothing. On other systems the
-  command is accepted and does nothing. An engine that is stopped or failed answers `unavailable`, a full
-  engine queue `busy`. The engine keeps no session state: audio units a call creates after a deactivation start
-  as usual, so the app sends `call_dial` and `call_answer` only while the session is active.
+  command is accepted and does nothing. With no engine running (signed out, stopped or failed) there are no
+  audio units to change, so the answer is also `null`. A full engine queue is tried up to 5 times in all,
+  250 ms apart, and the answer is `busy` only when it stays full; any other engine error keeps its usual code.
+  The engine keeps no session state: audio units a call creates after a deactivation start as usual, so the app
+  sends `call_dial` and `call_answer` only while the session is active.
 - `call_decline` takes an optional `busy` boolean (default `false`; `null` or another type does not parse).
   Without it an incoming call is declined with `603 Decline`, which also stops the call ringing on the user's
   other devices. With `busy: true` the client turns the reducer's `Reject 603` for that call into
-  `Reject 486 Busy Here`, which ends only this device's branch of a forked call. The reducer and the call
-  record are the same in both cases (`LocalReject`).
+  `Reject 486 Busy Here`, which ends only this device's branch of a forked call. The reducer's end reason is
+  `LocalReject` in both cases; the history entry keeps the status the engine sent, so it reads `486` instead
+  of `603`.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
