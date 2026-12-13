@@ -393,12 +393,17 @@ Implementation notes (C16):
   `UnknownTransfer` are `not_found`, `EmptyTarget` and `InvalidDigits` `invalid_argument`, the rest `refused`.
 - Targets of `call_dial`, `call_consult_start` and `call_transfer_blind`: at most 256 bytes, no control
   characters, white space at both ends trimmed. With a `sip:`, `sips:`, `tel:` or `callto:` scheme the text
-  goes through `hail_core::uri::parse`; without one it must be a number (digits, `*`, a leading `+`, the
-  separators ` -.()`, at most 32 symbols). A number becomes `sip:<number>@<host of the account address>`. What
-  the engine cannot carry is `invalid_argument`: `#` in a number (also as `%23` in a `tel:` or `callto:`
-  link), URI parameters or headers, a SIP URI without a user part. After parsing, the number and the user part
-  of a `sip:` or `sips:` target must be 1 to 64 bytes of ASCII letters, digits and `-_.!~*'()+`; anything else
-  the parser accepts (`&`, `=`, `$`, `,`, escapes) is `invalid_argument`. An unknown `accountId` is `not_found`; an account without an engine line, or whose
+  goes through `hail_core::uri::parse`; without one it must be a number (digits, `*`, `#`, a leading `+`, the
+  separators ` -.()`, at most 32 symbols; `*` and `#` only in a number without the leading `+`, and a `+`
+  anywhere but first is `invalid_argument`). A `tel:` or `callto:` number may write `#` as `%23`. A number
+  becomes `sip:<number>@<host of the account address>`, with the port of the line added when the account
+  address has none and the line names a port: the port in the REGISTER request URI, also when an outbound
+  proxy carries the calls (the route still picks the first hop). In that user part `#` is written as `%23`
+  (RFC 3261 does not allow a bare `#` there); the escaped user part must be at most 64 bytes. What the engine
+  cannot carry is `invalid_argument`: URI parameters or headers, a SIP URI without a user part. After
+  parsing, the user part of a `sip:` or `sips:` target must be 1 to 64 bytes (escapes counted as written) of
+  ASCII letters, digits, `-_.!~*'()+` and the escape `%23`, so a dialled `#` number taken back from history
+  dials again; anything else the parser accepts (`&`, `=`, `$`, `,`, any other escape) is `invalid_argument`. An unknown `accountId` is `not_found`; an account without an engine line, or whose
   registration is neither registered nor registering, is `unavailable`. A blind transfer uses the account of
   the call.
 - The engine commands a request causes are submitted to the engine in the order the actor runs them; the

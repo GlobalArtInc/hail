@@ -6,14 +6,11 @@ use hail_core::call_model::AccountRef;
 use super::calls::{CallMeta, Owner};
 use super::convert::MANUAL_KEY_PREFIX;
 use super::{Actor, SessionState};
-use crate::engine::{EngineAccount, LineRegistration};
+use crate::engine::{EngineAccount, LineInfo, LineRegistration};
 use crate::error::ErrorCode;
 
 impl Actor {
-    pub(super) fn account_line(
-        &self,
-        account_id: &str,
-    ) -> Result<(EngineAccount, String), ErrorCode> {
+    pub(super) fn account_line(&self, account_id: &str) -> Result<LineInfo, ErrorCode> {
         let snapshot = self.manual.snapshot();
         let entry = snapshot
             .accounts
@@ -27,20 +24,17 @@ impl Actor {
         let lines = self.lines.view();
         let info = lines.get(&key).ok_or(ErrorCode::Unavailable)?;
         match info.registration {
-            Some(LineRegistration::Registered | LineRegistration::Registering) => {
-                Ok((info.account, info.aor.clone()))
-            }
+            Some(LineRegistration::Registered | LineRegistration::Registering) => Ok(info.clone()),
             _ => Err(ErrorCode::Unavailable),
         }
     }
 
-    pub(super) fn engine_aor(&self, account: AccountRef) -> Option<String> {
+    pub(super) fn engine_line(&self, account: AccountRef) -> Option<LineInfo> {
         let engine = EngineAccount(account.get());
         self.lines
             .view()
             .into_values()
             .find(|info| info.account == engine)
-            .map(|info| info.aor)
     }
 
     fn owner_of(&self, account: AccountRef) -> (String, Owner) {

@@ -4,6 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::call_model::{CallRecord, Direction, EndReason};
 
+const ESCAPED_HASH: &str = "%23";
+
 pub const MAX_PEER_CHARS: usize = 512;
 pub const MAX_NAME_CHARS: usize = 256;
 pub const MAX_ACCOUNT_CHARS: usize = 256;
@@ -273,6 +275,11 @@ pub(crate) fn collapse_whitespace(text: &str) -> String {
 
 pub(crate) fn search_text(peer: &str, display_name: Option<&str>) -> String {
     let mut text = collapse_whitespace(peer).to_lowercase();
+    if text.contains(ESCAPED_HASH) {
+        let decoded = text.replace(ESCAPED_HASH, "#");
+        text.push('\n');
+        text.push_str(&decoded);
+    }
     if let Some(name) = display_name {
         text.push('\n');
         text.push_str(&collapse_whitespace(name).to_lowercase());
@@ -330,6 +337,20 @@ mod tests {
         assert_eq!(
             search_text("sip:1  00@x", Some("Ann \u{a0} Lee\u{2003}")),
             "sip:1 00@x\nann lee"
+        );
+    }
+
+    #[test]
+    fn the_search_text_also_holds_an_escaped_hash_as_typed() {
+        let text = search_text("sip:*72%23@pbx.example:5062", None);
+        assert_eq!(
+            text,
+            "sip:*72%23@pbx.example:5062\nsip:*72#@pbx.example:5062"
+        );
+        assert!(text.contains("*72#"));
+        assert_eq!(
+            search_text("sip:201@pbx.example", None),
+            "sip:201@pbx.example"
         );
     }
 

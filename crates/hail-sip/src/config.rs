@@ -595,7 +595,7 @@ fn prepare_password(password: &Secret) -> Result<Zeroizing<Vec<u8>>, EngineError
 }
 
 pub(crate) fn prepare_target(target: &str) -> Result<CString, EngineError> {
-    let uri = SipUri::parse(target, "target must be sip:user@host")?;
+    let uri = SipUri::parse_target(target, "target must be sip:user@host")?;
     if uri.user.is_none() {
         return Err(EngineError::InvalidArgument(
             "target must contain a user part",
