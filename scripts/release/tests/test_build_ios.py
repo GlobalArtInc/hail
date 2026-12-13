@@ -29,6 +29,17 @@ FAKE_STEP = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$(basename "$0") $PWD $*" >> "$FAKE/steps.log"
 """
+FAKE_DITTO = """#!/usr/bin/env bash
+set -euo pipefail
+cp -R "$1" "$2"
+"""
+FAKE_PLUTIL = """#!/usr/bin/env python3
+import plistlib, sys
+if sys.argv[1:2] != ["-extract"] or sys.argv[3:4] != ["raw"]:
+    sys.exit("unexpected plutil call")
+with open(sys.argv[4], "rb") as handle:
+    print(plistlib.load(handle)[sys.argv[2]])
+"""
 
 
 class BuildIosTest(unittest.TestCase):
@@ -46,6 +57,8 @@ class BuildIosTest(unittest.TestCase):
             (self.root / "scripts" / "ios-tools.sh", FAKE_STEP),
             (self.root / ".tools" / "bin" / "xcodegen", FAKE_STEP),
             (self.tmp / "bin" / "xcodebuild", FAKE_XCODEBUILD),
+            (self.tmp / "bin" / "ditto", FAKE_DITTO),
+            (self.tmp / "bin" / "plutil", FAKE_PLUTIL),
         ):
             path.write_text(body)
             path.chmod(0o755)
