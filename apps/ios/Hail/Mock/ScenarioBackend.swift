@@ -93,6 +93,12 @@
 
         private func reset() throws(CoreFailure) {
             pending?.cancel()
+            if state.session.kind == .noSession {
+                try publish(
+                    .session(
+                        WireSession(kind: .noSession, revoked: false, server: nil, reachable: true)
+                    ))
+            }
             var signIn = state.signIn
             signIn.step = .address
             signIn.failure = nil

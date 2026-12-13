@@ -80,12 +80,17 @@ All of this is compiled out of Release builds.
 | Launch argument | Meaning |
 |---|---|
 | `-HailBackend mock` | Use the in-process mock backend. Without it the app shows a placeholder |
-| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `error`, `setup`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral` |
-| `-HailMockTab <name>` | Open the main screen on `keypad` (default), `favourites`, `recents` or `directory` |
+| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `password-fields`, `error`, `setup`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral` |
+| `-HailMockTab <name>` | Open the main screen on `keypad` (default), `favourites`, `recents` or `directory`, or push the Settings screen with `settings` |
 
 The mock is interactive. Typing `hail.example.com` and pressing Continue walks through discovery to the
 password form; any password except `wrong` signs in, then the accounts register after two seconds.
 Hosts containing `notfound`, `untrusted` or `tls`, and `offline` end on the matching failure screen.
+`example.com` itself also ends on the not-found screen; use `hail.example.com`.
+
+`password-fields` shows the other challenge field kinds: a one-time code (number pad), a choice with three
+options (radio group) and a choice with six options (menu). "Use without a server" lands in the personal-only session,
+which has no way back to sign-in until the sign-in entry point is added in a later slice.
 
 ## App icon
 

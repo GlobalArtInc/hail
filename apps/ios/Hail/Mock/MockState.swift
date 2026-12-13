@@ -56,7 +56,30 @@
                 name: "password", label: "Password", kind: .secret, required: true, options: nil),
         ]
 
-        static func challenge(error: String?) -> WireSignIn {
+        static let extraFields = [
+            WireField(
+                name: "code", label: "Verification code", kind: .otp, required: true, options: nil),
+            WireField(
+                name: "site", label: "Site", kind: .choice, required: true,
+                options: [
+                    WireChoiceOption(value: "lisbon", label: "Lisbon"),
+                    WireChoiceOption(value: "porto", label: "Porto"),
+                    WireChoiceOption(value: "faro", label: "Faro"),
+                ]),
+            WireField(
+                name: "team", label: "Team", kind: .choice, required: true,
+                options: [
+                    WireChoiceOption(value: "sales", label: "Sales"),
+                    WireChoiceOption(value: "support", label: "Support"),
+                    WireChoiceOption(value: "billing", label: "Billing"),
+                    WireChoiceOption(value: "legal", label: "Legal"),
+                    WireChoiceOption(value: "ops", label: "Operations"),
+                    WireChoiceOption(value: "people", label: "People"),
+                ]),
+        ]
+
+        static func challenge(error: String?, fields: [WireField] = MockState.fields) -> WireSignIn
+        {
             WireSignIn(
                 step: .challenge, address: "ana.ribeiro@example.com", domain: domain,
                 organisation: organisation, methods: [passwordMethod],

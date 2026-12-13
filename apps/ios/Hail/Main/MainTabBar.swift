@@ -46,6 +46,7 @@ struct MainTabBar: View {
         .background(Color(.surface), ignoresSafeAreaEdges: .bottom)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
         .accessibilityLabel(L10n.string("ios.tab.sections"))
     }
 

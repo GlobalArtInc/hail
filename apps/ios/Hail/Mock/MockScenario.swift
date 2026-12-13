@@ -7,6 +7,7 @@
         case notFound = "not-found"
         case untrusted
         case password
+        case passwordFields = "password-fields"
         case error
         case setup
         case main
@@ -37,6 +38,10 @@
             case .password:
                 state.session.server = MockState.server(devMode: true)
                 state.signIn = MockState.challenge(error: "Wrong username or password.")
+            case .passwordFields:
+                state.session.server = MockState.server(devMode: false)
+                state.signIn = MockState.challenge(
+                    error: nil, fields: MockState.extraFields)
             case .error:
                 state.session.server = MockState.server(devMode: false)
                 state.signIn = MockState.methods(failure: .rejected)

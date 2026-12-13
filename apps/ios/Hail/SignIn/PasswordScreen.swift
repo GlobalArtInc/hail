@@ -191,7 +191,7 @@ struct ChoiceInput: View {
                     }
                 } label: {
                     HStack {
-                        Text(options.first(where: { $0.value == selection })?.label ?? "")
+                        menuLabel
                         Spacer(minLength: 0)
                         IconView(.chevronDown, size: 16)
                     }
@@ -199,6 +199,16 @@ struct ChoiceInput: View {
                     .fieldChrome()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var menuLabel: some View {
+        if let chosen = options.first(where: { $0.value == selection }) {
+            Text(chosen.label)
+        } else {
+            Text(L10n.string("ios.signin.password.choose"))
+                .foregroundStyle(Color(.text2))
         }
     }
 

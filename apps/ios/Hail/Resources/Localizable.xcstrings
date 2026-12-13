@@ -199,6 +199,17 @@
         }
       }
     },
+    "ios.common.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
     "ios.common.dev_badge" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -851,6 +862,28 @@
         }
       }
     },
+    "ios.settings.sign_out.body" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your accounts and passwords from %1$@ are removed from this iPhone. Personal accounts stay."
+          }
+        }
+      }
+    },
+    "ios.settings.sign_out.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign out of %1$@?"
+          }
+        }
+      }
+    },
     "ios.settings.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1144,6 +1177,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use a different server"
+          }
+        }
+      }
+    },
+    "ios.signin.password.choose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose"
           }
         }
       }

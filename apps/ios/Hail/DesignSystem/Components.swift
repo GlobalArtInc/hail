@@ -16,6 +16,17 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
+struct DangerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .hailFont(16, weight: .medium)
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color(.dangerSolid), in: RoundedRectangle(cornerRadius: 8))
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
@@ -295,6 +306,7 @@ struct MonospacedText: View {
         for glued in unbreakable {
             if let range = result.range(of: glued) {
                 result[range].font = .system(size: size, design: .monospaced)
+                result[range].foregroundColor = Color(.text)
             }
         }
         return result

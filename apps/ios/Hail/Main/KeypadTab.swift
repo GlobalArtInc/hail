@@ -215,26 +215,83 @@ struct KeypadTab: View {
 }
 
 struct KeyButton: View {
+    private static let side: CGFloat = 72
+    private static let holdDuration: Duration = .milliseconds(400)
+
     let key: KeypadKey
     let onTap: () -> Void
     let onAlternate: () -> Void
+    @GestureState private var isPressed = false
+    @State private var pressing = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var alternateFired = false
 
     var body: some View {
-        gestures
+        face
+            .gesture(press)
+            .onChange(of: isPressed) {
+                if !isPressed && pressing {
+                    endPress()
+                }
+            }
+            .onDisappear {
+                endPress()
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(key.digit)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onTap)
     }
 
-    @ViewBuilder
-    private var gestures: some View {
-        if key.altSymbol == nil {
-            face.onTapGesture(perform: onTap)
-        } else {
-            face
-                .onTapGesture(perform: onTap)
-                .onLongPressGesture(minimumDuration: 0.4, perform: onAlternate)
+    private var press: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($isPressed) { _, state, _ in
+                state = true
+            }
+            .onChanged { value in
+                if !pressing {
+                    pressing = true
+                    beginPress()
+                }
+                if !Self.bounds.contains(value.location) {
+                    holdTask?.cancel()
+                    holdTask = nil
+                }
+            }
+            .onEnded { value in
+                let held = alternateFired
+                endPress()
+                if !held && Self.bounds.contains(value.location) {
+                    onTap()
+                }
+            }
+    }
+
+    private static var bounds: CGRect {
+        CGRect(x: 0, y: 0, width: side, height: side)
+    }
+
+    private func endPress() {
+        pressing = false
+        alternateFired = false
+        holdTask?.cancel()
+        holdTask = nil
+    }
+
+    private func beginPress() {
+        alternateFired = false
+        guard key.altSymbol != nil else {
+            return
+        }
+        holdTask = Task {
+            do {
+                try await Task.sleep(for: Self.holdDuration)
+            } catch {
+                return
+            }
+            alternateFired = true
+            holdTask = nil
+            onAlternate()
         }
     }
 
@@ -248,7 +305,7 @@ struct KeyButton: View {
                 .foregroundStyle(Color(.text2))
                 .frame(minHeight: 16)
         }
-        .frame(width: 72, height: 72)
+        .frame(width: Self.side, height: Self.side)
         .background(Color(.surface2), in: Circle())
         .contentShape(Circle())
     }
