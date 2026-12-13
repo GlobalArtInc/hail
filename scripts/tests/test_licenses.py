@@ -52,6 +52,54 @@ class FallbackSourceTest(unittest.TestCase):
             self.load("https://github.com/o/r/blob/main/LICENSE")
 
 
+class NativeComponentTest(unittest.TestCase):
+    SOURCES = (
+        "name\tkind\tversion\tcommit\turl\tsha256\tspdx\tlicense_file\n"
+        "lib\tgit\tv1\tc\tu\ts\tBSD-3-Clause\tLICENSE\n"
+        "ssl\tcrate\t3\tc\tu\ts\tApache-2.0\tssl-src/LICENSE.txt\n"
+    )
+    EMBEDDED = (
+        "path\tlinked\tspdx\tfirst_line\tlast_line\n"
+        "lib/a.c\tyes\tLicenseRef-A\t2\t3\n"
+        "lib/b.c\tno\tLicenseRef-B\t1\t1\n"
+    )
+
+    def load(self, sources=None, embedded=None, files=None):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "sources.tsv").write_text(self.SOURCES if sources is None else sources)
+            (base / "embedded.tsv").write_text(self.EMBEDDED if embedded is None else embedded)
+            for name, text in (files or {"lib/LICENSE": "lib text\n", "ssl/LICENSE.txt": "ssl text\n"}).items():
+                (base / name).parent.mkdir(parents=True, exist_ok=True)
+                (base / name).write_text(text)
+            (base / "lib" / "a.c").write_text("/**\n * @file a.c\n *  Notice line\n */\n")
+            found = GEN.native_packages(base / "sources.tsv", base / "embedded.tsv", base)
+            texts = {}
+            GEN.attach_texts(found, {}, set())
+            for package in found:
+                texts[package["name"]] = package["texts"]
+            return found, texts
+
+    def test_licence_files_come_from_the_component_directories(self):
+        found, texts = self.load()
+        self.assertEqual(texts["lib"], ["lib text"])
+        self.assertEqual(texts["ssl"], ["ssl text"])
+        self.assertEqual({package["version"] for package in found if package["name"] == "ssl"}, {"3"})
+
+    def test_only_linked_embedded_notices_are_taken_with_comment_marks_removed(self):
+        found, texts = self.load()
+        self.assertNotIn("lib/b.c", texts)
+        self.assertEqual(texts["lib/a.c"], ["@file a.c\nNotice line"])
+
+    def test_a_missing_licence_file_fails(self):
+        with self.assertRaises(GEN.Failure):
+            self.load(files={"lib/LICENSE": "lib text\n"})
+
+    def test_an_embedded_file_of_an_unknown_component_fails(self):
+        with self.assertRaises(GEN.Failure):
+            self.load(embedded=self.EMBEDDED + "other/c.c\tyes\tLicenseRef-C\t1\t1\n")
+
+
 class GeneratedFilesTest(unittest.TestCase):
     def test_licence_files_are_marked_generated(self):
         outputs = [profile["output"] for profile in GEN.PROFILES.values()]

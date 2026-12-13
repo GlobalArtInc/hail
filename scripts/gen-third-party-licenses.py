@@ -12,6 +12,10 @@ from pathlib import Path
 import third_party_crates
 
 ROOT = Path(__file__).resolve().parent.parent
+THIRD_PARTY = ROOT / "third_party"
+SOURCES = THIRD_PARTY / "sources.tsv"
+EMBEDDED = THIRD_PARTY / "embedded.tsv"
+COMMENT_PREFIX = re.compile(r"^\s*(/?\*+|#)\s*")
 FALLBACKS = ROOT / "third_party" / "license-fallbacks.tsv"
 TEXT_FILE = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE|UNLICENSE|COPYRIGHT)", re.IGNORECASE)
 SKIPPED_SUFFIXES = (".rs", ".toml", ".json", ".yml", ".yaml", ".sh", ".py")
@@ -33,6 +37,7 @@ PROFILES = {
         "platforms": ["x86_64-unknown-linux-gnu"],
         "npm": "console",
         "native": False,
+        "native_texts": False,
     },
     "desktop": {
         "output": "THIRD_PARTY_LICENSES_DESKTOP.md",
@@ -47,6 +52,22 @@ PROFILES = {
         "platforms": ["aarch64-apple-darwin", "x86_64-apple-darwin"],
         "npm": "apps/desktop",
         "native": True,
+        "native_texts": False,
+    },
+    "ios": {
+        "output": "THIRD_PARTY_LICENSES_IOS.md",
+        "title": "Third-party licences of the Hail iPhone app",
+        "scope": (
+            "the Rust crates of `crates/hail-ffi` (target `aarch64-apple-ios`) and the native "
+            "components statically linked into the iOS core"
+        ),
+        "manifest": "crates/hail-ffi/Cargo.toml",
+        "package": "hail-ffi",
+        "features": [],
+        "platforms": ["aarch64-apple-ios"],
+        "npm": None,
+        "native": False,
+        "native_texts": True,
     },
 }
 
@@ -169,6 +190,67 @@ def rust_packages(profile):
     return found
 
 
+def tsv_rows(path, columns):
+    rows = []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines, 1):
+        fields = line.split("\t")
+        if number == 1:
+            if fields[: len(columns)] != columns:
+                raise Failure(f"{path.name}: the header must start with {', '.join(columns)}")
+            continue
+        if len(fields) < len(columns) or not all(fields[: len(columns)]):
+            raise Failure(f"{path.name}: line {number} needs {', '.join(columns)}")
+        rows.append(dict(zip(columns, fields)))
+    return rows
+
+
+def native_packages(sources=SOURCES, embedded=EMBEDDED, base=THIRD_PARTY):
+    components = tsv_rows(
+        sources, ["name", "kind", "version", "commit", "url", "sha256", "spdx", "license_file"]
+    )
+    found = []
+    versions = {}
+    for row in components:
+        versions[row["name"]] = row["version"]
+        name = Path(row["license_file"]).name if row["kind"] == "crate" else row["license_file"]
+        found.append(
+            {
+                "kind": "native",
+                "name": row["name"],
+                "version": row["version"],
+                "authors": "",
+                "declared": row["spdx"],
+                "files": [base / row["name"] / name],
+            }
+        )
+    for row in tsv_rows(embedded, ["path", "linked", "spdx", "first_line", "last_line"]):
+        if row["linked"] != "yes":
+            continue
+        component = row["path"].split("/")[0]
+        if component not in versions:
+            raise Failure(f"{embedded.name}: {row['path']} belongs to no component of {sources.name}")
+        found.append(
+            {
+                "kind": "native",
+                "name": row["path"],
+                "version": versions[component],
+                "authors": "",
+                "declared": row["spdx"],
+                "source": base / row["path"],
+                "lines": (int(row["first_line"]), int(row["last_line"])),
+            }
+        )
+    return found
+
+
+def embedded_notice(path, first, last):
+    if not path.is_file():
+        raise Failure(f"{path} is missing")
+    lines = read_text(path).split("\n")[first - 1 : last]
+    return "\n".join(COMMENT_PREFIX.sub("", line).rstrip() for line in lines).strip("\n")
+
+
 def npm_authors(directory):
     manifest = json.loads((directory / "package.json").read_text())
     values = []
@@ -207,7 +289,19 @@ def npm_packages(profile):
 def attach_texts(packages, fallbacks, used):
     missing = []
     for package in packages:
-        files = text_files(package["directory"])
+        if "source" in package:
+            first, last = package["lines"]
+            package["texts"] = [embedded_notice(package["source"], first, last)]
+            if package["texts"] == [""]:
+                raise Failure(f"{package['name']} has an empty notice")
+            continue
+        if package["kind"] == "native":
+            absent = [str(path) for path in package["files"] if not path.is_file()]
+            if absent:
+                raise Failure(f"licence file {', '.join(absent)} of {package['name']} is missing")
+            files = package["files"]
+        else:
+            files = text_files(package["directory"])
         if package["kind"] == "crate" and package["name"] in fallbacks:
             if files:
                 raise Failure(
@@ -232,10 +326,17 @@ def fence_for(text):
     return "~" * max(4, longest + 1)
 
 
+def contents(profile, crates, npm, native):
+    if profile["native_texts"]:
+        return f"{len(crates)} Rust crates, {len(native)} native entries"
+    return f"{len(crates)} Rust crates, {len(npm)} npm packages"
+
+
 def render(profile, fallbacks, used):
     crates = rust_packages(profile)
-    npm = npm_packages(profile)
-    packages = crates + npm
+    npm = npm_packages(profile) if profile["npm"] else []
+    native = native_packages() if profile["native_texts"] else []
+    packages = crates + npm + native
     attach_texts(packages, fallbacks, used)
     groups = {}
     for package in packages:
@@ -245,12 +346,27 @@ def render(profile, fallbacks, used):
     lines += [
         "This file is generated by `scripts/gen-third-party-licenses.py`; do not edit it by hand.",
         f"It reproduces the licence and notice files of the third-party packages in {profile['scope']}.",
-        "The Rust crates are those `cargo tree --edges normal` lists for this package alone, with the features",
-        "and targets above and the build host taken to be the target, as locked in `Cargo.lock`; the npm",
-        "packages are the production packages in `pnpm-lock.yaml`. Development dependencies and the",
-        "dependencies of build scripts are left out; procedural macros and their dependencies, which run only",
-        "while building, are included.",
     ]
+    if profile["npm"]:
+        lines += [
+            "The Rust crates are those `cargo tree --edges normal` lists for this package alone, with the features",
+            "and targets above and the build host taken to be the target, as locked in `Cargo.lock`; the npm",
+            "packages are the production packages in `pnpm-lock.yaml`. Development dependencies and the",
+            "dependencies of build scripts are left out; procedural macros and their dependencies, which run only",
+            "while building, are included.",
+        ]
+    else:
+        lines += [
+            "The Rust crates are those `cargo tree --edges normal` lists for this package alone, with the target",
+            "above and the build host taken to be the target, as locked in `Cargo.lock`. Development dependencies",
+            "and the dependencies of build scripts are left out; procedural macros and their dependencies, which",
+            "run only while building, are included.",
+        ]
+    if profile["native_texts"]:
+        lines += [
+            "The native components are those of `third_party/sources.tsv`, with their licence files, and the",
+            "linked files of `third_party/embedded.tsv` that carry a notice of their own.",
+        ]
     if profile["native"]:
         lines += [
             "The native components linked by `hail-core` (baresip, libre, Opus, libg722, OpenSSL) are",
@@ -258,7 +374,7 @@ def render(profile, fallbacks, used):
         ]
     lines += [
         "",
-        f"Contents: {len(crates)} Rust crates, {len(npm)} npm packages, {len(groups)} distinct licence texts.",
+        f"Contents: {contents(profile, crates, npm, native)}, {len(groups)} distinct licence texts.",
         "A package that ships several licence files appears under each of them.",
     ]
     ordered = sorted(groups)
@@ -292,7 +408,7 @@ def write_atomically(path, content):
 def main():
     parser = argparse.ArgumentParser(description="Generate the third-party licence files.")
     parser.add_argument("--check", action="store_true", help="fail if a file is out of date")
-    parser.add_argument("profiles", nargs="*", metavar="{server,desktop}")
+    parser.add_argument("profiles", nargs="*", metavar="{" + ",".join(sorted(PROFILES)) + "}")
     arguments = parser.parse_args()
     unknown = [name for name in arguments.profiles if name not in PROFILES]
     if unknown:
