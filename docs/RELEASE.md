@@ -341,3 +341,20 @@ The iOS app joins the same App Store Connect record in stage 2; until then the r
 7. Open a `tel:` link with Hail running and with Hail quit; export diagnostics into Documents and into Desktop.
 8. Start Hail twice from Terminal with `open -n`: note what happens (the single-instance point above).
 9. `plutil -extract ITSAppUsesNonExemptEncryption raw /Applications/Hail.app/Contents/Info.plist` prints `false`, and App Store Connect shows the build without *Missing Compliance*.
+
+### iOS (`testflight-ios.yml`)
+
+The iPhone build has its own workflow, `.github/workflows/testflight-ios.yml`. It never starts on a push: only Actions, `testflight-ios`, Run workflow, branch `main`, in `GlobalArtInc/hail`. It runs in the same `testflight` environment, one run at a time in its own group `testflight-ios`, with the same pinned actions and its own cache key `testflight-ios`. The build number is the run number of `testflight-ios.yml` plus the offset, as above (the same input and the same `BUILD_NUMBER_OFFSET`); if App Store Connect refuses a number as already used, start a run with a larger offset.
+
+It uses the Apple Distribution identity of `MAS_APP_CERT_P12` and `MAS_CERT_PASSWORD`, one more secret and no installer certificate:
+
+| Secret | Content |
+|---|---|
+| `IOS_PROVISIONING_PROFILE` | Base64 of the "Hail iOS App Store" profile: type App Store for iOS, `dev.globalart.hail`, the Apple Distribution certificate of `MAS_APP_CERT_P12`. |
+
+1. `scripts/ios-core.sh` builds the Rust core for the device with `HAIL_IOS_ALLOW_SCDYNAMICSTORE=1`, then `build-ios.sh` builds the unsigned Release app for `generic/platform=iOS` with the build number; no secret is in the environment of either step.
+2. `sign-ios.sh` creates a keychain with a random password in a directory of mode 700 under `$RUNNER_TEMP` and runs every `security` and `codesign` call with `HOME` set inside that directory, so the user's keychain search list and default keychain are neither read nor written (it fails if either changed). The passwords reach `security` on its standard input, never as an argument. It decodes the profile with `security cms -D -k` into that keychain (the command imports the certificates of the message, and without `-k` it would put them into the default keychain), checks it (iOS, App Store, not expired, team equals `APPLE_TEAM_ID`, grants the four entitlements below), picks the identity whose SHA-1 is among the profile's certificates, embeds the profile, signs `Hail.app` with exactly `application-identifier`, `com.apple.developer.team-identifier`, `get-task-allow` = `false` and `beta-reports-active` = `true` (no keychain group, no hardened runtime, `--timestamp=none`), checks the signature and packs `Hail_<version>_ios.ipa` (`Payload/Hail.app` only).
+3. `verify-ios.sh` checks the `.ipa`: the bundle id, version and build number, `MinimumOSVersion` 17.0, `iphoneos`, iPhone only, `ITSAppUsesNonExemptEncryption` = `false`, arm64, no `.pem`, no nested frameworks or plug-ins, the privacy manifest and the app icon, the signature, exactly those entitlements, the signing certificate in the embedded profile of the team, and no `SCDynamicStore*` import. While the core still resolves SRV records through `SCDynamicStore` (until slice I3c), this last check fails and no build is uploaded.
+4. `upload-testflight-ios.sh` validates and uploads the `.ipa` with `-t ios`, like the macOS script; with *upload* off it only validates. `ios-cleanup.sh` runs always and fails if a signing or key directory is left. `testflight-ios-logs` keeps the logs for seven days.
+
+What was checked without the real keys: the scripts with a self-signed identity in a throw-away keychain and a profile signed with it, `altool` with a stand-in `xcrun`. Not run: the real certificate (its chain to Apple's WWDR intermediate is built by the system, which does not see the throw-away keychain), the real profile, `altool` against App Store Connect, and the workflow on a hosted runner. The steps for a build from a Mac are in `apps/ios/README.md`.

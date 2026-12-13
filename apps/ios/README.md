@@ -204,3 +204,67 @@ prints the URL while the lab is up. The UI test is skipped when the `HAIL_LAB_*`
 (`apps/desktop/src-tauri/icons/source/app.svg`) drawn full-bleed on the accent colour `#4245CF`, because iOS
 applies its own corner mask: replace the rounded `<rect>` with a 1024 x 1024 one, keep the glyph group,
 render at 1024 px and check `sips -g hasAlpha` reports `no`.
+
+## Privacy manifest
+
+`Hail/Resources/PrivacyInfo.xcprivacy` declares no tracking, no tracking domains and no collected data, and
+the required-reason APIs that the Release binary imports (`nm -u -arch arm64` on `Hail.app/Hail`, which links
+the core statically):
+
+| Category | Symbols | Reason |
+|---|---|---|
+| File timestamp | `stat`, `fstat`, `lstat` (SQLite, OpenSSL, baresip, tokio) | `C617.1`: files inside the app container |
+| Disk space | `statfs`, `fstatfs` (SQLite only) | `E174.1`: the volume the database writes to |
+
+`clock_gettime` and `sysctlbyname` are imported too but are not on Apple's list; the app uses no
+`UserDefaults`. Check the list again when the core gains a dependency.
+
+## TestFlight from this Mac
+
+The scripts are the ones `.github/workflows/testflight-ios.yml` runs (docs/RELEASE.md, section 10). Signing
+uses a throw-away keychain in a private directory under `$RUNNER_TEMP`; every `security` and `codesign`
+call of the signing runs with `HOME` set to that directory, so the user's keychain search list and default
+keychain are never read or written, and the script fails if either changed. Put the secrets into the
+shell without echoing them and without writing them to a file in the repository:
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer CARGO_INCREMENTAL=0
+export RUNNER_TEMP="$(mktemp -d)"
+export APPLE_TEAM_ID=3SH4SZ8M32 APPLE_APP_ID=6844159819 APPLE_BUNDLE_ID=dev.globalart.hail
+export MAS_APP_CERT_P12="$(base64 -i <Apple Distribution .p12>)"
+export IOS_PROVISIONING_PROFILE="$(base64 -i <Hail iOS App Store .mobileprovision>)"
+export ASC_API_KEY_P8="$(base64 -i <AuthKey_<key id>.p8>)"
+read -rs MAS_CERT_PASSWORD && export MAS_CERT_PASSWORD
+read -rs ASC_KEY_ID && export ASC_KEY_ID
+read -rs ASC_ISSUER_ID && export ASC_ISSUER_ID
+```
+
+Then, from the repository root (the build number must be one App Store Connect has not seen for the iOS
+app; the workflow takes its run number plus the offset):
+
+```sh
+HAIL_IOS_ALLOW_SCDYNAMICSTORE=1 scripts/ios-core.sh
+version="$(python3 scripts/release/release_tool.py mas-version)"
+build=<build number>
+ipa="$RUNNER_TEMP/dist/Hail_${version}_ios.ipa"
+mkdir -p "$RUNNER_TEMP/logs"
+scripts/release/build-ios.sh "$RUNNER_TEMP/hail" "$build"
+scripts/release/sign-ios.sh "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$version"
+scripts/release/verify-ios.sh "$ipa" "$version" "$build"
+scripts/release/upload-testflight-ios.sh --dry-run "$ipa" "$version" "$build" "$RUNNER_TEMP/logs"
+scripts/release/upload-testflight-ios.sh "$ipa" "$version" "$build" "$RUNNER_TEMP/logs"
+scripts/release/ios-cleanup.sh
+rm -rf "$RUNNER_TEMP"
+unset MAS_APP_CERT_P12 MAS_CERT_PASSWORD IOS_PROVISIONING_PROFILE ASC_API_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID
+```
+
+| Step | Output |
+|---|---|
+| `build-ios.sh` | `$RUNNER_TEMP/hail/Hail.app`, unsigned Release for `generic/platform=iOS`; derived data in `$RUNNER_TEMP/hail/derived` |
+| `sign-ios.sh` | the app signed in place and `$RUNNER_TEMP/dist/Hail_<version>_ios.ipa` (`Payload/Hail.app`) |
+| `verify-ios.sh` | nothing; it stops at the first run of checks that fails and lists every problem |
+| `upload-testflight-ios.sh` | `validate.log` and `upload.log` in `$RUNNER_TEMP/logs`, key id and issuer id replaced by `***` |
+
+`verify-ios.sh` refuses the build while the core imports `SCDynamicStore*` (SRV lookup); slice I3c removes
+it, so no build reaches TestFlight before that. The signature has no secure timestamp
+(`--timestamp=none`, as Xcode signs iOS apps) and no hardened runtime flag, which is a macOS option.

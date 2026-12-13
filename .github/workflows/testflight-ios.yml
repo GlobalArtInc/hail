@@ -1,0 +1,153 @@
+name: testflight-ios
+
+run-name: >-
+  ${{ inputs.upload && format('TestFlight iOS upload {0}', github.sha) || format('TestFlight iOS check {0}', github.sha) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight; off builds, signs and validates only
+        type: boolean
+        default: true
+      build_number_offset:
+        description: Added to the run number to make the build number; empty takes BUILD_NUMBER_OFFSET of the environment
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-ios
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  IOS_MINIMUM_SDK: "18.0"
+
+jobs:
+  testflight:
+    name: build, sign and upload
+    if: >-
+      github.repository == 'GlobalArtInc/hail'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    environment: testflight
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the commit from main
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/main
+          git checkout --quiet --detach "$SHA"
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          chosen="$(printf '%s\n' /Applications/Xcode*.app | awk '/[0-9]/ && tolower($0) !~ /beta|release_candidate/' | sort -V | tail -n 1)"
+          if [ -z "$chosen" ]; then
+            echo "::error::No released, versioned Xcode found in /Applications"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          export DEVELOPER_DIR="$chosen/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          if ! sdk="$(xcrun --sdk iphoneos --show-sdk-version)"; then
+            echo "::error::$chosen has no iPhoneOS SDK"
+            exit 1
+          fi
+          echo "iPhoneOS SDK $sdk"
+          lowest="$(printf '%s\n%s\n' "$IOS_MINIMUM_SDK" "$sdk" | sort -V | head -n 1)"
+          if [ "$lowest" != "$IOS_MINIMUM_SDK" ]; then
+            echo "::error::The newest Xcode of this image ($chosen) has iPhoneOS SDK $sdk; the project needs $IOS_MINIMUM_SDK or newer (Swift 6 language mode)"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+      - name: Install toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: testflight-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Version and build number
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          OFFSET_INPUT: ${{ inputs.build_number_offset }}
+          OFFSET_VARIABLE: ${{ vars.BUILD_NUMBER_OFFSET }}
+        run: |
+          version="$(python3 scripts/release/release_tool.py mas-version)"
+          build="$(python3 scripts/release/release_tool.py build-number "$RUN_NUMBER" "${OFFSET_INPUT:-$OFFSET_VARIABLE}")"
+          echo "HAIL_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HAIL_BUILD=$build" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs" "$RUNNER_TEMP/dist"
+      - name: Build the core
+        env:
+          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"
+        run: scripts/ios-core.sh
+      - name: Build the app
+        run: scripts/release/build-ios.sh "$RUNNER_TEMP/hail" "$HAIL_BUILD"
+      - name: Sign and package
+        env:
+          MAS_APP_CERT_P12: ${{ secrets.MAS_APP_CERT_P12 }}
+          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: scripts/release/sign-ios.sh "$RUNNER_TEMP/hail/Hail.app" "$RUNNER_TEMP/dist" "$HAIL_VERSION"
+      - name: Verify
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          scripts/release/verify-ios.sh "$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_ios.ipa" \
+            "$HAIL_VERSION" "$HAIL_BUILD" 2>&1 | tee "$RUNNER_TEMP/logs/verify.log"
+      - name: Validate and upload
+        id: upload
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_APP_ID: ${{ vars.APPLE_APP_ID }}
+          APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          ipa="$RUNNER_TEMP/dist/Hail_${HAIL_VERSION}_ios.ipa"
+          if [ "$UPLOAD" = true ]; then
+            scripts/release/upload-testflight-ios.sh "$ipa" "$HAIL_VERSION" "$HAIL_BUILD" "$RUNNER_TEMP/logs"
+          else
+            scripts/release/upload-testflight-ios.sh --dry-run "$ipa" "$HAIL_VERSION" "$HAIL_BUILD" "$RUNNER_TEMP/logs"
+          fi
+      - name: Remove the signing material
+        if: always()
+        run: scripts/release/ios-cleanup.sh
+      - name: Summary
+        if: always()
+        env:
+          UPLOAD: ${{ inputs.upload }}
+          OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          {
+            echo "| Platform | Version | Build | Upload | Result |"
+            echo "|---|---|---|---|---|"
+            echo "| iOS | ${HAIL_VERSION:-unknown} | ${HAIL_BUILD:-unknown} | $UPLOAD | ${OUTCOME:-not run} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: testflight-ios-logs
+          path: ${{ runner.temp }}/logs/
+          retention-days: 7
+          if-no-files-found: ignore

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import artifacts
 import entitlements
+import ios
 import mas
 import preview
 from entitlements import ReleaseError
@@ -114,6 +115,40 @@ def command_mas_verify(args) -> None:
 def command_same_plist(args) -> None:
     if entitlements.load(Path(args.expected)) != entitlements.load(Path(args.actual)):
         raise ReleaseError(f"{args.actual} differs from {args.expected}")
+
+
+def command_ios_profile(args) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    print(ios.checked_profile_team(entitlements.load(Path(args.plist)), now, args.team_id))
+
+
+def command_ios_identity(args) -> None:
+    print(ios.choose_identity(Path(args.listing).read_text(), entitlements.load(Path(args.plist)), args.team_id))
+
+
+def command_ios_entitlements(args) -> None:
+    ios.write_entitlements(Path(args.out), entitlements.load(Path(args.plist)), args.team_id)
+
+
+def command_ios_keychain(args) -> None:
+    ios.fill_keychain(Path(args.keychain))
+
+
+def command_ios_ipa(args) -> None:
+    problems = ios.ipa_problems(Path(args.ipa))
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        raise ReleaseError(f"{len(problems)} problem(s) in the layout of the .ipa")
+
+
+def command_ios_verify(args) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    problems = ios.app_problems(Path(args.facts), Path(args.app), args.team_id, args.version, args.build, now)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        raise ReleaseError(f"{len(problems)} problem(s) in the iOS store build")
 
 
 def command_version(args) -> None:
@@ -231,6 +266,39 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("expected")
     sub.add_argument("actual")
     sub.set_defaults(run=command_same_plist)
+
+    sub = commands.add_parser("ios-profile")
+    sub.add_argument("plist")
+    sub.add_argument("--team-id", required=True)
+    sub.set_defaults(run=command_ios_profile)
+
+    sub = commands.add_parser("ios-identity")
+    sub.add_argument("listing")
+    sub.add_argument("plist")
+    sub.add_argument("--team-id", required=True)
+    sub.set_defaults(run=command_ios_identity)
+
+    sub = commands.add_parser("ios-entitlements")
+    sub.add_argument("out")
+    sub.add_argument("plist")
+    sub.add_argument("--team-id", required=True)
+    sub.set_defaults(run=command_ios_entitlements)
+
+    sub = commands.add_parser("ios-keychain")
+    sub.add_argument("keychain")
+    sub.set_defaults(run=command_ios_keychain)
+
+    sub = commands.add_parser("ios-ipa")
+    sub.add_argument("ipa")
+    sub.set_defaults(run=command_ios_ipa)
+
+    sub = commands.add_parser("ios-verify")
+    sub.add_argument("facts")
+    sub.add_argument("app")
+    sub.add_argument("--team-id", required=True)
+    sub.add_argument("--version", required=True)
+    sub.add_argument("--build", required=True)
+    sub.set_defaults(run=command_ios_verify)
 
     commands.add_parser("version").set_defaults(run=command_version)
 

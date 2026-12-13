@@ -12,6 +12,7 @@ import testflight_rules
 from entitlements import ReleaseError
 
 WORKFLOW = checks.TESTFLIGHT_WORKFLOW.read_text()
+IOS_WORKFLOW = checks.TESTFLIGHT_IOS_WORKFLOW.read_text()
 SCRIPTS = {path.name: path.read_text() for path in sorted(checks.SCRIPTS.glob("*.sh"))}
 SHA = "a" * 40
 BASE = "b" * 40
@@ -147,6 +148,45 @@ class TestflightWorkflowTest(unittest.TestCase):
         self.assert_caught(replaced(save_if, ""))
         self.assert_caught(replaced(save_if, save_if + "          key: ${{ secrets.MAS_CERT_PASSWORD }}\n"))
         self.assert_caught(replaced("          shared-key: testflight-mas\n", ""))
+
+
+class TestflightIosWorkflowTest(unittest.TestCase):
+    def assert_caught(self, old="", new="", scripts=None):
+        workflow = replaced(old, new, IOS_WORKFLOW) if old else IOS_WORKFLOW
+        found = testflight_rules.ios_problems(workflow, scripts if scripts is not None else SCRIPTS)
+        self.assertTrue(found, "the mutation went unnoticed")
+        self.assertFalse([problem for problem in found if "not valid YAML" in problem], found)
+
+    def test_the_committed_workflow_passes(self):
+        self.assertEqual(testflight_rules.ios_problems(IOS_WORKFLOW, SCRIPTS), [])
+
+    def test_only_a_manual_run_on_main_starts_it(self):
+        self.assert_caught("on:\n  workflow_dispatch:\n", "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n")
+        self.assert_caught("      && github.ref == 'refs/heads/main'\n", "")
+
+    def test_secrets_stay_in_the_steps_that_need_them(self):
+        self.assert_caught(
+            '          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"\n',
+            '          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"\n          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}\n',
+        )
+        scripts = dict(SCRIPTS)
+        scripts["sign-ios.sh"] += 'echo "$IOS_PROVISIONING_PROFILE"\n'
+        self.assert_caught(scripts=scripts)
+
+    def test_one_run_at_a_time_and_the_cleanup_always_runs(self):
+        self.assert_caught("  group: testflight-ios\n", "  group: testflight\n")
+        self.assert_caught(
+            "      - name: Remove the signing material\n        if: always()\n",
+            "      - name: Remove the signing material\n",
+        )
+
+    def test_a_dry_run_never_uploads(self):
+        self.assert_caught('upload-testflight-ios.sh --dry-run "$ipa"', 'upload-testflight-ios.sh "$ipa"')
+        scripts = dict(SCRIPTS)
+        scripts["upload-testflight-ios.sh"] = scripts["upload-testflight-ios.sh"].replace(
+            "  dry-run)\n", '  dry-run)\n    altool upload --upload-package "$ipa" -t ios\n', 1
+        )
+        self.assert_caught(scripts=scripts)
 
 
 def completed(stdout="", code=0):

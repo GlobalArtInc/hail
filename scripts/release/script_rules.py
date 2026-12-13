@@ -143,6 +143,66 @@ REQUIRED = {
         "dry-run",
         ('    echo "upload-testflight: dry run, $(basename "$pkg") validated and not uploaded"',),
     ),
+    "build-ios.sh": (
+        None,
+        (
+            'if [ "$(python3 "$here/release_tool.py" build-number "$build" 0)" != "$build" ]; then',
+            'xcodebuild build -project "$ios/Hail.xcodeproj" -scheme Hail -configuration Release \\',
+            '  CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"',
+        ),
+    ),
+    "sign-ios.sh": (
+        None,
+        (
+            'before="$(user_keychains)"',
+            'dir="$(mktemp -d "$RUNNER_TEMP/hail-ios-signing.XXXXXX")"',
+            '  HOME="$home" "$@"',
+            '    isolated security delete-keychain "$keychain" || echo "sign-ios: could not delete $keychain" >&2',
+            '  if [ "$(user_keychains)" != "$before" ]; then',
+            "trap cleanup EXIT",
+            'chmod 700 "$dir"',
+            'isolated python3 "$here/release_tool.py" ios-keychain "$keychain"',
+            'isolated security cms -D -k "$keychain" -i "$profile" -o "$dir/profile.plist"',
+            'team_id="$(python3 "$here/release_tool.py" ios-profile "$dir/profile.plist" --team-id "$APPLE_TEAM_ID")"',
+            'signer="$(python3 "$here/release_tool.py" ios-identity "$dir/identities.txt" "$dir/profile.plist" --team-id "$team_id")"',
+            'cp "$profile" "$app/embedded.mobileprovision"',
+            'isolated codesign --force --sign "$signer" --keychain "$keychain" --entitlements "$dir/app.entitlements" \\',
+            'isolated codesign --verify --deep --strict --verbose=2 "$app"',
+            'python3 "$here/release_tool.py" same-plist "$dir/app.entitlements" "$dir/signed.plist"',
+            'python3 "$here/release_tool.py" ios-ipa "$dir/Hail.ipa"',
+        ),
+    ),
+    "verify-ios.sh": (
+        None,
+        (
+            "trap cleanup EXIT",
+            'codesign --verify --deep --strict --verbose=2 "$app"',
+            '  isolated security cms -D -k "$scratch" -i "$app/embedded.mobileprovision" -o "$work/profile.plist"',
+            'nm -u -arch arm64 "$main" > "$work/undefined.txt"',
+            'python3 "$here/release_tool.py" ios-verify "$work" "$app" --team-id "$APPLE_TEAM_ID" --version "$version" --build "$build"',
+        ),
+    ),
+    "upload-testflight-ios.sh": (
+        None,
+        (
+            'dir="$(mktemp -d "$RUNNER_TEMP/hail-ios-upload.XXXXXX")"',
+            "trap 'rm -rf \"$dir\"' EXIT",
+            "umask 077",
+            'altool validate --validate-app -f "$ipa" -t ios',
+        ),
+    ),
+    "upload-testflight-ios.sh dry-run": (
+        "dry-run",
+        ('    echo "upload-testflight-ios: dry run, $(basename "$ipa") validated and not uploaded"',),
+    ),
+    "ios-cleanup.sh": (
+        None,
+        (
+            '    HOME="$dir/home" security delete-keychain "$keychain" || echo "ios-cleanup: security could not delete $keychain" >&2',
+            '  rm -rf "$dir"',
+            'if security list-keychains -d user | grep -qF "/hail-ios-signing."; then',
+        ),
+    ),
     "mas-cleanup.sh": (
         None,
         (
