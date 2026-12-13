@@ -10,7 +10,7 @@ final class RustBackend: CoreBackend, Sendable {
     private let session: CoreSession
 
     init(startLimit: Duration = RustBackend.defaultStartLimit) {
-        session = CoreSession(startLimit: startLimit)
+        session = CoreSession(startLimit: startLimit, launcher: CoreSession.launchCore)
     }
 
     func start() async throws(CoreFailure) {
@@ -65,65 +65,77 @@ final class RustBackend: CoreBackend, Sendable {
 }
 
 actor CoreSession {
+    typealias Launcher = @Sendable () async -> Result<any HailCoreProtocol, CoreFailure>
+
     static let logger = Logger(subsystem: CoreLog.subsystem, category: "backend")
 
-    private typealias Launch = Task<Result<HailCore, CoreFailure>, Never>
+    private typealias Launch = Task<Result<any HailCoreProtocol, CoreFailure>, Never>
 
     private enum Phase {
         case idle
         case starting(UInt64, Launch)
-        case running(HailCore)
+        case running(any HailCoreProtocol)
     }
 
-    private enum Arrival: Sendable {
-        case started(Result<HailCore, CoreFailure>)
+    private enum Outcome<Value: Sendable>: Sendable {
+        case finished(Value)
         case timedOut
         case cancelled
     }
 
     private let startLimit: Duration
+    private let launcher: Launcher
     private var phase = Phase.idle
     private var attempt: UInt64 = 0
     private var stopping: Task<Void, Never>?
     private var relay: StateRelay?
 
-    init(startLimit: Duration) {
+    init(startLimit: Duration, launcher: @escaping Launcher) {
         self.startLimit = startLimit
+        self.launcher = launcher
     }
 
     func start() async throws(CoreFailure) {
-        await stopping?.value
+        switch await settle() {
+        case .finished:
+            break
+        case .timedOut:
+            Self.logger.error("the previous core has not stopped yet")
+            throw CoreFailure.code(.unavailable)
+        case .cancelled:
+            throw CoreFailure.code(.cancelled)
+        }
         guard case .idle = phase else {
             Self.logger.error("the core was started again while it runs")
             throw CoreFailure.code(.refused)
         }
         attempt &+= 1
         let current = attempt
-        let launch = Launch.detached { await Self.launch() }
+        let launch = Launch.detached { [launcher] in await launcher() }
         phase = .starting(current, launch)
-        let arrival = await Self.arrival(of: launch, within: startLimit)
+        let arrival = await Self.race(launch, within: startLimit)
         guard case .starting(current, _) = phase else {
             throw CoreFailure.code(.cancelled)
         }
         switch arrival {
-        case .started(.success(let core)):
+        case .finished(.success(let core)):
             phase = .running(core)
-        case .started(.failure(let failure)):
+        case .finished(.failure(let failure)):
             phase = .idle
             throw failure
         case .timedOut:
             phase = .idle
-            Self.abandon(launch)
+            abandon(launch)
             Self.logger.error("the core did not start in time")
             throw CoreFailure.code(.unavailable)
         case .cancelled:
             phase = .idle
-            Self.abandon(launch)
+            abandon(launch)
             throw CoreFailure.code(.cancelled)
         }
     }
 
-    func running() throws(CoreFailure) -> HailCore {
+    func running() throws(CoreFailure) -> any HailCoreProtocol {
         guard case .running(let core) = phase else {
             throw CoreFailure.code(.unavailable)
         }
@@ -155,21 +167,24 @@ actor CoreSession {
             break
         case .starting(_, let launch):
             phase = .idle
-            Self.abandon(launch)
+            abandon(launch)
         case .running(let core):
             phase = .idle
             relay?.onClosed()
             relay = nil
-            let previous = stopping
-            stopping = Task {
-                await previous?.value
-                await Self.stop(core)
-            }
+            enqueue { await Self.stop(core) }
         }
-        await stopping?.value
+        switch await settle() {
+        case .finished:
+            break
+        case .timedOut:
+            Self.logger.error("the core did not stop in time; the next start waits for it")
+        case .cancelled:
+            Self.logger.error("waiting for the core to stop was cancelled")
+        }
     }
 
-    private static func launch() async -> Result<HailCore, CoreFailure> {
+    static func launchCore() async -> Result<any HailCoreProtocol, CoreFailure> {
         do {
             let settings = try CoreEnvironment.settings()
             return .success(try await startCore(settings: settings, log: CoreLog()))
@@ -180,7 +195,7 @@ actor CoreSession {
         }
     }
 
-    private static func stop(_ core: HailCore) async {
+    private static func stop(_ core: any HailCoreProtocol) async {
         do {
             try await core.shutdown()
         } catch {
@@ -190,18 +205,46 @@ actor CoreSession {
         }
     }
 
-    private static func abandon(_ launch: Launch) {
-        Task.detached {
+    private func abandon(_ launch: Launch) {
+        enqueue {
             if case .success(let core) = await launch.value {
-                await stop(core)
+                await Self.stop(core)
             }
         }
     }
 
-    private static func arrival(of launch: Launch, within limit: Duration) async -> Arrival {
-        let rendezvous = Rendezvous<Arrival>()
+    private func enqueue(_ work: @escaping @Sendable () async -> Void) {
+        let previous = stopping
+        stopping = Task.detached {
+            await previous?.value
+            await work()
+        }
+    }
+
+    private func settle() async -> Outcome<Void> {
+        let deadline = ContinuousClock.now.advanced(by: startLimit)
+        while let pending = stopping {
+            let left = ContinuousClock.now.duration(to: deadline)
+            guard left > .zero else {
+                return .timedOut
+            }
+            let outcome = await Self.race(pending, within: left)
+            guard case .finished = outcome else {
+                return outcome
+            }
+            if stopping == pending {
+                stopping = nil
+            }
+        }
+        return .finished(())
+    }
+
+    private static func race<Value: Sendable>(
+        _ work: Task<Value, Never>, within limit: Duration
+    ) async -> Outcome<Value> {
+        let rendezvous = Rendezvous<Outcome<Value>>()
         Task.detached {
-            rendezvous.resolve(.started(await launch.value))
+            rendezvous.resolve(.finished(await work.value))
         }
         let timer = Task.detached {
             do {
@@ -211,13 +254,13 @@ actor CoreSession {
             }
             rendezvous.resolve(.timedOut)
         }
-        let arrival = await withTaskCancellationHandler {
+        let outcome = await withTaskCancellationHandler {
             await rendezvous.wait()
         } onCancel: {
             rendezvous.resolve(.cancelled)
         }
         timer.cancel()
-        return arrival
+        return outcome
     }
 }
 

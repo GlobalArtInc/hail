@@ -56,9 +56,12 @@ What the Store promises a backend and what a backend over the real core (the app
   blocks the Store's serial lifecycle. A start that missed the limit, or whose caller was cancelled, throws
   (`unavailable` or `cancelled`) and the backend shuts the late core down by itself when it arrives.
 - `shutdown()` comes after `start()` has returned or thrown, never during it (the Store orders them). It is
-  idempotent and returns only when a running core has stopped, so the next `start()` can claim the core
-  again. It ends every stream that `subscribe()` returned. A core abandoned by a timed-out start is still
-  held until it arrives and is shut down, and until then a new `start()` fails with `refused`.
+  idempotent and returns when the running core, and any core abandoned by a start that timed out or was
+  cancelled, has stopped, so the next `start()` can claim the core again. It ends every stream that
+  `subscribe()` returned.
+- Both waits for a stopping core are bounded by the same limit. A `shutdown()` that gives up logs it and
+  returns; the next `start()` waits for that core within the limit first and throws `unavailable` if it has
+  still not stopped, without starting a second core. So `start()` takes at most twice the limit.
 - One live subscription per client: a new `subscribe()` replaces the previous one, whose stream ends. Each
   stream starts with a snapshot. `subscribe()` and `execute()` before `start()` or after `shutdown()`
   fail with `unavailable` or `stopping`.
