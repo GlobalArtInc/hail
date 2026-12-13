@@ -60,7 +60,7 @@ final class LabSignInUITests: XCTestCase {
         let registered = app.staticTexts["1 account registered"]
         let setupDone = app.buttons["Continue"]
         let microphoneAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
-            .buttons["Allow"]
+            .buttons["Allow"].firstMatch
         let deadline = Date.now.addingTimeInterval(120)
         while !registered.exists, Date.now < deadline {
             if microphoneAlert.exists {
