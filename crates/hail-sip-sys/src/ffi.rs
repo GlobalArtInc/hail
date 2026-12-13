@@ -311,6 +311,9 @@ unsafe extern "C" {
     pub fn hail_sip_audio_probe(role: c_int, module: *const c_char, device: *const c_char)
     -> c_int;
 
+    #[cfg(target_os = "ios")]
+    pub fn audiosess_interrupt(interrupted: bool);
+
     #[cfg(debug_assertions)]
     pub fn mem_get_stat(mstat: *mut MemStat) -> c_int;
 }

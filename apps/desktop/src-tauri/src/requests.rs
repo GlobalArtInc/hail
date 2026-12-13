@@ -95,10 +95,12 @@ pub fn parse(route: &Route, args: &Value) -> Result<Request, ErrorCode> {
 }
 
 pub async fn answerable(bridge: &Bridge, request: &Request) -> Result<(), ErrorCode> {
-    let (Request::CallAnswer(call) | Request::CallDecline(call)) = request else {
-        return Err(ErrorCode::Forbidden);
+    let call_id = match request {
+        Request::CallAnswer(call) => &call.call_id,
+        Request::CallDecline(call) => &call.call_id,
+        _ => return Err(ErrorCode::Forbidden),
     };
-    if bridge.ringing(&call.call_id).await? {
+    if bridge.ringing(call_id).await? {
         Ok(())
     } else {
         Err(ErrorCode::NotFound)

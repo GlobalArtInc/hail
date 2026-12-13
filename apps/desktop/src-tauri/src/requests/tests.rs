@@ -181,15 +181,18 @@ fn the_incoming_window_can_only_answer_or_decline() {
     let bridge = test_client::bridge(&dir);
     let hangup = parse(route("call_hangup"), &sample("call_hangup")).unwrap();
     let answer = parse(route("call_answer"), &sample("call_answer")).unwrap();
+    let decline = parse(route("call_decline"), &sample("call_decline")).unwrap();
     tauri::async_runtime::block_on(async {
         assert_eq!(
             answerable(&bridge, &hangup).await,
             Err(ErrorCode::Forbidden)
         );
-        assert_eq!(
-            answerable(&bridge, &answer).await,
-            Err(ErrorCode::Unavailable)
-        );
+        for allowed in [&answer, &decline] {
+            assert_eq!(
+                answerable(&bridge, allowed).await,
+                Err(ErrorCode::Unavailable)
+            );
+        }
     });
 }
 

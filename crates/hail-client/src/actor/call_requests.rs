@@ -54,7 +54,7 @@ impl Actor {
         let outcome = match request {
             Request::CallDial(args) => self.dial(args, reply),
             Request::CallAnswer(args) => self.on_call(&args.call_id, Command::Answer, reply),
-            Request::CallDecline(args) => self.on_call(&args.call_id, Command::Decline, reply),
+            Request::CallDecline(args) => self.decline(&args, reply),
             Request::CallHangup(args) => self.on_call(&args.call_id, Command::Hangup, reply),
             Request::CallHold(args) => self.on_call(&args.call_id, Command::Hold, reply),
             Request::CallResume(args) => self.on_call(&args.call_id, Command::Resume, reply),
@@ -120,8 +120,19 @@ impl Actor {
         target: Target,
         reply: Reply,
     ) -> Result<(), (Reply, ErrorCode)> {
+        self.command_then(command, target, reply, |_| {})
+    }
+
+    fn command_then(
+        &mut self,
+        command: Command,
+        target: Target,
+        reply: Reply,
+        edit: impl FnOnce(&mut [Action]),
+    ) -> Result<(), (Reply, ErrorCode)> {
         match self.calls.model.apply(Input::Command(command)) {
-            Ok(actions) => {
+            Ok(mut actions) => {
+                edit(&mut actions);
                 let waiter = Waiter {
                     reply,
                     value: Value::Null,
@@ -166,6 +177,16 @@ impl Actor {
         command: impl FnOnce(CallId) -> Command,
         reply: Reply,
     ) -> Result<(), (Reply, ErrorCode)> {
+        self.on_call_then(text, command, reply, |_| {})
+    }
+
+    pub(super) fn on_call_then(
+        &mut self,
+        text: &str,
+        command: impl FnOnce(CallId) -> Command,
+        reply: Reply,
+        edit: impl FnOnce(&mut [Action]),
+    ) -> Result<(), (Reply, ErrorCode)> {
         let id = match call_id(text) {
             Ok(id) => id,
             Err(code) => return Err((reply, code)),
@@ -176,7 +197,7 @@ impl Actor {
             .call(id)
             .and_then(Call::engine_call)
             .map_or(Target::None, Target::Engine);
-        self.command(command(id), target, reply)
+        self.command_then(command(id), target, reply, edit)
     }
 
     fn dial_input(

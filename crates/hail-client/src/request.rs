@@ -40,7 +40,7 @@ pub enum Request {
     ManualDelete(AccountRef),
     CallDial(CallDial),
     CallAnswer(CallRef),
-    CallDecline(CallRef),
+    CallDecline(CallDecline),
     CallHangup(CallRef),
     CallHold(CallRef),
     CallResume(CallRef),
@@ -53,6 +53,7 @@ pub enum Request {
     CallTransferRequestAccept(TransferRef),
     CallTransferRequestReject(TransferRef),
     CallSetDnd(Toggle),
+    AudioSession(AudioSession),
     AudioSelect(AudioSelect),
     DiagnosticsSetTrace(Toggle),
     #[serde(deserialize_with = "no_args")]
@@ -179,6 +180,14 @@ pub struct CallRef {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CallDecline {
+    pub call_id: String,
+    #[serde(default)]
+    pub busy: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallSetMute {
     pub call_id: String,
     pub muted: bool,
@@ -216,6 +225,12 @@ pub struct TransferRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Toggle {
     pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AudioSession {
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -410,6 +425,57 @@ mod tests {
     #[test]
     fn an_unknown_command_is_refused() {
         assert!(serde_json::from_value::<Request>(json!({ "cmd": "core_start" })).is_err());
+    }
+
+    #[test]
+    fn an_audio_session_change_takes_a_boolean_active_only() {
+        for active in [true, false] {
+            let request: Request = serde_json::from_value(json!({
+                "cmd": "audio_session", "args": { "active": active }
+            }))
+            .unwrap();
+            assert!(matches!(request, Request::AudioSession(args) if args.active == active));
+        }
+        assert!(serde_json::from_value::<Request>(json!({ "cmd": "audio_session" })).is_err());
+        for args in [
+            json!(null),
+            json!({}),
+            json!({ "active": null }),
+            json!({ "active": "true" }),
+            json!({ "active": true, "busy": true }),
+        ] {
+            let refused =
+                serde_json::from_value::<Request>(json!({ "cmd": "audio_session", "args": args }));
+            assert!(refused.is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn a_decline_is_busy_only_when_the_caller_says_so() {
+        let decline = |args: serde_json::Value| {
+            serde_json::from_value::<Request>(json!({ "cmd": "call_decline", "args": args }))
+        };
+        for (args, busy) in [
+            (json!({ "callId": "4" }), false),
+            (json!({ "callId": "4", "busy": false }), false),
+            (json!({ "callId": "4", "busy": true }), true),
+        ] {
+            let Request::CallDecline(parsed) = decline(args.clone()).unwrap() else {
+                panic!("{args} is not a decline");
+            };
+            assert_eq!(
+                (parsed.call_id.as_str(), parsed.busy),
+                ("4", busy),
+                "{args}"
+            );
+        }
+        for args in [
+            json!({ "callId": "4", "busy": null }),
+            json!({ "callId": "4", "busy": "true" }),
+            json!({ "busy": true }),
+        ] {
+            assert!(decline(args.clone()).is_err(), "{args}");
+        }
     }
 
     #[test]

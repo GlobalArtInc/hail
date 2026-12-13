@@ -9,6 +9,7 @@ use crate::config::{prepare_account, prepare_engine, prepare_target, render_engi
 use crate::runtime::{Callback, inject, pem_certificate};
 use crate::*;
 
+mod audio_session;
 mod features;
 mod network;
 mod peer;
