@@ -46,7 +46,8 @@ final class AppModel {
         #endif
         let coreLog = CoreLog()
         return AppModel(
-            backend: RustBackend(browser: BrowserAuth(), log: coreLog), coreLog: coreLog
+            backend: RustBackend(browser: BrowserAuth(), log: coreLog), coreLog: coreLog,
+            audioRoutes: AudioRoutes()
         ) { _ in
             UnavailableCallActions()
         }
