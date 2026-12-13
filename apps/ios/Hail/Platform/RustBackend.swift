@@ -23,10 +23,11 @@ final class RustBackend: CoreBackend, Sendable {
 
     init(
         startLimit: Duration = RustBackend.defaultStartLimit,
-        browser: (any SignInBrowser)? = nil
+        browser: (any SignInBrowser)? = nil,
+        log: CoreLog = CoreLog()
     ) {
         let session = CoreSession(startLimit: startLimit) {
-            await CoreSession.launchCore(browser: browser)
+            await CoreSession.launchCore(browser: browser, log: log)
         }
         self.session = session
         browser?.connect { [weak session] finish in
@@ -229,13 +230,13 @@ actor CoreSession {
         }
     }
 
-    static func launchCore(browser: (any BrowserLauncher)?) async -> Result<
+    static func launchCore(browser: (any BrowserLauncher)?, log: CoreLog) async -> Result<
         any HailCoreProtocol, CoreFailure
     > {
         do {
             let settings = try CoreEnvironment.settings()
             return .success(
-                try await startCore(settings: settings, log: CoreLog(), browser: browser))
+                try await startCore(settings: settings, log: log, browser: browser))
         } catch let failure as CoreFailure {
             return .failure(failure)
         } catch {

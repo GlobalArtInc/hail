@@ -21,6 +21,8 @@
   "ios.common.dev_badge": "DEV",
   "ios.core.failed.body": "Restart Hail. If this keeps happening, update Hail from the App Store.",
   "ios.core.failed.code": "Error code: {code}",
+  "ios.core.failed.details": "Details",
+  "ios.core.failed.share": "Share details",
   "ios.core.failed.title": "Hail couldn't start its core",
   "ios.directory.idle.body": "Type at least 2 characters of a name, extension or e-mail.",
   "ios.directory.idle.title": "Search the directory",

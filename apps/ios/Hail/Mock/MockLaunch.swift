@@ -21,7 +21,13 @@
             let backend = ScenarioBackend(
                 initial: scenario.initialState, startFailure: scenario.startFailure,
                 provisions: scenario == .setupLive)
-            let model = AppModel(backend: backend) { MockCallActions(store: $0) }
+            let coreLog = CoreLog()
+            for record in scenario.coreLogRecords {
+                coreLog.write(record: record)
+            }
+            let model = AppModel(backend: backend, coreLog: coreLog) {
+                MockCallActions(store: $0)
+            }
             if let name = value(of: tabFlag, in: arguments) {
                 if name == "settings" {
                     model.opensSettings = true

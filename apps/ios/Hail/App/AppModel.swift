@@ -9,14 +9,17 @@ final class AppModel {
     let store: Store
     let callActions: any CallActions
     let signIn: SignInModel
+    let coreLog: CoreLog
     private(set) var setup = SetupGate()
     var initialTab = MainTab.keypad
     var opensSettings = false
 
     init(
-        backend: any CoreBackend, continueDelay: Duration = .seconds(10),
+        backend: any CoreBackend, coreLog: CoreLog = CoreLog(),
+        continueDelay: Duration = .seconds(10),
         callActions: (Store) -> any CallActions
     ) {
+        self.coreLog = coreLog
         self.continueDelay = continueDelay
         let store = Store(backend: backend)
         self.store = store
@@ -35,7 +38,10 @@ final class AppModel {
                 return mock
             }
         #endif
-        return AppModel(backend: RustBackend(browser: BrowserAuth())) { _ in
+        let coreLog = CoreLog()
+        return AppModel(
+            backend: RustBackend(browser: BrowserAuth(), log: coreLog), coreLog: coreLog
+        ) { _ in
             UnavailableCallActions()
         }
     }

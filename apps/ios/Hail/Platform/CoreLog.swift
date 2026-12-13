@@ -1,10 +1,17 @@
+import Foundation
 import HailCoreFFI
 import os
 
 final class CoreLog: LogWriter, Sendable {
     static let subsystem = "dev.globalart.hail"
+    static let keptRecords = 30
+    static let keptCharacters = 400
+
+    private static let levels = [" TRACE ", " DEBUG ", " INFO ", " WARN ", " ERROR "]
+    private static let notePrefix = "hail-ffi: "
 
     private let logger = Logger(subsystem: CoreLog.subsystem, category: "core")
+    private let kept = OSAllocatedUnfairLock(initialState: [String]())
 
     func write(record: String) {
         let failed = record.contains(" ERROR ")
@@ -21,5 +28,35 @@ final class CoreLog: LogWriter, Sendable {
                 logger.notice("\(record, privacy: .private)")
             }
         #endif
+        guard Self.isDiagnostic(record) else {
+            return
+        }
+        let line = String(record.prefix(Self.keptCharacters))
+        kept.withLock { lines in
+            lines.append(line)
+            if lines.count > Self.keptRecords {
+                lines.removeFirst(lines.count - Self.keptRecords)
+            }
+        }
+    }
+
+    func lastLines() -> [String] {
+        kept.withLock { $0 }
+    }
+
+    private static func isDiagnostic(_ record: String) -> Bool {
+        var earliest: (level: String, at: String.Index)?
+        for level in levels {
+            guard let found = record.range(of: level) else {
+                continue
+            }
+            if earliest.map({ found.lowerBound < $0.at }) ?? true {
+                earliest = (level, found.lowerBound)
+            }
+        }
+        if let earliest {
+            return earliest.level == " WARN " || earliest.level == " ERROR "
+        }
+        return record.hasPrefix(notePrefix)
     }
 }

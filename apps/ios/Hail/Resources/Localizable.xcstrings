@@ -243,6 +243,28 @@
         }
       }
     },
+    "ios.core.failed.details" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        }
+      }
+    },
+    "ios.core.failed.share" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share details"
+          }
+        }
+      }
+    },
     "ios.core.failed.title" : {
       "extractionState" : "manual",
       "localizations" : {

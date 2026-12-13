@@ -26,6 +26,19 @@
             self == .coreUnavailable ? .code(.unavailable) : nil
         }
 
+        var coreLogRecords: [String] {
+            switch self {
+            case .coreFailed, .coreUnavailable:
+                [
+                    "2026-12-13T09:41:07.118204Z  INFO hail_ffi::core: the core is starting",
+                    "2026-12-13T09:41:07.131877Z  WARN hail_core::secrets::open: the login keychain is not available backend=\"ephemeral\"",
+                    "2026-12-13T09:41:07.294512Z ERROR hail_ffi::core: the core did not start error=the data directory cannot be opened: permission denied",
+                ]
+            default:
+                []
+            }
+        }
+
         var initialState: WireState {
             var state = MockState.base()
             switch self {
