@@ -12,6 +12,7 @@ use crate::*;
 mod features;
 mod network;
 mod peer;
+mod tls;
 
 static ENGINE_TESTS: Mutex<()> = Mutex::new(());
 static UNIQUE: AtomicUsize = AtomicUsize::new(0);

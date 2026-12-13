@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg(any(test, not(target_os = "ios")))]
 use base64::Engine as _;
 use hail_sip_sys::{EngineLease, INSTANCE_MODULE, LeaseError, ffi};
 use tokio::sync::{broadcast, watch};
@@ -2372,6 +2373,7 @@ fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
                 }
             }
         }
+        #[cfg(not(target_os = "ios"))]
         TlsTrust::SystemRoots => {
             let loaded = rustls_native_certs::load_native_certs();
             let mut added = 0usize;
@@ -2387,6 +2389,8 @@ fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
                 ));
             }
         }
+        #[cfg(target_os = "ios")]
+        TlsTrust::SystemRoots => {}
     }
     Ok(())
 }
@@ -2421,6 +2425,7 @@ fn write_instance_file(instance: &Instance) -> io::Result<()> {
     written
 }
 
+#[cfg(any(test, not(target_os = "ios")))]
 pub(crate) fn pem_certificate(der: &[u8]) -> Result<CString, EngineError> {
     let encoded = base64::engine::general_purpose::STANDARD.encode(der);
     let mut pem = String::with_capacity(encoded.len() + encoded.len() / 64 + 64);

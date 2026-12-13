@@ -9,11 +9,15 @@ publish = false
 base64 = "0.23"
 hail-sip-sys = { path = "../hail-sip-sys" }
 libc = "0.2"
-rustls-native-certs = "0.8"
 thiserror = "2"
 tokio = { version = "1", features = ["sync"] }
 uuid = "1"
 zeroize = "1"
 
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+rustls-native-certs = "0.8"
+
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

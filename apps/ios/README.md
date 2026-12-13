@@ -127,6 +127,9 @@ Debug and Release rules:
   the lab CA, and an app built before that keeps the old CA until it is rebuilt.
 - Release builds never allow plain HTTP and pass no CA files: no code path in Release reads a lab file,
   and the build phase removes `lab-ca.pem` from a Release app.
+- Without CA files (every Release build, and a Debug build without the lab CA) the SIP engine on iOS
+  trusts nothing until slice I3d checks SIP TLS through `SecTrust`: it starts with an empty trust store,
+  so every SIP TLS server is refused and such a line fails with a TLS reason, while UDP and TCP lines work.
 - The mock backend and its scenarios exist only in Debug.
 
 Secrets (refresh token, device id, SIP passwords) live in the data protection keychain under the service

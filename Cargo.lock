@@ -1386,6 +1386,8 @@ dependencies = [
  "base64 0.23.1",
  "hail-sip-sys",
  "libc",
+ "rcgen",
+ "rustls",
  "rustls-native-certs",
  "thiserror",
  "tokio",
