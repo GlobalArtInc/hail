@@ -46,7 +46,7 @@ end (two executors drift, C12 and D3 would re-solve the same history and sign-ou
   slice can arrive after the promise has resolved. Open until D2 (ROADMAP D9-open): either the UI never treats
   the state as updated when a promise resolves, or a command returns the `rev` it produced and the UI waits
   for `lastRev ≥ rev`.
-- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window. `start_core` takes an optional foreign `BrowserLauncher` (`launch(url, callback_scheme) -> bool`, called on a blocking core thread, returns whether the web sheet started); `browser_callback(url)` hands the callback URL of that sheet back to the core (see "Browser sign-in on iOS" in section 5).
+- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window. `start_core` takes an optional foreign `BrowserLauncher` (`launch(url, callback_scheme) -> bool`, called on a blocking core thread, returns whether the web sheet started; `close(url)`, called on any core thread, must not block and closes the sheet opened for `url` if it still shows); `browser_callback(url)` hands the callback URL of that sheet back to the core and `browser_failed()` reports that the sheet failed (see "Browser sign-in on iOS" in section 5).
 - **Errors:** bare snake_case strings (existing contract extended): `failed`, `stopping`, `invalid_argument`,
   `forbidden`, `busy` (a sign-in step or export is already running), `not_found` (unknown or stale id),
   `refused` (state rule: call model `CommandError`, manual-account policy, wrong phase), `not_signed_in`,
@@ -275,10 +275,17 @@ Implementation notes (C15):
   registered URI (so no host, no other scheme or path, no extra segment), no fragment, every parameter once,
   `state` compared in constant time, `iss` equal to the issuer, then `code` or `error`. A failed check ends
   the step as `rejected`; an `error` ends it as an OAuth refusal (`rejected`, or `unavailable` for
-  `server_error` and `temporarily_unavailable`); the wait has the same timeout as the loopback one. The user's Cancel in the sheet is `signin_cancel`. A sheet that does not start makes
-  `launch` return `false`, which is a browser that does not open (`unavailable`). Without a launcher the iOS core
-  reports no browser, so password methods use the in-app form; with one, they use the web sheet like the
-  desktop browser.
+  `server_error` and `temporarily_unavailable`); the wait has the same timeout as the loopback one. The
+  user's Cancel in the sheet is `signin_cancel`. Any other sheet error is `browser_failed`, which builds
+  `Request::SigninBrowserFailed` (it never deserializes either) and follows the same rules as a callback:
+  `refused` without a waiting step or after a first result. A sheet that fails, or that does not start
+  (`launch` returns `false`), is a browser that does not open. A password (`challenge`) method whose
+  browser does not open falls back to the in-app form, on the desktop too; a `browser` method returns to
+  the methods with `unavailable`. Whenever the step stops waiting for the sheet (a result, cancel, restart,
+  skip, the timeout, a core stop), the core calls `close(url)` with the URL it opened, and calls it again
+  after `launch` returns when the wait ended while `launch` ran; the app closes the sheet only while it
+  still shows that URL. Without a launcher the iOS core reports no browser, so password methods use the
+  in-app form; with one, they use the web sheet like the desktop browser.
 - After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
   is `signed_in` from the start of that step. The request resolves after `session.issuer` is written; when it
   cannot be written the request is `failed` and the new session is signed out as by `session_sign_out`.
