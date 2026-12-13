@@ -3,14 +3,34 @@ import HailCoreFFI
 import HailModel
 import os
 
+enum BrowserFinish: Sendable {
+    typealias Handler = @Sendable (BrowserFinish) async -> Void
+
+    case callback(String)
+    case cancelled
+}
+
+protocol SignInBrowser: BrowserLauncher, Sendable {
+    func connect(_ handler: @escaping BrowserFinish.Handler)
+}
+
 final class RustBackend: CoreBackend, Sendable {
     static let maxRequestBytes = 64 * 1024
     static let defaultStartLimit: Duration = .seconds(20)
 
     private let session: CoreSession
 
-    init(startLimit: Duration = RustBackend.defaultStartLimit) {
-        session = CoreSession(startLimit: startLimit, launcher: CoreSession.launchCore)
+    init(
+        startLimit: Duration = RustBackend.defaultStartLimit,
+        browser: (any SignInBrowser)? = nil
+    ) {
+        let session = CoreSession(startLimit: startLimit) {
+            await CoreSession.launchCore(browser: browser)
+        }
+        self.session = session
+        browser?.connect { [weak session] finish in
+            await session?.browserFinished(finish)
+        }
     }
 
     func start() async throws(CoreFailure) {
@@ -184,11 +204,35 @@ actor CoreSession {
         }
     }
 
-    static func launchCore() async -> Result<any HailCoreProtocol, CoreFailure> {
+    func browserFinished(_ finish: BrowserFinish) async {
+        let core: any HailCoreProtocol
+        do {
+            core = try running()
+        } catch {
+            Self.logger.error("the sign-in sheet finished while the core was not running")
+            return
+        }
+        do {
+            switch finish {
+            case .callback(let url):
+                try await core.browserCallback(url: url)
+            case .cancelled:
+                _ = try await core.execute(request: RustBackend.encode(.signinCancel))
+            }
+        } catch {
+            Self.logger.error(
+                "the core did not take the sign-in sheet result: \(CoreFailure.from(error).logCode, privacy: .public)"
+            )
+        }
+    }
+
+    static func launchCore(browser: (any BrowserLauncher)?) async -> Result<
+        any HailCoreProtocol, CoreFailure
+    > {
         do {
             let settings = try CoreEnvironment.settings()
             return .success(
-                try await startCore(settings: settings, log: CoreLog(), browser: nil))
+                try await startCore(settings: settings, log: CoreLog(), browser: browser))
         } catch let failure as CoreFailure {
             return .failure(failure)
         } catch {
