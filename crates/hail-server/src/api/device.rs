@@ -4,10 +4,11 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hail_proto::Timestamp;
 use hail_proto::device::{Device, DeviceStatus, DeviceUpdate, HpkeSuite, Platform};
+use hail_push::ApnsHandle;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{BodyReaders, JSON, is_json};
+use super::{BodyReaders, DirectPush, JSON, is_json};
 use crate::auth::{self, AuthContext, problem};
 use crate::http::{self, BodyError};
 use crate::store::audit::{self, NewAuditEvent};
@@ -110,18 +111,27 @@ fn text(value: Option<String>, limit: usize) -> Result<Option<String>, ()> {
     }
 }
 
-fn details(update: DeviceUpdate) -> Result<DeviceDetails, ()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    Field,
+    Handle,
+}
+
+fn handle_accepted(handle: &str, direct: DirectPush) -> bool {
+    if ApnsHandle::claims(handle) {
+        return direct.0 && handle.parse::<ApnsHandle>().is_ok();
+    }
+    !handle.is_empty()
+        && handle.chars().count() <= MAX_HANDLE_CHARS
+        && !handle.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn details(update: DeviceUpdate, direct: DirectPush) -> Result<DeviceDetails, Refusal> {
     let push = match update.push {
         None => None,
         Some(push) => {
-            let valid = !push.handle.is_empty()
-                && push.handle.chars().count() <= MAX_HANDLE_CHARS
-                && !push
-                    .handle
-                    .chars()
-                    .any(|c| c.is_control() || c.is_whitespace());
-            if !valid {
-                return Err(());
+            if !handle_accepted(&push.handle, direct) {
+                return Err(Refusal::Handle);
             }
             let HpkeSuite::X25519Sha256Chacha20Poly1305 = push.hpke_suite;
             Some(DevicePush {
@@ -132,8 +142,8 @@ fn details(update: DeviceUpdate) -> Result<DeviceDetails, ()> {
         }
     };
     Ok(DeviceDetails {
-        model: text(update.model, MAX_MODEL_CHARS)?,
-        os_version: text(update.os_version, MAX_OS_VERSION_CHARS)?,
+        model: text(update.model, MAX_MODEL_CHARS).map_err(|()| Refusal::Field)?,
+        os_version: text(update.os_version, MAX_OS_VERSION_CHARS).map_err(|()| Refusal::Field)?,
         push,
     })
 }
@@ -141,6 +151,7 @@ fn details(update: DeviceUpdate) -> Result<DeviceDetails, ()> {
 pub async fn replace(
     State(tokens): State<TokenService>,
     Extension(readers): Extension<BodyReaders>,
+    Extension(direct): Extension<DirectPush>,
     context: AuthContext,
     request: Request,
 ) -> Response {
@@ -176,8 +187,14 @@ pub async fn replace(
     let Ok(update) = serde_json::from_slice::<DeviceUpdate>(&bytes) else {
         return invalid_body("The request body is not a device update");
     };
-    let Ok(details) = details(update) else {
-        return invalid_body("A device field is too long or contains control characters");
+    let details = match details(update, direct) {
+        Ok(details) => details,
+        Err(Refusal::Field) => {
+            return invalid_body("A device field is too long or contains control characters");
+        }
+        Err(Refusal::Handle) => {
+            return invalid_body("The push handle is malformed or not accepted by this server");
+        }
     };
     match store_update(&tokens, scope, device_id, user_id, &details).await {
         Ok(device) => json(StatusCode::OK, &device),
@@ -212,4 +229,73 @@ async fn store_update(
     .await?;
     tx.commit().await?;
     Ok(device)
+}
+
+#[cfg(test)]
+mod tests {
+    use hail_proto::device::PushRegistration;
+    use hail_proto::keys::HpkePublicKey;
+
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn update(handle: &str) -> DeviceUpdate {
+        DeviceUpdate {
+            model: None,
+            os_version: None,
+            push: Some(PushRegistration {
+                handle: handle.to_owned(),
+                hpke_public_key: HpkePublicKey::from_bytes([7; 32]),
+                hpke_suite: HpkeSuite::X25519Sha256Chacha20Poly1305,
+            }),
+        }
+    }
+
+    fn stored(handle: &str, direct: bool) -> Result<String, Refusal> {
+        details(update(handle), DirectPush(direct)).map(|details| details.push.unwrap().handle)
+    }
+
+    #[test]
+    fn direct_mode_accepts_only_well_formed_apns_handles() {
+        for environment in ["sandbox", "production"] {
+            let handle = format!("apns:{environment}:{TOKEN}");
+            assert_eq!(stored(&handle, true), Ok(handle.clone()));
+        }
+        for refused in [
+            format!("apns:sandbox:{}", TOKEN.to_uppercase()),
+            format!("apns:sandbox:{}", &TOKEN[1..]),
+            format!("apns:development:{TOKEN}"),
+            "apns:".to_owned(),
+        ] {
+            assert_eq!(stored(&refused, true), Err(Refusal::Handle), "{refused}");
+        }
+    }
+
+    #[test]
+    fn apns_handles_are_refused_without_direct_mode_and_other_handles_keep_their_rules() {
+        let apns = format!("apns:sandbox:{TOKEN}");
+        assert_eq!(stored(&apns, false), Err(Refusal::Handle));
+        for direct in [false, true] {
+            assert_eq!(
+                stored("relay-handle", direct),
+                Ok("relay-handle".to_owned())
+            );
+            for refused in ["", "with space", "tab\t"] {
+                assert_eq!(stored(refused, direct), Err(Refusal::Handle), "{refused:?}");
+            }
+            assert_eq!(
+                stored(&"h".repeat(MAX_HANDLE_CHARS + 1), direct),
+                Err(Refusal::Handle)
+            );
+        }
+        let long_model = DeviceUpdate {
+            model: Some("m".repeat(MAX_MODEL_CHARS + 1)),
+            ..DeviceUpdate::default()
+        };
+        assert_eq!(
+            details(long_model, DirectPush(true)).map(|_| ()),
+            Err(Refusal::Field)
+        );
+    }
 }

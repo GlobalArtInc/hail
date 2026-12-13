@@ -1,5 +1,6 @@
 mod admin;
 mod audit;
+mod push;
 mod signin;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ use zeroize::Zeroizing;
 
 pub use admin::AdminConfig;
 pub use audit::AuditConfig;
+pub use push::{DirectPush, PushConfig};
 pub use signin::SigninConfig;
 
 pub const ENV_PREFIX: &str = "HAIL_";
@@ -103,6 +105,12 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_AUDIT_RETENTION_DAYS",
     "HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE",
     "HAIL_ADMIN_SIP_CHECK_PER_MINUTE",
+    "HAIL_PUSH_MODE",
+    "HAIL_PUSH_KEY_FILE",
+    "HAIL_PUSH_KEY_ID",
+    "HAIL_PUSH_TEAM_ID",
+    "HAIL_PUSH_TOPIC",
+    "HAIL_PUSH_BASE_URL",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -176,6 +184,7 @@ pub struct Config {
     pub signin: SigninConfig,
     pub audit: AuditConfig,
     pub admin: AdminConfig,
+    pub push: PushConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +333,7 @@ pub struct DiscoveryConfig {
     pub name: String,
     pub min_client_version: String,
     pub logo: Option<String>,
+    pub direct_push: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -352,6 +362,7 @@ struct RawConfig {
     signin: signin::RawSignin,
     audit: audit::RawAudit,
     admin: admin::RawAdmin,
+    push: push::RawPush,
 }
 
 #[derive(Deserialize, Default)]
@@ -542,6 +553,7 @@ impl RawConfig {
             signin: self.signin.overlay(top.signin),
             audit: self.audit.overlay(top.audit),
             admin: self.admin.overlay(top.admin),
+            push: self.push.overlay(top.push),
         }
     }
 
@@ -688,6 +700,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
         signin: signin::from_env(env)?,
         audit: audit::from_env(env)?,
         admin: admin::from_env(env)?,
+        push: push::from_env(env),
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
     layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
@@ -1050,6 +1063,7 @@ impl DiscoveryConfig {
             name: DEFAULT_SERVER_NAME.to_owned(),
             min_client_version: DEFAULT_MIN_CLIENT_VERSION.to_owned(),
             logo: None,
+            direct_push: false,
         }
     }
 }
@@ -1067,6 +1081,7 @@ impl Config {
             name: self.discovery.name.clone(),
             min_client_version: self.discovery.min_client_version.clone(),
             logo: self.discovery.logo.clone(),
+            direct_push: self.push.is_direct(),
         })
     }
 
@@ -1158,6 +1173,7 @@ impl Config {
         let signin = signin::parse(&raw.signin)?;
         let audit = audit::parse(&raw.audit)?;
         let admin = admin::parse(&raw.admin)?;
+        let push = push::parse(&raw.push)?;
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1182,6 +1198,7 @@ impl Config {
             signin,
             audit,
             admin,
+            push,
         })
     }
 }

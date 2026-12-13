@@ -151,9 +151,22 @@ async fn the_audit_log_pages_newest_first_and_filters_without_secrets() {
     assert_eq!(created["details"]["params"], json!({"group": "Sales"}));
     assert_eq!(created["details"]["diff"][0]["after"], "Sales");
 
+    insert_event(
+        &crud,
+        now - Duration::days(1),
+        "cli",
+        "push_failed",
+        json!({"kind": "call", "error": "invalid_token", "status": 410}),
+    )
+    .await;
     let failed = crud.get("/audit?result=fail").await;
-    assert_eq!(failed.body["items"].as_array().unwrap().len(), 1);
-    assert_eq!(failed.body["items"][0]["source_ip"], "198.51.100.7");
+    assert_eq!(failed.body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(failed.body["items"][0]["action"], "push_failed");
+    assert_eq!(failed.body["items"][0]["result"], "fail");
+    assert_eq!(failed.body["items"][1]["source_ip"], "198.51.100.7");
+    let pushes = crud.get("/audit?category=devices&result=fail").await;
+    assert_eq!(pushes.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(pushes.body["items"][0]["action"], "push_failed");
     assert!(!failed.raw().contains("username_key"));
     let server = crud.get("/audit?category=server").await;
     assert_eq!(server.body["items"][0]["actor"]["type"], "server");

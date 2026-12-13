@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use uuid::Uuid;
 
 use crate::bootstrap::{self, Mode};
 use crate::config::{self, Config};
 use crate::secrets::command as keys;
-use crate::{healthcheck, logging, serve, tokens};
+use crate::{healthcheck, logging, push, serve, tokens};
 
 #[derive(Parser)]
 #[command(name = "hail-server", version, about = "Hail server")]
@@ -42,6 +43,21 @@ pub enum Command {
     Tokens(TokensCommand),
     #[command(subcommand, about = "Manage administrator accounts")]
     Admin(AdminCommand),
+    #[command(subcommand, about = "Check mobile push delivery")]
+    Push(PushCommand),
+}
+
+#[derive(Subcommand)]
+pub enum PushCommand {
+    #[command(
+        about = "Send a test VoIP push to one device through the direct APNs sender",
+        long_about = "Send a test VoIP push to one device through the direct APNs sender (push.mode = \"direct\"). The push carries a new wake id and the id of the first edge account of the device's user, else its first account, and nothing else.\n\n\
+Only the outcome is printed. When APNs answers that the device token is no longer valid, the device's push registration is cleared. Every attempt is written to the audit log as push_sent or push_failed."
+    )]
+    Test {
+        #[arg(long, value_name = "ID", help = "Id of the device to push to")]
+        device: Uuid,
+    },
 }
 
 #[derive(Subcommand)]
@@ -159,6 +175,9 @@ pub async fn run(cli: Cli) -> Result<()> {
                 .await
         }
         Command::Migrate => serve::migrate(&start(path, &mut env)?).await,
+        Command::Push(PushCommand::Test { device }) => {
+            push::test(&start(path, &mut env)?, device).await
+        }
         Command::Keys(KeysCommand::Generate { out }) => keys::generate(&out),
         Command::Keys(KeysCommand::Status) => keys::status(start(path, &mut env)?).await,
         Command::Keys(KeysCommand::Check) => keys::check(start(path, &mut env)?).await,

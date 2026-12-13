@@ -11,6 +11,7 @@ on:
       - apps/desktop/package.json
       - crates/**
       - "!crates/hail-server/**"
+      - "!crates/hail-push/**"
       - third_party/**
       - Cargo.toml
       - Cargo.lock
