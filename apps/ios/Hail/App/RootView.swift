@@ -22,6 +22,8 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(background(store.state).ignoresSafeArea())
+        .environment(\.audioRoutes, model.audioRoutes)
+        .environment(\.diagnostics, model.diagnostics)
         .onChange(of: store.state, initial: true) {
             model.observe(store.state)
         }

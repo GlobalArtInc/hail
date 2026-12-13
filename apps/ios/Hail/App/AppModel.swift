@@ -8,6 +8,8 @@ import os
 final class AppModel {
     let store: Store
     let callActions: any CallActions
+    let audioRoutes: any AudioRouteControlling
+    let diagnostics: any DiagnosticsExporting
     let signIn: SignInModel
     private(set) var setup = SetupGate()
     var initialTab = MainTab.keypad
@@ -15,12 +17,16 @@ final class AppModel {
 
     init(
         backend: any CoreBackend, continueDelay: Duration = .seconds(10),
+        audioRoutes: any AudioRouteControlling = UnavailableAudioRoutes(),
+        diagnostics: any DiagnosticsExporting = UnavailableDiagnostics(),
         callActions: (Store) -> any CallActions
     ) {
         self.continueDelay = continueDelay
         let store = Store(backend: backend)
         self.store = store
         self.callActions = callActions(store)
+        self.audioRoutes = audioRoutes
+        self.diagnostics = diagnostics
         self.signIn = SignInModel(store: store)
     }
 

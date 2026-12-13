@@ -21,7 +21,9 @@
             let backend = ScenarioBackend(
                 initial: scenario.initialState, startFailure: scenario.startFailure,
                 provisions: scenario == .setupLive)
-            let model = AppModel(backend: backend) { MockCallActions(store: $0) }
+            let model = AppModel(
+                backend: backend, audioRoutes: MockAudioRoutes(), diagnostics: MockDiagnostics()
+            ) { MockCallActions(store: $0) }
             if let name = value(of: tabFlag, in: arguments) {
                 if name == "settings" {
                     model.opensSettings = true

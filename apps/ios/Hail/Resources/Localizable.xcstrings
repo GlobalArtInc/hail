@@ -840,6 +840,17 @@
         }
       }
     },
+    "ios.settings.diagnostics.export" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export diagnostics"
+          }
+        }
+      }
+    },
     "ios.settings.sign_out" : {
       "extractionState" : "manual",
       "localizations" : {

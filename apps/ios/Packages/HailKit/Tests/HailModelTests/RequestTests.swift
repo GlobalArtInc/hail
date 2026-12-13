@@ -62,6 +62,9 @@ struct RequestTests {
             request: .callDecline(callId: "4"),
             json: #"{"cmd":"call_decline","args":{"callId":"4"}}"#),
         Case(
+            request: .callDecline(callId: "4", busy: true),
+            json: #"{"cmd":"call_decline","args":{"busy":true,"callId":"4"}}"#),
+        Case(
             request: .callHangup(callId: "4"),
             json: #"{"cmd":"call_hangup","args":{"callId":"4"}}"#),
         Case(request: .callHold(callId: "4"), json: #"{"cmd":"call_hold","args":{"callId":"4"}}"#),
@@ -100,6 +103,15 @@ struct RequestTests {
         Case(
             request: .audioSelect(role: .ring, device: "default"),
             json: #"{"cmd":"audio_select","args":{"role":"ring","device":"default"}}"#),
+        Case(
+            request: .audioSession(active: true),
+            json: #"{"cmd":"audio_session","args":{"active":true}}"#),
+        Case(
+            request: .appLifecycle(phase: .foreground),
+            json: #"{"cmd":"app_lifecycle","args":{"phase":"foreground"}}"#),
+        Case(
+            request: .appLifecycle(phase: .background),
+            json: #"{"cmd":"app_lifecycle","args":{"phase":"background"}}"#),
         Case(request: .historyPage(), json: #"{"cmd":"history_page","args":{}}"#),
         Case(
             request: .historyPage(cursor: "c1", search: "ann"),

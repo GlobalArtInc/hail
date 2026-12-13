@@ -72,6 +72,7 @@
   "ios.recents.missed.title": "No missed calls",
   "ios.secret_store.ephemeral.body": "Passwords and sign-ins are held in memory only, so you will need to sign in again every time Hail starts.",
   "ios.secret_store.ephemeral.title": "Hail can't keep your sign-in on this iPhone",
+  "ios.settings.diagnostics.export": "Export diagnostics",
   "ios.settings.sign_out": "Sign out",
   "ios.settings.sign_out.body": "Your accounts and passwords from {org} are removed from this iPhone. Personal accounts stay.",
   "ios.settings.sign_out.title": "Sign out of {org}?",

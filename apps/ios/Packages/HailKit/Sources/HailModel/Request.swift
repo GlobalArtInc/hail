@@ -97,7 +97,7 @@ public enum Request: Equatable, Sendable {
     case manualDelete(id: String)
     case callDial(accountId: String, target: String)
     case callAnswer(callId: String)
-    case callDecline(callId: String)
+    case callDecline(callId: String, busy: Bool = false)
     case callHangup(callId: String)
     case callHold(callId: String)
     case callResume(callId: String)
@@ -111,6 +111,8 @@ public enum Request: Equatable, Sendable {
     case callTransferRequestReject(transferId: String)
     case callSetDnd(enabled: Bool)
     case audioSelect(role: WireAudioRole, device: String)
+    case audioSession(active: Bool)
+    case appLifecycle(phase: WireLifecyclePhase)
     case historyPage(cursor: String? = nil, search: String? = nil)
     case historyDelete(id: String)
     case historyClear
@@ -149,6 +151,8 @@ public enum Request: Equatable, Sendable {
         case .callTransferRequestReject: "call_transfer_request_reject"
         case .callSetDnd: "call_set_dnd"
         case .audioSelect: "audio_select"
+        case .audioSession: "audio_session"
+        case .appLifecycle: "app_lifecycle"
         case .historyPage: "history_page"
         case .historyDelete: "history_delete"
         case .historyClear: "history_clear"
@@ -179,10 +183,16 @@ public enum Request: Equatable, Sendable {
             return ["id": .string(id)]
         case .callDial(let accountId, let target):
             return ["accountId": .string(accountId), "target": .string(target)]
-        case .callAnswer(let callId), .callDecline(let callId), .callHangup(let callId),
+        case .callAnswer(let callId), .callHangup(let callId),
             .callHold(let callId), .callResume(let callId), .callTransferComplete(let callId),
             .callConsultCancel(let callId):
             return ["callId": .string(callId)]
+        case .callDecline(let callId, let busy):
+            var members: [String: JSONValue] = ["callId": .string(callId)]
+            if busy {
+                members["busy"] = .bool(true)
+            }
+            return members
         case .callSetMute(let callId, let muted):
             return ["callId": .string(callId), "muted": .bool(muted)]
         case .callDtmf(let callId, let digits):
@@ -201,6 +211,10 @@ public enum Request: Equatable, Sendable {
             return ["enabled": .bool(enabled)]
         case .audioSelect(let role, let device):
             return ["role": .string(role.wireValue), "device": .string(device)]
+        case .audioSession(let active):
+            return ["active": .bool(active)]
+        case .appLifecycle(let phase):
+            return ["phase": .string(phase.wireValue)]
         case .historyPage(let cursor, let search):
             var members: [String: JSONValue] = [:]
             members["cursor"] = cursor.map(JSONValue.string)
