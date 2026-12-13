@@ -166,8 +166,8 @@ class TestflightIosWorkflowTest(unittest.TestCase):
 
     def test_secrets_stay_in_the_steps_that_need_them(self):
         self.assert_caught(
-            '          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"\n',
-            '          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"\n          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}\n',
+            '        run: scripts/ios-core.sh\n',
+            '        env:\n          MAS_CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}\n        run: scripts/ios-core.sh\n',
         )
         scripts = dict(SCRIPTS)
         scripts["sign-ios.sh"] += 'echo "$IOS_PROVISIONING_PROFILE"\n'

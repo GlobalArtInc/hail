@@ -95,8 +95,6 @@ jobs:
           echo "HAIL_BUILD=$build" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/logs" "$RUNNER_TEMP/dist"
       - name: Build the core
-        env:
-          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"
         run: scripts/ios-core.sh
       - name: Build the app
         run: scripts/release/build-ios.sh "$RUNNER_TEMP/hail" "$HAIL_BUILD"

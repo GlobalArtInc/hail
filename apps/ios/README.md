@@ -269,7 +269,7 @@ Then, from the repository root (the build number must be one App Store Connect h
 app; the workflow takes its run number plus the offset):
 
 ```sh
-HAIL_IOS_ALLOW_SCDYNAMICSTORE=1 scripts/ios-core.sh
+scripts/ios-core.sh
 version="$(python3 scripts/release/release_tool.py mas-version)"
 build=<build number>
 ipa="$RUNNER_TEMP/dist/Hail_${version}_ios.ipa"
