@@ -176,16 +176,34 @@ struct LifecycleTests {
         #expect(coordinator.callCount == 0)
     }
 
-    @Test func callKitRejectionReleasesTheCallWithoutACommand() throws {
+    @Test func callKitRefusingAnIncomingCallDeclinesItAsBusyOnce() throws {
         let ringing = snapshot([wireCall("c1", .incoming, .incoming)])
         coordinator.stateChanged(ringing)
         guard case .incoming(let call, _) = recorder.events.first else {
             throw MissingEvent()
         }
+        recorder.clear()
         coordinator.callKitRejected(call)
         coordinator.stateChanged(ringing)
-        #expect(recorder.events.count == 1)
+        #expect(recorder.events == [.command(.request(.callDecline(callId: "c1", busy: true)))])
         #expect(coordinator.callCount == 0)
+    }
+
+    @Test func callKitRefusingAConsultationCallSendsNothingToTheCore() throws {
+        _ = try establishedOutgoing()
+        let consulting = snapshot([
+            wireCall("c1", .outgoing, .established, media: .held),
+            wireCall("c2", .outgoing, .calling, consultFor: "c1"),
+        ])
+        coordinator.stateChanged(consulting)
+        guard case .requestOutgoing(let consult, _) = recorder.events.last else {
+            throw MissingEvent()
+        }
+        recorder.clear()
+        coordinator.callKitRejected(consult)
+        coordinator.stateChanged(consulting)
+        #expect(recorder.events.isEmpty)
+        #expect(coordinator.call(forCallId: "c2") == nil)
     }
 
     @Test func resetEndsEveryCallInTheCore() throws {

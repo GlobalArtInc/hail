@@ -48,8 +48,8 @@ final class AppModel {
         return AppModel(
             backend: RustBackend(browser: BrowserAuth(), log: coreLog), coreLog: coreLog,
             audioRoutes: AudioRoutes()
-        ) { _ in
-            UnavailableCallActions()
+        ) {
+            CallKitCallActions(store: $0)
         }
     }
 

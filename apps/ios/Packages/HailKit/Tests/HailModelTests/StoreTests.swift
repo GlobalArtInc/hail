@@ -92,6 +92,20 @@ struct StoreTests {
     }
 
     @Test
+    func aStateStreamGetsTheCurrentStateAndThenEveryStateTakenWithoutMerging() async throws {
+        let (store, _) = store()
+        store.apply(try signedIn(rev: 12))
+        let signedInState = try #require(store.state)
+        var states = store.makeStates().makeAsyncIterator()
+        store.apply(try Fixtures.rebased("slice-calls.json", rev: 13))
+        let withCalls = try #require(store.state)
+        store.apply(try signedIn(rev: 14))
+        #expect(await states.next() == signedInState)
+        #expect(await states.next() == withCalls)
+        #expect(await states.next() == signedInState)
+    }
+
+    @Test
     func aSliceBeforeAnySnapshotIsAGapAndLaterSlicesWaitForTheSnapshot() throws {
         let (store, _) = store()
         #expect(store.apply(try Fixtures.rebased("slice-calls.json", rev: 3)) == .gap)

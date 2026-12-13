@@ -42,6 +42,12 @@ The Swift mirror of the client contract (`docs/design/BRIDGE.md`, sections 3 to 
   cancelled consumer does not affect the others, so a new consumer calls `makeNotices()` again. Streams
   outlive `stop()` and a later `start()`. Call `makeNotices()` before `start()` to see every notice: a
   notice accepted while no stream is open is dropped. A notice stream does not hold the Store.
+- States: each `makeStates()` call returns a new stream that starts with the current state, if there is
+  one, and then gets every state the Store takes (each snapshot and each applied slice) in order, one element
+  per message. Observing `state` instead may merge several slices that the pump applies in one main-actor
+  turn into one change; a consumer that must see every transition, such as the CallKit adapter, reads this
+  stream. Its buffer is unbounded, so a consumer keeps reading or cancels. A state stream ends and is
+  forgotten like a notice stream and does not hold the Store either.
 - The Store does not keep itself alive: a Store that is dropped without `stop()` is released and its pump is
   cancelled. It does not call `shutdown()` on the backend then; that stays the owner's job.
 
@@ -96,6 +102,12 @@ AVFoundation, so every rule runs under `swift test` on the Mac.
   the first call before `call_answer` of the second in end-and-accept). A sink that starts a separate `Task`
   per command breaks this; it has to queue commands and submit them one at a time. Answers may come back in
   any order.
+- `OrderedCommandSink` is that sink: one consumer task on the main actor takes the commands from an
+  `AsyncStream` in `send` order and awaits each one before it starts the next, then hands its outcome to the
+  closure given to `connect(_:)` (outcomes that arrive before `connect` wait for it). It sends
+  `audio_session {active}` as `Request.audioSession(active:)`. A command that cannot be queued any more fails
+  with `unavailable`. It relies on the core answering every request and sets no timeout per command, so a
+  request that never returned would hold every later command, `call_hangup` included.
 - Inputs: `stateChanged(_:)` on every change of the Store state, `perform(_:)` for each CallKit action
   (`start`, `answer`, `end`, `hold`, `mute`, `dtmf`), `audioSessionActivated()` and `audioSessionDeactivated()`,
   `commandCompleted(_:outcome:)`, `callKitRejected(_:)` when CallKit refuses a reported or requested call, and
@@ -106,7 +118,8 @@ AVFoundation, so every rule runs under `swift test` on the Mac.
 ### Isolation
 
 `CallCoordinator` is a `@MainActor` final class with synchronous methods, not an actor. The `CXProviderDelegate`
-runs on the main queue and enters the main actor with `MainActor.assumeIsolated`, and the `Store` is
+runs on the main queue and conforms on the main actor (`@MainActor CXProviderDelegate`, whose Objective-C
+entry points check that they run on the main actor, as `MainActor.assumeIsolated` would), and the `Store` is
 `@MainActor` too, so every input arrives on one executor in the order it happened. An actor would turn each
 delegate call into a hop whose order against `didActivate` and the state stream is no longer the order CallKit
 used, and an action could not be resolved before the delegate method returns. The ports are `@MainActor` and
@@ -162,13 +175,19 @@ the core. The coordinator holds both ports strongly; it lives as long as the ada
 - `CallKitConfiguration.hail` carries the provider settings: two call groups of one call, holding and DTMF,
   no grouping, no video. A third call is not reported while two are in CallKit (it is reported once one ends)
   and a third start action fails.
-- `callKitRejected` drops the UUID and never reports the call again; it sends nothing to the core.
+- `callKitRejected` drops the UUID and never reports the call again. For an incoming call that CallKit
+  refused to show (Do Not Disturb, the block list) it sends `call_decline` with `busy`, which the core answers
+  with 486 Busy Here; for a refused consultation call it sends nothing to the core.
+- `Ringback.wanted(calls:audioActive:)` says when the app plays its local ringback: the session is active, no
+  call is established and live (held calls do not count), an outgoing call that is not ending rings and none
+  has early media. It follows the desktop rule.
 - A consultation call that ends before CallKit sends its start action keeps its UUID in a short list (the last
   eight); a late start action for that UUID fails and dials nothing.
 
-### Open dependency on I4c
+### Dependency on I4c
 
-`audio_session` is not a Rust `Request` yet. It is `CoreCommand.audioSession(active:)`, next to
-`CoreCommand.request(_:)`; the sink maps it to `{ "cmd": "audio_session", "args": { "active": … } }` once
-slice I4c adds the request. Until then the sink cannot send it and answers it with a `CoreFailure`, which the
-coordinator only records in `lastFailure`.
+`audio_session` and the `busy` flag of `call_decline` come with slice I4c in the core, so the CallKit adapter
+merges after I4c; there is no fallback to a plain `call_decline`, because the app and the core ship together.
+A core without them refuses both requests with `invalid_argument`, which the coordinator only records in
+`lastFailure`: without `audio_session` the call goes on, but an incoming call that CallKit refused to show
+keeps ringing at the caller until the caller gives up.

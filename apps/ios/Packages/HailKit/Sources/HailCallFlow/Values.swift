@@ -120,9 +120,13 @@ public struct CallIdentity: Equatable, Sendable {
         if snapshot.devMode {
             name = "DEV · " + name
         }
+        self.init(name: name, handle: handle, handleKind: Self.kind(of: handle))
+    }
+
+    public static func kind(of handle: String) -> CallHandleKind {
         let phoneCharacters = Set("+0123456789*#")
         let isPhone = !handle.isEmpty && handle.allSatisfy { phoneCharacters.contains($0) }
-        self.init(name: name, handle: handle, handleKind: isPhone ? .phoneNumber : .generic)
+        return isPhone ? .phoneNumber : .generic
     }
 
     static func handle(of peer: String) -> String {

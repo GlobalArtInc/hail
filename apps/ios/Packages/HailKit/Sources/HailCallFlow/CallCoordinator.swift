@@ -207,7 +207,12 @@ public final class CallCoordinator {
             return
         }
         lastFailure = .callKitRejected(call)
-        release(at: index)
+        let entry = release(at: index)
+        if entry.stage == .ringing, let callId = entry.callId {
+            send(
+                .request(.callDecline(callId: callId, busy: true)), purpose: .hangup, call: nil,
+                action: nil)
+        }
     }
 
     public func reset() {
