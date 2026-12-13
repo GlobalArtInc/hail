@@ -121,6 +121,15 @@ Debug and Release rules:
   and the build phase removes `lab-ca.pem` from a Release app.
 - The mock backend and its scenarios exist only in Debug.
 
+Secrets (refresh token, device id, SIP passwords) live in the data protection keychain under the service
+`dev.globalart.hail`, in the app's default access group (its `application-identifier`), never synchronised,
+with `AfterFirstUnlockThisDeviceOnly`. The keychain needs the `application-identifier` entitlement. A Debug
+simulator build signed the default way (Xcode Run, `xcodebuild test`, or `xcodebuild build` without
+`CODE_SIGNING_ALLOWED=NO`) is signed to run locally and carries it, so a sign-in survives a restart and the
+core reports `secretStore.backend` `data_protection_keychain`. A `CODE_SIGNING_ALLOWED=NO` build, as in CI,
+has no entitlements: the core keeps secrets in memory (`ephemeral`, reason `missing_entitlement`), the app
+shows the banner, and every start needs a new sign-in.
+
 The evening scenario: sign in with the form to a dev-mode server on loopback and see the lab account
 register on the lab Asterisk.
 
