@@ -27,6 +27,8 @@ pub enum Request {
     SigninSkip,
     #[serde(skip)]
     SigninBrowserCallback(CallbackUrl),
+    #[serde(skip)]
+    SigninBrowserFailed,
     #[serde(deserialize_with = "no_args")]
     SessionSignOut,
     #[serde(deserialize_with = "no_args")]
@@ -381,12 +383,14 @@ mod tests {
     }
 
     #[test]
-    fn a_browser_callback_never_comes_from_the_caller() {
+    fn a_browser_result_never_comes_from_the_caller() {
         let url = "dev.globalart.hail:/oauth/callback?code=c&state=s&iss=https%3A%2F%2Fh.example";
         for cmd in [
             "signin_browser_callback",
             "signinBrowserCallback",
             "SigninBrowserCallback",
+            "signin_browser_failed",
+            "SigninBrowserFailed",
         ] {
             for args in [json!(url), json!({ "url": url }), json!([url]), json!(null)] {
                 let request = json!({ "cmd": cmd, "args": args });

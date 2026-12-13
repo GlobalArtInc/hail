@@ -56,6 +56,8 @@ pub(super) enum Phase {
     Browser {
         address: String,
         server: Server,
+        method: String,
+        flow: SignInFlow,
         auto: bool,
         callback: Option<BrowserCallback>,
     },
@@ -262,42 +264,55 @@ impl Actor {
         reply: Reply,
     ) {
         match route(flow, self.signin.browser) {
-            Route::Form => {
-                let mut signin = match self.auth.challenge(&server, &method) {
-                    Ok(signin) => signin,
-                    Err(error) => {
-                        tracing::warn!(%error, "the challenge sign-in could not start");
-                        self.signin.phase = methods(address, server, Some(signin_failure(&error)));
-                        return self.answer(reply, Ok(Value::Null));
-                    }
-                };
-                self.signin.phase = Phase::Challenge(Box::new(Challenge {
-                    address,
-                    server,
-                    signin: None,
-                    prompt: None,
-                    failure: None,
-                    lockout: None,
-                    auto,
-                }));
-                self.run_signin(reply, async move {
-                    let progress = signin.begin().await;
-                    Outcome::Stepped(Box::new(signin), progress)
-                });
-            }
+            Route::Form => self.start_form(address, server, &method, auto, reply),
             Route::Browser => {
+                let auth = self.auth.clone();
+                let opening = server.clone();
+                let chosen = method.clone();
                 self.signin.phase = Phase::Browser {
                     address,
-                    server: server.clone(),
+                    server,
+                    method,
+                    flow,
                     auto,
                     callback: None,
                 };
-                let auth = self.auth.clone();
                 self.run_signin(reply, async move {
-                    Outcome::Opened(auth.browser(&server, &method).await.map(Box::new))
+                    Outcome::Opened(auth.browser(&opening, &chosen).await.map(Box::new))
                 });
             }
         }
+    }
+
+    pub(super) fn start_form(
+        &mut self,
+        address: String,
+        server: Server,
+        method: &str,
+        auto: bool,
+        reply: Reply,
+    ) {
+        let mut signin = match self.auth.challenge(&server, method) {
+            Ok(signin) => signin,
+            Err(error) => {
+                tracing::warn!(%error, "the challenge sign-in could not start");
+                self.signin.phase = methods(address, server, Some(signin_failure(&error)));
+                return self.answer(reply, Ok(Value::Null));
+            }
+        };
+        self.signin.phase = Phase::Challenge(Box::new(Challenge {
+            address,
+            server,
+            signin: None,
+            prompt: None,
+            failure: None,
+            lockout: None,
+            auto,
+        }));
+        self.run_signin(reply, async move {
+            let progress = signin.begin().await;
+            Outcome::Stepped(Box::new(signin), progress)
+        });
     }
 
     pub(super) fn answer_step(&mut self, args: SigninAnswer, reply: Reply) {
@@ -351,19 +366,28 @@ impl Actor {
     }
 
     pub(super) fn browser_callback(&mut self, url: CallbackUrl, reply: Reply) {
+        self.browser_result(reply, |callback| callback.deliver(url.0));
+    }
+
+    pub(super) fn browser_sheet_failed(&mut self, reply: Reply) {
+        self.browser_result(reply, BrowserCallback::fail);
+    }
+
+    fn browser_result(
+        &mut self,
+        reply: Reply,
+        hand_over: impl FnOnce(BrowserCallback) -> Result<(), AuthError>,
+    ) {
         let Phase::Browser { callback, .. } = &mut self.signin.phase else {
             return self.answer(reply, Err(ErrorCode::Refused));
         };
         let Some(callback) = callback.take() else {
             return self.answer(reply, Err(ErrorCode::Refused));
         };
-        let outcome = callback
-            .deliver(url.0)
-            .map(|()| Value::Null)
-            .map_err(|error| {
-                tracing::warn!(%error, "a browser callback came after the browser wait ended");
-                ErrorCode::Refused
-            });
+        let outcome = hand_over(callback).map(|()| Value::Null).map_err(|error| {
+            tracing::warn!(%error, "a browser result came after the browser wait ended");
+            ErrorCode::Refused
+        });
         self.answer(reply, outcome);
     }
 

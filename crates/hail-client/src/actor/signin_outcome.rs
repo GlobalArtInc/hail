@@ -2,7 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use hail_core::auth::{
-    AuthError, BrowserSignin, ChallengeProgress, ChallengeSignin, Server, Session,
+    AuthError, BrowserSignin, ChallengeProgress, ChallengeSignin, Server, Session, SignInFlow,
 };
 use hail_proto::auth::OAuthErrorCode;
 use hail_proto::discovery::Issuer;
@@ -26,6 +26,12 @@ enum Next {
     Now(Result<Value, ErrorCode>),
     Remember(Issuer),
     Browse(Box<BrowserSignin>),
+    Form {
+        address: String,
+        server: Server,
+        method: String,
+        auto: bool,
+    },
 }
 
 fn transient(error: &AuthError) -> bool {
@@ -50,6 +56,12 @@ impl Actor {
         };
         match self.advance(outcome) {
             Next::Browse(signin) => self.browse(reply, signin),
+            Next::Form {
+                address,
+                server,
+                method,
+                auto,
+            } => self.start_form(address, server, &method, auto, reply),
             Next::Now(result) => {
                 self.refresh();
                 let _ = reply.send(result);
@@ -144,6 +156,8 @@ impl Actor {
                 Phase::Browser {
                     address,
                     server,
+                    method,
+                    flow,
                     auto,
                     ..
                 },
@@ -156,6 +170,8 @@ impl Actor {
                 self.signin.phase = Phase::Browser {
                     address,
                     server,
+                    method,
+                    flow,
                     auto,
                     callback,
                 };
@@ -173,6 +189,25 @@ impl Actor {
                 },
                 Outcome::Browsed(Ok(session)),
             ) => self.signed_in(address, server, session),
+            (
+                Phase::Browser {
+                    address,
+                    server,
+                    method,
+                    flow: SignInFlow::Challenge,
+                    auto,
+                    ..
+                },
+                Outcome::Browsed(Err(error @ AuthError::Browser(_))),
+            ) => {
+                tracing::info!(%error, "the browser did not open; the sign-in form is used");
+                Next::Form {
+                    address,
+                    server,
+                    method,
+                    auto,
+                }
+            }
             (
                 Phase::Browser {
                     address, server, ..
