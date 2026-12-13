@@ -19,6 +19,11 @@
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
         case mainConnecting = "main-connecting"
+        case settingsStandalone = "settings-standalone"
+        case accountsDomains = "accounts-domains"
+        case accountsDeny = "accounts-deny"
+        case accountsViewOnly = "accounts-view-only"
+        case revoked
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
 
@@ -96,6 +101,8 @@
                     account.status = .registering
                     return account
                 }
+            case .settingsStandalone, .accountsDomains, .accountsDeny, .accountsViewOnly, .revoked:
+                state = SettingsMocks.state(for: self)
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []

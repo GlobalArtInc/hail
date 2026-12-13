@@ -49,6 +49,7 @@ struct MainTabView: View {
             .navigationDestination(isPresented: $showsSettings) {
                 SettingsView(state: state, signOut: signOut)
             }
+            .revokedSheet(state: state)
         }
     }
 
