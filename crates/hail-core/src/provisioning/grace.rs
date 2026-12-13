@@ -48,16 +48,18 @@ impl Actor {
         let accounts = self.accounts();
         let status = self.status;
         let problems = self.problems.clone();
-        let user = self
-            .loaded
-            .as_ref()
-            .and_then(|loaded| loaded.profile.user.clone());
+        let profile = self.loaded.as_ref().map(|loaded| &loaded.profile);
+        let user = profile.and_then(|profile| profile.user.clone());
+        let push_enabled = profile
+            .and_then(|profile| profile.push.as_ref())
+            .is_some_and(|push| push.enabled);
         self.announce_access();
         self.shared.update(|snapshot| {
             snapshot.status = status;
             snapshot.accounts = accounts;
             snapshot.problems = problems;
             snapshot.user = user;
+            snapshot.push_enabled = push_enabled;
         });
     }
 
@@ -65,7 +67,7 @@ impl Actor {
         self.entries
             .iter()
             .map(|entry| match entry {
-                Entry::Line { id, label } => ProvisionedAccount {
+                Entry::Line { id, label, edge } => ProvisionedAccount {
                     id: Some(id.clone()),
                     label: Some(label.clone()),
                     state: if self.grace_expired {
@@ -73,11 +75,13 @@ impl Actor {
                     } else {
                         self.states.get(id).cloned().unwrap_or(LineState::Pending)
                     },
+                    edge: *edge,
                 },
                 Entry::NeedsUpdate { id, label, reason } => ProvisionedAccount {
                     id: id.clone(),
                     label: label.clone(),
                     state: LineState::NeedsUpdate(reason.clone()),
+                    edge: false,
                 },
             })
             .collect()

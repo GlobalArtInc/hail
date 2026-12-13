@@ -17,7 +17,7 @@ pub use lookup::{
     DirectoryEntryWire, DirectorySearchWire, HistoryEntryWire, HistoryKindWire, HistoryPageWire,
     UnknownHistoryKind,
 };
-pub use message::{Message, Slice};
+pub use message::{Message, Notice, Slice};
 pub use mirror::{Applied, Mirror};
 pub use signin::{
     ChallengeWire, ChoiceOptionWire, FieldKind, FieldWire, MethodKind, MethodWire, SignInFailure,

@@ -9,6 +9,7 @@ mod identity;
 mod lines;
 mod manual_access;
 mod plan;
+mod push;
 mod registry;
 mod rejection;
 mod state;
@@ -39,6 +40,7 @@ pub use crate::provisioning::engine::{
     SipCredentials,
 };
 pub use crate::provisioning::forget::wipe_without_session;
+pub use crate::provisioning::push::{DeviceFailure, DeviceUpdater};
 pub use crate::provisioning::state::{
     LineState, ProvisionedAccount, ProvisioningSnapshot, ProvisioningStatus,
 };
@@ -133,6 +135,7 @@ pub enum ProvisioningError {
 pub struct Provisioning {
     commands: mpsc::Sender<Command>,
     shared: Arc<Shared>,
+    device: DeviceUpdater,
     task: Option<JoinHandle<Result<(), AuthError>>>,
 }
 
@@ -167,6 +170,7 @@ impl Provisioning {
             Arc::clone(&rejections),
         )?;
         let claim = core.provisioning().claim(session.issuer().as_str());
+        let device = DeviceUpdater::new(Api::new(session.clone(), Arc::clone(&rejections))?);
         let actor = Actor::new(Parts {
             api: Api::new(session.clone(), rejections)?,
             cache: Cache::new(core.store().clone(), session.issuer().as_str()),
@@ -187,6 +191,7 @@ impl Provisioning {
         Ok(Provisioning {
             commands,
             shared,
+            device,
             task: Some(task),
         })
     }
@@ -197,6 +202,10 @@ impl Provisioning {
 
     pub fn snapshot(&self) -> ProvisioningSnapshot {
         self.shared.snapshot()
+    }
+
+    pub fn device(&self) -> DeviceUpdater {
+        self.device.clone()
     }
 
     pub fn network_changed(&self) {

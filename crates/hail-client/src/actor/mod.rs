@@ -23,6 +23,7 @@ mod history;
 mod history_tests;
 mod lifecycle;
 mod publish;
+mod push;
 mod restore;
 mod session_end;
 #[cfg(test)]
@@ -47,7 +48,7 @@ use hail_core::auth::{AuthClient, Clock, SecretStore};
 use hail_core::call_model::{EngineInput, Input as CallInput};
 use hail_core::directory::Directory;
 use hail_core::network::NetworkChanges;
-use hail_core::provisioning::{Provisioning, ProvisioningConfig};
+use hail_core::provisioning::{DeviceFailure, Provisioning, ProvisioningConfig};
 use hail_core::secrets::Backend;
 use hail_core::{Core, CoreEvent, EventSubscription};
 use hail_proto::discovery::Issuer;
@@ -56,12 +57,13 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{Id, JoinError, JoinSet};
 
+pub(crate) use lifecycle::launch_released;
 pub use publish::Subscription;
 
 use crate::client::Health;
 use crate::engine::{EngineSignal, EngineView, Lines, SipEvents, SipPort};
 use crate::error::ErrorCode;
-use crate::request::Request;
+use crate::request::{LifecyclePhase, Request};
 use crate::session::{Restored, SIGN_OUT_STOP_WAIT, Stored};
 use crate::wire::{AudioWire, CoreStatus, CoreWire, DiagnosticsWire, ServerWire, WireState};
 use call_engine::Finished;
@@ -109,6 +111,17 @@ enum Work {
         standalone: bool,
         kept: bool,
     },
+    WakeEnded {
+        account: String,
+        generation: u64,
+    },
+    DeviceSent {
+        target: Box<push::DeviceTarget>,
+        outcome: Result<(), DeviceFailure>,
+    },
+    DeviceRetry {
+        generation: u64,
+    },
     Ended,
 }
 
@@ -138,6 +151,8 @@ pub(crate) struct Parts {
     pub(crate) health: watch::Sender<Health>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) network: NetworkChanges,
+    pub(crate) initial_phase: LifecyclePhase,
+    pub(crate) direct_push_issuers: Vec<String>,
 }
 
 pub(crate) struct Actor {
@@ -174,6 +189,10 @@ pub(crate) struct Actor {
     network: NetworkChanges,
     network_open: bool,
     lifecycle: lifecycle::Lifecycle,
+    wakes: push::Wakes,
+    session_epoch: u64,
+    device: push::DeviceSync,
+    direct_push_issuers: Vec<String>,
 }
 
 impl Actor {
@@ -212,7 +231,11 @@ impl Actor {
             clock: parts.clock,
             network: parts.network,
             network_open: true,
-            lifecycle: lifecycle::Lifecycle::new(),
+            lifecycle: lifecycle::Lifecycle::new(parts.initial_phase),
+            wakes: push::Wakes::new(),
+            session_epoch: 0,
+            device: push::DeviceSync::default(),
+            direct_push_issuers: parts.direct_push_issuers,
         }
     }
 
@@ -262,13 +285,19 @@ impl Actor {
         match event {
             Some(CoreEvent::EventsSkipped { .. }) => {
                 self.history_marks.changed();
+                self.apply_wakes();
+                self.sync_device();
                 self.resync();
             }
             Some(CoreEvent::HistoryChanged) => {
                 self.history_marks.changed();
                 self.refresh();
             }
-            Some(_) => self.refresh(),
+            Some(_) => {
+                self.apply_wakes();
+                self.sync_device();
+                self.refresh();
+            }
             None => {
                 self.core_open = false;
                 self.fail("the core event bus closed");
@@ -381,6 +410,15 @@ impl Actor {
                     kept,
                 },
             )) => self.signed_out(id, outcome, standalone, kept),
+            Ok((
+                _,
+                Work::WakeEnded {
+                    account,
+                    generation,
+                },
+            )) => self.wake_ended(account, generation),
+            Ok((_, Work::DeviceSent { target, outcome })) => self.device_sent(*target, outcome),
+            Ok((_, Work::DeviceRetry { generation })) => self.device_retry(generation),
             Ok((_, Work::Ended)) => {}
             Err(error) => {
                 if error.is_cancelled() {

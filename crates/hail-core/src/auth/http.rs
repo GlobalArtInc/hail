@@ -290,6 +290,26 @@ impl Http {
         self.send(request, endpoint, limit).await
     }
 
+    pub(crate) async fn put_api(
+        &self,
+        url: &Url,
+        endpoint: &'static str,
+        token: &Secret,
+        mut body: Zeroizing<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Reply, AuthError> {
+        self.check(url)?;
+        let request = self
+            .client()
+            .put(url.clone())
+            .header(CONTENT_TYPE, JSON)
+            .header(ACCEPT, JSON)
+            .header(AUTHORIZATION, bearer(token)?)
+            .header(HEADER_NAME, self.hail_client.clone())
+            .body(std::mem::take(&mut *body));
+        self.send(request, endpoint, limit).await
+    }
+
     pub(crate) async fn post_form(
         &self,
         url: &Url,

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use hail_client::ClientConfig;
+use hail_client::{ClientConfig, LifecyclePhase};
 use hail_core::auth::{AuthConfig, CallbackPages, RedirectMode, Transport};
 use hail_core::secrets::SecretStoreChoice;
 use hail_proto::auth::ClientId;
@@ -21,6 +21,8 @@ const PAGE: &str = "Hail for iOS signs in through the app redirect.";
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_VERSION_BYTES: usize = 32;
 const MAX_CA_FILES: usize = 8;
+const MAX_PUSH_ISSUERS: usize = 8;
+const MAX_ISSUER_BYTES: usize = 256;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CoreSettings {
@@ -28,6 +30,10 @@ pub struct CoreSettings {
     pub app_version: String,
     pub sip_ca_files: Vec<String>,
     pub allow_loopback_http: bool,
+    #[uniffi(default = false)]
+    pub start_in_background: bool,
+    #[uniffi(default = [])]
+    pub direct_push_issuers: Vec<String>,
 }
 
 fn usable_path(text: &str) -> Option<&Path> {
@@ -65,6 +71,19 @@ fn tls_trust(files: &[String]) -> Result<TlsTrust, &'static str> {
     Ok(TlsTrust::CaFiles(paths))
 }
 
+fn push_issuers(issuers: &[String]) -> Result<Vec<String>, &'static str> {
+    if issuers.len() > MAX_PUSH_ISSUERS {
+        return Err("more than 8 direct push issuers were given");
+    }
+    let usable = issuers
+        .iter()
+        .all(|issuer| issuer.len() <= MAX_ISSUER_BYTES && ClientConfig::is_push_issuer(issuer));
+    if !usable {
+        return Err("a direct push issuer is not an http or https origin");
+    }
+    Ok(issuers.to_vec())
+}
+
 fn auth_config(app_version: &str, allow_loopback_http: bool) -> AuthConfig {
     AuthConfig {
         client_id: ClientId::Ios,
@@ -99,8 +118,15 @@ pub(crate) fn client_config(settings: &CoreSettings) -> Result<ClientConfig, &'s
         return Err("the app version is not 1 to 32 letters, digits, dots, dashes or pluses");
     }
     let tls_trust = tls_trust(&settings.sip_ca_files)?;
+    let direct_push_issuers = push_issuers(&settings.direct_push_issuers)?;
     let auth = auth_config(&settings.app_version, settings.allow_loopback_http);
     let mut config = ClientConfig::new(data_dir, auth);
+    config.initial_phase = if settings.start_in_background {
+        LifecyclePhase::Background
+    } else {
+        LifecyclePhase::Foreground
+    };
+    config.direct_push_issuers = direct_push_issuers;
     config.secret_store = SecretStoreChoice::Auto;
     config.engine.tls_trust = tls_trust;
     config.engine.tls_policy = TlsPolicy::VerifyServer;
@@ -120,6 +146,36 @@ mod tests {
             app_version: "1.2.3".to_owned(),
             sip_ca_files: Vec::new(),
             allow_loopback_http: false,
+            start_in_background: false,
+            direct_push_issuers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_push_launch_starts_the_core_in_the_background_with_its_issuers() {
+        let plain = client_config(&settings()).unwrap();
+        assert_eq!(plain.initial_phase, LifecyclePhase::Foreground);
+        assert!(plain.direct_push_issuers.is_empty());
+        let mut woken = settings();
+        woken.start_in_background = true;
+        woken.direct_push_issuers = vec!["https://hail.example.org".to_owned()];
+        let config = client_config(&woken).unwrap();
+        assert_eq!(config.initial_phase, LifecyclePhase::Background);
+        assert_eq!(config.direct_push_issuers, ["https://hail.example.org"]);
+    }
+
+    #[test]
+    fn a_direct_push_issuer_that_is_not_an_origin_is_refused() {
+        let long = format!("https://{}.example.org", "a".repeat(MAX_ISSUER_BYTES));
+        for issuers in [
+            vec!["hail.example.org".to_owned()],
+            vec!["https://hail.example.org/path".to_owned()],
+            vec![long],
+            vec!["https://hail.example.org".to_owned(); MAX_PUSH_ISSUERS + 1],
+        ] {
+            let mut bad = settings();
+            bad.direct_push_issuers = issuers;
+            assert!(client_config(&bad).is_err());
         }
     }
 

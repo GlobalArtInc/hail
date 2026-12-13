@@ -49,6 +49,16 @@ impl Mirror {
                 self.last = Some(rev);
                 Applied::Updated
             }
+            Message::Notice { .. } => {
+                let (Some(last), Some(_)) = (self.last, self.state.as_ref()) else {
+                    return Applied::Resubscribe;
+                };
+                if rev != last + 1 {
+                    return Applied::Resubscribe;
+                }
+                self.last = Some(rev);
+                Applied::Updated
+            }
         }
     }
 }

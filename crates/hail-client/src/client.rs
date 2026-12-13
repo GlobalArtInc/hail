@@ -12,11 +12,11 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::actor::{Actor, Input, Parts, Subscription};
+use crate::actor::{Actor, Input, Parts, Subscription, launch_released};
 use crate::config::{ClientConfig, ClientDeps, OpenAudio};
 use crate::engine::{EngineAudioSink, Lines, NoEngine, NoSignals, SipEvents, SipPort};
 use crate::error::{ErrorCode, StartError};
-use crate::request::Request;
+use crate::request::{LifecyclePhase, Request};
 use crate::session;
 
 const INBOX: usize = 64;
@@ -90,6 +90,8 @@ impl Client {
             provisioning,
             manual,
             network,
+            initial_phase,
+            direct_push_issuers,
         } = config;
         let open = Arc::clone(&deps.secret_store);
         let (secrets, backend) = blocking(move || open(secret_store)).await?;
@@ -124,6 +126,9 @@ impl Client {
                     (Arc::new(NoEngine), Box::new(NoSignals), true)
                 }
             };
+        if initial_phase == LifecyclePhase::Background {
+            launch_released(port.as_ref()).await;
+        }
         let lines = Arc::new(Lines::new(Arc::clone(&port), core.runtime_handle().clone()));
         let manual =
             match ManualAccounts::start(&core, lines.clone(), Arc::clone(&secrets), manual).await {
@@ -155,6 +160,8 @@ impl Client {
             health: health_sender.clone(),
             clock: Arc::clone(&deps.clock),
             network,
+            initial_phase,
+            direct_push_issuers,
         });
         let (inbox, receiver) = mpsc::channel(INBOX);
         let runtime = core.runtime_handle().clone();

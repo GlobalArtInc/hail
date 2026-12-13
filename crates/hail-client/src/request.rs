@@ -10,8 +10,10 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use crate::secret_text::SecretText;
 
 mod lifecycle;
+mod push;
 
 pub use lifecycle::{AppLifecycle, LifecyclePhase};
+pub use push::{PushEnvironment, PushRegister, PushWake};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
@@ -72,6 +74,8 @@ pub enum Request {
     HistoryMarkSeen,
     DirectorySearch(DirectorySearch),
     AppLifecycle(AppLifecycle),
+    PushWake(PushWake),
+    PushRegister(PushRegister),
 }
 
 struct NoArgs;

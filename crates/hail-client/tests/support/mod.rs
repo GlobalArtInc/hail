@@ -7,6 +7,7 @@ pub mod network;
 pub mod sample;
 pub mod server;
 pub mod signin;
+pub mod timer;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

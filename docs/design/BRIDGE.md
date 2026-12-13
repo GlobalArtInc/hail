@@ -46,9 +46,10 @@ end (two executors drift, C12 and D3 would re-solve the same history and sign-ou
   slice can arrive after the promise has resolved. Open until D2 (ROADMAP D9-open): either the UI never treats
   the state as updated when a promise resolves, or a command returns the `rev` it produced and the UI waits
   for `lastRev ≥ rev`.
-- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window. `start_core` takes an optional foreign `BrowserLauncher` (`launch(url, callback_scheme) -> bool`, called on a blocking core thread, returns whether the web sheet started; `close(url)`, called on any core thread, must not block and closes the sheet opened for `url` if it still shows); `browser_callback(url)` hands the callback URL of that sheet back to the core and `browser_failed()` reports that the sheet failed (see "Browser sign-in on iOS" in section 5).
+- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window. `start_core` takes an optional foreign `BrowserLauncher` (`launch(url, callback_scheme) -> bool`, called on a blocking core thread, returns whether the web sheet started; `close(url)`, called on any core thread, must not block and closes the sheet opened for `url` if it still shows); `browser_callback(url)` hands the callback URL of that sheet back to the core and `browser_failed()` reports that the sheet failed (see "Browser sign-in on iOS" in section 5). `CoreSettings` also carries `start_in_background` (default `false`, so the core starts in `foreground` as before; `true` starts it in the `background` phase with every line released, for a launch by a push) and `direct_push_issuers` (default empty: at most 8 bare `http` or `https` origins, each at most 256 bytes, with no path, query, fragment or user info; anything else fails `start_core`); see the CORE-2 notes in section 5.
 - **Errors:** bare snake_case strings (existing contract extended): `failed`, `stopping`, `invalid_argument`,
-  `forbidden`, `busy` (a sign-in step or export is already running), `not_found` (unknown or stale id),
+  `forbidden`, `busy` (a sign-in step or export is already running; a `push_wake` past its limits: a second
+  wake for a line within 1 s, or too many open or queued wake windows), `not_found` (unknown or stale id),
   `refused` (state rule: call model `CommandError`, manual-account policy, wrong phase), `not_signed_in`,
   `unavailable` (no engine, no audio backend), `already_exists` (export file), `cancelled`. Details that the
   user must read (sign-in failures, server step errors) travel in the state, never in error text.
@@ -136,7 +137,7 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
 { type: "snapshot", rev, state: WireState }
 { type: "slice", rev, slice: "core"|"secretStore"|"session"|"user"|"signIn"|"accounts"|"calls"|"lastCallFailure"|"audio"|"diagnostics"|"history"|..., value }
 { type: "notice", rev, notice: { kind: "incoming_refused"|"call_ended"|"transfer_completed"|"transfer_failed"
-                                       |"command_failed"|"transfer_requested", ... } }
+                                       |"command_failed"|"transfer_requested"|"wake_expired", ... } }
 { type: "incoming", rev, calls: [{ callId, name: string|null, number, accountLabel, waiting }] }  // incoming channel only
 ```
 
@@ -146,7 +147,7 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
   dropped; a gap (`rev > last + 1`) makes it call `state_subscribe` again, which starts with a fresh snapshot.
 - `CoreEvent::EventsSkipped` and `EngineEvent::EventsSkipped` inside the client: take an engine snapshot, feed
   `Terminated` for calls that no longer exist (CALL-MODEL.md), recompute every slice and send one `snapshot`.
-- A notice carries `rev` and follows the same rules as a slice: a notice with `rev ≤ last` is dropped, a gap makes the UI subscribe again, an accepted notice advances `last`. The Rust client does not emit notices yet; the desktop backend and the iOS `Store` already apply these rules to them.
+- A notice carries `rev` and follows the same rules as a slice: a notice with `rev ≤ last` is dropped, a gap makes the UI subscribe again, an accepted notice advances `last`. A notice changes no part of the state. The Rust client emits only `wake_expired` so far (`{ kind: "wake_expired", accountId, wakeId }`, see the CORE-2 notes in section 5); the desktop backend and the iOS `Store` already apply these rules to notices and ignore a kind they do not know.
 
 ## 5. Requests
 
@@ -188,6 +189,8 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `incoming_subscribe` | channel | null | I | `incoming` messages only |
 | `window_hide_incoming` | — | null | M, I | existing |
 | `app_lifecycle` | `{ phase: "foreground"\|"background" }` | null | — | iPhone app only (I9); see below |
+| `push_wake` | `{ accountId, wakeId }` | null | — | iPhone app only (CORE-2): a push woke the app for this edge line; see below |
+| `push_register` | `{ token, environment: "sandbox"\|"production", hpkePublicKey, model?, osVersion? }` | null | — | iPhone app only (CORE-2): the APNs device token, sent on every launch; the core sends it to the server; see below |
 
 Implementation notes (C14):
 
@@ -622,23 +625,93 @@ Implementation notes (I9, `app_lifecycle`):
 - Without push, calls arrive while Hail is open; a call in progress continues in the background and on the lock
   screen. The iPhone app sends `background` when its scene goes to the background and `foreground` when it
   becomes active again; `inactive` sends nothing. From the tap on a dial until that dial is placed, refused or
-  ended (the core has no call yet for most of that time) the app holds `background` back and sends it then. The core starts in `foreground`, and a phase equal to the
-  current one does nothing, so the app sends its last phase again whenever the core reaches `running`.
-- `background` with no call releases every line: the engine sends REGISTER with `expires=0`, keeps the
-  accounts and secrets, and sends no REGISTER until `foreground`: no retry, no check, no new or updated account,
-  and a network change still rebuilds the transports but registers nothing. The answer comes when no line is
-  registered or registering any more, when the phase changes again, or after 5 s, so the app holds a background
-  task around it. With a call in progress (any call not ended) the release waits until the last call has ended;
-  `foreground` before that cancels it. That deferred release has no answer, so when the app sees the last call
-  end while its phase is `background` and a line still shows `registered`, it holds a background task until no
-  line shows `registered`, or for 5 s.
-- `call_dial` needs a line that is registered or registering, so while the lines are released it answers
-  `unavailable`: an outgoing call can start only after `foreground`, and one started from outside the app
-  (Recents, Siri, CarPlay) while it is in the background is refused the same way.
+  ended (the core has no call yet for most of that time) the app holds `background` back and sends it then. The
+  core starts in `foreground`, or in `background` when `CoreSettings.start_in_background` is set: then the
+  engine is paused before any account is added, so no line sends a REGISTER until `foreground` or a `push_wake`.
+  A phase equal to the current one does nothing, so the app sends its last phase again whenever the core reaches
+  `running`.
+- The rule: a line is registered when the phase is `foreground`, or a call (any call not ended) runs on any
+  line, or the line is in an open wake window (CORE-2 below). `background` with no call releases every other
+  line: the engine sends REGISTER with `expires=0`, keeps the accounts and secrets, and sends no REGISTER for
+  them until `foreground`: no retry, no check, no new or updated account, and a network change still rebuilds
+  the transports but registers nothing. The release is the engine's global pause; a line in a wake window is
+  turned on again on top of it with `set_registration`. The answer comes when no released line is registered or
+  registering any more, when the phase changes again, or after 5 s, so the app holds a background task around
+  it. With a call in progress the release waits until the last call has ended; `foreground` before that cancels
+  it. That deferred release has no answer, so when the app sees the last call end while its phase is
+  `background` and a line still shows `registered`, it holds a background task until no line outside a wake
+  window shows `registered`, or for 5 s.
+- `call_dial` needs a line that is registered or registering, so on a released line it answers `unavailable`:
+  an outgoing call on it can start only after `foreground`, and one started from outside the app (Recents, Siri,
+  CarPlay) while it is in the background is refused the same way. A line in a wake window is registered, so a
+  call can be placed on it.
 - `foreground` after a release takes the network-change path: the HTTP pool is reset, provisioning syncs at once
   and reopens its event stream, and the engine rebuilds its transports and registers every line again (while a
-  call runs, the engine does that when the last call ends). The wire state has no phase: a released line shows
-  `registering`, then `registered`.
+  call runs, the engine does that when the last call ends). It also closes every wake window, so no
+  `wake_expired` follows. The wire state has no phase: a released line shows `registering`, then `registered`.
+
+Implementation notes (CORE-2, `push_wake` and `push_register`):
+
+- `push_wake { accountId, wakeId }`: each id is 1 to 128 bytes with no control characters, else
+  `invalid_argument`. The account must be a provisioned line in the `edge` credential mode: an id the core does
+  not know is `not_found`, a provisioned line in another mode or a manual account is `invalid_argument`. A
+  `wakeId` among the last 16 the core accepted is answered `null` and does nothing. A second wake for the same
+  line within 1 s of the last one is `busy`, and so is a wake that would open a 33rd window, or a 5th window
+  waiting while the session is not restored (see below). Otherwise the answer is `null` as soon as the wake is
+  recorded; the core does not wait for the REGISTER.
+- A wake opens a window of 25 s for its line, one window per line; a later wake for a line with an open window
+  moves its end to 25 s from then, keeps the latest `wakeId` and does nothing else. In `background` the core
+  turns the line on with `set_registration(account, true)`; in `foreground` every line is registered already
+  and the window only runs. The engine has no per-line network change (its `network_changed` rebuilds every
+  transport), so the core does not call it for a woken line. The window runs on the monotonic uptime clock, so
+  time the device spends asleep stretches it; the app ends its own handling of a wake by its own timer and does
+  not wait for `wake_expired`. Releasing the lines while a window is open pauses every line and then switches
+  the woken line back on, so that line unregisters and registers again once; an INVITE that arrives during that
+  REGISTER round trip can be missed, a rare cost accepted for keeping the global pause as the release.
+- Before the stored session is restored (restoring, unrestored, or signed in while provisioning has not synced
+  yet and the line is not among the cached accounts), the wake is queued with its window running and is checked
+  once the provisioned lines are applied: an edge line is turned on then, anything else is dropped without a
+  notice. At most 4 such windows wait while the session is restoring or unrestored; a wake for a 5th line is
+  `busy`. If the session does not come back before the window ends, the window ends without a notice. Windows
+  of a session that ended or was replaced close without a notice and change no line of the next one; a wake
+  that arrives while the next session restores starts a new waiting window. The core checks every open window
+  again whenever the provisioned lines change: a window whose line is no longer an edge line or has left the
+  profile (an account removed and created again comes back with a new id) closes without a notice, and in
+  `background` with no call its line is released.
+- When a window ends and no call started on its line since the latest wake, the core publishes
+  `wake_expired { accountId, wakeId }` (the latest wake id) and, in `background` with no call on any line,
+  releases the line with `set_registration(account, false)`. The notice is published in `foreground` too; only
+  no line is released there. A call that starts on the line after the latest wake ends the window with that
+  call instead: no notice, and when it was the last call in `background`, the deferred release above releases
+  the line. Calls already up on the line when the latest wake arrived do not count, so a second wake during an
+  earlier woken call keeps its own window after that call ends, and expires with a notice if no new call comes.
+- `push_register { token, environment, hpkePublicKey, model?, osVersion? }`: `token` is exactly 64 lowercase
+  hex characters, `environment` is `sandbox` or `production`, `hpkePublicKey` is an X25519 public key in
+  base64url, `model` (at most 128 characters) and `osVersion` (at most 64) are optional strings with no control
+  characters; anything else is `invalid_argument` before anything is kept. A well-formed registration is kept
+  in memory only, for the life of the process (nothing is written to settings, the cache or diagnostics; the
+  app sends it again on every launch), and answered `null` at once.
+- The core then sends `PUT /api/v1/me/device` with `{ model, os_version, push: { handle:
+  "apns:<environment>:<token>", hpke_public_key, hpke_suite: "x25519-sha256-chacha20poly1305" } }`. The
+  server replaces all three fields with each PUT (an absent `model` or `os_version` clears it), so the body
+  always carries what the app gave. It is sent only while all of these hold: the session is signed in and its
+  restore has finished; the origin of the signed-in issuer is in `CoreSettings.direct_push_issuers` (scheme,
+  host without case, port with the scheme's default); the cached profile has `push.enabled: true`; and the
+  value differs from the last one the server accepted in this session. Otherwise no PUT is sent at all and the
+  server keeps what it has. The core checks again on a `push_register` with a new value, when a restore
+  finishes and when the profile changes (so `push.enabled` turning on sends the kept value). One PUT is in
+  flight at a time.
+- A network failure, `408`, `429` or a `5xx` other than `501` and `505` (also from the token refresh, or its
+  `temporarily_unavailable` and `server_error` answers) is tried again 5 s, 30 s and 2 min later, then every
+  10 min while the session lives. A `Retry-After` in seconds on such an answer delays the next attempt to the
+  larger of the schedule step and the asked delay, the asked delay capped at 10 min. A `401` refreshes the
+  token once and sends the PUT again, and a second `401` after that refresh counts as a refusal; a `401` while
+  another request of the session is still in its rejected series (waiting for its own refresh to be accepted)
+  refreshes nothing and is tried again on the schedule. Any other answer (`400`, `403`, `404`, `501`, `505`, or
+  that second `401`) and any local failure (an answer too large, an insecure URL, no trust anchors, a token or
+  body that cannot be encoded) is not tried again until the value changes or the session is restored again. A
+  pending retry does nothing once the session or the value has changed. The log says only `push registration sent` or `push registration failed` with the
+  HTTP status; the token, the key and the handle never appear in logs, errors or `Debug` output.
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
@@ -646,7 +719,8 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 ## 6. Window rights
 
 - `capabilities/main.json`: every command above except `incoming_subscribe`, `diagnostics_set_trace` (stage
-  3), `audio_session` and `app_lifecycle` (iOS only); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
+  3), `audio_session`, `app_lifecycle`, `push_wake` and `push_register` (iOS only); `core:event:allow-listen`
+  stays only for `hail://dialer-prefill`.
 - `capabilities/incoming.json`: `incoming_subscribe`, `call_answer`, `call_decline`, `window_hide_incoming`.
   Nothing else: no event listen, no window plugin, no dialog.
 - Each command repeats the label check in Rust (`require`); `call_answer`/`call_decline` from I also check
@@ -721,8 +795,8 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 
 Status: implemented in `crates/hail-cli` (C12, 2026-12-08); usage and examples are in [`docs/CLI.md`](../CLI.md).
 Decided while implementing: a line is at most 64 KiB; a request runs on its own task, so a second request while
-one runs follows the actor's rules (`busy` for a sign-in step); a notice is not a separate message yet (the wire
-has `snapshot` and `slice` only); the CLI uses `Transport::Tls`; `--allow-loopback-http` on `run` and `discover`
+one runs follows the actor's rules (`busy` for a sign-in step); a notice is a separate message (the only kind the
+client emits is `wake_expired`, section 4); the CLI uses `Transport::Tls`; `--allow-loopback-http` on `run` and `discover`
 switches to `Transport::TlsOrLoopbackHttp` (plain HTTP for loopback hosts only) and logs a warning. It is meant for
 tests and CI against a local server; a password then crosses loopback in clear; a closed stdout (broken pipe)
 is a clean stop (exit 0), any other stdout write error is exit 1.

@@ -53,6 +53,8 @@ impl Actor {
                 Err(ErrorCode::Failed)
             }
         };
+        self.apply_wakes();
+        self.sync_device();
         self.refresh();
         for reply in std::mem::take(&mut self.restore_waiters) {
             self.spawn_bound(reply, std::future::ready(outcome.clone()));
@@ -126,6 +128,7 @@ impl Actor {
             }
         });
         self.provisioning = Some(provisioning);
+        self.session_epoch += 1;
         self.session = SessionState::SignedIn {
             server: ServerWire {
                 domain: server.domain().to_owned(),
