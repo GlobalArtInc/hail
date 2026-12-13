@@ -232,6 +232,17 @@
         }
       }
     },
+    "ios.core.failed.code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error code: %1$@"
+          }
+        }
+      }
+    },
     "ios.core.failed.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -715,28 +726,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Suggestions"
-          }
-        }
-      }
-    },
-    "ios.placeholder.body" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This build has no phone engine yet. Run a Debug build with the mock backend to see the screens."
-          }
-        }
-      }
-    },
-    "ios.placeholder.title" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hail isn't connected yet"
           }
         }
       }
@@ -1342,6 +1331,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You are signing in to this server"
+          }
+        }
+      }
+    },
+    "ios.signin.server_chip.plain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not encrypted"
           }
         }
       }

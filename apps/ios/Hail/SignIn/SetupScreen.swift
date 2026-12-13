@@ -3,8 +3,9 @@ import SwiftUI
 
 struct SetupScreen: View {
     let state: WireState
+    let encrypted: Bool
+    let showsContinue: Bool
     let finish: () -> Void
-    @State private var showsContinue = false
 
     private var domain: String {
         state.session.server?.domain ?? SignInModel.domain(of: state.signIn)
@@ -18,7 +19,7 @@ struct SetupScreen: View {
         VStack(spacing: 0) {
             ScrollingPage(showsFooter: true) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ServerChip(domain: domain, onCard: true)
+                    ServerChip(domain: domain, encrypted: encrypted, onCard: true)
                     Text(L10n.string("ios.signin.setup.title"))
                         .hailTitle()
                         .accessibilityAddTraits(.isHeader)
@@ -41,22 +42,20 @@ struct SetupScreen: View {
             }
         }
         .background(Color(.bg))
-        .task {
-            do {
-                try await Task.sleep(for: .seconds(10))
-                showsContinue = true
-            } catch {
-                return
-            }
+    }
+
+    private var signedInText: String {
+        guard let name = state.user?.name, !name.isEmpty else {
+            return L10n.string("ios.signin.setup.signed_in_anon")
         }
+        return L10n.format("ios.signin.setup.signed_in", name)
     }
 
     private var progress: some View {
         VStack(spacing: 0) {
             row(
                 icon: .check, tint: Color(.success),
-                text: state.user.map { L10n.format("ios.signin.setup.signed_in", $0.name) }
-                    ?? L10n.string("ios.signin.setup.signed_in_anon"))
+                text: signedInText)
             if !state.accounts.isEmpty {
                 divider
                 row(

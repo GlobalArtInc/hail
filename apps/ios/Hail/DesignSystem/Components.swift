@@ -84,28 +84,44 @@ enum AppVersion {
 struct ServerChip: View {
     let domain: String
     var trusted = true
+    var encrypted = true
     var onCard = false
+
+    private var secure: Bool { trusted && encrypted }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.string("ios.signin.server_chip"))
                 .hailSecondary()
             HStack(spacing: 8) {
-                IconView(trusted ? .lock : .lockOpen, size: 16)
-                    .foregroundStyle(trusted ? Color(.success) : Color(.warning))
-                Text(verbatim: domain)
-                    .hailFont(15, design: .monospaced)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                IconView(secure ? .lock : .lockOpen, size: 16)
+                    .foregroundStyle(secure ? Color(.success) : Color(.warning))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: domain)
+                        .hailFont(15, design: .monospaced)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !encrypted {
+                        Text(L10n.string("ios.signin.server_chip.plain"))
+                            .hailFont(14, weight: .semibold)
+                            .foregroundStyle(Color(.warning))
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, encrypted ? 0 : 4)
             .frame(minHeight: 44)
-            .background(
-                onCard ? Color(.surface) : Color(.surface2), in: RoundedRectangle(cornerRadius: 8)
-            )
+            .background(background, in: RoundedRectangle(cornerRadius: 8))
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var background: Color {
+        if !encrypted {
+            return Color(.warningSoft)
+        }
+        return onCard ? Color(.surface) : Color(.surface2)
     }
 }
 

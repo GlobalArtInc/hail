@@ -22,10 +22,8 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(background(store.state).ignoresSafeArea())
-        .onChange(of: store.state?.signIn.step) {
-            if store.state?.signIn.step != .provisioning {
-                model.setupDismissed = false
-            }
+        .onChange(of: store.state, initial: true) {
+            model.observe(store.state)
         }
     }
 
@@ -45,10 +43,12 @@ struct RootView: View {
             StartupView(failure: .code(.failed))
         } else {
             switch route(state) {
-            case .signIn, .setup:
-                SignInView(state: state, model: model.signIn) {
-                    model.setupDismissed = true
-                }
+            case .signIn:
+                SignInView(state: state, model: model.signIn)
+            case .setup:
+                SetupScreen(
+                    state: state, encrypted: !model.signIn.plainHTTP,
+                    showsContinue: model.setup.continueAvailable, finish: model.continueSetup)
             case .main:
                 MainTabView(
                     state: state, callActions: model.callActions, initialTab: model.initialTab,
@@ -60,9 +60,9 @@ struct RootView: View {
 
     private func route(_ state: WireState) -> Route {
         if state.session.kind == .noSession {
-            return .signIn
+            return state.signIn.step == .provisioning ? .setup : .signIn
         }
-        if state.signIn.step == .provisioning && !model.setupDismissed {
+        if model.setup.observing(state).isActive {
             return .setup
         }
         return .main
@@ -80,25 +80,15 @@ struct StartupView: View {
     let failure: CoreFailure?
 
     var body: some View {
-        if failure == nil {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        if let failure {
             EmptyState(
                 icon: .alert, tint: Color(.danger), soft: Color(.dangerSoft),
                 title: L10n.string("ios.core.failed.title"),
-                message: L10n.string("ios.core.failed.body"))
+                message: L10n.string("ios.core.failed.body"),
+                note: L10n.format("ios.core.failed.code", failure.logCode))
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-}
-
-struct PlaceholderView: View {
-    var body: some View {
-        EmptyState(
-            icon: .info,
-            title: L10n.string("ios.placeholder.title"),
-            message: L10n.string("ios.placeholder.body")
-        )
-        .background(Color(.surface).ignoresSafeArea())
     }
 }

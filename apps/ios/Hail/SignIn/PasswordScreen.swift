@@ -15,7 +15,7 @@ struct PasswordScreen: View {
             backRow
             ScrollingPage(showsFooter: true) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ServerChip(domain: domain)
+                    ServerChip(domain: domain, encrypted: !model.plainHTTP)
                     Text(L10n.format("ios.signin.org", signIn.organisation ?? domain))
                         .hailTitle()
                         .accessibilityAddTraits(.isHeader)

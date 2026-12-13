@@ -4,7 +4,6 @@ import SwiftUI
 struct SignInView: View {
     let state: WireState
     let model: SignInModel
-    let finishSetup: () -> Void
 
     var body: some View {
         screen
@@ -39,7 +38,7 @@ struct SignInView: View {
         case .browser:
             BrowserScreen(signIn: signIn, model: model)
         case .provisioning:
-            SetupScreen(state: state, finish: finishSetup)
+            EmptyView()
         case .unknown:
             FailureScreen(signIn: signIn, model: model)
         }

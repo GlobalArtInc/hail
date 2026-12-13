@@ -8,12 +8,23 @@
         case untrusted
         case password
         case passwordFields = "password-fields"
+        case passwordHTTP = "password-http"
         case error
         case setup
+        case setupHTTP = "setup-http"
+        case setupWaiting = "setup-waiting"
+        case setupLive = "setup-live"
         case main
         case mainNoAccounts = "main-no-accounts"
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
+        case mainConnecting = "main-connecting"
+        case coreFailed = "core-failed"
+        case coreUnavailable = "core-unavailable"
+
+        var startFailure: CoreFailure? {
+            self == .coreUnavailable ? .code(.unavailable) : nil
+        }
 
         var initialState: WireState {
             var state = MockState.base()
@@ -38,6 +49,10 @@
             case .password:
                 state.session.server = MockState.server(devMode: true)
                 state.signIn = MockState.challenge(error: "Wrong username or password.")
+            case .passwordHTTP:
+                state.session.server = MockState.server(devMode: true)
+                state.signIn = MockState.challenge(error: nil)
+                state.signIn.address = "http://127.0.0.1:8080"
             case .passwordFields:
                 state.session.server = MockState.server(devMode: false)
                 state.signIn = MockState.challenge(
@@ -51,6 +66,18 @@
                 state.accounts = MockState.accounts(registered: false)
                 state.signIn.step = .provisioning
                 state.signIn.domain = MockState.domain
+            case .setupWaiting, .setupLive:
+                state.session = MockState.session(kind: .signedIn, devMode: false)
+                state.user = MockState.user
+                state.signIn.step = .provisioning
+                state.signIn.domain = MockState.domain
+            case .setupHTTP:
+                state.session = MockState.session(kind: .signedIn, devMode: true)
+                state.user = MockState.user
+                state.accounts = MockState.accounts(registered: false)
+                state.signIn.step = .provisioning
+                state.signIn.domain = MockState.domain
+                state.signIn.address = "http://127.0.0.1:8080"
             case .main:
                 state = MockState.signedIn(devMode: false)
             case .mainDev:
@@ -58,6 +85,17 @@
             case .mainEphemeral:
                 state = MockState.signedIn(devMode: false)
                 state.secretStore = WireSecretStore(backend: .ephemeral, reason: "no_keychain")
+            case .coreFailed:
+                state.core = CoreWire(status: .failed, dataDirReady: false)
+            case .coreUnavailable:
+                break
+            case .mainConnecting:
+                state = MockState.signedIn(devMode: false)
+                state.accounts = state.accounts.map {
+                    var account = $0
+                    account.status = .registering
+                    return account
+                }
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []

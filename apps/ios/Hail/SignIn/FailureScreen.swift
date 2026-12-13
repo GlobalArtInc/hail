@@ -36,7 +36,7 @@ struct FailureScreen: View {
         VStack(spacing: 0) {
             ScrollingPage {
                 VStack(spacing: 0) {
-                    ServerChip(domain: domain)
+                    ServerChip(domain: domain, encrypted: !model.plainHTTP)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Spacer(minLength: 16)
                     VStack(spacing: 8) {

@@ -10,7 +10,7 @@ struct BrowserScreen: View {
     var body: some View {
         ScrollingPage {
             VStack(alignment: .leading, spacing: 0) {
-                ServerChip(domain: domain)
+                ServerChip(domain: domain, encrypted: !model.plainHTTP)
                 Text(L10n.string("ios.signin.browser.title"))
                     .hailTitle()
                     .accessibilityAddTraits(.isHeader)
