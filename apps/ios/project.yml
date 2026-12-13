@@ -28,6 +28,8 @@ targets:
     dependencies:
       - package: HailKit
         product: HailModel
+      - package: HailKit
+        product: HailCallFlow
       - package: HailCore
         product: HailCoreFFI
     postBuildScripts:
