@@ -92,14 +92,3 @@ struct StartupView: View {
         }
     }
 }
-
-struct PlaceholderView: View {
-    var body: some View {
-        EmptyState(
-            icon: .info,
-            title: L10n.string("ios.placeholder.title"),
-            message: L10n.string("ios.placeholder.body")
-        )
-        .background(Color(.surface).ignoresSafeArea())
-    }
-}

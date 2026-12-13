@@ -62,8 +62,6 @@
   "ios.keypad.placeholder": "Number or name",
   "ios.keypad.recent": "Recent",
   "ios.keypad.suggestions": "Suggestions",
-  "ios.placeholder.body": "This build has no phone engine yet. Run a Debug build with the mock backend to see the screens.",
-  "ios.placeholder.title": "Hail isn't connected yet",
   "ios.recents.empty.action": "Open keypad",
   "ios.recents.empty.body": "Calls you make and receive on this iPhone appear here.",
   "ios.recents.empty.title": "No calls yet",
