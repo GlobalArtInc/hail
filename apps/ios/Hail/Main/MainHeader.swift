@@ -9,18 +9,19 @@ struct StatusPill: View {
             IconView(icon, size: 16)
             Text(text)
                 .hailFont(14, weight: .semibold)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(foreground)
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .frame(minHeight: 28)
-        .background(background, in: Capsule())
+        .background(background, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var icon: Icon {
         switch summary.kind {
         case .empty: .info
+        case .updateRequired: .warning
         case .offline: .wifiOff
         case .connecting: .clock
         case .unregistered: .warning
@@ -31,6 +32,7 @@ struct StatusPill: View {
     private var text: String {
         switch summary.kind {
         case .empty: L10n.string("ios.header.no_accounts")
+        case .updateRequired: L10n.string("ios.header.update_required")
         case .offline: L10n.string("ios.header.offline")
         case .connecting: L10n.string("ios.header.connecting")
         case .unregistered(let count):
@@ -44,6 +46,7 @@ struct StatusPill: View {
         switch summary.kind {
         case .empty, .offline: Color(.surface2)
         case .connecting: Color(.accentSoft)
+        case .updateRequired: Color(.warningSoft)
         case .unregistered: Color(.dangerSoft)
         case .registered: Color(.successSoft)
         }
@@ -53,6 +56,7 @@ struct StatusPill: View {
         switch summary.kind {
         case .empty, .offline: Color(.text2)
         case .connecting: Color(.accent)
+        case .updateRequired: Color(.warning)
         case .unregistered: Color(.danger)
         case .registered: Color(.success)
         }
@@ -61,13 +65,16 @@ struct StatusPill: View {
 
 struct MainHeader: View {
     let accounts: [WireAccount]
+    var updateRequired = false
     let openSettings: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: openSettings) {
-                StatusPill(summary: AccountsSummary(accounts: accounts))
-                    .frame(minHeight: 44)
+                StatusPill(
+                    summary: AccountsSummary(accounts: accounts, updateRequired: updateRequired)
+                )
+                .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
             Spacer(minLength: 8)

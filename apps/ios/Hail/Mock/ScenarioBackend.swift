@@ -64,6 +64,12 @@
                             kind: .personalOnly, revoked: false, server: nil, reachable: true)))
             case .sessionSignOut:
                 try signOut()
+            case .callSetDnd(let enabled):
+                try publish(.doNotDisturb(enabled))
+            case .historyPage(_, let search):
+                return try KeypadMocks.history(search: search)
+            case .directorySearch(let text, _, _):
+                return try KeypadMocks.directory(text: text)
             default:
                 break
             }

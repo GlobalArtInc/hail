@@ -1,36 +1,40 @@
-import HailModel
+public struct KeypadInput: Equatable, Sendable {
+    public static let maxLength = 32
 
-struct KeypadInput: Equatable {
-    static let maxLength = 32
+    public private(set) var digits = ""
 
-    private(set) var digits = ""
+    public init() {}
 
-    var isEmpty: Bool { digits.isEmpty }
+    public var isEmpty: Bool { digits.isEmpty }
 
-    mutating func append(_ symbol: String) {
+    public mutating func append(_ symbol: String) {
         guard digits.count + symbol.count <= Self.maxLength else {
             return
         }
         digits += symbol
     }
 
-    mutating func deleteLast() {
+    public mutating func deleteLast() {
         digits = String(digits.dropLast())
     }
 
-    mutating func clear() {
+    public mutating func clear() {
         digits = ""
+    }
+
+    public mutating func replace(with text: String) {
+        digits = String(text.prefix(Self.maxLength))
     }
 }
 
-struct KeypadKey: Identifiable {
-    let digit: String
-    let letters: String
-    let altSymbol: String?
+public struct KeypadKey: Identifiable, Sendable {
+    public let digit: String
+    public let letters: String
+    public let altSymbol: String?
 
-    var id: String { digit }
+    public var id: String { digit }
 
-    static let all: [KeypadKey] = [
+    public static let all: [KeypadKey] = [
         KeypadKey(digit: "1", letters: "", altSymbol: nil),
         KeypadKey(digit: "2", letters: "ABC", altSymbol: nil),
         KeypadKey(digit: "3", letters: "DEF", altSymbol: nil),
@@ -46,14 +50,15 @@ struct KeypadKey: Identifiable {
     ]
 }
 
-enum CallReadiness: Equatable {
+public enum CallReadiness: Equatable, Sendable {
     case ready
     case noNumber
     case noAccount
     case accountRegistering(String)
+    case offline
     case accountUnavailable
 
-    init(input: KeypadInput, account: WireAccount?) {
+    public init(input: KeypadInput, account: WireAccount?) {
         guard let account else {
             self = .noAccount
             return
@@ -63,10 +68,12 @@ enum CallReadiness: Equatable {
             self = input.isEmpty ? .noNumber : .ready
         case .registering:
             self = .accountRegistering(account.label)
+        case .waitingNetwork:
+            self = .offline
         default:
             self = .accountUnavailable
         }
     }
 
-    var canCall: Bool { self == .ready }
+    public var canCall: Bool { self == .ready }
 }

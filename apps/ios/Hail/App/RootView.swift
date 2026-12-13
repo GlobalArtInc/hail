@@ -51,7 +51,8 @@ struct RootView: View {
                     showsContinue: model.setup.continueAvailable, finish: model.continueSetup)
             case .main:
                 MainTabView(
-                    state: state, callActions: model.callActions, initialTab: model.initialTab,
+                    state: state, store: model.store, callActions: model.callActions,
+                    initialTab: model.initialTab,
                     opensSettings: model.opensSettings,
                     signOut: model.signOut)
             }
