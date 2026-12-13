@@ -8,6 +8,8 @@ import os
 final class AppModel {
     let store: Store
     let callActions: any CallActions
+    let audioRoutes: any AudioRouteControlling
+    let diagnostics: any DiagnosticsExporting
     let signIn: SignInModel
     let coreLog: CoreLog
     private(set) var setup = SetupGate()
@@ -17,6 +19,8 @@ final class AppModel {
     init(
         backend: any CoreBackend, coreLog: CoreLog = CoreLog(),
         continueDelay: Duration = .seconds(10),
+        audioRoutes: any AudioRouteControlling = UnavailableAudioRoutes(),
+        diagnostics: any DiagnosticsExporting = UnavailableDiagnostics(),
         callActions: (Store) -> any CallActions
     ) {
         self.coreLog = coreLog
@@ -24,6 +28,8 @@ final class AppModel {
         let store = Store(backend: backend)
         self.store = store
         self.callActions = callActions(store)
+        self.audioRoutes = audioRoutes
+        self.diagnostics = diagnostics
         self.signIn = SignInModel(store: store)
     }
 

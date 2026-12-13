@@ -25,9 +25,10 @@
             for record in scenario.coreLogRecords {
                 coreLog.write(record: record)
             }
-            let model = AppModel(backend: backend, coreLog: coreLog) {
-                MockCallActions(store: $0)
-            }
+            let model = AppModel(
+                backend: backend, coreLog: coreLog, audioRoutes: MockAudioRoutes(),
+                diagnostics: MockDiagnostics()
+            ) { MockCallActions(store: $0) }
             if let name = value(of: tabFlag, in: arguments) {
                 if name == "settings" {
                     model.opensSettings = true
