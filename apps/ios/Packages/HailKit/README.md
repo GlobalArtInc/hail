@@ -50,3 +50,83 @@ The Swift mirror of the client contract (`docs/design/BRIDGE.md`, sections 3 to 
 - A JSON number decodes to `.number` while a `Double` holds it exactly, and to `.integer` or `.unsigned`
   beyond 2^53 (a `u64` such as a saturated `duration_ms`). Equality is by case, so in tests build large
   values with `JSONValue.int(_:)` or decode them, rather than write `.number` literals.
+
+## HailCallFlow
+
+The CallKit logic of the iPhone app without CallKit: `CallCoordinator` decides what goes to the core and what
+goes to CallKit, and the CallKit adapter (slice I4b) only translates. Nothing in this module imports CallKit or
+AVFoundation, so every rule runs under `swift test` on the Mac.
+
+### What it owns and what it does not
+
+- It owns the map between CallKit call UUIDs and core `callId`s, and whether the audio session is active. This
+  is a mapping, not a copy of the core state: the calls themselves, their phase, hold and mute live in
+  `WireState.calls` and reach the coordinator as a `CallSnapshot` (`CallSnapshot(state)` reads the calls, the
+  account labels, DND and the server's dev mode).
+- It does not own the CallKit objects, the audio session or the `Store`. I4b implements the two ports:
+  `CommandSink` sends a `CoreCommand` to the core and later calls `commandCompleted(_:outcome:)` with the same
+  `CommandID`; `CallKitReporter` turns reports into `CXProvider` and `CXCallController` calls and resolves the
+  `CXAction` whose `uuid` is the action id it was given.
+- Inputs: `stateChanged(_:)` on every change of the Store state, `perform(_:)` for each CallKit action
+  (`start`, `answer`, `end`, `hold`, `mute`, `dtmf`), `audioSessionActivated()` and `audioSessionDeactivated()`,
+  `commandCompleted(_:outcome:)`, `callKitRejected(_:)` when CallKit refuses a reported or requested call, and
+  `reset()` for `providerDidReset`.
+- `lastFailure` holds the last thing that went wrong (an action on an unknown call, a refused command), for the
+  adapter's log. It names commands and error codes only, never targets or digits.
+
+### Isolation
+
+`CallCoordinator` is a `@MainActor` final class with synchronous methods, not an actor. The `CXProviderDelegate`
+runs on the main queue and enters the main actor with `MainActor.assumeIsolated`, and the `Store` is
+`@MainActor` too, so every input arrives on one executor in the order it happened. An actor would turn each
+delegate call into a hop whose order against `didActivate` and the state stream is no longer the order CallKit
+used, and an action could not be resolved before the delegate method returns. The ports are `@MainActor` and
+must not call back into the coordinator synchronously: command answers come later, from the task that awaited
+the core. The coordinator holds both ports strongly; it lives as long as the adapter that owns it.
+
+### Ordering rules
+
+- `call_dial` and `call_answer` are sent only while the audio session is active (rule X1 of the spike, carried
+  to N calls). With an inactive session the start or answer action is fulfilled at once, because CallKit
+  activates the session only after that, and the command goes out on `didActivate`. With an active session
+  (a second call, a consultation call) the command goes out at once and the action is fulfilled or failed by
+  the core's answer.
+- `reportOutgoingCallStartedConnecting` goes out right after the start action is handled and before the dial.
+  `reportOutgoingCallConnected` goes out when the call reaches `established`.
+- Answer and activation in either order give exactly one `call_answer`, after both.
+- `didDeactivate` while a call has a path to the core sends `audio_session {active: false}`; the next
+  `didActivate` sends `audio_session {active: true}` before anything else and dials nothing again. The flag
+  survives the end of the call, so the next call starts with audio restored.
+- A refused `call_dial` or `call_answer` (any `CoreFailure`) fails the action if it is still pending, reports
+  the call ended with `failed` and drops the UUID. A dial whose call left the state before its answer arrived
+  ends the same way.
+- A call that leaves the state ends in CallKit once: `remoteEnded` after it was answered or established,
+  `unanswered` for an incoming call that only rang, `failed` for an outgoing call that never connected.
+  Actions still waiting for the core on that call are failed once; their late answers are dropped.
+- An end action is fulfilled at once, drops the UUID and sends `call_decline` for a ringing call or
+  `call_hangup` otherwise. An end during an unanswered dial hangs up the call once the core names it.
+- Actions on an unknown UUID fail. Hold, mute and DTMF need a connected call; a hold or mute that matches the
+  core state is fulfilled without a command. Hold and mute changes made by the core (holding the first call
+  for a second one) are reported to CallKit, except while a hold or mute command of the same call is in
+  flight, so CallKit's own actions are not echoed back.
+
+### Reporting rules
+
+- Names follow the screen spec, section 5: `{name}` (display name, else the user part of the peer), with
+  ` · {account label}` when there are two or more accounts, and `DEV · ` in front in dev mode. The handle is
+  the user part of the peer, a phone number when it is only digits, `+`, `*` and `#`, generic otherwise.
+- An incoming call is reported when it appears in phase `incoming`. Under DND it is never reported, not even
+  after DND is turned off. A consultation call (an outgoing call with `consultFor`) is requested from CallKit
+  with `requestOutgoingCall`; its start action is fulfilled without a dial. Other outgoing calls reach CallKit
+  only through a start action.
+- `CallKitConfiguration.hail` carries the provider settings: two call groups of one call, holding and DTMF,
+  no grouping, no video. A third call is not reported while two are in CallKit (it is reported once one ends)
+  and a third start action fails.
+- `callKitRejected` drops the UUID and never reports the call again; it sends nothing to the core.
+
+### Open dependency on I4c
+
+`audio_session` is not a Rust `Request` yet. It is `CoreCommand.audioSession(active:)`, next to
+`CoreCommand.request(_:)`; the sink maps it to `{ "cmd": "audio_session", "args": { "active": … } }` once
+slice I4c adds the request. Until then the sink cannot send it and answers it with a `CoreFailure`, which the
+coordinator only records in `lastFailure`.
