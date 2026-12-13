@@ -174,6 +174,32 @@ struct RealCoreTests {
         #expect(refused == "refused")
     }
 
+    @Test func diagnosticsGoIntoANewlyNamedFileInAnExistingDirectoryOnly() async throws {
+        let directory = temporaryDirectory()
+        let out = temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: out)
+        }
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let path = out.path(percentEncoded: false)
+        let (first, second, refused) = try await withCore(in: directory) { core in
+            let first = try await core.exportDiagnostics(directory: path)
+            let second = try await core.exportDiagnostics(directory: path)
+            var refused: [String?] = []
+            for candidate in ["relative", path + first, path + "missing"] {
+                refused.append(
+                    await code { _ = try await core.exportDiagnostics(directory: candidate) })
+            }
+            return (first, second, refused)
+        }
+        #expect(first.hasPrefix("hail-diagnostics-") && first.hasSuffix(".tar"))
+        #expect(second.hasPrefix("hail-diagnostics-") && second != first)
+        let names = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
+        #expect(names == [first, second].sorted())
+        #expect(refused == ["invalid_argument", "invalid_argument", "invalid_argument"])
+    }
+
     @Test func aSecondCoreIsRefusedAndAfterShutdownTheCoreIsStopping() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

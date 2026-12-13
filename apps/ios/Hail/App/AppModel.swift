@@ -45,9 +45,10 @@ final class AppModel {
             }
         #endif
         let coreLog = CoreLog()
+        let backend = RustBackend(browser: BrowserAuth(), log: coreLog)
         return AppModel(
-            backend: RustBackend(browser: BrowserAuth(), log: coreLog), coreLog: coreLog,
-            audioRoutes: AudioRoutes()
+            backend: backend, coreLog: coreLog, audioRoutes: AudioRoutes(),
+            diagnostics: DiagnosticsShare(archiver: backend)
         ) {
             CallKitCallActions(store: $0)
         }

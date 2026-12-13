@@ -287,6 +287,61 @@
         }
       }
     },
+    "ios.diagnostics.exporting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing diagnostics…"
+          }
+        }
+      }
+    },
+    "ios.diagnostics.failed.body" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hail couldn't create the diagnostics file. Try again."
+          }
+        }
+      }
+    },
+    "ios.diagnostics.failed.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnostics weren't exported"
+          }
+        }
+      }
+    },
+    "ios.diagnostics.not_saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The diagnostics file was not saved."
+          }
+        }
+      }
+    },
+    "ios.diagnostics.saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved %1$@ (%2$@)."
+          }
+        }
+      }
+    },
     "ios.directory.idle.body" : {
       "extractionState" : "manual",
       "localizations" : {

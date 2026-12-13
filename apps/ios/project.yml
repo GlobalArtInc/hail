@@ -83,6 +83,10 @@ targets:
       - path: Hail/App/AudioRouteControlling.swift
       - path: Hail/Platform/UnavailableAudioRoutes.swift
       - path: Hail/CallKit/AudioRouteMapping.swift
+      - path: Hail/Platform/DiagnosticsShare.swift
+      - path: Hail/Platform/UnavailableDiagnostics.swift
+      - path: Hail/App/DiagnosticsExporting.swift
+      - path: Hail/App/DiagnosticsSharePresenter.swift
     dependencies:
       - package: HailKit
         product: HailModel
