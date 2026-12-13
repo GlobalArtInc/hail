@@ -4,7 +4,10 @@ import HailModel
 import os
 
 enum CoreEnvironment {
+    typealias Trust = (caFiles: [String], loopbackHttp: Bool)
+
     static let fallbackVersion = "0.0.0"
+    static let releaseTrust: Trust = ([], false)
 
     private static let maxVersionBytes = 32
     private static let protection = FileProtectionType.completeUntilFirstUserAuthentication
@@ -12,8 +15,11 @@ enum CoreEnvironment {
 
     static func settings() throws(CoreFailure) -> CoreSettings {
         let directory = try dataDirectory()
-        let trust = labTrust()
-        return CoreSettings(
+        return settings(directory: directory, trust: labTrust())
+    }
+
+    static func settings(directory: URL, trust: Trust) -> CoreSettings {
+        CoreSettings(
             dataDir: directory.path(percentEncoded: false),
             appVersion: appVersion(),
             sipCaFiles: trust.caFiles,
@@ -75,14 +81,14 @@ enum CoreEnvironment {
         }
     }
 
-    private static func labTrust() -> (caFiles: [String], loopbackHttp: Bool) {
+    private static func labTrust() -> Trust {
         #if DEBUG
             guard let url = Bundle.main.url(forResource: "lab-ca", withExtension: "pem") else {
                 return ([], true)
             }
             return ([url.path(percentEncoded: false)], true)
         #else
-            return ([], false)
+            return releaseTrust
         #endif
     }
 }
