@@ -45,6 +45,22 @@ alive() {
     [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 
+server_running() {
+    alive "$1" || return 1
+    case "$(ps -p "$1" -o command= 2>/dev/null || true)" in
+        "$repo/target/debug/hail-server serve"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+owned_workdir() {
+    case "$1" in
+        "$tmp_root"/hail-ios-lab.*/* | *..*) return 1 ;;
+        "$tmp_root"/hail-ios-lab.*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 read_state() {
     cat "$state/$1" 2>/dev/null || true
 }
@@ -293,17 +309,23 @@ PY
 stop_everything() {
     local status=0 pid work attached
     pid="$(read_state server.pid)"
-    if alive "$pid"; then
+    if server_running "$pid"; then
         kill -TERM "$pid" 2>/dev/null || true
         for _ in $(seq 1 45); do
-            alive "$pid" || break
+            server_running "$pid" || break
             sleep 1
         done
-        if alive "$pid"; then
+        if server_running "$pid"; then
             kill -KILL "$pid" 2>/dev/null || true
         fi
+    elif alive "$pid"; then
+        echo "warning: pid $pid is no longer hail-server; not signalling it" >&2
     fi
     work="$(read_state workdir)"
+    if [ -n "$work" ] && ! owned_workdir "$work"; then
+        echo "warning: not touching unexpected directory $work" >&2
+        work=""
+    fi
     if [ -n "$work" ] && [ -d "$work/pg" ]; then
         pg_ctl --pgdata "$work/pg" --mode fast --wait stop >/dev/null 2>&1 || true
     fi
@@ -322,20 +344,26 @@ stop_everything() {
             status=1
         fi
     fi
-    case "$work" in
-        "$tmp_root"/hail-ios-lab.*) rm -rf "$work" ;;
-        "") ;;
-        *) echo "warning: not removing unexpected directory $work" >&2 ;;
-    esac
-    rm -rf "$state"
+    if [ -n "$work" ]; then
+        rm -rf "$work"
+    fi
+    if [ "$status" -eq 0 ]; then
+        rm -rf "$state"
+    else
+        echo "warning: keeping $state; run 'ios-dev-lab.sh down' again" >&2
+    fi
     return "$status"
 }
 
 cmd_up() {
-    local work port
+    local work port socket
     need podman cargo curl python3 initdb pg_ctl
     if [ -e "$state" ]; then
         die "the lab is already up or was left half-way (state in $state); run 'ios-dev-lab.sh down' first"
+    fi
+    socket="$tmp_root/hail-ios-lab.XXXXXX/.s.PGSQL.5432"
+    if [ "${#socket}" -gt 103 ]; then
+        die "the PostgreSQL socket path under TMPDIR would be ${#socket} bytes (macOS allows 103); run with a shorter TMPDIR, for example TMPDIR=/tmp"
     fi
     mkdir -p "$state"
     trap 'status=$?; if [ "$status" -ne 0 ]; then echo "ios-dev-lab: up failed; cleaning up" >&2; stop_everything || true; fi; release_lock' EXIT
@@ -366,7 +394,7 @@ cmd_status() {
     pid="$(read_state server.pid)"
     port="$(read_state port)"
     echo "asterisk: $(pbx_state)"
-    if alive "$pid"; then
+    if server_running "$pid"; then
         echo "hail-server: running (pid $pid)"
         echo "http://127.0.0.1:$port"
     elif [ -e "$state" ]; then
