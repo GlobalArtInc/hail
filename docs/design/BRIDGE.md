@@ -46,7 +46,7 @@ end (two executors drift, C12 and D3 would re-solve the same history and sign-ou
   slice can arrive after the promise has resolved. Open until D2 (ROADMAP D9-open): either the UI never treats
   the state as updated when a promise resolves, or a command returns the `rev` it produced and the UI waits
   for `lastRev ≥ rev`.
-- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window.
+- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window. `start_core` takes an optional foreign `BrowserLauncher` (`launch(url, callback_scheme) -> bool`, called on a blocking core thread, returns whether the web sheet started; `close(url)`, called on any core thread, must not block and closes the sheet opened for `url` if it still shows); `browser_callback(url)` hands the callback URL of that sheet back to the core and `browser_failed()` reports that the sheet failed (see "Browser sign-in on iOS" in section 5).
 - **Errors:** bare snake_case strings (existing contract extended): `failed`, `stopping`, `invalid_argument`,
   `forbidden`, `busy` (a sign-in step or export is already running), `not_found` (unknown or stale id),
   `refused` (state rule: call model `CommandError`, manual-account policy, wrong phase), `not_signed_in`,
@@ -157,7 +157,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `core_start`, `core_status` | — | status | M | existing |
 | `state_subscribe` | channel | null | M | snapshot first |
 | `signin_discover` | `{ address }` | null | M | ≤ 512 bytes; `busy` while a step runs; outcome in `signIn` |
-| `signin_choose_method` | `{ methodId }` | null | M | browser flow: the core builds the URL from the discovered `Server` and opens it with `SystemBrowser` |
+| `signin_choose_method` | `{ methodId }` | null | M | browser flow: the core builds the URL from the discovered `Server` and opens it with `SystemBrowser` (the app's `BrowserLauncher` on iOS) |
 | `signin_answer` | `{ stepId, values: { [name]: string } }` | null | M | names must be the current step's fields; ≤ 16 values, ≤ 1024 bytes each |
 | `signin_back`, `signin_cancel`, `signin_restart` | — | null | M | cancel ends challenge or browser wait and resolves a pending request with `cancelled` |
 | `signin_skip` | — | null | M | personal-only mode |
@@ -261,6 +261,31 @@ Implementation notes (C15):
   new value. Outside that wait the field is absent.
 - The browser URL is built by C6 from the discovered server; the client opens it only when it is on the
   issuer's origin over `https` (or `http` on a loopback host). It never reaches the state.
+- Browser sign-in on iOS: `AuthConfig.redirect` is `RedirectMode::App { uri }` with
+  `dev.globalart.hail:/oauth/callback` (the URI registered for `hail-ios`, SERVER.md); desktop and `hail-cli` keep
+  the default `RedirectMode::Loopback`. In app mode the browser step opens no loopback listener and sends the
+  registered URI as `redirect_uri`. The core opens the URL through the `BrowserLauncher` the app passed to
+  `start_core`; the app runs `ASWebAuthenticationSession` with that callback scheme and an ephemeral browser
+  session. The host completes the step by passing the callback URL to `browser_callback`, which turns it into
+  `Request::SigninBrowserCallback`, a variant that never deserializes (like `DiagnosticsExportTo`, section 8): no
+  JSON request, from Swift or from `hail-cli` stdin, can name a callback. `hail-ffi` refuses a URL over 8 KiB
+  with `invalid_argument`. Without a browser step waiting for it the request is `refused`, and so is a second
+  callback for the same step; a delivered callback answers `null` and its outcome is in `signIn`. The waiting
+  step checks it as the loopback listener checks its request: the part before `?` byte-equal to the
+  registered URI (so no host, no other scheme or path, no extra segment), no fragment, every parameter once,
+  `state` compared in constant time, `iss` equal to the issuer, then `code` or `error`. A failed check ends
+  the step as `rejected`; an `error` ends it as an OAuth refusal (`rejected`, or `unavailable` for
+  `server_error` and `temporarily_unavailable`); the wait has the same timeout as the loopback one. The
+  user's Cancel in the sheet is `signin_cancel`. Any other sheet error is `browser_failed`, which builds
+  `Request::SigninBrowserFailed` (it never deserializes either) and follows the same rules as a callback:
+  `refused` without a waiting step or after a first result. A sheet that fails, or that does not start
+  (`launch` returns `false`), is a browser that does not open. A password (`challenge`) method whose
+  browser does not open falls back to the in-app form, on the desktop too; a `browser` method returns to
+  the methods with `unavailable`. Whenever the step stops waiting for the sheet (a result, cancel, restart,
+  skip, the timeout, a core stop), the core calls `close(url)` with the URL it opened, and calls it again
+  after `launch` returns when the wait ended while `launch` ran; the app closes the sheet only while it
+  still shows that URL. Without a launcher the iOS core reports no browser, so password methods use the
+  in-app form; with one, they use the web sheet like the desktop browser.
 - After a sign-in `signIn.step` is `provisioning` until the provisioning status leaves `Starting`; the session
   is `signed_in` from the start of that step. The request resolves after `session.issuer` is written; when it
   cannot be written the request is `failed` and the new session is signed out as by `session_sign_out`.
@@ -583,7 +608,8 @@ level meter, per-account ring preference, favourites, updates. They come with D4
 ## 7. Input and secrets
 
 - No command takes a URL or a file path. Browser URLs come from the discovered `Server`; the export path comes
-  from the native dialog in Rust; `navigation_allowed` stays.
+  from the native dialog in Rust; the iOS browser callback URL comes only through `hail-ffi`'s
+  `browser_callback` as `Request::SigninBrowserCallback`; `navigation_allowed` stays.
 - Args deserialize into structs with `deny_unknown_fields`; sizes are checked in the bridge before the
   request is built; the core validates content (MANUAL-ACCOUNTS.md, challenge `check_inputs`, call model).
 - Challenge values and manual passwords deserialize into a `SecretText(Zeroizing<String>)` whose `Debug` prints

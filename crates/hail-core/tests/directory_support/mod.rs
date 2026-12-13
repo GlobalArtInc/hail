@@ -12,8 +12,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, BrowserOpenError, BrowserOpener, CallbackPages, ManualClock,
-    MemorySecretStore, SecretKey, SecretKind, SecretStore, Session, SrvFuture, SrvLookup,
-    Transport,
+    MemorySecretStore, RedirectMode, SecretKey, SecretKind, SecretStore, Session, SrvFuture,
+    SrvLookup, Transport,
 };
 use hail_core::directory::Directory;
 use hail_proto::Secret;
@@ -275,6 +275,7 @@ impl Lab {
                 failure: "failed".to_owned(),
             },
             browser_timeout: Duration::from_secs(10),
+            redirect: RedirectMode::Loopback,
         };
         let client = AuthClient::new(config, deps).unwrap();
         let discovered = client.discover(&server.fake.issuer).await.unwrap();

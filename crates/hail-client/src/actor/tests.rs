@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use hail_core::accounts::{ManualAccounts, ManualConfig};
 use hail_core::auth::{
-    AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, SecretStore, SystemClock,
-    Transport,
+    AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, RedirectMode, SecretStore,
+    SystemClock, Transport,
 };
 use hail_core::network::{NetworkChanges, NetworkState, NetworkWatch, WatchSettings};
 use hail_core::provisioning::{ProvisioningConfig, TokioTimer};
@@ -60,6 +60,7 @@ fn auth_config() -> AuthConfig {
             failure: "sign-in failed".to_owned(),
         },
         browser_timeout: Duration::from_secs(10),
+        redirect: RedirectMode::Loopback,
     }
 }
 

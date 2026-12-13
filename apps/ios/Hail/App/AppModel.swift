@@ -28,7 +28,9 @@ final class AppModel {
                 return mock
             }
         #endif
-        return AppModel(backend: RustBackend()) { _ in UnavailableCallActions() }
+        return AppModel(backend: RustBackend(browser: BrowserAuth())) { _ in
+            UnavailableCallActions()
+        }
     }
 
     func start() async {

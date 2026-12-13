@@ -79,6 +79,8 @@ impl Actor {
             Request::SigninCancel => self.cancel(reply),
             Request::SigninRestart => self.restart(reply),
             Request::SigninSkip => self.skip(reply),
+            Request::SigninBrowserCallback(url) => self.browser_callback(url, reply),
+            Request::SigninBrowserFailed => self.browser_sheet_failed(reply),
             Request::SessionSignOut => self.sign_out(reply),
             Request::SessionAckRevoked => self.ack_revoked(reply),
             Request::DiagnosticsExportTo(target) => self.export_diagnostics(target, reply),

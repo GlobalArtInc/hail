@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use hail_core::accounts::ManualAccountInput;
+use hail_proto::Secret;
 use hail_proto::profile::{Srtp, Transport};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
@@ -24,6 +25,10 @@ pub enum Request {
     SigninRestart,
     #[serde(deserialize_with = "no_args")]
     SigninSkip,
+    #[serde(skip)]
+    SigninBrowserCallback(CallbackUrl),
+    #[serde(skip)]
+    SigninBrowserFailed,
     #[serde(deserialize_with = "no_args")]
     SessionSignOut,
     #[serde(deserialize_with = "no_args")]
@@ -228,6 +233,20 @@ pub struct AudioSelect {
     pub device: String,
 }
 
+pub struct CallbackUrl(pub(crate) Secret);
+
+impl CallbackUrl {
+    pub fn new(url: Secret) -> CallbackUrl {
+        CallbackUrl(url)
+    }
+}
+
+impl std::fmt::Debug for CallbackUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallbackUrl([redacted])")
+    }
+}
+
 #[derive(Debug)]
 pub struct ExportTarget {
     pub(crate) path: PathBuf,
@@ -361,6 +380,31 @@ mod tests {
             "args": { "path": "/tmp/x.tar", "app_version": "1" }
         }));
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_browser_result_never_comes_from_the_caller() {
+        let url = "dev.globalart.hail:/oauth/callback?code=c&state=s&iss=https%3A%2F%2Fh.example";
+        for cmd in [
+            "signin_browser_callback",
+            "signinBrowserCallback",
+            "SigninBrowserCallback",
+            "signin_browser_failed",
+            "SigninBrowserFailed",
+        ] {
+            for args in [json!(url), json!({ "url": url }), json!([url]), json!(null)] {
+                let request = json!({ "cmd": cmd, "args": args });
+                let error = serde_json::from_value::<Request>(request.clone())
+                    .expect_err(&request.to_string())
+                    .to_string();
+                assert!(error.contains("unknown variant"), "{request}: {error}");
+            }
+        }
+        let printed = format!(
+            "{:?}",
+            Request::SigninBrowserCallback(CallbackUrl::new(Secret::new(url)))
+        );
+        assert!(!printed.contains("code=c"), "{printed}");
     }
 
     #[test]

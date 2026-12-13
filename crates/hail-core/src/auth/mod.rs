@@ -1,6 +1,7 @@
 mod access;
 mod address;
 mod browser;
+mod callback;
 mod challenge;
 mod client;
 mod clock;
@@ -18,9 +19,10 @@ mod session;
 mod srv;
 
 pub use address::ServerAddress;
-pub use browser::{BrowserOpenError, BrowserOpener, BrowserSignin, SystemBrowser};
+pub use browser::{BrowserCallback, BrowserOpenError, BrowserOpener, BrowserSignin, SystemBrowser};
+pub use callback::MAX_CALLBACK_BYTES;
 pub use challenge::{ChallengeProgress, ChallengeSignin, StepPrompt};
-pub use client::{AuthClient, AuthConfig, AuthDeps, CallbackPages, Transport};
+pub use client::{AuthClient, AuthConfig, AuthDeps, CallbackPages, RedirectMode, Transport};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use discovery::{Availability, MethodChoice, Server, SignInFlow, WELL_KNOWN_PATH};
 pub use error::{AuthError, CallbackError, TransportKind};

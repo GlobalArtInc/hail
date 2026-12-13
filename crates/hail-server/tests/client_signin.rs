@@ -11,8 +11,8 @@ use std::time::Duration;
 use common::TestDb;
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, Availability, BrowserOpenError, BrowserOpener, CallbackPages,
-    ChallengeProgress, ManualClock, MemorySecretStore, Server as Discovered, Session, SignInFlow,
-    SrvFuture, SrvLookup, Transport,
+    ChallengeProgress, ManualClock, MemorySecretStore, RedirectMode, Server as Discovered, Session,
+    SignInFlow, SrvFuture, SrvLookup, Transport,
 };
 use hail_proto::Secret;
 use hail_proto::auth::{ClientId, FieldKind};
@@ -160,6 +160,7 @@ impl Lab {
                 failure: "sign-in failed".to_owned(),
             },
             browser_timeout: Duration::from_secs(60),
+            redirect: RedirectMode::Loopback,
         };
         let deps = AuthDeps {
             secrets: Arc::new(MemorySecretStore::new()),

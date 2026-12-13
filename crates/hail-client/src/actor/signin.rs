@@ -2,18 +2,18 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use hail_core::auth::{
-    AuthClient, AuthError, Availability, ChallengeProgress, ChallengeSignin, Server, ServerAddress,
-    Session, SignInFlow, StepPrompt,
+    AuthError, Availability, BrowserCallback, BrowserSignin, ChallengeProgress, ChallengeSignin,
+    Server, ServerAddress, Session, SignInFlow, StepPrompt,
 };
 use hail_proto::Secret;
 use serde_json::Value;
 use tokio::task::{AbortHandle, Id};
 use tokio::time::Instant;
 
-use super::signin_view::{browser_url_allowed, signin_failure};
+use super::signin_view::signin_failure;
 use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
-use crate::request::{SigninAnswer, SigninChooseMethod, SigninDiscover};
+use crate::request::{CallbackUrl, SigninAnswer, SigninChooseMethod, SigninDiscover};
 use crate::wire::SignInFailure;
 
 const MAX_ADDRESS_BYTES: usize = 512;
@@ -56,7 +56,10 @@ pub(super) enum Phase {
     Browser {
         address: String,
         server: Server,
+        method: String,
+        flow: SignInFlow,
         auto: bool,
+        callback: Option<BrowserCallback>,
     },
     Provisioning {
         address: String,
@@ -84,6 +87,7 @@ pub(super) struct Flow {
 pub(super) enum Outcome {
     Discovered(Result<Server, AuthError>),
     Stepped(Box<ChallengeSignin>, Result<ChallengeProgress, AuthError>),
+    Opened(Result<Box<BrowserSignin>, AuthError>),
     Browsed(Result<Session, AuthError>),
 }
 
@@ -177,14 +181,6 @@ fn typed_domain(address: &ServerAddress) -> Option<String> {
     }
 }
 
-async fn browse(auth: AuthClient, server: Server, method: String) -> Result<Session, AuthError> {
-    let signin = auth.browser(&server, &method).await?;
-    if !browser_url_allowed(signin.authorize_url(), server.issuer()) {
-        return Err(AuthError::InsecureUrl);
-    }
-    signin.complete().await
-}
-
 impl Actor {
     fn may_sign_in(&self) -> Result<(), ErrorCode> {
         if self.signin.busy() {
@@ -268,41 +264,55 @@ impl Actor {
         reply: Reply,
     ) {
         match route(flow, self.signin.browser) {
-            Route::Form => {
-                let mut signin = match self.auth.challenge(&server, &method) {
-                    Ok(signin) => signin,
-                    Err(error) => {
-                        tracing::warn!(%error, "the challenge sign-in could not start");
-                        self.signin.phase = methods(address, server, Some(signin_failure(&error)));
-                        return self.answer(reply, Ok(Value::Null));
-                    }
-                };
-                self.signin.phase = Phase::Challenge(Box::new(Challenge {
-                    address,
-                    server,
-                    signin: None,
-                    prompt: None,
-                    failure: None,
-                    lockout: None,
-                    auto,
-                }));
-                self.run_signin(reply, async move {
-                    let progress = signin.begin().await;
-                    Outcome::Stepped(Box::new(signin), progress)
-                });
-            }
+            Route::Form => self.start_form(address, server, &method, auto, reply),
             Route::Browser => {
+                let auth = self.auth.clone();
+                let opening = server.clone();
+                let chosen = method.clone();
                 self.signin.phase = Phase::Browser {
                     address,
-                    server: server.clone(),
+                    server,
+                    method,
+                    flow,
                     auto,
+                    callback: None,
                 };
-                let auth = self.auth.clone();
                 self.run_signin(reply, async move {
-                    Outcome::Browsed(browse(auth, server, method).await)
+                    Outcome::Opened(auth.browser(&opening, &chosen).await.map(Box::new))
                 });
             }
         }
+    }
+
+    pub(super) fn start_form(
+        &mut self,
+        address: String,
+        server: Server,
+        method: &str,
+        auto: bool,
+        reply: Reply,
+    ) {
+        let mut signin = match self.auth.challenge(&server, method) {
+            Ok(signin) => signin,
+            Err(error) => {
+                tracing::warn!(%error, "the challenge sign-in could not start");
+                self.signin.phase = methods(address, server, Some(signin_failure(&error)));
+                return self.answer(reply, Ok(Value::Null));
+            }
+        };
+        self.signin.phase = Phase::Challenge(Box::new(Challenge {
+            address,
+            server,
+            signin: None,
+            prompt: None,
+            failure: None,
+            lockout: None,
+            auto,
+        }));
+        self.run_signin(reply, async move {
+            let progress = signin.begin().await;
+            Outcome::Stepped(Box::new(signin), progress)
+        });
     }
 
     pub(super) fn answer_step(&mut self, args: SigninAnswer, reply: Reply) {
@@ -346,6 +356,39 @@ impl Actor {
         let signin = challenge.signin.take().ok_or(ErrorCode::Refused)?;
         challenge.failure = None;
         Ok((signin, inputs))
+    }
+
+    pub(super) fn browse(&mut self, reply: Reply, signin: Box<BrowserSignin>) {
+        self.run_signin(
+            reply,
+            async move { Outcome::Browsed(signin.complete().await) },
+        );
+    }
+
+    pub(super) fn browser_callback(&mut self, url: CallbackUrl, reply: Reply) {
+        self.browser_result(reply, |callback| callback.deliver(url.0));
+    }
+
+    pub(super) fn browser_sheet_failed(&mut self, reply: Reply) {
+        self.browser_result(reply, BrowserCallback::fail);
+    }
+
+    fn browser_result(
+        &mut self,
+        reply: Reply,
+        hand_over: impl FnOnce(BrowserCallback) -> Result<(), AuthError>,
+    ) {
+        let Phase::Browser { callback, .. } = &mut self.signin.phase else {
+            return self.answer(reply, Err(ErrorCode::Refused));
+        };
+        let Some(callback) = callback.take() else {
+            return self.answer(reply, Err(ErrorCode::Refused));
+        };
+        let outcome = hand_over(callback).map(|()| Value::Null).map_err(|error| {
+            tracing::warn!(%error, "a browser result came after the browser wait ended");
+            ErrorCode::Refused
+        });
+        self.answer(reply, outcome);
     }
 
     pub(super) fn back(&mut self, reply: Reply) {

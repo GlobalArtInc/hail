@@ -6,6 +6,7 @@ mod logs;
 mod request;
 mod settings;
 
+pub use crate::browser::BrowserLauncher;
 pub use crate::core::{HailCore, core_version, start_core};
 pub use crate::error::CoreError;
 pub use crate::listener::StateListener;

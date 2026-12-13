@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, BrowserOpenError, BrowserOpener, CallbackPages, ManualClock,
-    MemorySecretStore, SecretKey, SecretKind, SecretStore, Server, Session, SrvFuture, SrvLookup,
-    Transport,
+    MemorySecretStore, RedirectMode, SecretKey, SecretKind, SecretStore, Server, Session,
+    SrvFuture, SrvLookup, Transport,
 };
 use hail_core::provisioning::{
     Provisioning, ProvisioningConfig, ProvisioningSnapshot, ProvisioningStatus,
@@ -105,6 +105,7 @@ fn auth_config() -> AuthConfig {
             failure: "failed".to_owned(),
         },
         browser_timeout: Duration::from_secs(10),
+        redirect: RedirectMode::Loopback,
     }
 }
 

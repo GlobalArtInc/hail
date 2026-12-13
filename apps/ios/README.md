@@ -151,8 +151,22 @@ CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $UDID" \
 xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
 ```
 
-The evening scenario: sign in with the form to a dev-mode server on loopback and see the lab account
-register on the lab Asterisk.
+Sign-in through the browser: `Platform/BrowserAuth.swift` is the core's `BrowserLauncher`. A browser method
+(and, as on the desktop, a password method) opens the server's sign-in page in an `ASWebAuthenticationSession`
+sheet with the callback scheme `dev.globalart.hail` and an ephemeral browser session; the page's redirect to
+`dev.globalart.hail:/oauth/callback` goes back to the core, which checks it (BRIDGE.md, "Browser sign-in on
+iOS"). Cancel in the sheet sends `signin_cancel`; any other sheet error goes to the core as `browserFailed()`.
+A password method whose sheet does not start (no foreground window, `start()` false) or fails falls back to the
+in-app form. When the core stops waiting (cancel, the 10 minute timeout, a core stop) it asks the launcher to
+close the sheet it opened. The scheme is not registered in `Info.plist`: only the sheet receives the callback.
+
+The evening scenario: sign in to a dev-mode server on loopback through the sign-in sheet and see the lab
+account register on the lab Asterisk. `LabSignInUITests` drives the sheet through
+`XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")`: one test signs in on the server's page,
+the other cancels the sheet and expects the address screen (the lab offers one method, so it starts by itself
+and Cancel goes back to the address). On a freshly created simulator the first sheet and page take tens of
+seconds to appear, and the first `xcodebuild test` can stop with "The test runner crashed while preparing to
+run tests" before the app launches; run the same command again.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer CARGO_INCREMENTAL=0

@@ -4,19 +4,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use hail_client::{Client, ClientDeps, ErrorCode};
+use hail_client::{CallbackUrl, Client, ClientDeps, ErrorCode, Request};
+use hail_core::auth::MAX_CALLBACK_BYTES;
+use hail_proto::Secret;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 use zeroize::Zeroizing;
 
-use crate::browser::NoBrowser;
+use crate::browser::{AppBrowser, BrowserLauncher, NoBrowser};
 use crate::error::{CoreError, joined};
 use crate::listener::{self, StateListener};
 use crate::logs::{self, Attached, LogWriter};
 use crate::request;
-use crate::settings::{self, CORE_VERSION, CoreSettings, LOOPBACK_HTTP_WARNING};
+use crate::settings::{self, CALLBACK_SCHEME, CORE_VERSION, CoreSettings, LOOPBACK_HTTP_WARNING};
 
 const RUNTIME_WORKERS: usize = 2;
 const CLIENT_STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -170,6 +172,15 @@ impl HailCore {
             .and_then(Live::running)
     }
 
+    async fn browser_result(&self, request: Request) -> Result<(), CoreError> {
+        let (client, handle) = self.running()?;
+        handle
+            .spawn(async move { client.execute(request).await })
+            .await
+            .map_err(|error| joined(&error))??;
+        Ok(())
+    }
+
     fn register(&self, done: oneshot::Receiver<()>) -> Result<(Arc<Client>, Handle), CoreError> {
         let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(Live { parts: Some(parts) }) = live.as_mut() else {
@@ -205,6 +216,20 @@ impl HailCore {
             tracing::error!("a request result could not be encoded");
             ErrorCode::Failed.into()
         })
+    }
+
+    pub async fn browser_callback(&self, url: String) -> Result<(), CoreError> {
+        let url = Secret::new(url);
+        if url.expose().len() > MAX_CALLBACK_BYTES {
+            tracing::warn!("a browser callback larger than 8 KiB was rejected");
+            return Err(ErrorCode::InvalidArgument.into());
+        }
+        self.browser_result(Request::SigninBrowserCallback(CallbackUrl::new(url)))
+            .await
+    }
+
+    pub async fn browser_failed(&self) -> Result<(), CoreError> {
+        self.browser_result(Request::SigninBrowserFailed).await
     }
 
     pub async fn subscribe(&self, listener: Arc<dyn StateListener>) -> Result<(), CoreError> {
@@ -244,9 +269,12 @@ async fn stopped(mut finished: watch::Receiver<Stop>) -> Stop {
     }
 }
 
-fn deps() -> ClientDeps {
+fn deps(browser: Option<Arc<dyn BrowserLauncher>>) -> ClientDeps {
     let mut deps = ClientDeps::system();
-    deps.browser = Arc::new(NoBrowser);
+    deps.browser = match browser {
+        Some(launcher) => Arc::new(AppBrowser::new(launcher, CALLBACK_SCHEME)),
+        None => Arc::new(NoBrowser),
+    };
     deps
 }
 
@@ -262,6 +290,7 @@ fn build_runtime() -> std::io::Result<Runtime> {
 pub async fn start_core(
     settings: CoreSettings,
     log: Arc<dyn LogWriter>,
+    browser: Option<Arc<dyn BrowserLauncher>>,
 ) -> Result<Arc<HailCore>, CoreError> {
     let claim = Claim::take(&SLOT).map_err(|code| {
         match code {
@@ -283,7 +312,7 @@ pub async fn start_core(
         CoreError::from(ErrorCode::Failed)
     })?;
     let (sender, finished) = watch::channel(Stop::Running);
-    let started = runtime.spawn(Client::start(config, deps()));
+    let started = runtime.spawn(Client::start(config, deps(browser)));
     let mut live = Live {
         parts: Some(Parts {
             client: None,
@@ -333,6 +362,24 @@ mod tests {
         drop(first);
         let again = Claim::take(&SLOT).expect("a claim after release");
         drop(again);
+    }
+
+    #[test]
+    fn a_browser_callback_over_8_kib_is_an_invalid_argument_before_the_core_is_asked() {
+        let core = HailCore {
+            live: Mutex::new(None),
+            finished: watch::channel(Stop::Clean).1,
+        };
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let refused = |url: String| runtime.block_on(core.browser_callback(url)).err();
+        assert_eq!(
+            refused("a".repeat(MAX_CALLBACK_BYTES + 1)),
+            Some(CoreError::from(ErrorCode::InvalidArgument))
+        );
+        assert_eq!(
+            refused("a".repeat(MAX_CALLBACK_BYTES)),
+            Some(CoreError::from(ErrorCode::Stopping))
+        );
     }
 
     #[test]

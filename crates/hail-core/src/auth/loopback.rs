@@ -1,16 +1,12 @@
-use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use hail_proto::Secret;
-use hail_proto::auth::OAuthErrorCode;
-use subtle::ConstantTimeEq;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
-use url::form_urlencoded;
 use zeroize::Zeroizing;
 
+use crate::auth::callback::{Callback, Expected, evaluate_query};
 use crate::auth::client::CallbackPages;
 use crate::auth::error::{AuthError, CallbackError};
 
@@ -24,20 +20,6 @@ const MAX_PENDING: usize = 8;
 pub(crate) struct Loopback {
     listener: TcpListener,
     address: SocketAddr,
-}
-
-pub(crate) struct Expected<'a> {
-    pub(crate) state: &'a Secret,
-    pub(crate) issuer: &'a str,
-    pub(crate) pages: &'a CallbackPages,
-}
-
-pub(crate) enum Callback {
-    Code(Secret),
-    Refused {
-        code: OAuthErrorCode,
-        description: Option<String>,
-    },
 }
 
 type Head = Result<Zeroizing<String>, CallbackError>;
@@ -121,44 +103,7 @@ fn evaluate(head: &str, port: u16, expected: &Expected<'_>) -> Result<Callback, 
     if path != CALLBACK_PATH {
         return Err(CallbackError::Malformed);
     }
-    let mut seen = BTreeSet::new();
-    let mut state = None;
-    let mut issuer = None;
-    let mut code = None;
-    let mut error = None;
-    let mut description = None;
-    for (name, value) in form_urlencoded::parse(query.as_bytes()) {
-        if !seen.insert(name.clone().into_owned()) {
-            return Err(CallbackError::Malformed);
-        }
-        match name.as_ref() {
-            "state" => state = Some(Zeroizing::new(value.into_owned())),
-            "iss" => issuer = Some(value.into_owned()),
-            "code" => code = Some(Secret::new(value.into_owned())),
-            "error" => error = Some(value.into_owned()),
-            "error_description" => description = Some(value.into_owned()),
-            _ => {}
-        }
-    }
-    let state = state.ok_or(CallbackError::Malformed)?;
-    let matches: bool = state
-        .as_bytes()
-        .ct_eq(expected.state.expose().as_bytes())
-        .into();
-    if !matches {
-        return Err(CallbackError::StateMismatch);
-    }
-    if issuer.as_deref() != Some(expected.issuer) {
-        return Err(CallbackError::IssuerMismatch);
-    }
-    match (code, error) {
-        (Some(code), None) if !code.expose().is_empty() => Ok(Callback::Code(code)),
-        (None, Some(error)) if !error.is_empty() => Ok(Callback::Refused {
-            code: OAuthErrorCode::from(error),
-            description,
-        }),
-        _ => Err(CallbackError::Malformed),
-    }
+    evaluate_query(query, expected)
 }
 
 async fn respond(mut stream: TcpStream, status: &str, text: &str) {
@@ -193,7 +138,11 @@ impl Loopback {
         format!("http://127.0.0.1:{}{CALLBACK_PATH}", self.address.port())
     }
 
-    pub(crate) async fn receive(self, expected: Expected<'_>) -> Result<Callback, AuthError> {
+    pub(crate) async fn receive(
+        self,
+        expected: &Expected<'_>,
+        pages: &CallbackPages,
+    ) -> Result<Callback, AuthError> {
         let mut pending = JoinSet::new();
         loop {
             tokio::select! {
@@ -207,11 +156,11 @@ impl Loopback {
                     let Some((stream, head)) = joined.map_err(|_| AuthError::TaskFailed)? else {
                         continue;
                     };
-                    let outcome = head.and_then(|head| evaluate(&head, self.address.port(), &expected));
+                    let outcome = head.and_then(|head| evaluate(&head, self.address.port(), expected));
                     let (status, text) = match &outcome {
-                        Ok(Callback::Code(_)) => ("200 OK", expected.pages.success.as_str()),
-                        Ok(Callback::Refused { .. }) => ("200 OK", expected.pages.failure.as_str()),
-                        Err(_) => ("400 Bad Request", expected.pages.failure.as_str()),
+                        Ok(Callback::Code(_)) => ("200 OK", pages.success.as_str()),
+                        Ok(Callback::Refused { .. }) => ("200 OK", pages.failure.as_str()),
+                        Err(_) => ("400 Bad Request", pages.failure.as_str()),
                     };
                     respond(stream, status, text).await;
                     return outcome.map_err(AuthError::from);

@@ -14,8 +14,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, BrowserOpenError, BrowserOpener, CallbackPages,
-    ChallengeProgress, ManualClock, MemorySecretStore, SecretStore, Session, SrvFuture, SrvLookup,
-    Transport,
+    ChallengeProgress, ManualClock, MemorySecretStore, RedirectMode, SecretStore, Session,
+    SrvFuture, SrvLookup, Transport,
 };
 use hail_proto::Secret;
 use hail_proto::auth::ClientId;
@@ -110,6 +110,7 @@ pub fn config(transport: Transport) -> AuthConfig {
             failure: FAILURE_PAGE.to_owned(),
         },
         browser_timeout: Duration::from_secs(10),
+        redirect: RedirectMode::Loopback,
     }
 }
 

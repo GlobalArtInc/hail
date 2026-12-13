@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hail_client::ClientConfig;
-use hail_core::auth::{AuthConfig, CallbackPages, Transport};
+use hail_core::auth::{AuthConfig, CallbackPages, RedirectMode, Transport};
 use hail_core::secrets::SecretStoreChoice;
 use hail_proto::auth::ClientId;
 use hail_proto::client::ClientInfo;
@@ -15,7 +15,9 @@ pub(crate) const LOOPBACK_HTTP_WARNING: &str =
 const APP: &str = "hail-ios";
 const USER_AGENT_PRODUCT: &str = "Hail-iOS";
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(600);
-const PAGE: &str = "The browser sign-in is not available in Hail for iOS yet.";
+pub(crate) const CALLBACK_SCHEME: &str = "dev.globalart.hail";
+const APP_REDIRECT: &str = "dev.globalart.hail:/oauth/callback";
+const PAGE: &str = "Hail for iOS signs in through the app redirect.";
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_VERSION_BYTES: usize = 32;
 const MAX_CA_FILES: usize = 8;
@@ -83,6 +85,9 @@ fn auth_config(app_version: &str, allow_loopback_http: bool) -> AuthConfig {
             failure: PAGE.to_owned(),
         },
         browser_timeout: BROWSER_TIMEOUT,
+        redirect: RedirectMode::App {
+            uri: APP_REDIRECT.to_owned(),
+        },
     }
 }
 
@@ -127,6 +132,12 @@ mod tests {
         assert_eq!(config.engine.tls_trust, TlsTrust::SystemRoots);
         assert_eq!(config.engine.tls_policy, TlsPolicy::VerifyServer);
         assert_eq!(config.engine.user_agent, "Hail-iOS/1.2.3");
+        assert_eq!(
+            config.auth.redirect,
+            RedirectMode::App {
+                uri: format!("{CALLBACK_SCHEME}:/oauth/callback")
+            }
+        );
         let mut loopback = settings();
         loopback.allow_loopback_http = true;
         assert_eq!(
