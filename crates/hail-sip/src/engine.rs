@@ -135,6 +135,10 @@ pub(crate) enum Command {
     NetworkChanged {
         reply: Responder<()>,
     },
+    PauseRegistrations {
+        paused: bool,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -163,7 +167,8 @@ impl Command {
             | Command::RejectTransfer { reply, .. }
             | Command::SetAudioDevice { reply, .. }
             | Command::SetMute { reply, .. }
-            | Command::NetworkChanged { reply } => {
+            | Command::NetworkChanged { reply }
+            | Command::PauseRegistrations { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -537,6 +542,20 @@ impl SipEngine {
 
     pub fn network_changed(&self) -> Result<Reply<()>, EngineError> {
         self.submit(|reply| Command::NetworkChanged { reply })
+    }
+
+    pub fn pause_registrations(&self) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::PauseRegistrations {
+            paused: true,
+            reply,
+        })
+    }
+
+    pub fn resume_registrations(&self) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::PauseRegistrations {
+            paused: false,
+            reply,
+        })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

@@ -34,10 +34,12 @@ use crate::uri::MAX_URI_LEN;
 mod audio;
 mod mute;
 mod network;
+mod registrations;
 
 #[cfg(test)]
 pub(crate) use audio::configured;
 use audio::{AudioFallback, AudioRoutes};
+use registrations::Registrations;
 
 const BACKSTOP_MS: u64 = 1_000;
 const MAX_TEXT_CHARS: usize = 256;
@@ -393,6 +395,7 @@ pub(crate) struct EngineCtx {
     audio: AudioRoutes,
     network_pending: Cell<bool>,
     network_retry: Cell<Retry>,
+    registrations: Registrations,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -425,6 +428,7 @@ impl EngineCtx {
             audio,
             network_pending: Cell::new(false),
             network_retry: Cell::new(Retry::default()),
+            registrations: Registrations::default(),
         }
     }
 
@@ -644,6 +648,9 @@ impl EngineCtx {
             Command::NetworkChanged { reply } => {
                 answer(reply, self.network_changed());
             }
+            Command::PauseRegistrations { paused, reply } => {
+                answer(reply, self.pause_registrations(paused));
+            }
             #[cfg(test)]
             Command::Test(job) => job(),
         }
@@ -670,10 +677,7 @@ impl EngineCtx {
             );
             account
         };
-        if let Err(error) = check(
-            unsafe { ffi::ua_register(ua.as_ptr()) },
-            Operation::Register,
-        ) {
+        if let Err(error) = check(self.start_registration(account, ua), Operation::Register) {
             self.remove_account(account, TerminationReason::AccountRemoved);
             return Err(error);
         }
@@ -722,10 +726,7 @@ impl EngineCtx {
             account,
             state: RegistrationState::Unregistered,
         });
-        if let Err(error) = check(
-            unsafe { ffi::ua_register(fresh.as_ptr()) },
-            Operation::Register,
-        ) {
+        if let Err(error) = check(self.start_registration(account, fresh), Operation::Register) {
             self.remove_account(account, TerminationReason::AccountRemoved);
             return Err(error);
         }
@@ -1667,7 +1668,11 @@ impl EngineCtx {
             let Some(entry) = state.accounts.get_mut(&account) else {
                 return;
             };
-            let registration = make(entry.tls);
+            let registration = if self.released(account) {
+                RegistrationState::Unregistered
+            } else {
+                make(entry.tls)
+            };
             match &registration {
                 RegistrationState::Registered => entry.retry.restart(),
                 RegistrationState::Failed { reason, .. } if retry::retries(reason) => {

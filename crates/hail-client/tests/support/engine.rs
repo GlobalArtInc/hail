@@ -31,6 +31,9 @@ pub struct FakePort {
     pub transfers: Mutex<Vec<TransferView>>,
     pub network_changes: AtomicU64,
     pub network_busy: AtomicU64,
+    pub held_pause: watch::Sender<bool>,
+    pub held_release: watch::Sender<bool>,
+    pub lifecycle: Mutex<Vec<&'static str>>,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -50,6 +53,29 @@ impl FakePort {
 
     pub fn refuse_next(&self, error: EngineError) {
         *self.refuse.lock().unwrap() = Some(error);
+    }
+
+    fn announcements(&self, states: &[LineRegistration]) -> Vec<EngineSignal> {
+        let accounts: Vec<EngineAccount> = self
+            .registered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(account, _)| *account)
+            .collect();
+        accounts
+            .into_iter()
+            .flat_map(|account| {
+                states.iter().map(move |state| EngineSignal::Registration {
+                    account,
+                    state: *state,
+                })
+            })
+            .collect()
+    }
+
+    pub fn lifecycle(&self) -> Vec<&'static str> {
+        self.lifecycle.lock().unwrap().clone()
     }
 
     pub fn view(&self) -> EngineView {
@@ -146,6 +172,41 @@ impl SipPort for FakePort {
         Box::pin(async move { if busy { Err(EngineError::Busy) } else { Ok(()) } })
     }
 
+    fn pause_registrations(&self) -> PortFuture<'_, ()> {
+        let mut paused = self.held_pause.subscribe();
+        Box::pin(async move {
+            let _ = paused.wait_for(|held| !held).await;
+            self.lifecycle.lock().unwrap().push("pause");
+            let signals = self.announcements(&[LineRegistration::Unregistered]);
+            let mut released = self.held_release.subscribe();
+            let held = *released.borrow();
+            if held {
+                let sender = self.signals.clone();
+                tokio::spawn(async move {
+                    let _ = released.wait_for(|held| !held).await;
+                    for signal in signals {
+                        let _ = sender.send(FakeSignal::Signal(signal));
+                    }
+                });
+            } else {
+                for signal in signals {
+                    self.signal(signal);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn resume_registrations(&self) -> PortFuture<'_, ()> {
+        self.lifecycle.lock().unwrap().push("resume");
+        for signal in
+            self.announcements(&[LineRegistration::Registering, LineRegistration::Registered])
+        {
+            self.signal(signal);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         self.stopped.store(true, Ordering::SeqCst);
         self.hold.send_replace(false);
@@ -186,6 +247,9 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         transfers: Mutex::new(Vec::new()),
         network_changes: AtomicU64::new(0),
         network_busy: AtomicU64::new(0),
+        held_pause: watch::Sender::new(false),
+        held_release: watch::Sender::new(false),
+        lifecycle: Mutex::new(Vec::new()),
         next_call: AtomicU64::new(100),
         signals,
     });

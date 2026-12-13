@@ -27,6 +27,8 @@ switch to an in-process mock backend with a launch argument.
 
 `AppModel` carries three seams that views reach without threading parameters: `CallActions` (call commands by core call id; the model property `callActions`; owned next by the CallKit lane), `AudioRouteControlling` (output routes, `@Environment(\.audioRoutes)`; owned next by the audio routes lane) and `DiagnosticsExporting` (`@Environment(\.diagnostics)` and the stub `DiagnosticsExportButton`; owned next by the diagnostics lane). Each has an `Unavailable*` implementation in `Hail/Platform/` that fails with `unavailable` and a Debug mock in `Hail/Mock/` that `MockLaunch` injects. `PreferenceKey` holds the `UserDefaults` keys shared between lanes.
 
+`Hail/App/Lifecycle.swift` sends the scene phase to the core (`app_lifecycle`, `docs/design/BRIDGE.md` section 5): without push the core releases the SIP registrations when the app goes to the background with no call and registers again when it comes back, so calls arrive while Hail is open and a call in progress continues in the background and on the lock screen.
+
 ## Build order
 
 Every shell session that runs Apple tools starts with:

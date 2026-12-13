@@ -144,6 +144,10 @@ fn registered(state: &RegistrationState) -> bool {
     *state == RegistrationState::Registered
 }
 
+fn unregistered(state: &RegistrationState) -> bool {
+    *state == RegistrationState::Unregistered
+}
+
 fn rejected(state: &RegistrationState) -> bool {
     matches!(
         state,
@@ -272,6 +276,92 @@ fn a_network_change_rebuilds_the_transport_and_registers_at_once() {
         registrar.reply(&after, 200, "OK", "Expires: 60\r\n", None);
         until(&mut events, registration(registered)).await;
         registrar.quiet(SETTLE, binding);
+        engine.shutdown().await;
+    });
+}
+
+async fn release(engine: &SipEngine, events: &mut EventStream, registrar: &mut Peer) {
+    engine
+        .pause_registrations()
+        .expect("queued")
+        .await
+        .expect("paused");
+    let release = registrar.next(|message| message.is("REGISTER"));
+    assert!(!binding(&release), "the pause renewed the binding");
+    registrar.reply(&release, 200, "OK", "", None);
+    until(events, registration(unregistered)).await;
+}
+
+async fn resume(engine: &SipEngine, events: &mut EventStream, registrar: &mut Peer) -> Message {
+    engine
+        .resume_registrations()
+        .expect("queued")
+        .await
+        .expect("resumed");
+    let after = registrar.next(binding);
+    registrar.reply(&after, 200, "OK", "Expires: 60\r\n", None);
+    until(events, registration(registered)).await;
+    after
+}
+
+#[test]
+fn a_pause_releases_the_binding_until_the_resume_registers_anew() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let mut registrar = Peer::new("registrar");
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        let (_, before) = registered_line(&engine, &mut events, &mut registrar).await;
+        release(&engine, &mut events, &mut registrar).await;
+        let after = resume(&engine, &mut events, &mut registrar).await;
+        assert_ne!(after.source.port(), before.source.port());
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn a_network_change_registers_nothing_while_released() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let mut registrar = Peer::new("registrar");
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        registered_line(&engine, &mut events, &mut registrar).await;
+        release(&engine, &mut events, &mut registrar).await;
+        engine
+            .network_changed()
+            .expect("queued")
+            .await
+            .expect("applied");
+        registrar.quiet(SETTLE, |message| message.is("REGISTER"));
+        engine.shutdown().await;
+    });
+}
+
+#[test]
+fn an_account_added_or_updated_while_released_registers_only_on_the_resume() {
+    let _guard = exclusive();
+    let scratch = Scratch::new();
+    let mut registrar = Peer::new("registrar");
+    let (engine, mut events) = start(config(&scratch));
+    block_on(async {
+        engine
+            .pause_registrations()
+            .expect("queued")
+            .await
+            .expect("paused");
+        let account = engine
+            .register_account(udp_line(registrar.address()))
+            .expect("queued")
+            .await
+            .expect("created");
+        engine
+            .update_account(account, udp_line(registrar.address()))
+            .expect("queued")
+            .await
+            .expect("updated");
+        registrar.quiet(SETTLE, |message| message.is("REGISTER"));
+        resume(&engine, &mut events, &mut registrar).await;
         engine.shutdown().await;
     });
 }

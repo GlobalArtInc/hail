@@ -9,6 +9,10 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use crate::secret_text::SecretText;
 
+mod lifecycle;
+
+pub use lifecycle::{AppLifecycle, LifecyclePhase};
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
 pub enum Request {
@@ -66,6 +70,7 @@ pub enum Request {
     #[serde(deserialize_with = "no_args")]
     HistoryMarkSeen,
     DirectorySearch(DirectorySearch),
+    AppLifecycle(AppLifecycle),
 }
 
 struct NoArgs;
