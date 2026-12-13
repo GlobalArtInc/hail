@@ -20,6 +20,8 @@ public final class Store {
     @ObservationIgnored private var noticeSinks: [UInt64: AsyncStream<WireNotice>.Continuation] =
         [:]
     @ObservationIgnored private var nextNoticeSink: UInt64 = 0
+    @ObservationIgnored private var stateSinks: [UInt64: AsyncStream<WireState>.Continuation] = [:]
+    @ObservationIgnored private var nextStateSink: UInt64 = 0
     @ObservationIgnored private var revKnown = false
     @ObservationIgnored private var awaitingSnapshot = false
     @ObservationIgnored private var starting = false
@@ -37,6 +39,26 @@ public final class Store {
         for sink in noticeSinks.values {
             sink.finish()
         }
+        for sink in stateSinks.values {
+            sink.finish()
+        }
+    }
+
+    public func makeStates() -> AsyncStream<WireState> {
+        let (stream, sink) = AsyncStream.makeStream(
+            of: WireState.self, bufferingPolicy: .unbounded)
+        let id = nextStateSink
+        nextStateSink &+= 1
+        stateSinks[id] = sink
+        sink.onTermination = { [weak self] _ in
+            Task { @MainActor [self] in
+                self?.forgetStates(id)
+            }
+        }
+        if let state {
+            sink.yield(state)
+        }
+        return stream
     }
 
     public func makeNotices() -> AsyncStream<WireNotice> {
@@ -135,6 +157,7 @@ public final class Store {
             }
             slice.apply(to: &current)
             state = current
+            publish(current)
             return .applied
         }
     }
@@ -145,7 +168,14 @@ public final class Store {
         revKnown = true
         awaitingSnapshot = false
         failure = nil
+        publish(snapshot)
         return .applied
+    }
+
+    private func publish(_ taken: WireState) {
+        for sink in stateSinks.values {
+            sink.yield(taken)
+        }
     }
 
     private func follows(_ rev: UInt64) -> Bool {
@@ -159,6 +189,10 @@ public final class Store {
 
     private func forgetNotices(_ id: UInt64) {
         noticeSinks[id] = nil
+    }
+
+    private func forgetStates(_ id: UInt64) {
+        stateSinks[id] = nil
     }
 
     private func serially<Value: Sendable>(

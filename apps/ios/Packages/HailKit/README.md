@@ -42,6 +42,12 @@ The Swift mirror of the client contract (`docs/design/BRIDGE.md`, sections 3 to 
   cancelled consumer does not affect the others, so a new consumer calls `makeNotices()` again. Streams
   outlive `stop()` and a later `start()`. Call `makeNotices()` before `start()` to see every notice: a
   notice accepted while no stream is open is dropped. A notice stream does not hold the Store.
+- States: each `makeStates()` call returns a new stream that starts with the current state, if there is
+  one, and then gets every state the Store takes (each snapshot and each applied slice) in order, one element
+  per message. Observing `state` instead may merge several slices that the pump applies in one main-actor
+  turn into one change; a consumer that must see every transition, such as the CallKit adapter, reads this
+  stream. Its buffer is unbounded, so a consumer keeps reading or cancels. A state stream ends and is
+  forgotten like a notice stream and does not hold the Store either.
 - The Store does not keep itself alive: a Store that is dropped without `stop()` is released and its pump is
   cancelled. It does not call `shutdown()` on the backend then; that stays the owner's job.
 
