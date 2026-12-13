@@ -5,6 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use hail_client::{CallbackUrl, Client, ClientDeps, ErrorCode, Request};
+use hail_core::auth::MAX_CALLBACK_BYTES;
 use hail_proto::Secret;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::oneshot::error::TryRecvError;
@@ -23,7 +24,6 @@ const RUNTIME_WORKERS: usize = 2;
 const CLIENT_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const LISTENER_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const RUNTIME_STOP_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_CALLBACK_BYTES: usize = 8 * 1024;
 
 const FREE: u8 = 0;
 const LIVE: u8 = 1;
@@ -172,6 +172,15 @@ impl HailCore {
             .and_then(Live::running)
     }
 
+    async fn browser_result(&self, request: Request) -> Result<(), CoreError> {
+        let (client, handle) = self.running()?;
+        handle
+            .spawn(async move { client.execute(request).await })
+            .await
+            .map_err(|error| joined(&error))??;
+        Ok(())
+    }
+
     fn register(&self, done: oneshot::Receiver<()>) -> Result<(Arc<Client>, Handle), CoreError> {
         let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(Live { parts: Some(parts) }) = live.as_mut() else {
@@ -215,13 +224,12 @@ impl HailCore {
             tracing::warn!("a browser callback larger than 8 KiB was rejected");
             return Err(ErrorCode::InvalidArgument.into());
         }
-        let (client, handle) = self.running()?;
-        let request = Request::SigninBrowserCallback(CallbackUrl::new(url));
-        handle
-            .spawn(async move { client.execute(request).await })
+        self.browser_result(Request::SigninBrowserCallback(CallbackUrl::new(url)))
             .await
-            .map_err(|error| joined(&error))??;
-        Ok(())
+    }
+
+    pub async fn browser_failed(&self) -> Result<(), CoreError> {
+        self.browser_result(Request::SigninBrowserFailed).await
     }
 
     pub async fn subscribe(&self, listener: Arc<dyn StateListener>) -> Result<(), CoreError> {
@@ -354,6 +362,24 @@ mod tests {
         drop(first);
         let again = Claim::take(&SLOT).expect("a claim after release");
         drop(again);
+    }
+
+    #[test]
+    fn a_browser_callback_over_8_kib_is_an_invalid_argument_before_the_core_is_asked() {
+        let core = HailCore {
+            live: Mutex::new(None),
+            finished: watch::channel(Stop::Clean).1,
+        };
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let refused = |url: String| runtime.block_on(core.browser_callback(url)).err();
+        assert_eq!(
+            refused("a".repeat(MAX_CALLBACK_BYTES + 1)),
+            Some(CoreError::from(ErrorCode::InvalidArgument))
+        );
+        assert_eq!(
+            refused("a".repeat(MAX_CALLBACK_BYTES)),
+            Some(CoreError::from(ErrorCode::Stopping))
+        );
     }
 
     #[test]

@@ -12,6 +12,8 @@ const FAILED: &str = "the app's browser launcher failed";
 #[uniffi::export(with_foreign)]
 pub trait BrowserLauncher: Send + Sync {
     fn launch(&self, url: String, callback_scheme: String) -> bool;
+
+    fn close(&self, url: String);
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -55,6 +57,12 @@ impl BrowserOpener for AppBrowser {
             (false, _) => Err(BrowserOpenError(FAILED.to_owned())),
         }
     }
+
+    fn close(&self, url: &Url) {
+        if !guarded(|| self.launcher.close(url.as_str().to_owned())) {
+            tracing::error!("the app's browser launcher failed to close the sign-in sheet");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +74,7 @@ mod tests {
     struct Recorded {
         answer: bool,
         opened: Mutex<Vec<(String, String)>>,
+        closed: Mutex<Vec<String>>,
     }
 
     impl BrowserLauncher for Recorded {
@@ -73,12 +82,20 @@ mod tests {
             self.opened.lock().unwrap().push((url, callback_scheme));
             self.answer
         }
+
+        fn close(&self, url: String) {
+            self.closed.lock().unwrap().push(url);
+        }
     }
 
     struct Panicking;
 
     impl BrowserLauncher for Panicking {
         fn launch(&self, _url: String, _callback_scheme: String) -> bool {
+            panic!("the launcher failed")
+        }
+
+        fn close(&self, _url: String) {
             panic!("the launcher failed")
         }
     }
@@ -93,6 +110,7 @@ mod tests {
             let launcher = Arc::new(Recorded {
                 answer,
                 opened: Mutex::new(Vec::new()),
+                closed: Mutex::new(Vec::new()),
             });
             let browser = AppBrowser::new(launcher.clone(), "dev.globalart.hail");
             assert!(browser.available());
@@ -100,6 +118,11 @@ mod tests {
             assert_eq!(
                 launcher.opened.lock().unwrap().as_slice(),
                 [(url().as_str().to_owned(), "dev.globalart.hail".to_owned())]
+            );
+            browser.close(&url());
+            assert_eq!(
+                launcher.closed.lock().unwrap().as_slice(),
+                [url().as_str().to_owned()]
             );
         }
     }
@@ -111,6 +134,7 @@ mod tests {
             browser.open(&url()).err(),
             Some(BrowserOpenError(FAILED.to_owned()))
         );
+        browser.close(&url());
         assert!(!NoBrowser.available());
     }
 }
