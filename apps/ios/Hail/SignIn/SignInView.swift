@@ -38,8 +38,7 @@ struct SignInView: View {
         case .browser:
             BrowserScreen(signIn: signIn, model: model)
         case .provisioning:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            EmptyView()
         case .unknown:
             FailureScreen(signIn: signIn, model: model)
         }

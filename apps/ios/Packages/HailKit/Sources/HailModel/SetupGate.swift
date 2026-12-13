@@ -51,8 +51,9 @@ public struct SetupGate: Equatable, Sendable {
     }
 
     private static func isSettled(_ state: WireState) -> Bool {
-        state.signIn.step != .provisioning
-            && !state.accounts.isEmpty
-            && state.accounts.allSatisfy { $0.status != .registering }
+        let provisioned = state.accounts.filter { $0.kind == .provisioned }
+        return state.signIn.step != .provisioning
+            && !provisioned.isEmpty
+            && provisioned.allSatisfy { $0.status != .registering }
     }
 }

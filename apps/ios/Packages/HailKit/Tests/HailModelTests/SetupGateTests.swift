@@ -3,14 +3,17 @@ import Testing
 @testable import HailModel
 
 struct SetupGateTests {
-    private func account(_ status: WireAccountStatus) -> WireAccount {
+    private func account(_ status: WireAccountStatus, kind: WireAccountKind = .provisioned)
+        -> WireAccount
+    {
         WireAccount(
-            id: "a\(status.wireValue)", kind: .provisioned, label: "Line", address: "1@pbx",
+            id: "a\(status.wireValue)", kind: kind, label: "Line", address: "1@pbx",
             authUser: nil, locked: true, status: status, manual: nil)
     }
 
     private func state(
-        _ kind: WireSessionKind, step: WireSignInStep = .address, accounts: [WireAccountStatus] = []
+        _ kind: WireSessionKind, step: WireSignInStep = .address, accounts: [WireAccountStatus] = [],
+        personal: [WireAccountStatus] = []
     ) -> WireState {
         WireState(
             core: CoreWire(status: .running, dataDirReady: true),
@@ -20,7 +23,7 @@ struct SetupGateTests {
             signIn: WireSignIn(
                 step: step, address: "", domain: nil, organisation: nil, methods: [],
                 challenge: nil, failure: nil, requiredVersion: nil, busy: false),
-            accounts: accounts.map(account),
+            accounts: personal.map { account($0, kind: .manual) } + accounts.map { account($0) },
             manualPolicy: .allow, calls: [], lastCallFailure: nil, doNotDisturb: false,
             audio: WireAudio(
                 available: true, inputs: [], outputs: [],
@@ -63,6 +66,16 @@ struct SetupGateTests {
         #expect(gate(after: state(.noSession), state(.signedIn)).isActive)
         #expect(
             gate(after: state(.personalOnly), state(.signedIn, accounts: [.registering])).isActive)
+    }
+
+    @Test func personalAccountsDoNotCountAsTheProvisionedOnes() {
+        var gate = gate(
+            after: state(.personalOnly, personal: [.registered]),
+            state(.signedIn, step: .provisioning, personal: [.registered]),
+            state(.signedIn, personal: [.registered]))
+        #expect(gate.isActive)
+        gate.observe(state(.signedIn, accounts: [.registered], personal: [.registering]))
+        #expect(!gate.isActive)
     }
 
     @Test func accountsDoNotEndSetupWhileProvisioningStillRuns() {

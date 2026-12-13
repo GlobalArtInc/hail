@@ -60,7 +60,7 @@ struct RootView: View {
 
     private func route(_ state: WireState) -> Route {
         if state.session.kind == .noSession {
-            return .signIn
+            return state.signIn.step == .provisioning ? .setup : .signIn
         }
         if model.setup.observing(state).isActive {
             return .setup
