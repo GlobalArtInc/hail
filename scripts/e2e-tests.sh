@@ -310,14 +310,24 @@ cmd_down() {
     sweep_suite_containers
     compose down --volumes --timeout 10 >/dev/null 2>&1 || status=1
     if grep -qx e2e-asterisk "$owned_file" 2>/dev/null; then
-        podman rm -f --time 5 "$asterisk" >/dev/null || status=1
+        if ! podman rm -f --time 5 "$asterisk" >/dev/null; then
+            echo "warning: podman could not remove $asterisk" >&2
+            if podman container exists "$asterisk"; then
+                status=1
+            fi
+        fi
     fi
     if grep -qx e2e-network "$owned_file" 2>/dev/null && podman network exists "$network"; then
         attached="$(podman ps -a --filter "network=$network" --format '{{.Names}}')"
         if [ -n "$attached" ]; then
             echo "leaving $network in place; still used by: $attached" >&2
         else
-            podman network rm "$network" >/dev/null || status=1
+            if ! podman network rm "$network" >/dev/null; then
+                echo "warning: podman could not remove network $network" >&2
+                if podman network exists "$network"; then
+                    status=1
+                fi
+            fi
         fi
     fi
     rm -f "$owned_file"
