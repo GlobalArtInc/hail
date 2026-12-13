@@ -37,17 +37,19 @@ enum CallPanel: Equatable, Identifiable {
     var id: Self { self }
 }
 
-struct CallLaunchOptions: Equatable {
-    var panel: CallPanel?
-    var minimised = false
-    var endedSeconds = 2.0
-    var transferTarget: String?
-    var sentDigits: String?
-    var dialText: String?
-    var autoPick = false
+#if DEBUG
+    struct CallLaunchOptions: Equatable {
+        var panel: CallPanel?
+        var minimised = false
+        var endedSeconds = 2.0
+        var transferTarget: String?
+        var sentDigits: String?
+        var dialText: String?
+        var autoPick = false
 
-    static let standard = CallLaunchOptions()
-}
+        static let standard = CallLaunchOptions()
+    }
+#endif
 
 enum CallPhase: Equatable {
     case hidden
@@ -67,36 +69,46 @@ final class CallPresenter {
     private(set) var sentDigits: [String: String] = [:]
     private(set) var transferTargets: [String: String] = [:]
     private(set) var commandFailed = false
-    var minimised: Bool
+    var minimised = false
     var panel: CallPanel?
 
     @ObservationIgnored let search: CallDirectorySearch
-    @ObservationIgnored let options: CallLaunchOptions
     @ObservationIgnored private let actions: any CallActions
-    @ObservationIgnored private let endedSeconds: Double
-    @ObservationIgnored private var seededTarget: String?
-    @ObservationIgnored private var seededDigits: String?
-    @ObservationIgnored private var seededMinimised: Bool
+    @ObservationIgnored private var endedSeconds = 2.0
+    @ObservationIgnored private var digitQueue: Task<Void, Never>?
     @ObservationIgnored private var endedTimer: Task<Void, Never>?
     @ObservationIgnored private var settleTimer: Task<Void, Never>?
     @ObservationIgnored private var errorTimer: Task<Void, Never>?
     @ObservationIgnored private var knownLive: Set<String> = []
     @ObservationIgnored private var knownWaiting: String?
 
-    init(
-        actions: any CallActions, search: @escaping CallDirectorySearch,
-        options: CallLaunchOptions = .standard
-    ) {
+    #if DEBUG
+        @ObservationIgnored private(set) var options = CallLaunchOptions.standard
+        @ObservationIgnored private var seededTarget: String?
+        @ObservationIgnored private var seededDigits: String?
+        @ObservationIgnored private var seededMinimised = false
+    #endif
+
+    init(actions: any CallActions, search: @escaping CallDirectorySearch) {
         self.actions = actions
         self.search = search
-        self.options = options
-        self.minimised = options.minimised
-        self.panel = options.panel
-        self.endedSeconds = options.endedSeconds
-        self.seededTarget = options.transferTarget
-        self.seededDigits = options.sentDigits
-        self.seededMinimised = options.minimised
     }
+
+    #if DEBUG
+        convenience init(
+            actions: any CallActions, search: @escaping CallDirectorySearch,
+            options: CallLaunchOptions
+        ) {
+            self.init(actions: actions, search: search)
+            self.options = options
+            minimised = options.minimised
+            panel = options.panel
+            endedSeconds = options.endedSeconds
+            seededTarget = options.transferTarget
+            seededDigits = options.sentDigits
+            seededMinimised = options.minimised
+        }
+    #endif
 
     var phase: CallPhase {
         if !lines.live.isEmpty {
@@ -150,7 +162,9 @@ final class CallPresenter {
         let present = Set(calls.map(\.id))
         sentDigits = sentDigits.filter { present.contains($0.key) }
         transferTargets = transferTargets.filter { present.contains($0.key) }
-        applySeeds()
+        #if DEBUG
+            applySeeds()
+        #endif
         closeStalePanel()
         if phase == .ended {
             armEndedTimer()
@@ -188,9 +202,17 @@ final class CallPresenter {
     }
 
     func sendDigit(_ call: WireCall, digit: String) {
-        run { [weak self] actions in
-            try await actions.sendDigits(callId: call.id, digits: digit)
-            self?.sentDigits[call.id, default: ""] += digit
+        commandFailed = false
+        let actions = actions
+        let previous = digitQueue
+        digitQueue = Task {
+            await previous?.value
+            do {
+                try await actions.sendDigits(callId: call.id, digits: digit)
+                sentDigits[call.id, default: ""] += digit
+            } catch {
+                report(error)
+            }
         }
     }
 
@@ -285,22 +307,24 @@ final class CallPresenter {
         Self.logger.error("a call command failed: \(code, privacy: .public)")
     }
 
-    private func applySeeds() {
-        if let target = seededTarget,
-            let call = lines.live.first(where: { $0.transfer.kind == .blind })
-        {
-            transferTargets[call.id] = target
-            seededTarget = nil
+    #if DEBUG
+        private func applySeeds() {
+            if let target = seededTarget,
+                let call = lines.live.first(where: { $0.transfer.kind == .blind })
+            {
+                transferTargets[call.id] = target
+                seededTarget = nil
+            }
+            if seededMinimised, !lines.live.isEmpty {
+                minimised = true
+                seededMinimised = false
+            }
+            if let digits = seededDigits, let call = lines.live.first {
+                sentDigits[call.id] = digits
+                seededDigits = nil
+            }
         }
-        if seededMinimised, !lines.live.isEmpty {
-            minimised = true
-            seededMinimised = false
-        }
-        if let digits = seededDigits, let call = lines.live.first {
-            sentDigits[call.id] = digits
-            seededDigits = nil
-        }
-    }
+    #endif
 
     private func closeStalePanel() {
         let busy = lines.live.contains { $0.transfer.kind != .noTransfer }

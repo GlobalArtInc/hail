@@ -168,11 +168,13 @@ struct AddCallPanel: View {
         .task(id: digits) {
             await refresh()
         }
-        .onAppear {
-            if let seed = context.presenter.options.dialText {
-                digits = seed
+        #if DEBUG
+            .onAppear {
+                if let seed = context.presenter.options.dialText {
+                    digits = seed
+                }
             }
-        }
+        #endif
     }
 
     private var header: some View {

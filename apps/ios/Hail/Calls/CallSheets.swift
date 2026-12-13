@@ -193,11 +193,13 @@ struct TransferSheet: View {
         .task(id: text) {
             await refresh()
         }
-        .onAppear {
-            if let seed = presenter.options.dialText {
-                text = seed
+        #if DEBUG
+            .onAppear {
+                if let seed = presenter.options.dialText {
+                    text = seed
+                }
             }
-        }
+        #endif
     }
 
     private var searchField: some View {
@@ -301,9 +303,11 @@ struct TransferSheet: View {
         do {
             try await Task.sleep(for: .milliseconds(250))
             matches = try await presenter.search(query)
-            if presenter.options.autoPick && chosen == nil {
-                chosen = matches.first
-            }
+            #if DEBUG
+                if presenter.options.autoPick && chosen == nil {
+                    chosen = matches.first
+                }
+            #endif
         } catch is CancellationError {
             return
         } catch {

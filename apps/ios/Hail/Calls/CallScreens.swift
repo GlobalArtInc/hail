@@ -11,6 +11,11 @@ struct LiveCallView: View {
         }
         .sheet(item: sheet) { panel in
             sheetContent(panel)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if presenter.commandFailed {
+                        CommandFailedBanner()
+                    }
+                }
         }
     }
 
@@ -282,7 +287,10 @@ struct BlindTransferView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
-                Spacer(minLength: 16 + bottom)
+                Spacer(minLength: 16)
+                CallEndButton(context: context, call: call)
+                    .padding(.top, 12)
+                    .padding(.bottom, bottom)
             }
         }
     }

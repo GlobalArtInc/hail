@@ -11,11 +11,7 @@ struct CallScreen: View {
                 DevBanner()
             }
             if presenter.commandFailed {
-                Banner(kind: .error, title: L10n.string("ios.error.command_failed.title")) {
-                    Text(L10n.string("ios.error.command_failed.body"))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                CommandFailedBanner()
             }
             phaseContent
         }
@@ -42,17 +38,23 @@ struct CallScreen: View {
     }
 }
 
+struct CommandFailedBanner: View {
+    var body: some View {
+        Banner(kind: .error, title: L10n.string("ios.error.command_failed.title")) {
+            Text(L10n.string("ios.error.command_failed.body"))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+}
+
 struct CallPresentation: ViewModifier {
     let state: WireState
     @State private var presenter: CallPresenter
 
-    init(
-        state: WireState, actions: any CallActions, search: @escaping CallDirectorySearch,
-        options: CallLaunchOptions
-    ) {
+    init(state: WireState, presenter: CallPresenter) {
         self.state = state
-        _presenter = State(
-            initialValue: CallPresenter(actions: actions, search: search, options: options))
+        _presenter = State(initialValue: presenter)
     }
 
     func body(content: Content) -> some View {
@@ -63,8 +65,13 @@ struct CallPresentation: ViewModifier {
             content
         }
         .overlay(alignment: .top) {
-            if let ringing = presenter.lines.ringing {
-                IncomingBar(presenter: presenter, state: state, call: ringing)
+            VStack(spacing: 0) {
+                if let ringing = presenter.lines.ringing {
+                    IncomingBar(presenter: presenter, state: state, call: ringing)
+                }
+                if presenter.commandFailed && !presenter.coverShown {
+                    CommandFailedBanner()
+                }
             }
         }
         .fullScreenCover(
@@ -86,16 +93,17 @@ struct CallPresentation: ViewModifier {
 extension View {
     func callPresentation(state: WireState, model: AppModel) -> some View {
         modifier(
-            CallPresentation(
-                state: state, actions: model.callActions,
-                search: CallDirectory.search(store: model.store), options: callLaunchOptions))
+            CallPresentation(state: state, presenter: Self.makePresenter(model: model)))
     }
 
-    private var callLaunchOptions: CallLaunchOptions {
+    private static func makePresenter(model: AppModel) -> CallPresenter {
+        let search = CallDirectory.search(store: model.store)
         #if DEBUG
-            CallMocks.launchOptions(arguments: ProcessInfo.processInfo.arguments)
+            return CallPresenter(
+                actions: model.callActions, search: search,
+                options: CallMocks.launchOptions(arguments: ProcessInfo.processInfo.arguments))
         #else
-            .standard
+            return CallPresenter(actions: model.callActions, search: search)
         #endif
     }
 }
