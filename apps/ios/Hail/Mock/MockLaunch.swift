@@ -25,8 +25,12 @@
             for record in scenario.coreLogRecords {
                 coreLog.write(record: record)
             }
+            if scenario.hasCallScript {
+                Task { await backend.runCallScript(scenario) }
+            }
             let model = AppModel(
-                backend: backend, coreLog: coreLog, audioRoutes: MockAudioRoutes(),
+                backend: backend, coreLog: coreLog,
+                audioRoutes: CallMocks.routes(for: scenario) ?? MockAudioRoutes(),
                 diagnostics: MockDiagnostics()
             ) { MockCallActions(store: $0) }
             if let name = MockArguments.value(of: tabFlag, in: arguments) {

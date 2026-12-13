@@ -91,6 +91,8 @@ targets:
       - path: Hail/Main/Recents/Model
       - path: Hail/Main/Directory/Model
       - path: Hail/Settings/Logic
+      - path: Hail/Calls/CallFormat.swift
+      - path: Hail/Calls/CallModel.swift
     dependencies:
       - package: HailKit
         product: HailModel

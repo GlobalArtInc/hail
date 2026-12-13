@@ -57,7 +57,9 @@ struct RootView: View {
                     state: state, store: model.store, callActions: model.callActions,
                     lookup: StoreLookup(store: model.store), initialTab: model.initialTab,
                     opensSettings: model.opensSettings,
-                    signOut: model.signOut)
+                    signOut: model.signOut
+                )
+                .callPresentation(state: state, model: model)
             }
         }
     }

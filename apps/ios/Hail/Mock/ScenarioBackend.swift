@@ -6,7 +6,7 @@
         var state: WireState
         private var rev: UInt64 = 0
         private var live: AsyncStream<String>.Continuation?
-        private var pending: Task<Void, Never>?
+        var pending: Task<Void, Never>?
         private let startFailure: CoreFailure?
         private var provisionsOnSubscribe: Bool
         private var lookup: LookupMocks
@@ -74,7 +74,7 @@
             case .historyPage, .historyDelete, .historyClear, .historyMarkSeen, .directorySearch:
                 return try lookup.handle(request)
             default:
-                break
+                return try executeCall(request)
             }
             return .null
         }
@@ -99,7 +99,7 @@
             try send(.slice(rev: rev, slice: slice))
         }
 
-        private func schedule(
+        func schedule(
             after seconds: Double,
             _ step: @escaping @Sendable (isolated ScenarioBackend) async -> Void
         ) {
