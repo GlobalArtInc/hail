@@ -19,6 +19,7 @@
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
         case mainConnecting = "main-connecting"
+        case keypad
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
 
@@ -109,6 +110,8 @@
                     account.status = .registering
                     return account
                 }
+            case .keypad:
+                state = KeypadMocks.initialState()
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []

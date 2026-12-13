@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainContext {
     let state: WireState
+    let store: Store
     let callActions: any CallActions
     let openSettings: () -> Void
     let select: (MainTab) -> Void
@@ -10,16 +11,19 @@ struct MainContext {
 
 struct MainTabView: View {
     let state: WireState
+    let store: Store
     let callActions: any CallActions
     let signOut: () -> Void
     @State private var selection: MainTab
     @State private var showsSettings: Bool
+    @State private var microphone = MicrophonePermissionModel.live()
 
     init(
-        state: WireState, callActions: any CallActions, initialTab: MainTab,
+        state: WireState, store: Store, callActions: any CallActions, initialTab: MainTab,
         opensSettings: Bool, signOut: @escaping () -> Void
     ) {
         self.state = state
+        self.store = store
         self.callActions = callActions
         self.signOut = signOut
         _selection = State(initialValue: initialTab)
@@ -27,6 +31,12 @@ struct MainTabView: View {
     }
 
     var body: some View {
+        PermissionGate(model: microphone) {
+            tabs.environment(microphone)
+        }
+    }
+
+    private var tabs: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 TabView(selection: $selection) {
@@ -55,6 +65,7 @@ struct MainTabView: View {
     private var context: MainContext {
         MainContext(
             state: state,
+            store: store,
             callActions: callActions,
             openSettings: { showsSettings = true },
             select: { selection = $0 })

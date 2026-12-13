@@ -1,22 +1,23 @@
-import HailModel
-
-struct AccountsSummary: Equatable {
-    enum Kind: Equatable {
+public struct AccountsSummary: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
         case empty
         case offline
+        case updateRequired
         case connecting
         case unregistered(Int)
         case registered(Int)
     }
 
-    let kind: Kind
+    public let kind: Kind
 
-    init(accounts: [WireAccount]) {
+    public init(accounts: [WireAccount], updateRequired: Bool = false) {
         let active = accounts.filter { $0.status != .offByPolicy }
         let failed = active.filter { $0.status == .failed }.count
         let waiting = active.filter { $0.status == .waitingNetwork }.count
         let registering = active.filter { $0.status == .registering }.count
-        if active.isEmpty {
+        if updateRequired {
+            kind = .updateRequired
+        } else if active.isEmpty {
             kind = .empty
         } else if waiting == active.count {
             kind = .offline

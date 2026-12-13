@@ -1,0 +1,99 @@
+import HailModel
+import SwiftUI
+
+struct KeyButton: View {
+    private static let holdDuration: Duration = .milliseconds(400)
+
+    let key: KeypadKey
+    let side: Double
+    let onTap: () -> Void
+    let onAlternate: () -> Void
+    @GestureState private var isPressed = false
+    @State private var pressing = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var alternateFired = false
+
+    var body: some View {
+        face
+            .gesture(press)
+            .onChange(of: isPressed) {
+                if !isPressed && pressing {
+                    endPress()
+                }
+            }
+            .onDisappear {
+                endPress()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(key.digit)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onTap)
+    }
+
+    private var press: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($isPressed) { _, state, _ in
+                state = true
+            }
+            .onChanged { value in
+                if !pressing {
+                    pressing = true
+                    beginPress()
+                }
+                if !bounds.contains(value.location) {
+                    holdTask?.cancel()
+                    holdTask = nil
+                }
+            }
+            .onEnded { value in
+                let held = alternateFired
+                endPress()
+                if !held && bounds.contains(value.location) {
+                    onTap()
+                }
+            }
+    }
+
+    private var bounds: CGRect {
+        CGRect(x: 0, y: 0, width: side, height: side)
+    }
+
+    private func endPress() {
+        pressing = false
+        alternateFired = false
+        holdTask?.cancel()
+        holdTask = nil
+    }
+
+    private func beginPress() {
+        alternateFired = false
+        guard key.altSymbol != nil else {
+            return
+        }
+        holdTask = Task {
+            do {
+                try await Task.sleep(for: Self.holdDuration)
+            } catch {
+                return
+            }
+            alternateFired = true
+            holdTask = nil
+            onAlternate()
+        }
+    }
+
+    private var face: some View {
+        VStack(spacing: 0) {
+            Text(key.digit)
+                .font(.system(size: 28))
+                .foregroundStyle(Color(.text))
+            Text(key.letters)
+                .font(.system(size: 14))
+                .foregroundStyle(Color(.text2))
+                .frame(minHeight: 16)
+        }
+        .frame(width: side, height: side)
+        .background(Color(.surface2), in: Circle())
+        .contentShape(Circle())
+    }
+}
