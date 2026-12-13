@@ -112,6 +112,14 @@ AVFoundation, so every rule runs under `swift test` on the Mac.
   (`start`, `answer`, `end`, `hold`, `mute`, `dtmf`), `audioSessionActivated()` and `audioSessionDeactivated()`,
   `commandCompleted(_:outcome:)`, `callKitRejected(_:)` when CallKit refuses a reported or requested call, and
   `reset()` for `providerDidReset`.
+- `takeStartOutcomes()` hands the adapter, once per call, how each start action of a call the app placed
+  ended: `placed` when the dial answer names the call, `failed` with the reason (a refused or malformed dial
+  answer, a third call, a CallKit refusal), or `ended` (an end action or a provider reset before the dial was
+  answered).
+- `StartWaits` keeps the adapter's dials until their outcome: one dial at a time (`begin` refuses a second
+  while one is open), the outcome is kept when it comes before the wait and resumes the wait exactly once
+  otherwise, and a dial with no outcome after `limit` (20 s) settles as `timedOut` and calls `expired`, after
+  which a late outcome changes nothing. The sleep is injected, so the tests drive the limit by hand.
 - `lastFailure` holds the last thing that went wrong (an action on an unknown call, a refused command), for the
   adapter's log. It names commands and error codes only, never targets or digits.
 
@@ -170,14 +178,19 @@ the core. The coordinator holds both ports strongly; it lives as long as the ada
   the user part of the peer, a phone number when it is only digits, `+`, `*` and `#`, generic otherwise.
 - An incoming call is reported when it appears in phase `incoming`. Under DND it is never reported, not even
   after DND is turned off. A consultation call (an outgoing call with `consultFor`) is requested from CallKit
-  with `requestOutgoingCall`; its start action is fulfilled without a dial. Other outgoing calls reach CallKit
-  only through a start action.
+  with `requestOutgoingCall`; its start action is fulfilled without a dial. The call the core starts for
+  an accepted transfer request is requested the same way. The wire does not mark it: an outgoing call without
+  `consultFor` that first appears in the snapshot in which a `transferRequest` of the previous snapshot is gone
+  is taken for it. The rule relies on the core publishing the accepted transfer call and the cleared request in
+  one state. The call of a dial cannot appear in that state, because the core refuses to accept a transfer
+  request while any call is setting up. Other outgoing
+  calls reach CallKit only through a start action.
 - `CallKitConfiguration.hail` carries the provider settings: two call groups of one call, holding and DTMF,
   no grouping, no video. A third call is not reported while two are in CallKit (it is reported once one ends)
   and a third start action fails.
 - `callKitRejected` drops the UUID and never reports the call again. For an incoming call that CallKit
   refused to show (Do Not Disturb, the block list) it sends `call_decline` with `busy`, which the core answers
-  with 486 Busy Here; for a refused consultation call it sends nothing to the core.
+  with 486 Busy Here; for a refused consultation or transfer call it sends nothing to the core.
 - `Ringback.wanted(calls:audioActive:)` says when the app plays its local ringback: the session is active, no
   call is established and live (held calls do not count), an outgoing call that is not ending rings and none
   has early media. It follows the desktop rule.

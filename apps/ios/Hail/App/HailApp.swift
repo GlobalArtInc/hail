@@ -8,7 +8,7 @@ struct HailApp: App {
         WindowGroup {
             RootView(model: model)
                 .task { await model.start() }
-                .reportsLifecycle(to: model.store)
+                .reportsLifecycle(to: model.store, calls: model.callActions)
                 .tint(Color(.accent))
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }

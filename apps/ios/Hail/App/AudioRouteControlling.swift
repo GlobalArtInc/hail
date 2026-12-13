@@ -25,6 +25,14 @@ protocol AudioRouteControlling: AnyObject {
     var snapshot: AudioRouteSnapshot { get }
     func setSpeaker(_ on: Bool) async throws(CoreFailure)
     func select(routeId: String) async throws(CoreFailure)
+    func audioSessionDidActivate()
+    func allCallsEnded()
+}
+
+extension AudioRouteControlling {
+    func audioSessionDidActivate() {}
+
+    func allCallsEnded() {}
 }
 
 extension EnvironmentValues {

@@ -280,6 +280,9 @@ struct KeypadTab: View {
     }
 
     private func dial(to target: String, ready: Bool? = nil) {
+        guard !dialing else {
+            return
+        }
         guard let account, ready ?? readiness.canCall else {
             input.replace(with: target)
             return

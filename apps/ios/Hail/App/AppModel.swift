@@ -49,14 +49,15 @@ final class AppModel {
         #endif
         let coreLog = CoreLog()
         let backend = RustBackend(browser: BrowserAuth(), log: coreLog)
+        let audioRoutes = AudioRoutes()
         return AppModel(
-            backend: backend, coreLog: coreLog, audioRoutes: AudioRoutes(),
+            backend: backend, coreLog: coreLog, audioRoutes: audioRoutes,
             diagnostics: DiagnosticsShare(archiver: backend),
             keyTones: { store in
                 KeyTonePlayer { KeyToneContext(calls: store.state?.calls ?? []) }
             }
         ) {
-            CallKitCallActions(store: $0)
+            CallKitCallActions(store: $0, audioRoutes: audioRoutes)
         }
     }
 

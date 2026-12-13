@@ -13,13 +13,20 @@ final class CallKitAdapter: NSObject {
 
     private let reporting: CallKitReporting
     private let coordinator: CallCoordinator
+    private let audioRoutes: any AudioRouteControlling
+    private let starts = StartWaits()
     private let ringback = RingbackPlayer()
     private var dials: [UUID: PendingDial] = [:]
     private var fed: CallSnapshot?
     private var loggedFailure: CallFlowFailure?
     private var feeding: Task<Void, Never>?
 
-    init(store: Store) {
+    var settingUpCall: Bool {
+        !starts.isEmpty
+    }
+
+    init(store: Store, audioRoutes: any AudioRouteControlling) {
+        self.audioRoutes = audioRoutes
         let reporting = CallKitReporting()
         let sink = OrderedCommandSink { [weak store] request throws(CoreFailure) in
             guard let store else {
@@ -46,6 +53,9 @@ final class CallKitAdapter: NSObject {
         reporting.refused = { [weak self] call in
             self?.input { $0.callKitRejected(call) }
         }
+        starts.expired = { [weak self] call in
+            self?.endUnplaced(call)
+        }
         reporting.provider.setDelegate(self, queue: .main)
         let states = store.makeStates()
         feeding = Task { @MainActor [weak self] in
@@ -68,6 +78,10 @@ final class CallKitAdapter: NSObject {
 
     func dial(accountId: String, target: String) async throws(CoreFailure) {
         let call = UUID()
+        guard starts.begin(call) else {
+            CallKitReporting.logger.notice("a dial was refused while another one is being set up")
+            throw CoreFailure.code(.busy)
+        }
         reporting.refreshConfiguration()
         dials[call] = PendingDial(accountId: accountId, target: target)
         let handle = CXHandle(type: CallIdentity.kind(of: target).handleType, value: target)
@@ -75,7 +89,11 @@ final class CallKitAdapter: NSObject {
             try await request(CXStartCallAction(call: call, handle: handle))
         } catch {
             dials[call] = nil
+            starts.abandon(call)
             throw error
+        }
+        if case .failed(let failure) = await starts.wait(call) {
+            throw failure.startFailure
         }
     }
 
@@ -104,11 +122,31 @@ final class CallKitAdapter: NSObject {
         input { $0.stateChanged(snapshot) }
     }
 
+    private func endUnplaced(_ call: UUID) {
+        CallKitReporting.logger.error("a dial was not placed in time and ends")
+        dials[call] = nil
+        Task { [weak self] in
+            do throws(CoreFailure) {
+                try await self?.request(CXEndCallAction(call: call))
+            } catch {
+                CallKitReporting.logger.notice(
+                    "the dial that was not placed in time had no CallKit call to end")
+            }
+        }
+    }
+
     private func input(_ step: (CallCoordinator) -> Void) {
+        let hadCalls = coordinator.callCount > 0
         step(coordinator)
         if let failure = coordinator.lastFailure, failure != loggedFailure {
             loggedFailure = failure
             CallKitReporting.logger.notice("call flow: \(failure.logText, privacy: .public)")
+        }
+        for (call, outcome) in coordinator.takeStartOutcomes() {
+            starts.settle(call, outcome)
+        }
+        if hadCalls, coordinator.callCount == 0 {
+            audioRoutes.allCallsEnded()
         }
         ringback.update(
             wanted: Ringback.wanted(
@@ -147,6 +185,7 @@ final class CallKitAdapter: NSObject {
         reporting.discardAll()
         dials.removeAll()
         input { $0.reset() }
+        starts.settleAll(.ended)
     }
 }
 
@@ -198,6 +237,7 @@ extension CallKitAdapter: @MainActor CXProviderDelegate {
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         CallKitReporting.logger.notice("the audio session is active")
         input { $0.audioSessionActivated() }
+        audioRoutes.audioSessionDidActivate()
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
@@ -217,6 +257,15 @@ extension CallFlowFailure {
         case .invalidAnswer(let command): "\(command) answered without a call id"
         case .unknownCommand: "an answer named an unknown command"
         case .callKitRejected: "CallKit refused a call"
+        }
+    }
+
+    fileprivate var startFailure: CoreFailure {
+        switch self {
+        case .commandFailed(_, let failure): failure
+        case .tooManyCalls, .callKitRejected: .code(.refused)
+        case .unknownCall: .code(.notFound)
+        case .notAllowed, .invalidAnswer, .unknownCommand: .code(.failed)
         }
     }
 }

@@ -616,7 +616,8 @@ Implementation notes (I9, `app_lifecycle`):
 
 - Without push, calls arrive while Hail is open; a call in progress continues in the background and on the lock
   screen. The iPhone app sends `background` when its scene goes to the background and `foreground` when it
-  becomes active again; `inactive` sends nothing. The core starts in `foreground`, and a phase equal to the
+  becomes active again; `inactive` sends nothing. From the tap on a dial until that dial is placed, refused or
+  ended (the core has no call yet for most of that time) the app holds `background` back and sends it then. The core starts in `foreground`, and a phase equal to the
   current one does nothing, so the app sends its last phase again whenever the core reaches `running`.
 - `background` with no call releases every line: the engine sends REGISTER with `expires=0`, keeps the
   accounts and secrets, and sends no REGISTER until `foreground`: no retry, no check, no new or updated account,

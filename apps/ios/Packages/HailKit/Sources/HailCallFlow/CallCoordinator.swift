@@ -76,7 +76,9 @@ public final class CallCoordinator {
     private var snapshot = CallSnapshot.empty
     private var retired: Set<String> = []
     private var vanishedDuringDial: Set<String> = []
+    private var transferCalls: Set<String> = []
     private var releasedConsults: [UUID] = []
+    private var startOutcomes: [UUID: StartOutcome] = [:]
     private var audioInterrupted = false
 
     public private(set) var audioActive = false
@@ -97,6 +99,11 @@ public final class CallCoordinator {
 
     public func call(forCallId callId: String) -> UUID? {
         entries.first { $0.callId == callId }?.uuid
+    }
+
+    public func takeStartOutcomes() -> [UUID: StartOutcome] {
+        defer { startOutcomes.removeAll() }
+        return startOutcomes
     }
 
     public func perform(_ action: CallAction) {
@@ -121,6 +128,7 @@ public final class CallCoordinator {
         snapshot = next
         let present = Set(next.calls.map(\.id))
         noteVanishedDials(previous: previous, present: present)
+        noteTransferCalls(previous: previous)
         for uuid in entries.map(\.uuid) {
             guard let index = index(of: uuid), let callId = entries[index].callId else {
                 continue
@@ -133,6 +141,7 @@ public final class CallCoordinator {
             }
         }
         retired.formIntersection(present)
+        transferCalls.formIntersection(present)
         adoptNewCalls()
     }
 
@@ -207,7 +216,7 @@ public final class CallCoordinator {
             return
         }
         lastFailure = .callKitRejected(call)
-        let entry = release(at: index)
+        let entry = release(at: index, outcome: .failed(.callKitRejected(call)))
         if entry.stage == .ringing, let callId = entry.callId {
             send(
                 .request(.callDecline(callId: callId, busy: true)), purpose: .hangup, call: nil,
@@ -225,6 +234,7 @@ public final class CallCoordinator {
         audioActive = false
         for entry in ended {
             guard let callId = entry.callId else {
+                startOutcomes[entry.uuid] = .ended
                 continue
             }
             retired.insert(callId)
@@ -252,6 +262,7 @@ public final class CallCoordinator {
         }
         guard entries.count < Self.maximumCalls else {
             refuse(action, .tooManyCalls)
+            startOutcomes[action.call] = .failed(.tooManyCalls)
             return
         }
         guard audioActive else {
@@ -296,7 +307,7 @@ public final class CallCoordinator {
             return
         }
         reporter.fulfill(action.id)
-        let entry = release(at: index)
+        let entry = release(at: index, outcome: .ended)
         if let callId = entry.callId, let request = endRequest(for: entry, callId: callId) {
             send(.request(request), purpose: .hangup, call: nil, action: nil)
         }
@@ -358,6 +369,7 @@ public final class CallCoordinator {
             entries[index].callId = callId
             entries[index].seenInState = snapshot.calls.contains { $0.id == callId }
             entries[index].stage = .live
+            startOutcomes[uuid] = .placed
             if let action = record.action {
                 reporter.fulfill(action)
             }
@@ -432,7 +444,7 @@ public final class CallCoordinator {
         if let action {
             reporter.fail(action)
         }
-        release(at: index)
+        release(at: index, outcome: .failed(failure))
         reporter.reportEnded(uuid, reason: .failed)
     }
 
@@ -440,7 +452,7 @@ public final class CallCoordinator {
         guard let index = index(of: uuid) else {
             return
         }
-        let entry = release(at: index)
+        let entry = release(at: index, outcome: .ended)
         let reason: CallEndReason
         if entry.established || entry.answered {
             reason = .remoteEnded
@@ -534,7 +546,9 @@ public final class CallCoordinator {
                     continue
                 }
                 adopt(call, direction: .incoming, stage: .ringing)
-            } else if call.direction == .outgoing, call.consultFor != nil {
+            } else if call.direction == .outgoing,
+                call.consultFor != nil || transferCalls.contains(call.id)
+            {
                 guard entries.count < Self.maximumCalls else {
                     continue
                 }
@@ -556,6 +570,19 @@ public final class CallCoordinator {
         switch direction {
         case .incoming: reporter.reportNewIncomingCall(entry.uuid, identity: identity)
         case .outgoing: reporter.requestOutgoingCall(entry.uuid, identity: identity)
+        }
+    }
+
+    private func noteTransferCalls(previous: CallSnapshot) {
+        let answered = Set(previous.calls.compactMap(\.transferRequest?.id))
+            .subtracting(snapshot.calls.compactMap(\.transferRequest?.id))
+        guard !answered.isEmpty else {
+            return
+        }
+        let seen = Set(previous.calls.map(\.id))
+        for call in snapshot.calls
+        where call.direction == .outgoing && call.consultFor == nil && !seen.contains(call.id) {
+            transferCalls.insert(call.id)
         }
     }
 
@@ -581,10 +608,12 @@ public final class CallCoordinator {
     }
 
     @discardableResult
-    private func release(at index: Int) -> Entry {
+    private func release(at index: Int, outcome: StartOutcome) -> Entry {
         let entry = entries.remove(at: index)
         if let callId = entry.callId {
             retired.insert(callId)
+        } else {
+            startOutcomes[entry.uuid] = outcome
         }
         if entry.stage == .awaitingStartAction {
             releasedConsults.append(entry.uuid)

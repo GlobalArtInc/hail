@@ -21,39 +21,45 @@ extension WireLifecyclePhase {
 struct LifecycleSignals: Equatable {
     let running: Bool
     let calling: Bool
+    let settingUpCall: Bool
     let holdingLines: Bool
 
-    init(_ state: WireState?) {
+    init(_ state: WireState?, settingUpCall: Bool) {
         running = state?.core.status == .running
-        calling = !(state?.calls.isEmpty ?? true)
+        self.settingUpCall = settingUpCall
+        calling = settingUpCall || !(state?.calls.isEmpty ?? true)
         holdingLines = state?.accounts.contains { $0.status == .registered } ?? false
     }
 }
 
 @MainActor
 final class LifecycleReporter {
-    private var desired: WireLifecyclePhase?
+    private var gate = LifecycleGate()
     private var release: BackgroundTask?
 
     private static let releaseWait = Duration.seconds(5)
     private static let logger = Logger(subsystem: CoreLog.subsystem, category: "app")
 
-    func changed(to scenePhase: ScenePhase, store: Store) {
+    func changed(to scenePhase: ScenePhase, store: Store, settingUpCall: Bool) {
         guard let phase = WireLifecyclePhase(scenePhase: scenePhase) else {
             return
         }
-        desired = phase
         if phase == .foreground {
             endRelease()
         }
-        send(phase, to: store)
+        let now = gate.sceneChanged(to: phase, settingUpCall: settingUpCall)
+        if now == nil {
+            Self.logger.notice("the background phase waits for the call being set up")
+        }
+        deliver(now, to: store)
     }
 
     func observed(_ signals: LifecycleSignals, after previous: LifecycleSignals, store: Store) {
-        if signals.running, !previous.running, let desired {
-            send(desired, to: store)
+        deliver(gate.setupChanged(signals.settingUpCall), to: store)
+        if signals.running, !previous.running {
+            deliver(gate.coreStarted(), to: store)
         }
-        if previous.calling, !signals.calling, signals.holdingLines, desired == .background {
+        if previous.calling, !signals.calling, signals.holdingLines, gate.desired == .background {
             holdRelease()
         }
         if !signals.holdingLines {
@@ -90,6 +96,13 @@ final class LifecycleReporter {
         }
     }
 
+    private func deliver(_ phase: WireLifecyclePhase?, to store: Store) {
+        guard let phase else {
+            return
+        }
+        send(phase, to: store)
+    }
+
     private func send(_ phase: WireLifecyclePhase, to store: Store) {
         let task = BackgroundTask()
         if phase == .background {
@@ -104,9 +117,7 @@ final class LifecycleReporter {
                 )
             }
             task.end()
-            if let desired, desired != phase {
-                send(desired, to: store)
-            }
+            deliver(gate.sent(phase), to: store)
         }
     }
 }
@@ -133,22 +144,24 @@ private final class BackgroundTask {
 
 private struct LifecycleReporting: ViewModifier {
     let store: Store
+    let calls: any CallActions
     @State private var reporter = LifecycleReporter()
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
             .onChange(of: scenePhase) { _, phase in
-                reporter.changed(to: phase, store: store)
+                reporter.changed(to: phase, store: store, settingUpCall: calls.settingUpCall)
             }
-            .onChange(of: LifecycleSignals(store.state)) { previous, current in
+            .onChange(of: LifecycleSignals(store.state, settingUpCall: calls.settingUpCall)) {
+                previous, current in
                 reporter.observed(current, after: previous, store: store)
             }
     }
 }
 
 extension View {
-    func reportsLifecycle(to store: Store) -> some View {
-        modifier(LifecycleReporting(store: store))
+    func reportsLifecycle(to store: Store, calls: any CallActions) -> some View {
+        modifier(LifecycleReporting(store: store, calls: calls))
     }
 }

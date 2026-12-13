@@ -5,6 +5,8 @@
     final class MockCallActions: CallActions {
         private let store: Store
 
+        let settingUpCall = false
+
         init(store: Store) {
             self.store = store
         }
