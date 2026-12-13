@@ -19,6 +19,7 @@ switch to an in-process mock backend with a launch argument.
 | `Packages/HailCore` | The Rust core as `HailCoreFFI.xcframework` plus generated bindings, built by `scripts/ios-core.sh` |
 | `Hail/Platform/` | `RustBackend` (the `CoreBackend` over the core), `CoreLog` (core logs to the unified log), data directory and Debug lab trust |
 | `UITests/` | `HailUITests`: the lab sign-in UI test, run from the `Hail` scheme in Debug |
+| `PlatformTests/` | `HailPlatformTests`: unit tests of the core session lifecycle against a fake core, run from the `Hail` scheme |
 | `Hail.xcodeproj` | Generated, not in git |
 
 ## Build order
@@ -58,7 +59,7 @@ export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer
      -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
    ```
 
-4. Check style: `swift format lint --strict --recursive apps/ios/Hail apps/ios/UITests`.
+4. Check style: `swift format lint --strict --recursive apps/ios/Hail apps/ios/UITests apps/ios/PlatformTests`.
 
 `HAIL_IOS_ALLOW_SCDYNAMICSTORE=1` is needed until SRV lookup on iOS stops importing `SCDynamicStore`
 (see `Packages/HailCore/README.md`).
