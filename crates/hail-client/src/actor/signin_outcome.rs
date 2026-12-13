@@ -1,7 +1,9 @@
 use std::future::Future;
 use std::time::Duration;
 
-use hail_core::auth::{AuthError, ChallengeProgress, ChallengeSignin, Server, Session};
+use hail_core::auth::{
+    AuthError, BrowserSignin, ChallengeProgress, ChallengeSignin, Server, Session,
+};
 use hail_proto::auth::OAuthErrorCode;
 use hail_proto::discovery::Issuer;
 use serde_json::Value;
@@ -10,7 +12,7 @@ use tokio::task::Id;
 use tokio::time::Instant;
 
 use super::signin::{Challenge, Lockout, Outcome, Phase, methods, sole_method};
-use super::signin_view::{discovery_failure, signin_failure};
+use super::signin_view::{browser_url_allowed, discovery_failure, signin_failure};
 use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
 use crate::session;
@@ -23,6 +25,7 @@ const MAX_RETRY: Duration = Duration::from_secs(MAX_RETRY_SECS as u64);
 enum Next {
     Now(Result<Value, ErrorCode>),
     Remember(Issuer),
+    Browse(Box<BrowserSignin>),
 }
 
 fn transient(error: &AuthError) -> bool {
@@ -45,13 +48,14 @@ impl Actor {
         let Some(reply) = self.signin.take_reply() else {
             return;
         };
-        let next = self.advance(outcome);
-        self.refresh();
-        match next {
+        match self.advance(outcome) {
+            Next::Browse(signin) => self.browse(reply, signin),
             Next::Now(result) => {
+                self.refresh();
                 let _ = reply.send(result);
             }
             Next::Remember(issuer) => {
+                self.refresh();
                 let settings = self.core.settings();
                 let stored = issuer.clone();
                 self.keep_session(reply, issuer, async move {
@@ -138,6 +142,33 @@ impl Actor {
             }
             (
                 Phase::Browser {
+                    address,
+                    server,
+                    auto,
+                    ..
+                },
+                Outcome::Opened(Ok(mut signin)),
+            ) => {
+                if !browser_url_allowed(signin.authorize_url(), server.issuer()) {
+                    return self.browser_failed(address, server, &AuthError::InsecureUrl);
+                }
+                let callback = signin.take_callback();
+                self.signin.phase = Phase::Browser {
+                    address,
+                    server,
+                    auto,
+                    callback,
+                };
+                Next::Browse(signin)
+            }
+            (
+                Phase::Browser {
+                    address, server, ..
+                },
+                Outcome::Opened(Err(error)),
+            ) => self.browser_failed(address, server, &error),
+            (
+                Phase::Browser {
                     address, server, ..
                 },
                 Outcome::Browsed(Ok(session)),
@@ -147,11 +178,7 @@ impl Actor {
                     address, server, ..
                 },
                 Outcome::Browsed(Err(error)),
-            ) => {
-                tracing::info!(%error, "the browser sign-in did not finish");
-                self.signin.phase = methods(address, server, Some(signin_failure(&error)));
-                Next::Now(Ok(Value::Null))
-            }
+            ) => self.browser_failed(address, server, &error),
             (phase, outcome) => {
                 tracing::error!("a sign-in step finished in another phase");
                 self.signin.phase = phase;
@@ -159,6 +186,12 @@ impl Actor {
                 Next::Now(Err(ErrorCode::Failed))
             }
         }
+    }
+
+    fn browser_failed(&mut self, address: String, server: Server, error: &AuthError) -> Next {
+        tracing::info!(%error, "the browser sign-in did not finish");
+        self.signin.phase = methods(address, server, Some(signin_failure(error)));
+        Next::Now(Ok(Value::Null))
     }
 
     fn stepped(
@@ -257,7 +290,7 @@ impl Actor {
                 }
             }
             Outcome::Stepped(mut signin, _) => signin.cancel(),
-            Outcome::Discovered(_) | Outcome::Browsed(Err(_)) => {}
+            Outcome::Discovered(_) | Outcome::Opened(_) | Outcome::Browsed(Err(_)) => {}
         }
     }
 

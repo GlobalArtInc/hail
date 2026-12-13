@@ -2,18 +2,18 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use hail_core::auth::{
-    AuthClient, AuthError, Availability, ChallengeProgress, ChallengeSignin, Server, ServerAddress,
-    Session, SignInFlow, StepPrompt,
+    AuthError, Availability, BrowserCallback, BrowserSignin, ChallengeProgress, ChallengeSignin,
+    Server, ServerAddress, Session, SignInFlow, StepPrompt,
 };
 use hail_proto::Secret;
 use serde_json::Value;
 use tokio::task::{AbortHandle, Id};
 use tokio::time::Instant;
 
-use super::signin_view::{browser_url_allowed, signin_failure};
+use super::signin_view::signin_failure;
 use super::{Actor, Reply, SessionState, Work};
 use crate::error::ErrorCode;
-use crate::request::{SigninAnswer, SigninChooseMethod, SigninDiscover};
+use crate::request::{CallbackUrl, SigninAnswer, SigninChooseMethod, SigninDiscover};
 use crate::wire::SignInFailure;
 
 const MAX_ADDRESS_BYTES: usize = 512;
@@ -57,6 +57,7 @@ pub(super) enum Phase {
         address: String,
         server: Server,
         auto: bool,
+        callback: Option<BrowserCallback>,
     },
     Provisioning {
         address: String,
@@ -84,6 +85,7 @@ pub(super) struct Flow {
 pub(super) enum Outcome {
     Discovered(Result<Server, AuthError>),
     Stepped(Box<ChallengeSignin>, Result<ChallengeProgress, AuthError>),
+    Opened(Result<Box<BrowserSignin>, AuthError>),
     Browsed(Result<Session, AuthError>),
 }
 
@@ -175,14 +177,6 @@ fn typed_domain(address: &ServerAddress) -> Option<String> {
         ServerAddress::Origin(origin) => origin.host_str().map(str::to_owned),
         ServerAddress::Email { domain } => Some(domain.clone()),
     }
-}
-
-async fn browse(auth: AuthClient, server: Server, method: String) -> Result<Session, AuthError> {
-    let signin = auth.browser(&server, &method).await?;
-    if !browser_url_allowed(signin.authorize_url(), server.issuer()) {
-        return Err(AuthError::InsecureUrl);
-    }
-    signin.complete().await
 }
 
 impl Actor {
@@ -296,10 +290,11 @@ impl Actor {
                     address,
                     server: server.clone(),
                     auto,
+                    callback: None,
                 };
                 let auth = self.auth.clone();
                 self.run_signin(reply, async move {
-                    Outcome::Browsed(browse(auth, server, method).await)
+                    Outcome::Opened(auth.browser(&server, &method).await.map(Box::new))
                 });
             }
         }
@@ -346,6 +341,30 @@ impl Actor {
         let signin = challenge.signin.take().ok_or(ErrorCode::Refused)?;
         challenge.failure = None;
         Ok((signin, inputs))
+    }
+
+    pub(super) fn browse(&mut self, reply: Reply, signin: Box<BrowserSignin>) {
+        self.run_signin(
+            reply,
+            async move { Outcome::Browsed(signin.complete().await) },
+        );
+    }
+
+    pub(super) fn browser_callback(&mut self, url: CallbackUrl, reply: Reply) {
+        let Phase::Browser { callback, .. } = &mut self.signin.phase else {
+            return self.answer(reply, Err(ErrorCode::Refused));
+        };
+        let Some(callback) = callback.take() else {
+            return self.answer(reply, Err(ErrorCode::Refused));
+        };
+        let outcome = callback
+            .deliver(url.0)
+            .map(|()| Value::Null)
+            .map_err(|error| {
+                tracing::warn!(%error, "a browser callback came after the browser wait ended");
+                ErrorCode::Refused
+            });
+        self.answer(reply, outcome);
     }
 
     pub(super) fn back(&mut self, reply: Reply) {
