@@ -110,7 +110,10 @@ in Release. If the core does not start, the app shows the "Hail couldn't start i
 the error code (category `app`).
 `CoreLog` also keeps the last 30 warning and error records (each cut to 400 characters, in memory only), and
 the failure screen shows them under "Details" with a "Share details" button that shares them as text with the
-app version and build on the first line. The core attaches the log writer only after it has claimed its slot, so
+app version and build on the first line. The screen re-reads the list whenever `CoreLog` keeps a record, so a
+record that arrives after the state change still shows. The lines are not redacted beyond what the Rust redactor
+does: they can contain server names, user names, account ids and file paths, and the share text says to review them
+before posting. The core attaches the log writer only after it has claimed its slot, so
 the warnings of a refused second core and of an earlier core that did not stop are not in the list.
 `core-failed` and `core-unavailable` show sample lines in Debug.
 

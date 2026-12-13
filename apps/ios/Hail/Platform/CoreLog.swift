@@ -1,8 +1,9 @@
 import Foundation
 import HailCoreFFI
+import Observation
 import os
 
-final class CoreLog: LogWriter, Sendable {
+final class CoreLog: LogWriter, Observable, Sendable {
     static let subsystem = "dev.globalart.hail"
     static let keptRecords = 30
     static let keptCharacters = 400
@@ -12,6 +13,7 @@ final class CoreLog: LogWriter, Sendable {
 
     private let logger = Logger(subsystem: CoreLog.subsystem, category: "core")
     private let kept = OSAllocatedUnfairLock(initialState: [String]())
+    private let registrar = ObservationRegistrar()
 
     func write(record: String) {
         let failed = record.contains(" ERROR ")
@@ -32,16 +34,19 @@ final class CoreLog: LogWriter, Sendable {
             return
         }
         let line = String(record.prefix(Self.keptCharacters))
-        kept.withLock { lines in
-            lines.append(line)
-            if lines.count > Self.keptRecords {
-                lines.removeFirst(lines.count - Self.keptRecords)
+        registrar.withMutation(of: self, keyPath: \.lines) {
+            kept.withLock { lines in
+                lines.append(line)
+                if lines.count > Self.keptRecords {
+                    lines.removeFirst(lines.count - Self.keptRecords)
+                }
             }
         }
     }
 
-    func lastLines() -> [String] {
-        kept.withLock { $0 }
+    var lines: [String] {
+        registrar.access(self, keyPath: \.lines)
+        return kept.withLock { $0 }
     }
 
     private static func isDiagnostic(_ record: String) -> Bool {

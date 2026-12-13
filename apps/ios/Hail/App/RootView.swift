@@ -17,7 +17,7 @@ struct RootView: View {
                 banners(state)
                 content(state)
             } else {
-                StartupView(failure: store.failure, lines: model.coreLog.lastLines())
+                StartupView(failure: store.failure, lines: model.coreLog.lines)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,7 +40,7 @@ struct RootView: View {
     @ViewBuilder
     private func content(_ state: WireState) -> some View {
         if state.core.status == .failed {
-            StartupView(failure: .code(.failed), lines: model.coreLog.lastLines())
+            StartupView(failure: .code(.failed), lines: model.coreLog.lines)
         } else {
             switch route(state) {
             case .signIn:
@@ -138,8 +138,11 @@ private struct CoreLogDetails: View {
     }
 
     private var report: String {
-        ([Self.versionLine] + lines).joined(separator: "\n")
+        ([Self.versionLine, Self.noticeLine] + lines).joined(separator: "\n")
     }
+
+    private static let noticeLine =
+        "These lines can contain server names, user names and file paths. Review them before posting."
 
     private static var versionLine: String {
         let info = Bundle.main.infoDictionary
