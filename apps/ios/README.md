@@ -190,6 +190,48 @@ xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
 The dnssd test also runs on the Mac:
 `cargo test -p hail-core --lib -- --ignored a_public_srv_record_resolves_through_dnssd`.
 
+SIP TLS on iOS: with the system roots (`TlsTrust::SystemRoots`, no CA files) libre hands the server's chain
+to a callback that checks it with `SecTrust` for the host name or address the engine dials, without network
+fetches (`docs/DESIGN.md`, "SIP TLS trust"). The ignored test
+`apple_trust::tests::device::system_roots_follow_the_device_trust_store` registers one account over TLS and
+expects the outcome named in `HAIL_SIP_TRUST_EXPECT`: `registered`, or `tls` for a failure with the TLS
+reason. The recipe needs the lab Asterisk started from this checkout (`scripts/ios-dev-lab.sh up` or
+`interop/run.sh up`), so that `interop/.generated/ca.pem` is the CA of its certificate, and OpenSSL 3
+(`brew install openssl@3`; the LibreSSL in macOS cannot bind `s_server` to loopback only). Without the lab CA
+in the simulator's trust store the registration fails with the TLS reason; with it, `localhost` and
+`127.0.0.1` register; a certificate from the same CA that names only `other.lab` is refused.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer IPHONEOS_DEPLOYMENT_TARGET=17.0
+OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+WORK=$(mktemp -d)
+printf 'subjectAltName=DNS:other.lab\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' \
+  >"$WORK/other.ext"
+"$OPENSSL" req -new -newkey rsa:2048 -nodes -subj /CN=other.lab -keyout "$WORK/other.key" -out "$WORK/other.csr"
+"$OPENSSL" x509 -req -in "$WORK/other.csr" -CA interop/.generated/ca.pem -CAkey interop/.generated/ca.key \
+  -CAcreateserial -CAserial "$WORK/other.srl" -days 30 -extfile "$WORK/other.ext" -out "$WORK/other.pem"
+"$OPENSSL" s_server -accept 127.0.0.1:15061 -cert "$WORK/other.pem" -key "$WORK/other.key" -quiet </dev/null &
+SERVER=$!
+UDID=$(xcrun simctl create hail-sip-trust com.apple.CoreSimulator.SimDeviceType.iPhone-16e \
+  com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+xcrun simctl boot "$UDID"
+sip_trust() {
+  CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $UDID" \
+    SIMCTL_CHILD_HAIL_SIP_TRUST_AOR="sip:1001@$1" SIMCTL_CHILD_HAIL_SIP_TRUST_PORT="$2" \
+    SIMCTL_CHILD_HAIL_SIP_TRUST_EXPECT="$3" SIMCTL_CHILD_HAIL_SIP_TRUST_PASSWORD=test-1001 \
+    cargo test -p hail-sip --lib --target aarch64-apple-ios-sim -- --ignored --exact \
+    apple_trust::tests::device::system_roots_follow_the_device_trust_store
+}
+sip_trust 127.0.0.1 5061 tls
+xcrun simctl keychain "$UDID" add-root-cert interop/.generated/ca.pem
+sip_trust localhost 5061 registered
+sip_trust 127.0.0.1 5061 registered
+sip_trust 127.0.0.1 15061 tls
+kill "$SERVER"
+xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
+rm -r "$WORK"
+```
+
 Sign-in through the browser: `Platform/BrowserAuth.swift` is the core's `BrowserLauncher`. A browser method
 (and, as on the desktop, a password method) opens the server's sign-in page in an `ASWebAuthenticationSession`
 sheet with the callback scheme `dev.globalart.hail` and an ephemeral browser session; the page's redirect to

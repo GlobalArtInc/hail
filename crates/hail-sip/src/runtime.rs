@@ -2378,6 +2378,11 @@ pub(crate) fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
                 }
             }
         }
+        #[cfg(target_os = "ios")]
+        TlsTrust::SystemRoots => {
+            let tls = transport_tls()?;
+            unsafe { crate::apple_trust::install(tls) }?;
+        }
         #[cfg(not(target_os = "ios"))]
         TlsTrust::SystemRoots => {
             let tls = transport_tls()?;
@@ -2395,8 +2400,6 @@ pub(crate) fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
                 ));
             }
         }
-        #[cfg(target_os = "ios")]
-        TlsTrust::SystemRoots => {}
     }
     Ok(())
 }

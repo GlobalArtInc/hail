@@ -1,6 +1,8 @@
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::mem::{offset_of, size_of};
 
+use openssl_sys::{SSL_CTX, X509, X509_STORE_CTX, X509_VERIFY_PARAM, stack_st_X509};
+
 pub const LEVEL_WARN: c_int = 2;
 
 pub const VIDMODE_OFF: c_int = 0;
@@ -126,6 +128,7 @@ pub type MqueueH = unsafe extern "C" fn(id: c_int, data: *mut c_void, arg: *mut 
 pub type BeventH = unsafe extern "C" fn(ev: c_int, event: *mut Bevent, arg: *mut c_void);
 pub type UaExitH = unsafe extern "C" fn(arg: *mut c_void);
 pub type ReSignalH = unsafe extern "C" fn(sig: c_int);
+pub type CertVerifyH = unsafe extern "C" fn(ctx: *mut X509_STORE_CTX, arg: *mut c_void) -> c_int;
 
 #[repr(C)]
 pub struct Tmr {
@@ -223,6 +226,20 @@ unsafe extern "C" {
         capath: *const c_char,
     ) -> c_int;
     pub fn tls_add_capem(tls: *const Tls, capem: *const c_char) -> c_int;
+    pub fn tls_ssl_ctx(tls: *const Tls) -> *mut SSL_CTX;
+
+    pub fn SSL_CTX_set_cert_verify_callback(
+        ctx: *mut SSL_CTX,
+        cb: Option<CertVerifyH>,
+        arg: *mut c_void,
+    );
+    pub fn X509_STORE_CTX_get0_cert(ctx: *const X509_STORE_CTX) -> *mut X509;
+    pub fn X509_STORE_CTX_get0_untrusted(ctx: *const X509_STORE_CTX) -> *mut stack_st_X509;
+    pub fn X509_STORE_CTX_get0_param(ctx: *const X509_STORE_CTX) -> *mut X509_VERIFY_PARAM;
+    pub fn X509_VERIFY_PARAM_get0_host(param: *mut X509_VERIFY_PARAM, idx: c_int) -> *mut c_char;
+    pub fn X509_VERIFY_PARAM_get1_ip_asc(param: *mut X509_VERIFY_PARAM) -> *mut c_char;
+    pub fn ERR_set_mark() -> c_int;
+    pub fn ERR_pop_to_mark() -> c_int;
 
     pub fn conf_configure_buf(buf: *const u8, sz: usize) -> c_int;
     pub fn conf_path_set(path: *const c_char) -> c_int;

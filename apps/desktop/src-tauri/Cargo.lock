@@ -1586,9 +1586,13 @@ name = "hail-sip"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "core-foundation",
+ "core-foundation-sys",
  "hail-sip-sys",
  "libc",
+ "openssl-sys",
  "rustls-native-certs",
+ "security-framework-sys",
  "thiserror 2.0.21",
  "tokio",
  "uuid",

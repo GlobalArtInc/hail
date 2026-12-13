@@ -133,14 +133,6 @@ fn ca_files_without_a_tls_transport_are_refused() {
     );
 }
 
-#[cfg(target_os = "ios")]
-#[test]
-fn system_roots_on_ios_need_no_tls_transport() {
-    let _guard = exclusive();
-    let _lease = EngineLease::try_acquire().expect("no engine is running");
-    assert_eq!(install_trust(&TlsTrust::SystemRoots), Ok(()));
-}
-
 #[test]
 fn a_tls_server_without_an_installed_anchor_is_refused() {
     let _guard = exclusive();
