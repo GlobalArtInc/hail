@@ -19,6 +19,7 @@ DOCS = ROOT / "docs" / "RELEASE.md"
 SCRIPTS = ROOT / "scripts" / "release"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 TESTFLIGHT_WORKFLOW = ROOT / ".github" / "workflows" / "testflight.yml"
+TESTFLIGHT_IOS_WORKFLOW = ROOT / ".github" / "workflows" / "testflight-ios.yml"
 FORBIDDEN_SUFFIXES = (".p12", ".pfx", ".p8", ".mobileprovision", ".provisionprofile")
 SECRET_KEY_COMMENT = r"untrusted comment:[^\n]*(?:encrypted|rsign|minisign)\s+secret\s+key"
 COMMENT_LINE = re.compile(SECRET_KEY_COMMENT, re.IGNORECASE)
@@ -131,5 +132,6 @@ def all_problems() -> list[str]:
     shared["apps/desktop/src-tauri/Info.plist"] = (mas.TAURI_DIR / "Info.plist").read_text()
     problems.extend(mas.store_only_problems(shared))
     problems.extend(testflight_rules.problems(TESTFLIGHT_WORKFLOW.read_text(), scripts))
+    problems.extend(testflight_rules.ios_problems(TESTFLIGHT_IOS_WORKFLOW.read_text(), scripts))
     problems.extend(repository_problems(tracked_files()))
     return problems

@@ -108,6 +108,25 @@ class ScriptRulesTest(unittest.TestCase):
                     [problem for problem in problems_with(script, old, new) if "must keep" in problem]
                 )
 
+    def test_dropping_an_ios_release_check_is_caught(self):
+        for script, old, new in (
+            ("build-ios.sh", "  CODE_SIGNING_ALLOWED=NO ", "  "),
+            ("sign-ios.sh", "trap cleanup EXIT\n", ""),
+            ("sign-ios.sh", '    HOME="$home" "$@"', '    "$@"'),
+            ("sign-ios.sh", ' || [ "$(user_keychains)" != "$before" ]; then', "; then"),
+            ("sign-ios.sh", ' = true ] && [ "${RUNNER_ENVIRONMENT', ' = true ] || [ "${RUNNER_ENVIRONMENT'),
+            ("sign-ios.sh", '    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""\n', ""),
+            ("sign-ios.sh", "unset MAS_APP_CERT_P12 MAS_CERT_PASSWORD IOS_PROVISIONING_PROFILE\n", ""),
+            ("sign-ios.sh", 'isolated security cms -D -k "$keychain" ', 'security cms -D '),
+            ("verify-ios.sh", 'nm -u -arch arm64 "$main" > "$work/undefined.txt"\n', ""),
+            ("upload-testflight-ios.sh", "umask 077\n", ""),
+            ("ios-cleanup.sh", '  rm -rf "$dir"\n', ""),
+        ):
+            with self.subTest(script=script, old=old):
+                self.assertTrue(
+                    [problem for problem in problems_with(script, old, new) if "must keep" in problem]
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
