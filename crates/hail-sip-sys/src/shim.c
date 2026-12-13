@@ -118,7 +118,7 @@ static bool hail_sip_add_laddr(const char *ifname, const struct sa *sa,
 	return false;
 }
 
-int hail_sip_network_reset(void)
+int hail_sip_collect_addresses(void)
 {
 	struct hail_sip_laddrs laddrs = {
 		.net = baresip_network(),
@@ -126,10 +126,8 @@ int hail_sip_network_reset(void)
 	};
 	int err;
 
-	if (!laddrs.net || !uag_sip())
+	if (!laddrs.net)
 		return EINVAL;
-
-	net_dns_refresh(laddrs.net);
 
 	err = net_flush_addresses(laddrs.net);
 	if (err)
@@ -138,8 +136,23 @@ int hail_sip_network_reset(void)
 	err = net_if_apply(hail_sip_add_laddr, &laddrs);
 	if (err)
 		return err;
-	if (laddrs.err)
-		return laddrs.err;
+
+	return laddrs.err;
+}
+
+int hail_sip_network_reset(void)
+{
+	struct network *net = baresip_network();
+	int err;
+
+	if (!net || !uag_sip())
+		return EINVAL;
+
+	net_dns_refresh(net);
+
+	err = hail_sip_collect_addresses();
+	if (err)
+		return err;
 
 	return uag_reset_transp(false, false);
 }

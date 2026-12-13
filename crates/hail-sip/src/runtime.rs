@@ -2214,6 +2214,10 @@ impl<'a> Runtime<'a> {
             unsafe { ffi::baresip_init(ffi::conf_config()) },
             Stage::BaresipInit,
         )?;
+        check_start(
+            unsafe { ffi::hail_sip_collect_addresses() },
+            Stage::BaresipInit,
+        )?;
 
         self.user_agents = true;
         check_start(
