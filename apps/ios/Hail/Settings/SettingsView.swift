@@ -79,6 +79,7 @@ struct SettingsView: View {
         .signOutConfirmation(isPresented: $confirmsSignOut, organisation: organisation) {
             signOut()
         }
+        .dismissesWhenRevoked { confirmsSignOut = false }
         .onChange(of: state.session.kind) { previous, current in
             if previous == .signedIn && current != .signedIn {
                 dismiss()

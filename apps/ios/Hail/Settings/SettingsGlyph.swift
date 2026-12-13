@@ -6,8 +6,6 @@ enum SettingsGlyph {
     case shield
     case trash
     case plus
-    case external
-    case download
     case wifi
     case cellular
     case ethernet
@@ -24,10 +22,6 @@ enum SettingsGlyph {
             "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"
         case .plus:
             "M12 5v14M5 12h14"
-        case .external:
-            "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"
-        case .download:
-            "M12 4v11M7 10l5 5 5-5M5 20h14"
         case .wifi:
             "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"
         case .cellular:

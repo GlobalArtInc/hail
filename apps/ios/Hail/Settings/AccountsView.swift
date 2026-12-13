@@ -73,6 +73,11 @@ struct AccountsView: View {
         .signOutConfirmation(isPresented: $confirmsSignOut, organisation: organisation) {
             signOut()
         }
+        .dismissesWhenRevoked {
+            form = nil
+            removing = nil
+            confirmsSignOut = false
+        }
         .sheet(item: $removing) { account in
             ConfirmationSheet(
                 title: L10n.format("ios.accounts.remove.title", account.label),
@@ -227,25 +232,28 @@ struct AccountRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    SettingsRowLabel(
-                        title: account.label, subtitle: account.address, monospacedSubtitle: true,
-                        showsChevron: false)
-                    StatusBadge(status: account.status)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
-            } else {
+        ViewThatFits(in: .horizontal) {
+            SettingsRowLabel(
+                title: account.label, subtitle: account.address, monospacedSubtitle: true,
+                keepsSubtitleOnOneLine: true, showsChevron: showsChevron
+            ) {
+                StatusBadge(status: account.status)
+            }
+            VStack(alignment: .leading, spacing: 4) {
                 SettingsRowLabel(
-                    title: account.label, subtitle: account.address, monospacedSubtitle: true,
-                    showsChevron: showsChevron
-                ) {
-                    StatusBadge(status: account.status)
-                }
+                    title: account.label, subtitle: breakable(account.address),
+                    monospacedSubtitle: true,
+                    showsChevron: showsChevron && !typeSize.isAccessibilitySize)
+                StatusBadge(status: account.status)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func breakable(_ address: String) -> String {
+        address.replacingOccurrences(of: "@", with: "@\u{200B}")
+            .replacingOccurrences(of: ".", with: ".\u{200B}")
     }
 }

@@ -124,6 +124,7 @@ struct SettingsRowLabel<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var monospacedSubtitle = false
+    var keepsSubtitleOnOneLine = false
     var value: String?
     var showsChevron = true
     var titleColor = Color(.text)
@@ -132,7 +133,8 @@ struct SettingsRowLabel<Trailing: View>: View {
 
     init(
         leading: RowGlyph? = nil, title: String, subtitle: String? = nil,
-        monospacedSubtitle: Bool = false, value: String? = nil, showsChevron: Bool = true,
+        monospacedSubtitle: Bool = false, keepsSubtitleOnOneLine: Bool = false,
+        value: String? = nil, showsChevron: Bool = true,
         titleColor: Color = Color(.text), titleWeight: Font.Weight = .regular,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -140,6 +142,7 @@ struct SettingsRowLabel<Trailing: View>: View {
         self.title = title
         self.subtitle = subtitle
         self.monospacedSubtitle = monospacedSubtitle
+        self.keepsSubtitleOnOneLine = keepsSubtitleOnOneLine
         self.value = value
         self.showsChevron = showsChevron
         self.titleColor = titleColor
@@ -160,6 +163,7 @@ struct SettingsRowLabel<Trailing: View>: View {
                     Text(subtitle)
                         .hailFont(14, design: monospacedSubtitle ? .monospaced : .default)
                         .foregroundStyle(Color(.text2))
+                        .fixedSize(horizontal: keepsSubtitleOnOneLine, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -187,12 +191,14 @@ struct SettingsRowLabel<Trailing: View>: View {
 extension SettingsRowLabel where Trailing == EmptyView {
     init(
         leading: RowGlyph? = nil, title: String, subtitle: String? = nil,
-        monospacedSubtitle: Bool = false, value: String? = nil, showsChevron: Bool = true,
+        monospacedSubtitle: Bool = false, keepsSubtitleOnOneLine: Bool = false,
+        value: String? = nil, showsChevron: Bool = true,
         titleColor: Color = Color(.text), titleWeight: Font.Weight = .regular
     ) {
         self.init(
             leading: leading, title: title, subtitle: subtitle,
-            monospacedSubtitle: monospacedSubtitle, value: value, showsChevron: showsChevron,
+            monospacedSubtitle: monospacedSubtitle, keepsSubtitleOnOneLine: keepsSubtitleOnOneLine,
+            value: value, showsChevron: showsChevron,
             titleColor: titleColor, titleWeight: titleWeight
         ) { EmptyView() }
     }

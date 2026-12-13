@@ -51,6 +51,7 @@ struct MainTabView: View {
             }
             .revokedSheet(state: state)
         }
+        .environment(\.sessionRevoked, state.session.revoked)
     }
 
     private var context: MainContext {

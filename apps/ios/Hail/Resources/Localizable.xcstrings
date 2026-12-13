@@ -2238,17 +2238,6 @@
         }
       }
     },
-    "ios.settings.network.version" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ (core %2$@)"
-          }
-        }
-      }
-    },
     "ios.settings.network.wifi" : {
       "extractionState" : "manual",
       "localizations" : {

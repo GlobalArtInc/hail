@@ -199,7 +199,6 @@
   "ios.settings.network.registrations": "Registrations",
   "ios.settings.network.title": "Network",
   "ios.settings.network.wifi": "Wi-Fi",
-  "ios.settings.network.version": "{version} (core {core})",
   "ios.settings.network.wired": "Wired",
   "ios.settings.no_organisation": "Not signed in to an organisation",
   "ios.settings.no_organisation.body": "Your personal accounts work without a Hail server.",

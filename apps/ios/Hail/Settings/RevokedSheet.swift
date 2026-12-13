@@ -1,6 +1,23 @@
 import HailModel
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var sessionRevoked = false
+}
+
+struct DismissesWhenRevoked: ViewModifier {
+    @Environment(\.sessionRevoked) private var revoked
+    let dismiss: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: revoked) { _, current in
+            if current {
+                dismiss()
+            }
+        }
+    }
+}
+
 struct RevokedPresenter: ViewModifier {
     let state: WireState
     @Environment(\.settingsActions) private var actions
@@ -73,5 +90,9 @@ struct RevokedSheet: View {
 extension View {
     func revokedSheet(state: WireState) -> some View {
         modifier(RevokedPresenter(state: state))
+    }
+
+    func dismissesWhenRevoked(_ dismiss: @escaping () -> Void) -> some View {
+        modifier(DismissesWhenRevoked(dismiss: dismiss))
     }
 }

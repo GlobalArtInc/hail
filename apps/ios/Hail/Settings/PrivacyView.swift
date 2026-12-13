@@ -63,6 +63,7 @@ struct PrivacyView: View {
                     text: L10n.string("ios.privacy.relay.never.body"))
             }
         }
+        .dismissesWhenRevoked { confirmsClear = false }
         .sheet(isPresented: $confirmsClear) {
             ConfirmationSheet(
                 title: L10n.string("ios.privacy.clear.title"),

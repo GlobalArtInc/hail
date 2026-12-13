@@ -98,6 +98,10 @@ struct AccountFormView: View {
                 await save()
             }
         }
+        .dismissesWhenRevoked {
+            removing = false
+            dismiss()
+        }
         .sheet(isPresented: $removing) {
             ConfirmationSheet(
                 title: L10n.format("ios.accounts.remove.title", draft.label),
