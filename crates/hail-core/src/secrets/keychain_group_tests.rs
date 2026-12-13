@@ -36,15 +36,6 @@ fn every_data_protection_query_names_the_access_group_of_the_signature() {
 }
 
 #[test]
-fn on_ios_no_group_is_named_so_the_application_identifier_group_applies() {
-    let store = data_protection_store_in(application_identifier_group);
-    assert!(matches!(store.location, Location::DataProtection));
-    for pairs in queries(&store) {
-        assert_eq!(group_in(&pairs), None);
-    }
-}
-
-#[test]
 fn without_the_entitlement_or_outside_the_data_protection_keychain_no_group_is_named() {
     for store in [
         data_protection_store(),

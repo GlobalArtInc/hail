@@ -95,12 +95,7 @@ fn data_protection_store() -> KeychainStore {
 
 #[cfg(target_os = "ios")]
 fn data_protection_store() -> KeychainStore {
-    data_protection_store_in(application_identifier_group)
-}
-
-#[cfg(any(target_os = "ios", test))]
-fn application_identifier_group() -> Option<String> {
-    None
+    data_protection_store_in(|| None)
 }
 
 fn data_protection_store_in(group: impl FnOnce() -> Option<String>) -> KeychainStore {
@@ -339,3 +334,7 @@ mod tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "keychain_group_tests.rs"]
 mod group_tests;
+
+#[cfg(all(test, target_os = "ios"))]
+#[path = "keychain_ios_tests.rs"]
+mod ios_tests;
