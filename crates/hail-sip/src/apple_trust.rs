@@ -20,6 +20,7 @@ use security_framework_sys::certificate::SecCertificateCreateWithData;
 use security_framework_sys::policy::SecPolicyCreateSSL;
 use security_framework_sys::trust::{
     SecTrustCreateWithCertificates, SecTrustEvaluateWithError, SecTrustRef,
+    SecTrustSetNetworkFetchAllowed,
 };
 
 #[cfg(target_os = "ios")]
@@ -158,6 +159,9 @@ fn trust(chain: &[Vec<u8>], name: &str) -> Result<Trust, Rejection> {
         .map(Trust)
         .ok_or(Rejection::Platform)?;
     if status != ERR_SUCCESS {
+        return Err(Rejection::Platform);
+    }
+    if unsafe { SecTrustSetNetworkFetchAllowed(trust.as_ptr(), 0) } != ERR_SUCCESS {
         return Err(Rejection::Platform);
     }
     Ok(trust)

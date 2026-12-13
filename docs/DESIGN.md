@@ -347,7 +347,10 @@ contract is in `docs/design/BRIDGE.md`.
   and accepts only when `SecTrustEvaluateWithError` succeeds, so roots installed by a profile or MDM and
   Apple's distrust decisions apply. A missing name, an unreadable chain or any Security framework error
   refuses the handshake. CA files and `AllowInsecureTls` work as on desktop. The evaluation runs
-  synchronously on the engine thread and may use the network, for example to fetch a missing intermediate.
+  synchronously on the engine thread, which also drives SIP timers and media, so it may not use the
+  network (`SecTrustSetNetworkFetchAllowed(false)`): a slow or hostile network cannot stall a call during
+  a TLS reconnect. Apple does not fetch a missing intermediate, so the server has to send its full chain,
+  as OpenSSL on desktop already requires.
 - **Untrusted input.** SIP messages, SDP, discovery documents, profiles, URI-handler arguments and
   push payloads are untrusted. Rust parsers are fuzzed with `cargo fuzz`; the libre SIP/SDP parsers get
   a libFuzzer harness in CI (ROADMAP T4). URI-handler invocations never dial silently; they pre-fill

@@ -15,8 +15,8 @@ use rcgen::{
 };
 use security_framework_sys::base::errSecCreateChainFailed;
 use security_framework_sys::trust::{
-    SecTrustSetAnchorCertificates, SecTrustSetAnchorCertificatesOnly,
-    SecTrustSetNetworkFetchAllowed, SecTrustSetVerifyDate,
+    SecTrustGetNetworkFetchAllowed, SecTrustSetAnchorCertificates,
+    SecTrustSetAnchorCertificatesOnly, SecTrustSetVerifyDate,
 };
 
 use super::*;
@@ -104,11 +104,10 @@ fn evaluated(chain: &[Vec<u8>], name: &str, root: &[u8], unix_time: i64) -> Resu
         [
             SecTrustSetAnchorCertificates(trust.as_ptr(), roots.as_concrete_TypeRef()),
             SecTrustSetAnchorCertificatesOnly(trust.as_ptr(), 1),
-            SecTrustSetNetworkFetchAllowed(trust.as_ptr(), 0),
             SecTrustSetVerifyDate(trust.as_ptr(), date.as_concrete_TypeRef()),
         ]
     };
-    assert_eq!(statuses, [ERR_SUCCESS; 4], "test anchors");
+    assert_eq!(statuses, [ERR_SUCCESS; 3], "test anchors");
     decide(&trust)
 }
 
@@ -264,6 +263,14 @@ fn an_empty_chain_is_refused() {
     assert_eq!(evaluate(&[], NAME), Err(Rejection::NoChain));
 }
 
+#[test]
+fn the_evaluation_never_fetches_from_the_network() {
+    let trust = trust(&pki().chain(), NAME).expect("trust");
+    let mut allowed = 1;
+    let status = unsafe { SecTrustGetNetworkFetchAllowed(trust.as_ptr(), &mut allowed) };
+    assert_eq!((status, allowed), (ERR_SUCCESS, 0));
+}
+
 #[cfg(target_os = "ios")]
 mod device {
     use std::time::Duration;
@@ -280,7 +287,7 @@ mod device {
     }
 
     #[test]
-    #[ignore = "needs a server on the simulator's host and a simulator trust store: run by the I3d acceptance script"]
+    #[ignore = "needs an iOS simulator, the lab Asterisk and the HAIL_SIP_TRUST_* settings; see apps/ios/README.md"]
     fn system_roots_follow_the_device_trust_store() {
         let expected = setting("HAIL_SIP_TRUST_EXPECT");
         let mut account = AccountConfig::new(
