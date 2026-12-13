@@ -58,6 +58,16 @@ final class RustBackend: CoreBackend, Sendable {
         await session.shutdown()
     }
 
+    func exportDiagnostics(into directory: URL) async throws(CoreFailure) -> String {
+        let core = try await session.running()
+        do {
+            return try await core.exportDiagnostics(
+                directory: directory.path(percentEncoded: false))
+        } catch {
+            throw CoreFailure.from(error)
+        }
+    }
+
     static func encode(_ request: Request) throws(CoreFailure) -> String {
         let text: String
         do {

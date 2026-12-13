@@ -41,7 +41,8 @@ final class AppModel {
                 return mock
             }
         #endif
-        return AppModel(backend: RustBackend(browser: BrowserAuth())) { _ in
+        let backend = RustBackend(browser: BrowserAuth())
+        return AppModel(backend: backend, diagnostics: DiagnosticsShare(archiver: backend)) { _ in
             UnavailableCallActions()
         }
     }

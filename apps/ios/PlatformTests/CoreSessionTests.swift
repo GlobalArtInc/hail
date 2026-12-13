@@ -23,6 +23,10 @@ final class FakeCore: HailCoreProtocol {
     func browserCallback(url: String) async throws {}
 
     func browserFailed() async throws {}
+
+    func exportDiagnostics(directory: String) async throws -> String {
+        throw CoreError.Code(code: "unavailable")
+    }
 }
 
 final class FakeLauncher: Sendable {

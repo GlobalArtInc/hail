@@ -162,10 +162,11 @@ impl Drop for Live {
 pub struct HailCore {
     live: Mutex<Option<Live>>,
     finished: watch::Receiver<Stop>,
+    pub(crate) app_version: String,
 }
 
 impl HailCore {
-    fn running(&self) -> Result<(Arc<Client>, Handle), CoreError> {
+    pub(crate) fn running(&self) -> Result<(Arc<Client>, Handle), CoreError> {
         let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         live.as_ref()
             .ok_or_else(|| ErrorCode::Stopping.into())
@@ -332,6 +333,7 @@ pub async fn start_core(
             return Ok(Arc::new(HailCore {
                 live: Mutex::new(Some(live)),
                 finished,
+                app_version: settings.app_version,
             }));
         }
         Ok(Err(error)) => {
@@ -369,6 +371,7 @@ mod tests {
         let core = HailCore {
             live: Mutex::new(None),
             finished: watch::channel(Stop::Clean).1,
+            app_version: String::new(),
         };
         let runtime = Builder::new_current_thread().build().unwrap();
         let refused = |url: String| runtime.block_on(core.browser_callback(url)).err();

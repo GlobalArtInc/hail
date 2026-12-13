@@ -1,5 +1,6 @@
 mod browser;
 mod core;
+mod diagnostics;
 mod error;
 mod listener;
 mod logs;
