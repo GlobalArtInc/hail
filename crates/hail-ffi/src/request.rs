@@ -48,6 +48,7 @@ mod tests {
             r#"{"cmd":"no_such_command"}"#,
             r#"{"cmd":"signin_discover","args":{"address":"a","extra":1}}"#,
             r#"{"cmd":"diagnostics_export_to","args":{"path":"/tmp/x.tar"}}"#,
+            r#"{"cmd":"signin_browser_callback","args":{"url":"dev.globalart.hail:/oauth/callback?code=c"}}"#,
             "{\"cmd\":\"core_status\"",
             "\u{0}",
         ] {

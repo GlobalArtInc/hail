@@ -2,7 +2,9 @@ import Foundation
 import HailCoreFFI
 import Testing
 
-func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T?) async -> T? {
+func within<T: Sendable>(
+    _ seconds: Double, _ work: @escaping @Sendable () async -> T?
+) async -> T? {
     await withTaskGroup(of: T?.self) { group in
         group.addTask { await work() }
         group.addTask {
@@ -81,7 +83,8 @@ func launch(in directory: URL) async throws -> HailCore {
             sipCaFiles: [],
             allowLoopbackHttp: false
         ),
-        log: Discard()
+        log: Discard(),
+        browser: nil
     )
 }
 
@@ -156,6 +159,18 @@ struct RealCoreTests {
             await code { _ = try await core.execute(request: #"{"cmd":"core_status""#) }
         }
         #expect(broken == "invalid_argument")
+    }
+
+    @Test func aBrowserCallbackWithoutABrowserStepIsRefused() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let refused = try await withCore(in: directory) { core in
+            await code {
+                try await core.browserCallback(
+                    url: "dev.globalart.hail:/oauth/callback?code=c&state=s&iss=x")
+            }
+        }
+        #expect(refused == "refused")
     }
 
     @Test func aSecondCoreIsRefusedAndAfterShutdownTheCoreIsStopping() async throws {

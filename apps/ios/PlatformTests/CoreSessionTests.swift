@@ -19,6 +19,8 @@ final class FakeCore: HailCoreProtocol {
     }
 
     func subscribe(listener: StateListener) async throws {}
+
+    func browserCallback(url: String) async throws {}
 }
 
 final class FakeLauncher: Sendable {

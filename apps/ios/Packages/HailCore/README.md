@@ -35,6 +35,11 @@ turns the failure into a warning. The script warns again when the variable is se
 
 - One core runs per process. A second `startCore` fails with `refused`. If a core did not stop within its
   timeout, `shutdown` fails with `failed` and every later `startCore` in that process fails with `failed`.
+- `startCore(settings:log:browser:)` takes an optional `BrowserLauncher`. Without one the core reports no browser
+  and password methods use the in-app form. With one, a browser sign-in calls `launch(url:callbackScheme:)` on a
+  core thread; it returns whether the web sheet started. The app passes the sheet's callback URL to
+  `browserCallback(url:)`, which is `refused` when no browser step waits for it, and sends `signin_cancel` when
+  the user cancels the sheet.
 - `subscribe` replaces the previous listener. A listener hears `onClosed` once when its stream ends: after
   `shutdown`, when it is replaced, when it falls too far behind, or when the core fails. Subscribe again to
   get a fresh snapshot.

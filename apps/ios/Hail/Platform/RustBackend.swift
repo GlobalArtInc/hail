@@ -187,7 +187,8 @@ actor CoreSession {
     static func launchCore() async -> Result<any HailCoreProtocol, CoreFailure> {
         do {
             let settings = try CoreEnvironment.settings()
-            return .success(try await startCore(settings: settings, log: CoreLog()))
+            return .success(
+                try await startCore(settings: settings, log: CoreLog(), browser: nil))
         } catch let failure as CoreFailure {
             return .failure(failure)
         } catch {
