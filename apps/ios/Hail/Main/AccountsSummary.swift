@@ -29,16 +29,3 @@ struct AccountsSummary: Equatable {
         }
     }
 }
-
-extension WireAccount {
-    var callFromTitle: String {
-        let extensionNumber = address.split(separator: "@", maxSplits: 1).first.map(String.init)
-        guard let extensionNumber, !extensionNumber.isEmpty else {
-            return label
-        }
-        guard !label.isEmpty else {
-            return extensionNumber
-        }
-        return "\(label) · \(extensionNumber)"
-    }
-}
