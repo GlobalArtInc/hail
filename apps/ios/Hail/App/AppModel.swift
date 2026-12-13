@@ -41,7 +41,9 @@ final class AppModel {
                 return mock
             }
         #endif
-        return AppModel(backend: RustBackend(browser: BrowserAuth())) { _ in
+        return AppModel(
+            backend: RustBackend(browser: BrowserAuth()), audioRoutes: AudioRoutes()
+        ) { _ in
             UnavailableCallActions()
         }
     }
