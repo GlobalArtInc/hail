@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
+use hail_sip_sys::EngineLease;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{AlertDescription, ServerConfig, ServerConnection};
 
+use crate::runtime::install_trust;
 use crate::tests::{
     EVENT_WAIT, PASSWORD, Scratch, block_on, exclusive, file_audio, host_ip, until,
 };
@@ -119,6 +121,24 @@ fn tls_account(server: SocketAddr) -> AccountConfig {
 fn first(saw: &mpsc::Receiver<ServerSaw>) -> ServerSaw {
     saw.recv_timeout(EVENT_WAIT)
         .expect("the TLS server saw no connection")
+}
+
+#[test]
+fn ca_files_without_a_tls_transport_are_refused() {
+    let _guard = exclusive();
+    let _lease = EngineLease::try_acquire().expect("no engine is running");
+    assert_eq!(
+        install_trust(&TlsTrust::CaFiles(vec![PathBuf::from("ca.pem")])),
+        Err(EngineError::TlsTrust("the TLS transport is not available"))
+    );
+}
+
+#[cfg(target_os = "ios")]
+#[test]
+fn system_roots_on_ios_need_no_tls_transport() {
+    let _guard = exclusive();
+    let _lease = EngineLease::try_acquire().expect("no engine is running");
+    assert_eq!(install_trust(&TlsTrust::SystemRoots), Ok(()));
 }
 
 #[test]

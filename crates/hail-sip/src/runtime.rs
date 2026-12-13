@@ -2359,13 +2359,10 @@ fn load_modules(with_instance: bool) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
-    let tls = unsafe { ffi::uag_tls() };
-    if tls.is_null() {
-        return Err(EngineError::TlsTrust("the TLS transport is not available"));
-    }
+pub(crate) fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
     match trust {
         TlsTrust::CaFiles(files) => {
+            let tls = transport_tls()?;
             for file in files {
                 let path = file
                     .to_str()
@@ -2379,6 +2376,7 @@ fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
         }
         #[cfg(not(target_os = "ios"))]
         TlsTrust::SystemRoots => {
+            let tls = transport_tls()?;
             let loaded = rustls_native_certs::load_native_certs();
             let mut added = 0usize;
             for certificate in &loaded.certs {
@@ -2397,6 +2395,14 @@ fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
         TlsTrust::SystemRoots => {}
     }
     Ok(())
+}
+
+fn transport_tls() -> Result<*mut ffi::Tls, EngineError> {
+    let tls = unsafe { ffi::uag_tls() };
+    if tls.is_null() {
+        return Err(EngineError::TlsTrust("the TLS transport is not available"));
+    }
+    Ok(tls)
 }
 
 fn write_instance_file(instance: &Instance) -> io::Result<()> {
