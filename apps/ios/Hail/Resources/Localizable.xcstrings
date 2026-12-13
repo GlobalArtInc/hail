@@ -1357,6 +1357,17 @@
         }
       }
     },
+    "ios.signin.server_chip.plain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not encrypted"
+          }
+        }
+      }
+    },
     "ios.signin.setup.accounts" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SetupScreen: View {
     let state: WireState
+    let encrypted: Bool
     let finish: () -> Void
     @State private var showsContinue = false
 
@@ -18,7 +19,7 @@ struct SetupScreen: View {
         VStack(spacing: 0) {
             ScrollingPage(showsFooter: true) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ServerChip(domain: domain, onCard: true)
+                    ServerChip(domain: domain, encrypted: encrypted, onCard: true)
                     Text(L10n.string("ios.signin.setup.title"))
                         .hailTitle()
                         .accessibilityAddTraits(.isHeader)

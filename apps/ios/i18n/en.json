@@ -119,6 +119,7 @@
   "ios.signin.resolving.detail": "Hail checks {url}, then the DNS record {srv}. This takes up to a minute.",
   "ios.signin.resolving.title": "Looking up {domain}…",
   "ios.signin.server_chip": "You are signing in to this server",
+  "ios.signin.server_chip.plain": "Not encrypted",
   "ios.signin.setup.accounts": "{count, plural, one {Received # account} other {Received # accounts}}",
   "ios.signin.setup.progress": "Setup progress",
   "ios.signin.setup.registering": "Registering with the phone system…",

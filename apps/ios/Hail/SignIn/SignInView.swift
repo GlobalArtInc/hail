@@ -39,7 +39,7 @@ struct SignInView: View {
         case .browser:
             BrowserScreen(signIn: signIn, model: model)
         case .provisioning:
-            SetupScreen(state: state, finish: finishSetup)
+            SetupScreen(state: state, encrypted: !model.plainHTTP, finish: finishSetup)
         case .unknown:
             FailureScreen(signIn: signIn, model: model)
         }

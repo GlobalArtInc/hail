@@ -8,8 +8,10 @@
         case untrusted
         case password
         case passwordFields = "password-fields"
+        case passwordHTTP = "password-http"
         case error
         case setup
+        case setupHTTP = "setup-http"
         case main
         case mainNoAccounts = "main-no-accounts"
         case mainDev = "main-dev"
@@ -44,6 +46,10 @@
             case .password:
                 state.session.server = MockState.server(devMode: true)
                 state.signIn = MockState.challenge(error: "Wrong username or password.")
+            case .passwordHTTP:
+                state.session.server = MockState.server(devMode: true)
+                state.signIn = MockState.challenge(error: nil)
+                state.signIn.address = "http://127.0.0.1:8080"
             case .passwordFields:
                 state.session.server = MockState.server(devMode: false)
                 state.signIn = MockState.challenge(
@@ -57,6 +63,13 @@
                 state.accounts = MockState.accounts(registered: false)
                 state.signIn.step = .provisioning
                 state.signIn.domain = MockState.domain
+            case .setupHTTP:
+                state.session = MockState.session(kind: .signedIn, devMode: true)
+                state.user = MockState.user
+                state.accounts = MockState.accounts(registered: false)
+                state.signIn.step = .provisioning
+                state.signIn.domain = MockState.domain
+                state.signIn.address = "http://127.0.0.1:8080"
             case .main:
                 state = MockState.signedIn(devMode: false)
             case .mainDev:

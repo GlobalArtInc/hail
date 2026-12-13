@@ -7,6 +7,7 @@ final class SignInModel {
     var address = ""
     var form = ChallengeForm()
     private(set) var actionFailed = false
+    private(set) var plainHTTP = false
 
     @ObservationIgnored private let store: Store
 
@@ -26,6 +27,9 @@ final class SignInModel {
         if address.isEmpty {
             address = signIn.address
         }
+        if ServerAddress.isPlainHTTP(signIn.address) {
+            plainHTTP = true
+        }
     }
 
     func discover(address: String? = nil) {
@@ -33,6 +37,7 @@ final class SignInModel {
         guard !text.isEmpty else {
             return
         }
+        plainHTTP = ServerAddress.isPlainHTTP(text)
         run(.signinDiscover(address: text))
     }
 
@@ -82,6 +87,7 @@ final class SignInModel {
     }
 
     func signOut() {
+        plainHTTP = false
         run(.sessionSignOut)
     }
 
