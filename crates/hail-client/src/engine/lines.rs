@@ -148,7 +148,7 @@ impl AccountEngine for Lines {
         let planned = account_config(line, credentials);
         let target = Target {
             aor: line.account.aor.clone(),
-            dial_port: planned.as_ref().ok().and_then(|config| config.port),
+            dial_port: planned.as_ref().ok().and(line.account.sip_server.port),
             auth_user: planned
                 .as_ref()
                 .ok()

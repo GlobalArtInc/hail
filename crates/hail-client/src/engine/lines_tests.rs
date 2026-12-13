@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use hail_proto::Secret as ProtoSecret;
-use hail_proto::profile::Account;
+use hail_proto::profile::{Account, CredentialMode, Edge};
 use hail_sip::AudioDevice;
 use serde_json::json;
 use tokio::sync::watch;
@@ -172,6 +172,37 @@ async fn a_line_dials_on_its_registrar_port_also_through_an_outbound_proxy() {
     let view = lines.view();
     assert_eq!(view["direct"].dial_port, Some(5062));
     assert_eq!(view["proxied"].dial_port, Some(5062));
+}
+
+fn edge_line(uri: &str, pbx_port: Option<u16>) -> Line {
+    let mut edge = line(false);
+    edge.account.sip_server.port = pbx_port;
+    edge.account.credential_mode = CredentialMode::Edge;
+    edge.account.edge = Some(Edge {
+        uri: uri.to_owned(),
+    });
+    edge
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edge_line_dials_on_the_port_of_its_pbx_never_the_edge() {
+    let port = Port::new();
+    let lines = Lines::new(port.clone(), Handle::current());
+    let cases = [
+        ("edge-port", "sips:edge.example:5061", Some(5070)),
+        ("edge-bare", "sips:edge.example", Some(5070)),
+        ("pbx-bare", "sips:edge.example:5061", None),
+    ];
+    for (key, uri, pbx_port) in cases {
+        settle(lines.apply(key, &edge_line(uri, pbx_port), credentials()))
+            .await
+            .unwrap();
+    }
+    let view = lines.view();
+    for (key, _, pbx_port) in cases {
+        assert_eq!(view[key].aor, "sip:alice@pbx.example", "{key}");
+        assert_eq!(view[key].dial_port, pbx_port, "{key}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

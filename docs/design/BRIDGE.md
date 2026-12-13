@@ -396,9 +396,9 @@ Implementation notes (C16):
   goes through `hail_core::uri::parse`; without one it must be a number (digits, `*`, `#`, a leading `+`, the
   separators ` -.()`, at most 32 symbols; `*` and `#` only in a number without the leading `+`, and a `+`
   anywhere but first is `invalid_argument`). A `tel:` or `callto:` number may write `#` as `%23`. A number
-  becomes `sip:<number>@<host of the account address>`, with the port of the line added when the account
-  address has none and the line names a port: the port in the REGISTER request URI, also when an outbound
-  proxy carries the calls (the route still picks the first hop). In that user part `#` is written as `%23`
+  becomes `sip:<number>@<host of the account address>`, with the port of the account's own SIP server added
+  when the account address has none and the server names a port (for an edge line the PBX's port, never the
+  edge's), also when an outbound proxy carries the calls (the route still picks the first hop). In that user part `#` is written as `%23`
   (RFC 3261 does not allow a bare `#` there); the escaped user part must be at most 64 bytes. What the engine
   cannot carry is `invalid_argument`: URI parameters or headers, a SIP URI without a user part. After
   parsing, the user part of a `sip:` or `sips:` target must be 1 to 64 bytes (escapes counted as written) of
