@@ -346,7 +346,7 @@ contract is in `docs/design/BRIDGE.md`.
   with the SSL policy for the name libre verifies (the host or IP address given to `tls_set_verify_server`),
   and accepts only when `SecTrustEvaluateWithError` succeeds, so roots installed by a profile or MDM and
   Apple's distrust decisions apply. A missing name, an unreadable chain or any Security framework error
-  refuses the handshake. CA files and `AllowInsecureTls` work as on desktop. The evaluation runs
+  refuses the handshake. libre creates its SIP TLS context only when it binds the first local address, so the iOS engine also starts when no address is usable (airplane mode, a tunnel at cold start): it sets the callback on the context as soon as one exists, at start and again after every transport rebuild on a network change, and until then the empty trust store refuses every TLS handshake. CA files and `AllowInsecureTls` work as on desktop. The evaluation runs
   synchronously on the engine thread, which also drives SIP timers and media, so it may not use the
   network (`SecTrustSetNetworkFetchAllowed(false)`): a slow or hostile network cannot stall a call during
   a TLS reconnect. Apple does not fetch a missing intermediate, so the server has to send its full chain,

@@ -1,17 +1,18 @@
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::PathBuf;
+use std::ptr::NonNull;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
-use hail_sip_sys::EngineLease;
+use hail_sip_sys::{EngineLease, ffi};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{AlertDescription, ServerConfig, ServerConnection};
 
-use crate::runtime::install_trust;
+use crate::runtime::{Verifier, install_trust};
 use crate::tests::{
     EVENT_WAIT, PASSWORD, Scratch, block_on, exclusive, file_audio, host_ip, until,
 };
@@ -127,10 +128,66 @@ fn first(saw: &mpsc::Receiver<ServerSaw>) -> ServerSaw {
 fn ca_files_without_a_tls_transport_are_refused() {
     let _guard = exclusive();
     let _lease = EngineLease::try_acquire().expect("no engine is running");
+    for platform_roots in [false, true] {
+        assert_eq!(
+            install_trust(
+                &TlsTrust::CaFiles(vec![PathBuf::from("ca.pem")]),
+                platform_roots
+            ),
+            Err(EngineError::TlsTrust("the TLS transport is not available"))
+        );
+    }
+}
+
+#[test]
+fn system_roots_need_a_tls_transport_only_when_anchors_are_loaded() {
+    let _guard = exclusive();
+    let _lease = EngineLease::try_acquire().expect("no engine is running");
     assert_eq!(
-        install_trust(&TlsTrust::CaFiles(vec![PathBuf::from("ca.pem")])),
+        install_trust(&TlsTrust::SystemRoots, true),
+        Ok(Verifier::Platform)
+    );
+    assert_eq!(
+        install_trust(&TlsTrust::SystemRoots, false),
         Err(EngineError::TlsTrust("the TLS transport is not available"))
     );
+}
+
+#[test]
+fn only_system_roots_on_a_platform_verifier_need_the_callback() {
+    let files = TlsTrust::CaFiles(vec![PathBuf::from("ca.pem")]);
+    assert_eq!(
+        Verifier::for_trust(&TlsTrust::SystemRoots, true),
+        Verifier::Platform
+    );
+    assert_eq!(
+        Verifier::for_trust(&TlsTrust::SystemRoots, false),
+        Verifier::Anchors
+    );
+    assert_eq!(Verifier::for_trust(&files, true), Verifier::Anchors);
+    assert_eq!(Verifier::for_trust(&files, false), Verifier::Anchors);
+}
+
+#[test]
+fn the_platform_callback_goes_on_every_tls_context_that_exists() {
+    let context = Some(NonNull::<ffi::Tls>::dangling());
+    assert_eq!(Verifier::Platform.at_start(context), Ok(context));
+    assert_eq!(Verifier::Platform.at_start(None), Ok(None));
+    assert_eq!(Verifier::Platform.after_rebuild(context), context);
+    assert_eq!(Verifier::Platform.after_rebuild(context), context);
+    assert_eq!(Verifier::Platform.after_rebuild(None), None);
+}
+
+#[test]
+fn loaded_anchors_need_a_context_at_start_and_nothing_after_a_rebuild() {
+    let context = Some(NonNull::<ffi::Tls>::dangling());
+    assert_eq!(Verifier::Anchors.at_start(context), Ok(context));
+    assert_eq!(
+        Verifier::Anchors.at_start(None),
+        Err(EngineError::TlsTrust("the TLS transport is not available"))
+    );
+    assert_eq!(Verifier::Anchors.after_rebuild(context), None);
+    assert_eq!(Verifier::Anchors.after_rebuild(None), None);
 }
 
 #[test]

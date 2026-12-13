@@ -37,11 +37,14 @@ mod audio_session;
 mod mute;
 mod network;
 mod registrations;
+mod trust;
 
 #[cfg(test)]
 pub(crate) use audio::configured;
 use audio::{AudioFallback, AudioRoutes};
 use registrations::Registrations;
+pub(crate) use trust::Verifier;
+use trust::{current_tls, install_platform};
 
 const BACKSTOP_MS: u64 = 1_000;
 const MAX_TEXT_CHARS: usize = 256;
@@ -398,6 +401,7 @@ pub(crate) struct EngineCtx {
     network_pending: Cell<bool>,
     network_retry: Cell<Retry>,
     registrations: Registrations,
+    verifier: Cell<Option<Verifier>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -431,6 +435,7 @@ impl EngineCtx {
             network_pending: Cell::new(false),
             network_retry: Cell::new(Retry::default()),
             registrations: Registrations::default(),
+            verifier: Cell::new(None),
         }
     }
 
@@ -2249,7 +2254,8 @@ impl<'a> Runtime<'a> {
         load_modules(prepared.instance.is_some())?;
 
         if let Some(trust) = &prepared.trust {
-            install_trust(trust)?;
+            let verifier = install_trust(trust, cfg!(target_os = "ios"))?;
+            self.ctx.verifier.set(Some(verifier));
         }
 
         check_start(
@@ -2368,53 +2374,57 @@ fn load_modules(with_instance: bool) -> Result<(), EngineError> {
     Ok(())
 }
 
-pub(crate) fn install_trust(trust: &TlsTrust) -> Result<(), EngineError> {
-    match trust {
-        TlsTrust::CaFiles(files) => {
-            let tls = transport_tls()?;
+pub(crate) fn install_trust(
+    trust: &TlsTrust,
+    platform_roots: bool,
+) -> Result<Verifier, EngineError> {
+    let verifier = Verifier::for_trust(trust, platform_roots);
+    let Some(tls) = verifier.at_start(current_tls())? else {
+        return Ok(verifier);
+    };
+    match (verifier, trust) {
+        (Verifier::Platform, _) => install_platform(tls)?,
+        (Verifier::Anchors, TlsTrust::CaFiles(files)) => {
             for file in files {
                 let path = file
                     .to_str()
                     .and_then(|text| CString::new(text).ok())
                     .ok_or(EngineError::TlsTrust("a CA file path is not valid"))?;
-                let code = unsafe { ffi::tls_add_cafile_path(tls, path.as_ptr(), ptr::null()) };
+                let code =
+                    unsafe { ffi::tls_add_cafile_path(tls.as_ptr(), path.as_ptr(), ptr::null()) };
                 if code != 0 {
                     return Err(EngineError::TlsTrust("a CA file could not be loaded"));
                 }
             }
         }
-        #[cfg(target_os = "ios")]
-        TlsTrust::SystemRoots => {
-            let tls = transport_tls()?;
-            unsafe { crate::apple_trust::install(tls) }?;
+        (Verifier::Anchors, TlsTrust::SystemRoots) => load_system_roots(tls)?,
+    }
+    Ok(verifier)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn load_system_roots(tls: NonNull<ffi::Tls>) -> Result<(), EngineError> {
+    let loaded = rustls_native_certs::load_native_certs();
+    let mut added = 0usize;
+    for certificate in &loaded.certs {
+        let pem = pem_certificate(certificate.as_ref())?;
+        if unsafe { ffi::tls_add_capem(tls.as_ptr().cast_const(), pem.as_ptr()) } == 0 {
+            added += 1;
         }
-        #[cfg(not(target_os = "ios"))]
-        TlsTrust::SystemRoots => {
-            let tls = transport_tls()?;
-            let loaded = rustls_native_certs::load_native_certs();
-            let mut added = 0usize;
-            for certificate in &loaded.certs {
-                let pem = pem_certificate(certificate.as_ref())?;
-                if unsafe { ffi::tls_add_capem(tls.cast_const(), pem.as_ptr()) } == 0 {
-                    added += 1;
-                }
-            }
-            if added == 0 {
-                return Err(EngineError::TlsTrust(
-                    "no system root certificate could be loaded",
-                ));
-            }
-        }
+    }
+    if added == 0 {
+        return Err(EngineError::TlsTrust(
+            "no system root certificate could be loaded",
+        ));
     }
     Ok(())
 }
 
-fn transport_tls() -> Result<*mut ffi::Tls, EngineError> {
-    let tls = unsafe { ffi::uag_tls() };
-    if tls.is_null() {
-        return Err(EngineError::TlsTrust("the TLS transport is not available"));
-    }
-    Ok(tls)
+#[cfg(target_os = "ios")]
+fn load_system_roots(_tls: NonNull<ffi::Tls>) -> Result<(), EngineError> {
+    Err(EngineError::TlsTrust(
+        "this OS has no system root store to load",
+    ))
 }
 
 fn write_instance_file(instance: &Instance) -> io::Result<()> {
