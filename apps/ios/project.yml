@@ -90,6 +90,7 @@ targets:
       - path: Hail/Main/Contact/Model
       - path: Hail/Main/Recents/Model
       - path: Hail/Main/Directory/Model
+      - path: Hail/Settings/Logic
     dependencies:
       - package: HailKit
         product: HailModel

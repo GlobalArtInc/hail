@@ -8,6 +8,13 @@ enum Glyph {
     case arrowIn
     case arrowOut
     case close
+    case globe
+    case shield
+    case trash
+    case plus
+    case wifi
+    case cellular
+    case ethernet
 
     var pathData: String {
         switch self {
@@ -25,6 +32,20 @@ enum Glyph {
             "M7 17L17 7M9 7h8v8"
         case .close:
             "M6 6l12 12M18 6L6 18"
+        case .globe:
+            "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"
+        case .shield:
+            "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"
+        case .trash:
+            "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"
+        case .plus:
+            "M12 5v14M5 12h14"
+        case .wifi:
+            "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"
+        case .cellular:
+            "M4 20v-3M9 20v-7M14 20V9M19 20V4"
+        case .ethernet:
+            "M4 6h16v8H4zM8 14v4M12 14v4M16 14v4"
         }
     }
 }

@@ -3,7 +3,7 @@
     import HailModel
 
     actor ScenarioBackend: CoreBackend {
-        private var state: WireState
+        var state: WireState
         private var rev: UInt64 = 0
         private var live: AsyncStream<String>.Continuation?
         private var pending: Task<Void, Never>?
@@ -69,8 +69,8 @@
                             kind: .personalOnly, revoked: false, server: nil, reachable: true)))
             case .sessionSignOut:
                 try signOut()
-            case .callSetDnd(let enabled):
-                try publish(.doNotDisturb(enabled))
+            case .callSetDnd, .manualCreate, .manualUpdate, .manualDelete, .sessionAckRevoked:
+                return try settingsExecute(request)
             case .historyPage, .historyDelete, .historyClear, .historyMarkSeen, .directorySearch:
                 return try lookup.handle(request)
             default:
@@ -93,7 +93,7 @@
             }
         }
 
-        private func publish(_ slice: WireSlice) throws(CoreFailure) {
+        func publish(_ slice: WireSlice) throws(CoreFailure) {
             slice.apply(to: &state)
             rev += 1
             try send(.slice(rev: rev, slice: slice))

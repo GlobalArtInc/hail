@@ -62,7 +62,9 @@ struct MainTabView: View {
             .navigationDestination(isPresented: $showsSettings) {
                 SettingsView(state: state, signOut: signOut)
             }
+            .revokedSheet(state: state)
         }
+        .environment(\.sessionRevoked, state.session.revoked)
     }
 
     private var context: MainContext {

@@ -24,6 +24,11 @@
         case recentsPaged = "recents-paged"
         case recentsEmpty = "recents-empty"
         case directory
+        case settingsStandalone = "settings-standalone"
+        case accountsDomains = "accounts-domains"
+        case accountsDeny = "accounts-deny"
+        case accountsViewOnly = "accounts-view-only"
+        case revoked
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
 
@@ -116,6 +121,8 @@
                 }
             case .keypad:
                 state = KeypadMocks.initialState()
+            case .settingsStandalone, .accountsDomains, .accountsDeny, .accountsViewOnly, .revoked:
+                state = SettingsMocks.state(for: self)
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []
