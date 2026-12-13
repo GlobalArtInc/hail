@@ -257,6 +257,16 @@ mod tests {
         Box::leak(Box::new(Pump::start(wait).unwrap()))
     }
 
+    fn drained(pump: &Pump) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (done, finished) = mpsc::sync_channel::<()>(0);
+        pump.send_until(Item::Detach(done, 0), deadline).unwrap();
+        assert!(matches!(
+            finished.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+    }
+
     #[test]
     fn records_reach_the_writer_redacted_and_in_order_before_detach_returns() {
         let pump = leaked(CONTROL_WAIT);
@@ -309,13 +319,24 @@ mod tests {
         let attached = pump
             .attach(Arc::clone(&stuck) as Arc<dyn LogWriter>)
             .unwrap();
-        for _ in 0..=QUEUE + 1 {
-            pump.note("into the stuck writer");
+        pump.note("into the stuck writer");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stuck.calls.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the stuck writer was never called"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(stuck.calls.load(Ordering::SeqCst), 1);
+        for _ in 0..=QUEUE {
+            pump.note("behind the stuck writer");
         }
         let started = Instant::now();
         drop(attached);
         assert!(started.elapsed() < Duration::from_secs(2));
         drop(release);
+        drained(pump);
         let writer = Arc::new(Collect::default());
         let next = pump
             .attach(Arc::clone(&writer) as Arc<dyn LogWriter>)
