@@ -102,7 +102,7 @@ fn record(choice: SecretStoreChoice, backend: Backend) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn system_store() -> Probed {
     crate::secrets::keychain::data_protection()
 }
@@ -112,7 +112,7 @@ fn system_store() -> Probed {
     crate::secrets::freedesktop::session()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
 fn system_store() -> Probed {
     Probed {
         store: memory(),

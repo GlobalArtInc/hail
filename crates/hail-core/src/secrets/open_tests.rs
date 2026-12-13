@@ -270,6 +270,20 @@ fn opening_records_a_system_store_and_a_failed_probe() {
     );
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[test]
+fn apple_platforms_use_the_data_protection_keychain_and_only_macos_has_a_login_keychain() {
+    assert_eq!(system_store().backend, Backend::DataProtectionKeychain);
+    let login = if cfg!(target_os = "macos") {
+        Backend::LoginKeychain
+    } else {
+        Backend::Ephemeral {
+            reason: StoreUnavailable::UnsupportedPlatform,
+        }
+    };
+    assert_eq!(open_secret_store(SecretStoreChoice::LoginKeychain).1, login);
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn only_macos_has_a_login_keychain() {

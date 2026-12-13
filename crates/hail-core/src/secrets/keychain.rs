@@ -26,11 +26,13 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::SERVICE;
 use super::account::Account;
+#[cfg(target_os = "macos")]
 use super::entitlement::own_access_group;
 use super::open::{Backend, Probed};
 use super::text::into_secret;
 use crate::auth::{SecretKey, SecretStore, SecretStoreError, StoreUnavailable};
 
+#[cfg(target_os = "macos")]
 const LOGIN_KEYCHAIN_SERVICE: &str = "dev.globalart.hail.dev";
 const ERR_SUCCESS: OSStatus = 0;
 const ERR_USER_CANCELED: OSStatus = -128;
@@ -53,8 +55,9 @@ unsafe extern "C" {
 
 pub(crate) enum Location {
     DataProtection,
+    #[cfg(target_os = "macos")]
     Login,
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     File(security_framework::os::macos::keychain::SecKeychain),
 }
 
@@ -80,18 +83,26 @@ pub(crate) fn data_protection() -> Probed {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn login() -> Arc<dyn SecretStore> {
     Arc::new(login_store())
 }
 
+#[cfg(target_os = "macos")]
 fn data_protection_store() -> KeychainStore {
     data_protection_store_in(own_access_group)
+}
+
+#[cfg(target_os = "ios")]
+fn data_protection_store() -> KeychainStore {
+    data_protection_store_in(|| None)
 }
 
 fn data_protection_store_in(group: impl FnOnce() -> Option<String>) -> KeychainStore {
     KeychainStore::new(SERVICE, Location::DataProtection).in_group(group())
 }
 
+#[cfg(target_os = "macos")]
 fn login_store() -> KeychainStore {
     KeychainStore::new(LOGIN_KEYCHAIN_SERVICE, Location::Login)
 }
@@ -156,12 +167,12 @@ impl KeychainStore {
         ))
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(all(test, target_os = "macos")))]
     fn file_location(&self, _: Use) -> Option<(CFString, CFType)> {
         None
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     fn file_location(&self, usage: Use) -> Option<(CFString, CFType)> {
         use core_foundation::array::CFArray;
         use security_framework_sys::item::{kSecMatchSearchList, kSecUseKeychain};
@@ -316,10 +327,14 @@ impl Drop for WipedData {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "keychain_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "keychain_group_tests.rs"]
 mod group_tests;
+
+#[cfg(all(test, target_os = "ios"))]
+#[path = "keychain_ios_tests.rs"]
+mod ios_tests;

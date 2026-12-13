@@ -121,6 +121,36 @@ Debug and Release rules:
   and the build phase removes `lab-ca.pem` from a Release app.
 - The mock backend and its scenarios exist only in Debug.
 
+Secrets (refresh token, device id, SIP passwords) live in the data protection keychain under the service
+`dev.globalart.hail`, in the app's default access group (its `application-identifier`), never synchronised,
+with `AfterFirstUnlockThisDeviceOnly`. The keychain needs the `application-identifier` entitlement. A Debug
+simulator build signed the default way (Xcode Run, `xcodebuild test`, or `xcodebuild build` without
+`CODE_SIGNING_ALLOWED=NO`) is signed to run locally and carries it, so a sign-in survives a restart and the
+core reports `secretStore.backend` `data_protection_keychain`. A `CODE_SIGNING_ALLOWED=NO` build, as in CI,
+has no entitlements: the core keeps secrets in memory (`ephemeral`, reason `missing_entitlement`), the app
+shows the banner, and every start needs a new sign-in. No keychain query names an access group, so the app
+must not gain `keychain-access-groups` or an app group (an extension, a widget) until every query names its
+group, as on macOS.
+
+The iOS keychain store has an ignored core test that runs against the simulator keychain. The simulator
+takes entitlements from the binary's `__TEXT,__entitlements` section and refuses to launch an ad-hoc
+signature that carries them, so the test binary is linked with a section that holds an
+`application-identifier`. Without it the test fails with `MissingEntitlement`.
+
+```sh
+ENTITLEMENTS="$(mktemp -d)/core-tests.entitlements"
+plutil -create xml1 "$ENTITLEMENTS"
+plutil -insert application-identifier -string HAILTEST01.dev.globalart.hail.coretests "$ENTITLEMENTS"
+UDID=$(xcrun simctl create hail-core-keychain com.apple.CoreSimulator.SimDeviceType.iPhone-16e \
+  com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+xcrun simctl boot "$UDID"
+CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $UDID" \
+  CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="-C link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$ENTITLEMENTS" \
+  SIMCTL_CHILD_HAIL_TEST_KEYCHAIN=1 \
+  cargo test -p hail-core --lib --target aarch64-apple-ios-sim -- --ignored the_ios_store_keeps_the_contract
+xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
+```
+
 The evening scenario: sign in with the form to a dev-mode server on loopback and see the lab account
 register on the lab Asterisk.
 

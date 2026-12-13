@@ -127,6 +127,10 @@ fn the_system_store_is_the_data_protection_keychain_under_the_release_service() 
     let data = WipedData::copy_from(b"value").unwrap();
     let this_device_only =
         Some(constant(unsafe { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }).into_CFType());
+    assert_eq!(
+        constant(unsafe { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }).to_string(),
+        "cku"
+    );
 
     let added = store.add_attributes(&token, &data);
     assert_item(&added, "dev.globalart.hail", true, token.as_str());
