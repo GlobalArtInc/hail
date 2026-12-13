@@ -27,9 +27,10 @@ links it excludes x86_64 for the simulator.
 
 ## SCDynamicStore on iOS
 
-The script fails when a linked iOS probe imports `SCDynamicStore*`. SRV lookup in `hail-core` still pulls it
-in through `hickory-resolver` until SRV on iOS moves to dnssd. Until then `HAIL_IOS_ALLOW_SCDYNAMICSTORE=1`
-turns the failure into a warning. The script warns again when the variable is set but no longer needed.
+`SCDynamicStore*` has no public header on iOS. The script runs `nm -u` on the static library of each iOS slice
+and on the linked iOS probes, and fails when any undefined symbol contains `SCDynamicStore`; there is no
+override. On iOS `hail-core` looks up SRV records through dnssd (`DNSServiceQueryRecord`) and does not build
+`hickory-resolver`, which reads the resolver configuration through `SCDynamicStore` on Apple platforms.
 
 ## API notes
 

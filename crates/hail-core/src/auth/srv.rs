@@ -1,8 +1,11 @@
+use std::cmp::Ordering;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+#[cfg(not(target_os = "ios"))]
 use hickory_resolver::TokioResolver;
+#[cfg(not(target_os = "ios"))]
 use hickory_resolver::proto::rr::RData;
 use thiserror::Error;
 
@@ -30,6 +33,19 @@ pub trait SrvLookup: Send + Sync {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemSrv;
 
+pub(crate) fn by_preference(a: &SrvTarget, b: &SrvTarget) -> Ordering {
+    a.priority
+        .cmp(&b.priority)
+        .then(b.weight.cmp(&a.weight))
+        .then(a.target.cmp(&b.target))
+}
+
+#[cfg(target_os = "ios")]
+async fn system_lookup(name: &str) -> Result<Vec<SrvTarget>, SrvError> {
+    crate::auth::dnssd::lookup_srv(name, LOOKUP_TIMEOUT).await
+}
+
+#[cfg(not(target_os = "ios"))]
 async fn system_lookup(name: &str) -> Result<Vec<SrvTarget>, SrvError> {
     let resolver = TokioResolver::builder_tokio()
         .and_then(|builder| builder.build())

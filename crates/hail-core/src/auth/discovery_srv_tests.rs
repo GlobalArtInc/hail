@@ -24,7 +24,11 @@ struct Certificate {
 
 impl Certificate {
     fn localhost() -> Certificate {
-        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        Certificate::for_name("localhost")
+    }
+
+    fn for_name(name: &str) -> Certificate {
+        let certified = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
         Certificate {
             der: certified.cert.der().clone(),
             key: certified.signing_key.serialize_der(),
@@ -176,6 +180,27 @@ async fn srv_targets_are_tried_by_priority_then_weight_over_trusted_tls() {
         format!("https://localhost:{}", heavy.port)
     );
     assert_eq!((low_priority.hits(), light.hits(), heavy.hits()), (0, 0, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_trusted_extra_root_still_needs_the_right_host_name() {
+    let certificate = Certificate::for_name("other.example");
+    let server = DocumentServer::start(&certificate, true).await;
+    let outcome = resolve(
+        &trusting(&certificate),
+        &FixedSrv(vec![server.target(10, 0)]),
+        &email(),
+        DEADLINE,
+    )
+    .await;
+    assert_eq!(
+        outcome.err(),
+        Some(AuthError::Transport {
+            endpoint: "discovery",
+            kind: TransportKind::Tls
+        })
+    );
+    assert_eq!(server.hits(), 0);
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use url::{Host, Url};
 use crate::auth::address::ServerAddress;
 use crate::auth::error::{AuthError, TransportKind};
 use crate::auth::http::Http;
-use crate::auth::srv::{SrvLookup, SrvTarget};
+use crate::auth::srv::{SrvLookup, SrvTarget, by_preference};
 
 pub const WELL_KNOWN_PATH: &str = "/.well-known/hail";
 const ENDPOINT: &str = "discovery";
@@ -180,12 +180,7 @@ async fn from_srv(
         .lookup(&format!("_hail._tcp.{domain}."))
         .await
         .map_err(|error| AuthError::Dns(error.to_string()))?;
-    targets.sort_by(|a, b| {
-        a.priority
-            .cmp(&b.priority)
-            .then(b.weight.cmp(&a.weight))
-            .then(a.target.cmp(&b.target))
-    });
+    targets.sort_by(by_preference);
     let mut last = first;
     for target in targets.iter().take(MAX_SRV_TARGETS) {
         let attempt = match srv_origin(target) {

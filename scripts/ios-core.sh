@@ -8,7 +8,8 @@ module="hail_ffiFFI"
 output="$package/Frameworks/$name.xcframework"
 bindings="$package/Sources/HailCoreFFI/hail_ffi.swift"
 host_target="aarch64-apple-darwin"
-targets=(aarch64-apple-ios aarch64-apple-ios-sim "$host_target")
+ios_targets=(aarch64-apple-ios aarch64-apple-ios-sim)
+targets=("${ios_targets[@]}" "$host_target")
 common_symbols=(
   _baresip_init
   _SSL_CTX_new
@@ -25,7 +26,6 @@ expected_slices="ios-arm64 arm64 ios device
 ios-arm64-simulator arm64 ios simulator
 macos-arm64 arm64 macos device"
 private_symbol="SCDynamicStore"
-private_exception="HAIL_IOS_ALLOW_SCDYNAMICSTORE"
 stage=""
 
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
@@ -95,34 +95,23 @@ require_tools() {
   done
 }
 
-require_known_exception() {
-  case "${!private_exception:-}" in
-    "" | 1) ;;
-    *) die "$private_exception must be 1 or unset" ;;
-  esac
-}
-
-warn() {
-  echo "ios-core: WARNING: $*" >&2
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    echo "::warning title=ios-core::$*"
-  fi
-}
-
 check_private_imports() {
-  local probe imports private=""
-  for probe in "$@"; do
-    imports="$(xcrun nm -u "$probe")" || die "nm could not list the imports of $probe"
+  local file imports private=""
+  for file in "$@"; do
+    imports="$(xcrun nm --no-llvm-bc -u "$file")" || die "nm could not list the undefined symbols of $file"
     if grep -F "$private_symbol" <<<"$imports" >&2; then
-      private="$private $(basename "$probe")"
+      private="$private $file"
     fi
   done
-  if [ -z "$private" ]; then
-    [ -z "${!private_exception:-}" ] || warn "$private_exception is set, but no probe imports $private_symbol; remove the exception"
-    return
-  fi
-  [ "${!private_exception:-}" = 1 ] || die "the private API $private_symbol is imported by:$private (set $private_exception=1 only until SRV lookup on iOS no longer uses it)"
-  warn "the private API $private_symbol is imported by:$private; accepted only because $private_exception=1"
+  [ -z "$private" ] || die "the private API $private_symbol is imported by:$private"
+}
+
+is_ios_target() {
+  local target
+  for target in "${ios_targets[@]}"; do
+    [ "$target" = "$1" ] && return 0
+  done
+  return 1
 }
 
 require_ignored_outputs() {
@@ -205,7 +194,6 @@ verify_xcframework() {
 
 main() {
   local target build lib probe args=() probes=()
-  require_known_exception
   require_tools
   require_ignored_outputs
   xcrun xcodebuild -version >&2
@@ -219,6 +207,9 @@ main() {
     mkdir -p "$stage/$target"
     cp "$lib" "$stage/$target/libhail_ffi.a"
     verify_slice "$stage/$target/libhail_ffi.a" "$target"
+    if is_ios_target "$target"; then
+      check_private_imports "$stage/$target/libhail_ffi.a"
+    fi
   done
   generate_bindings "$build/$host_target/release/libhail_ffi.dylib"
   for target in "${targets[@]}"; do
@@ -226,10 +217,11 @@ main() {
   done
   xcrun xcodebuild -create-xcframework "${args[@]}" -output "$stage/$name.xcframework" >&2
   verify_xcframework "$stage/$name.xcframework"
-  for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  for target in "${ios_targets[@]}"; do
     probe_link "$stage/$target/libhail_ffi.a" "$target"
     probes+=("$stage/probe-$target")
   done
+  check_private_imports "${probes[@]}"
   mkdir -p "$(dirname "$output")" "$(dirname "$bindings")"
   rm -rf "$output"
   mv "$stage/$name.xcframework" "$output"
@@ -244,7 +236,6 @@ main() {
   done
   echo "$output"
   echo "$bindings"
-  check_private_imports "${probes[@]}"
 }
 
 main "$@"

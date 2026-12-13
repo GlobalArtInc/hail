@@ -36,7 +36,7 @@ export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer
    then install the pinned XcodeGen (SHA-256 verified, idempotent) and generate the project:
 
    ```sh
-   HAIL_IOS_ALLOW_SCDYNAMICSTORE=1 scripts/ios-core.sh
+   scripts/ios-core.sh
    scripts/ios-tools.sh
    (cd apps/ios && ../../.tools/bin/xcodegen generate)
    ```
@@ -61,8 +61,7 @@ export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer
 
 4. Check style: `swift format lint --strict --recursive apps/ios/Hail apps/ios/UITests apps/ios/PlatformTests`.
 
-`HAIL_IOS_ALLOW_SCDYNAMICSTORE=1` is needed until SRV lookup on iOS stops importing `SCDynamicStore`
-(see `Packages/HailCore/README.md`).
+`scripts/ios-core.sh` fails when an iOS slice imports `SCDynamicStore*` (see `Packages/HailCore/README.md`).
 
 Debug builds sign automatically with team `3SH4SZ8M32`, so the app can be run on a device from Xcode.
 Release signing is manual and supplied by the release workflow.
@@ -151,6 +150,29 @@ CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $UDID" \
 xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
 ```
 
+HTTPS trust and SRV on iOS: the core checks HTTPS certificates with the platform verifier
+(`rustls-platform-verifier`, `SecTrust`), so the system's trust settings apply, including roots a profile or
+MDM installed and trusted. SRV records for e-mail discovery come from `DNSServiceQueryRecord`
+(dnssd), the system resolver with its VPN and split DNS settings. The simulator uses the Mac's resolver, so
+DNS behaviour has to be checked on a phone. The network tests are ignored by default: on the simulator,
+`example.com` must pass the TLS check and end as not found, `expired.badssl.com` must fail with a TLS error,
+and `_imaps._tcp.gmail.com` must resolve through dnssd. They need internet access:
+
+```sh
+UDID=$(xcrun simctl create hail-core-network com.apple.CoreSimulator.SimDeviceType.iPhone-16e \
+  com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+xcrun simctl boot "$UDID"
+CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $UDID" \
+  cargo test -p hail-core --lib --target aarch64-apple-ios-sim -- --ignored \
+  a_public_certificate_passes_the_platform_verifier \
+  an_expired_certificate_is_refused_by_the_platform_verifier \
+  a_public_srv_record_resolves_through_dnssd
+xcrun simctl shutdown "$UDID" && xcrun simctl delete "$UDID"
+```
+
+The dnssd test also runs on the Mac:
+`cargo test -p hail-core --lib -- --ignored a_public_srv_record_resolves_through_dnssd`.
+
 Sign-in through the browser: `Platform/BrowserAuth.swift` is the core's `BrowserLauncher`. A browser method
 (and, as on the desktop, a password method) opens the server's sign-in page in an `ASWebAuthenticationSession`
 sheet with the callback scheme `dev.globalart.hail` and an ephemeral browser session; the page's redirect to
@@ -170,7 +192,7 @@ run tests" before the app launches; run the same command again.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer CARGO_INCREMENTAL=0
-HAIL_IOS_ALLOW_SCDYNAMICSTORE=1 scripts/ios-core.sh
+scripts/ios-core.sh
 scripts/ios-tools.sh
 (cd apps/ios && ../../.tools/bin/xcodegen generate)
 scripts/ios-dev-lab.sh up          # last line: the server URL, http://127.0.0.1:<port>

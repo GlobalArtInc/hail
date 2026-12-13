@@ -125,8 +125,6 @@ jobs:
           key: ios-core
           cache-on-failure: true
       - name: Build the core, the xcframework and the bindings
-        env:
-          HAIL_IOS_ALLOW_SCDYNAMICSTORE: "1"
         run: |
           set -euo pipefail
           scripts/ios-core.sh | tee "$RUNNER_TEMP/ios-core.out"
