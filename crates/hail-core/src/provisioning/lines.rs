@@ -155,7 +155,8 @@ impl Actor {
     }
 
     async fn fetch_credentials(&mut self, key: &str, line: &Line) -> Obtained {
-        let Some(fetched) = self.preempt(self.api.credentials(key)).await else {
+        let mode = line.account.credential_mode;
+        let Some(fetched) = self.preempt(self.api.credentials(key, mode)).await else {
             return Obtained::Ended;
         };
         match fetched {

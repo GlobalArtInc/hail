@@ -86,6 +86,10 @@ impl Retry {
         self.check = Some(now + delay);
     }
 
+    pub(crate) fn cancel_check(&mut self) {
+        self.check = None;
+    }
+
     pub(crate) fn take_check(&mut self, now: Instant) -> bool {
         match self.check {
             Some(check) if check <= now => {

@@ -99,9 +99,10 @@ fn authenticated(reply: &Reply) -> bool {
         || matches!(reply_failure(reply), ApiFailure::Refused { .. })
 }
 
-fn delivered(account_id: &str, response: &CredentialsResponse) -> bool {
+fn delivered(account_id: &str, mode: CredentialMode, response: &CredentialsResponse) -> bool {
     response.account_id == account_id
-        && response.mode == CredentialMode::Static
+        && matches!(response.mode, CredentialMode::Static | CredentialMode::Edge)
+        && response.mode == mode
         && !response.auth_user.is_empty()
         && !response.password.expose().is_empty()
 }
@@ -147,6 +148,7 @@ impl Api {
     pub(crate) async fn credentials(
         &self,
         account_id: &str,
+        mode: CredentialMode,
     ) -> Result<CredentialsResponse, ApiFailure> {
         let mut url = self.accounts_url.clone();
         url.path_segments_mut()
@@ -172,7 +174,7 @@ impl Api {
         }
         let response: CredentialsResponse =
             serde_json::from_slice(&reply.body).map_err(|_| ApiFailure::Invalid)?;
-        if delivered(account_id, &response) {
+        if delivered(account_id, mode, &response) {
             Ok(response)
         } else {
             Err(ApiFailure::Invalid)
@@ -280,6 +282,45 @@ mod tests {
         }
         for (status, code) in [(403, "forbidden"), (404, ""), (429, ""), (502, "")] {
             assert!(!authenticated(&reply(status, code)), "{status}");
+        }
+    }
+
+    fn response(fields: serde_json::Value) -> Result<CredentialsResponse, serde_json::Error> {
+        let mut body = json!({
+            "account_id": "line-1", "mode": "edge", "auth_user": "line-7f3a",
+            "password": "edge-pass-8812", "realm": "edge.example"
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        serde_json::from_value(body)
+    }
+
+    #[test]
+    fn static_and_edge_credentials_are_delivered_only_for_an_account_of_their_mode() {
+        let edge = response(json!({})).unwrap();
+        assert!(delivered("line-1", CredentialMode::Edge, &edge));
+        assert!(!format!("{edge:?}").contains("edge-pass-8812"));
+        let fixed = response(json!({ "mode": "static" })).unwrap();
+        assert!(delivered("line-1", CredentialMode::Static, &fixed));
+        assert!(!delivered("line-1", CredentialMode::Static, &edge));
+        assert!(!delivered("line-1", CredentialMode::Edge, &fixed));
+        assert!(!delivered("line-2", CredentialMode::Edge, &edge));
+        for blank in [json!({ "password": "" }), json!({ "auth_user": "" })] {
+            let blank = response(blank).unwrap();
+            assert!(!delivered("line-1", CredentialMode::Edge, &blank));
+        }
+        let ephemeral = response(json!({
+            "mode": "ephemeral", "expires_at": "2030-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert!(!delivered("line-1", CredentialMode::Ephemeral, &ephemeral));
+        for malformed in [
+            json!({ "mode": "relay" }),
+            json!({ "expires_at": "2030-01-01T00:00:00Z" }),
+            json!({ "password": null }),
+        ] {
+            assert!(response(malformed).is_err());
         }
     }
 

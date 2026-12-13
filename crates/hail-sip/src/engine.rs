@@ -143,6 +143,11 @@ pub(crate) enum Command {
         paused: bool,
         reply: Responder<()>,
     },
+    SetRegistration {
+        account: AccountId,
+        on: bool,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -173,7 +178,8 @@ impl Command {
             | Command::SetMute { reply, .. }
             | Command::AudioSession { reply, .. }
             | Command::NetworkChanged { reply }
-            | Command::PauseRegistrations { reply, .. } => {
+            | Command::PauseRegistrations { reply, .. }
+            | Command::SetRegistration { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -565,6 +571,10 @@ impl SipEngine {
             paused: false,
             reply,
         })
+    }
+
+    pub fn set_registration(&self, account: AccountId, on: bool) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::SetRegistration { account, on, reply })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

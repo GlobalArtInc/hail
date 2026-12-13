@@ -92,6 +92,10 @@ pub trait SipPort: Send + Sync + 'static {
         Box::pin(async { Err(EngineError::Unsupported("resuming registrations")) })
     }
 
+    fn set_registration(&self, _: EngineAccount, _: bool) -> PortFuture<'_, ()> {
+        Box::pin(async { Err(EngineError::Unsupported("switching one registration")) })
+    }
+
     fn shutdown(&self) -> StopFuture;
 }
 
@@ -147,6 +151,10 @@ impl SipPort for NoEngine {
     }
 
     fn resume_registrations(&self) -> PortFuture<'_, ()> {
+        Box::pin(async { Err(EngineError::Stopped) })
+    }
+
+    fn set_registration(&self, _: EngineAccount, _: bool) -> PortFuture<'_, ()> {
         Box::pin(async { Err(EngineError::Stopped) })
     }
 

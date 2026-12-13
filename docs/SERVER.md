@@ -483,7 +483,8 @@ unscoped query compiles) until stage 4 adds real tenants.
   WebSocket `profile_changed` or `resync`, and every 5 minutes (a conditional request, so an unchanged
   profile costs a 304).
 - Profile content: schema version, organisation name and branding, merged policy, accounts (SIP server
-  settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts, never the secret),
+  settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts in the C-8 grammar,
+  never the secret),
   directory and voicemail settings, update channel and allowed version range; stage 2 adds `push`
   (enabled, relay `server_id`). Required fields, defaults and per-account tolerant parsing: §12 C-10.
 - `user` (optional) holds `display_name` (an empty string when the administrator set none) and `email` of
@@ -1161,6 +1162,9 @@ mode (PBX password, per-device edge password, HMAC-derived password). `expires_a
 `ephemeral` and absent otherwise. In the profile, the account's `edge: bool` becomes an optional object
 `edge {uri}`; `credential_mode = edge` exactly when `edge` is present, and such accounts always list
 `edge` in `requires`, so a stage 1 client shows them as "needs update".
+`edge.uri` is `sips:host[:port]`, `sips:host[:port];transport=tls` or `sip:host[:port];transport=tls`,
+where `host` is a DNS name, an IPv4 address or a bracketed IPv6 address, with no user part and no other
+parameter (no `;lr`); a client refuses any other form.
 
 Delivery (`POST /api/v1/me/accounts/{id}/credentials`, stage 1 `static` only):
 

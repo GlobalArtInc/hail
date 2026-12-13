@@ -67,7 +67,7 @@ impl EngineCtx {
         }
     }
 
-    fn register_again(&self, account: AccountId, now: Instant) {
+    pub(super) fn register_again(&self, account: AccountId, now: Instant) {
         let Some(ua) = self
             .state
             .borrow()

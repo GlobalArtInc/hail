@@ -24,6 +24,7 @@ use crate::auth::srv::{SrvLookup, SystemSrv};
 
 const MIN_BROWSER_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_BROWSER_TIMEOUT: Duration = Duration::from_secs(3600);
+const CORE_CAPABILITIES: [Capability; 1] = [Capability::Edge];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
@@ -98,7 +99,12 @@ impl fmt::Debug for AuthClient {
 }
 
 impl AuthClient {
-    pub fn new(config: AuthConfig, deps: AuthDeps) -> Result<AuthClient, AuthError> {
+    pub fn new(mut config: AuthConfig, deps: AuthDeps) -> Result<AuthClient, AuthError> {
+        for capability in CORE_CAPABILITIES {
+            if !config.client_info.caps.contains(&capability) {
+                config.client_info.caps.push(capability);
+            }
+        }
         if !config.client_id.is_known() {
             return Err(AuthError::InvalidConfig("client_id is not a Hail client"));
         }
@@ -231,5 +237,49 @@ impl AuthClient {
             .to_form()
             .map(zeroize::Zeroizing::new)
             .map_err(|_| AuthError::Unencodable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hail_proto::device::Platform;
+
+    use super::*;
+    use crate::auth::MemorySecretStore;
+
+    fn client(caps: Vec<Capability>) -> AuthClient {
+        let config = AuthConfig {
+            client_id: ClientId::Desktop,
+            client_info: ClientInfo {
+                app: "hail-desktop".to_owned(),
+                version: "1.0.0".to_owned(),
+                core: "1.0.0".to_owned(),
+                platform: Platform::Macos,
+                caps,
+            },
+            transport: Transport::Tls,
+            callback_pages: CallbackPages {
+                success: "signed in".to_owned(),
+                failure: "not signed in".to_owned(),
+            },
+            browser_timeout: MIN_BROWSER_TIMEOUT,
+            redirect: RedirectMode::Loopback,
+        };
+        let deps = AuthDeps::system(Arc::new(MemorySecretStore::new()));
+        AuthClient::new(config, deps).unwrap()
+    }
+
+    #[test]
+    fn every_host_advertises_the_edge_once_in_the_header_and_the_plan() {
+        for caps in [Vec::new(), vec![Capability::Edge]] {
+            let client = client(caps);
+            assert_eq!(client.capabilities(), [Capability::Edge]);
+            let header = client.inner.config.client_info.to_header().unwrap();
+            assert!(header.contains("caps=(edge)"), "{header}");
+        }
+        assert_eq!(
+            client(vec![Capability::Ice]).capabilities(),
+            [Capability::Ice, Capability::Edge]
+        );
     }
 }

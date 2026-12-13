@@ -37,6 +37,7 @@ pub struct FakePort {
     pub held_pause: watch::Sender<bool>,
     pub held_release: watch::Sender<bool>,
     pub lifecycle: Mutex<Vec<&'static str>>,
+    pub switches: Mutex<Vec<(EngineAccount, bool)>>,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -216,6 +217,22 @@ impl SipPort for FakePort {
         Box::pin(async { Ok(()) })
     }
 
+    fn set_registration(&self, account: EngineAccount, on: bool) -> PortFuture<'_, ()> {
+        self.switches.lock().unwrap().push((account, on));
+        let states: &[LineRegistration] = if on {
+            &[LineRegistration::Registering, LineRegistration::Registered]
+        } else {
+            &[LineRegistration::Unregistered]
+        };
+        for state in states {
+            self.signal(EngineSignal::Registration {
+                account,
+                state: *state,
+            });
+        }
+        Box::pin(async { Ok(()) })
+    }
+
     fn shutdown(&self) -> StopFuture {
         self.stopped.store(true, Ordering::SeqCst);
         self.hold.send_replace(false);
@@ -261,6 +278,7 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         held_pause: watch::Sender::new(false),
         held_release: watch::Sender::new(false),
         lifecycle: Mutex::new(Vec::new()),
+        switches: Mutex::new(Vec::new()),
         next_call: AtomicU64::new(100),
         signals,
     });

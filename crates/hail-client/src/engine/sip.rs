@@ -189,6 +189,13 @@ impl SipPort for SipEnginePort {
         Box::pin(async move { self.engine.resume_registrations()?.await })
     }
 
+    fn set_registration(&self, account: EngineAccount, on: bool) -> PortFuture<'_, ()> {
+        Box::pin(async move {
+            let id = self.ids.engine(account)?;
+            self.engine.set_registration(id, on)?.await
+        })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(self.engine.shutdown())
     }

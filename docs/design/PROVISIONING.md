@@ -47,6 +47,12 @@ The core does not link the SIP engine; the app hands it an `AccountEngine`:
   without digests (the secret store refused the password, or the process stopped in between) never
   counts as current or as belonging to any registrar, so its password is asked for again, after a
   restart too.
+- Credentials count as delivered only for the account asked for, with a user name, a password and
+  the account's own `credential_mode`, `static` or `edge`; any other answer is an invalid body. An
+  `edge` account registers its line at the edge from `edge {uri}` (a `sips:` URI, or `sip:` with
+  `;transport=tls`, with a host), not at the PBX: AOR `sip:<auth_user>@<edge host>` over TLS, every
+  request routed through the edge, a 600 s registration interval, and SRTP, codecs, DTMF and STUN of
+  its SIP server.
 - Only `404` with code `account_not_found` and `409` with code `credential_mode_unsupported`,
   `no_credentials` or `account_unusable` are a refusal: the line and its stored password are removed.
   Any other answer (another `4xx` such as one from a proxy, `429`, `5xx`, a network failure, an invalid

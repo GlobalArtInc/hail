@@ -36,6 +36,7 @@ pub struct Fake {
     pub issuer: String,
     pub profile: Mutex<Value>,
     pub passwords: Mutex<BTreeMap<String, String>>,
+    pub modes: Mutex<BTreeMap<String, &'static str>>,
     pub revoked: AtomicBool,
     pub failing: AtomicBool,
     pub down: watch::Sender<bool>,
@@ -226,9 +227,10 @@ async fn credentials(
     let Some(password) = lock(&fake.passwords).get(&id).cloned() else {
         return problem(StatusCode::NOT_FOUND, "account_not_found");
     };
+    let mode = lock(&fake.modes).get(&id).copied().unwrap_or("static");
     axum::Json(json!({
         "account_id": id,
-        "mode": "static",
+        "mode": mode,
         "auth_user": format!("auth-{id}"),
         "password": password
     }))
@@ -325,6 +327,7 @@ impl FakeServer {
                     .map(|(id, password)| ((*id).to_owned(), (*password).to_owned()))
                     .collect(),
             ),
+            modes: Mutex::new(BTreeMap::new()),
             revoked: AtomicBool::new(false),
             failing: AtomicBool::new(false),
             down: watch::Sender::new(false),

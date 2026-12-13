@@ -656,6 +656,9 @@ impl EngineCtx {
             Command::PauseRegistrations { paused, reply } => {
                 answer(reply, self.pause_registrations(paused));
             }
+            Command::SetRegistration { account, on, reply } => {
+                answer(reply, self.set_registration(account, on));
+            }
             #[cfg(test)]
             Command::Test(job) => job(),
         }
@@ -682,7 +685,7 @@ impl EngineCtx {
             );
             account
         };
-        if let Err(error) = check(self.start_registration(account, ua), Operation::Register) {
+        if let Err(error) = check(self.begin_registration(account, ua), Operation::Register) {
             self.remove_account(account, TerminationReason::AccountRemoved);
             return Err(error);
         }
@@ -744,6 +747,7 @@ impl EngineCtx {
         let Some(entry) = entry else {
             return;
         };
+        self.forget_registration(account);
         destroy_user_agent(entry.ua);
         self.emit(EngineEvent::Registration {
             account,
