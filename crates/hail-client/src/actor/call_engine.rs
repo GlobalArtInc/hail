@@ -172,6 +172,7 @@ impl Actor {
             }
         }
         self.sync_calls();
+        self.settle_lifecycle();
         self.dispatch(ops, waiter);
     }
 

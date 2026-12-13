@@ -187,6 +187,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `dialer_take_prefill` | — | prefill or null | M | D6, unchanged |
 | `incoming_subscribe` | channel | null | I | `incoming` messages only |
 | `window_hide_incoming` | — | null | M, I | existing |
+| `app_lifecycle` | `{ phase: "foreground"\|"background" }` | null | — | iPhone app only (I9); see below |
 
 Implementation notes (C14):
 
@@ -611,13 +612,35 @@ Implementation notes (I4c):
   `LocalReject` in both cases; the history entry keeps the status the engine sent, so it reads `486` instead
   of `603`.
 
+Implementation notes (I9, `app_lifecycle`):
+
+- Without push, calls arrive while Hail is open; a call in progress continues in the background and on the lock
+  screen. The iPhone app sends `background` when its scene goes to the background and `foreground` when it
+  becomes active again; `inactive` sends nothing. The core starts in `foreground`, and a phase equal to the
+  current one does nothing, so the app sends its last phase again whenever the core reaches `running`.
+- `background` with no call releases every line: the engine sends REGISTER with `expires=0`, keeps the
+  accounts and secrets, and sends no REGISTER until `foreground`: no retry, no check, no new or updated account,
+  and a network change still rebuilds the transports but registers nothing. The answer comes when no line is
+  registered or registering any more, when the phase changes again, or after 5 s, so the app holds a background
+  task around it. With a call in progress (any call not ended) the release waits until the last call has ended;
+  `foreground` before that cancels it. That deferred release has no answer, so when the app sees the last call
+  end while its phase is `background` and a line still shows `registered`, it holds a background task until no
+  line shows `registered`, or for 5 s.
+- `call_dial` needs a line that is registered or registering, so while the lines are released it answers
+  `unavailable`: an outgoing call can start only after `foreground`, and one started from outside the app
+  (Recents, Siri, CarPlay) while it is in the background is refused the same way.
+- `foreground` after a release takes the network-change path: the HTTP pool is reset, provisioning syncs at once
+  and reopens its event stream, and the engine rebuilds its transports and registers every line again (while a
+  call runs, the engine does that when the last call ends). The wire state has no phase: a released line shows
+  `registering`, then `registered`.
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 
 ## 6. Window rights
 
 - `capabilities/main.json`: every command above except `incoming_subscribe`, `diagnostics_set_trace` (stage
-  3) and `audio_session` (iOS only); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
+  3), `audio_session` and `app_lifecycle` (iOS only); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
 - `capabilities/incoming.json`: `incoming_subscribe`, `call_answer`, `call_decline`, `window_hide_incoming`.
   Nothing else: no event listen, no window plugin, no dialog.
 - Each command repeats the label check in Rust (`require`); `call_answer`/`call_decline` from I also check

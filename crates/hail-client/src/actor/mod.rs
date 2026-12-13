@@ -21,6 +21,7 @@ mod export_tests;
 mod history;
 #[cfg(test)]
 mod history_tests;
+mod lifecycle;
 mod publish;
 mod restore;
 mod session_end;
@@ -172,6 +173,7 @@ pub(crate) struct Actor {
     clock: Arc<dyn Clock>,
     network: NetworkChanges,
     network_open: bool,
+    lifecycle: lifecycle::Lifecycle,
 }
 
 impl Actor {
@@ -210,6 +212,7 @@ impl Actor {
             clock: parts.clock,
             network: parts.network,
             network_open: true,
+            lifecycle: lifecycle::Lifecycle::new(),
         }
     }
 

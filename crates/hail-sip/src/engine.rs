@@ -139,6 +139,10 @@ pub(crate) enum Command {
         active: bool,
         reply: Responder<()>,
     },
+    PauseRegistrations {
+        paused: bool,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -168,7 +172,8 @@ impl Command {
             | Command::SetAudioDevice { reply, .. }
             | Command::SetMute { reply, .. }
             | Command::AudioSession { reply, .. }
-            | Command::NetworkChanged { reply } => {
+            | Command::NetworkChanged { reply }
+            | Command::PauseRegistrations { reply, .. } => {
                 answer(reply, Err(error));
             }
             #[cfg(test)]
@@ -546,6 +551,20 @@ impl SipEngine {
 
     pub fn set_audio_session(&self, active: bool) -> Result<Reply<()>, EngineError> {
         self.submit(|reply| Command::AudioSession { active, reply })
+    }
+
+    pub fn pause_registrations(&self) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::PauseRegistrations {
+            paused: true,
+            reply,
+        })
+    }
+
+    pub fn resume_registrations(&self) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::PauseRegistrations {
+            paused: false,
+            reply,
+        })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

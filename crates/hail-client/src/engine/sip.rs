@@ -181,6 +181,14 @@ impl SipPort for SipEnginePort {
         }
     }
 
+    fn pause_registrations(&self) -> PortFuture<'_, ()> {
+        Box::pin(async move { self.engine.pause_registrations()?.await })
+    }
+
+    fn resume_registrations(&self) -> PortFuture<'_, ()> {
+        Box::pin(async move { self.engine.resume_registrations()?.await })
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(self.engine.shutdown())
     }

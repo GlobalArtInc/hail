@@ -80,7 +80,7 @@ impl EngineCtx {
         if !list_contains(unsafe { ffi::uag_list() }, ua.as_ptr().cast()) {
             return;
         }
-        let code = unsafe { ffi::ua_register(ua.as_ptr()) };
+        let code = self.start_registration(account, ua);
         if code == 0 {
             return;
         }

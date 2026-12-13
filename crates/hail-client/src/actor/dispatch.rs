@@ -108,6 +108,7 @@ impl Actor {
             Request::HistoryClear => self.history_clear(reply),
             Request::HistoryMarkSeen => self.history_mark_seen(reply),
             Request::DirectorySearch(args) => self.directory_search(args, reply),
+            Request::AppLifecycle(args) => self.app_lifecycle(args.phase, reply),
         }
     }
 
