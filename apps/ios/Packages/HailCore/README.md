@@ -6,8 +6,9 @@ core on macOS.
 
 ## Build order
 
-The xcframework and `Sources/HailCoreFFI/hail_ffi.swift` are build outputs and are not in git, so the
-package does not resolve on a clean checkout. Build them first, from the repository root:
+The xcframework and `Sources/HailCoreFFI/hail_ffi.swift` are build outputs and are not in git. A clean
+checkout has no `Sources/HailCoreFFI` directory, so `swift` and `xcodebuild` fail on the package until
+`scripts/ios-core.sh` has run. Run it first, from the repository root, then use the `HailCore` scheme:
 
 ```
 scripts/ios-core.sh
@@ -19,7 +20,7 @@ scripts/ios-core.sh
 Run the script again after any change to `crates/**`: the bindings check the library's API checksums on the
 first call, and stale bindings stop the process.
 
-The Xcode scheme is `HailCore`, the package name. The library product is `HailCoreFFI`.
+The library product is `HailCoreFFI`.
 
 The xcframework has three slices, all arm64: `ios-arm64`, `ios-arm64-simulator` and `macos-arm64`. An app that
 links it excludes x86_64 for the simulator.
