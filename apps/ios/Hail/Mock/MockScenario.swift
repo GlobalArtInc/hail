@@ -14,6 +14,12 @@
         case mainNoAccounts = "main-no-accounts"
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
+        case coreFailed = "core-failed"
+        case coreUnavailable = "core-unavailable"
+
+        var startFailure: CoreFailure? {
+            self == .coreUnavailable ? .code(.unavailable) : nil
+        }
 
         var initialState: WireState {
             var state = MockState.base()
@@ -58,6 +64,10 @@
             case .mainEphemeral:
                 state = MockState.signedIn(devMode: false)
                 state.secretStore = WireSecretStore(backend: .ephemeral, reason: "no_keychain")
+            case .coreFailed:
+                state.core = CoreWire(status: .failed, dataDirReady: false)
+            case .coreUnavailable:
+                break
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []

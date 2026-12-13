@@ -80,14 +80,15 @@ struct StartupView: View {
     let failure: CoreFailure?
 
     var body: some View {
-        if failure == nil {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        if let failure {
             EmptyState(
                 icon: .alert, tint: Color(.danger), soft: Color(.dangerSoft),
                 title: L10n.string("ios.core.failed.title"),
-                message: L10n.string("ios.core.failed.body"))
+                message: L10n.string("ios.core.failed.body"),
+                note: L10n.format("ios.core.failed.code", failure.logCode))
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

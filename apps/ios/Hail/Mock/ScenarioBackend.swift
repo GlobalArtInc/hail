@@ -7,12 +7,18 @@
         private var rev: UInt64 = 0
         private var live: AsyncStream<String>.Continuation?
         private var pending: Task<Void, Never>?
+        private let startFailure: CoreFailure?
 
-        init(initial: WireState) {
+        init(initial: WireState, startFailure: CoreFailure? = nil) {
             self.state = initial
+            self.startFailure = startFailure
         }
 
-        func start() async throws(CoreFailure) {}
+        func start() async throws(CoreFailure) {
+            if let startFailure {
+                throw startFailure
+            }
+        }
 
         func subscribe() async throws(CoreFailure) -> AsyncStream<String> {
             let (stream, continuation) = AsyncStream.makeStream(of: String.self)

@@ -232,6 +232,17 @@
         }
       }
     },
+    "ios.core.failed.code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error code: %1$@"
+          }
+        }
+      }
+    },
     "ios.core.failed.title" : {
       "extractionState" : "manual",
       "localizations" : {
