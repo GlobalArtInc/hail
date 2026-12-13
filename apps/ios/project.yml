@@ -27,6 +27,22 @@ targets:
         product: HailModel
       - package: HailCore
         product: HailCoreFFI
+    postBuildScripts:
+      - name: Lab CA (Debug only)
+        shell: /bin/sh
+        inputFiles:
+          - $(SRCROOT)/../../interop/.generated/ca.pem
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lab-ca.pem
+        script: |
+          set -eu
+          source="${SRCROOT}/../../interop/.generated/ca.pem"
+          destination="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/lab-ca.pem"
+          if [ "${CONFIGURATION}" = "Debug" ] && [ -f "$source" ]; then
+            cp "$source" "$destination"
+          else
+            rm -f "$destination"
+          fi
     info:
       path: Hail/Resources/Info.plist
       properties:
