@@ -1,0 +1,68 @@
+#if DEBUG
+    import HailModel
+
+    enum MockScenario: String, CaseIterable {
+        case address
+        case resolving
+        case notFound = "not-found"
+        case untrusted
+        case password
+        case passwordFields = "password-fields"
+        case error
+        case setup
+        case main
+        case mainNoAccounts = "main-no-accounts"
+        case mainDev = "main-dev"
+        case mainEphemeral = "main-ephemeral"
+
+        var initialState: WireState {
+            var state = MockState.base()
+            switch self {
+            case .address:
+                state.signIn.address = "ana.ribeiro@example.com"
+            case .resolving:
+                state.signIn.step = .resolving
+                state.signIn.address = "ana.ribeiro@example.com"
+                state.signIn.domain = "example.com"
+                state.signIn.busy = true
+            case .notFound:
+                state.signIn.step = .failed
+                state.signIn.failure = .notFound
+                state.signIn.address = "example.com"
+                state.signIn.domain = "example.com"
+            case .untrusted:
+                state.signIn.step = .failed
+                state.signIn.failure = .tls
+                state.signIn.address = "hail.example.com"
+                state.signIn.domain = "hail.example.com"
+            case .password:
+                state.session.server = MockState.server(devMode: true)
+                state.signIn = MockState.challenge(error: "Wrong username or password.")
+            case .passwordFields:
+                state.session.server = MockState.server(devMode: false)
+                state.signIn = MockState.challenge(
+                    error: nil, fields: MockState.extraFields)
+            case .error:
+                state.session.server = MockState.server(devMode: false)
+                state.signIn = MockState.methods(failure: .rejected)
+            case .setup:
+                state.session = MockState.session(kind: .signedIn, devMode: false)
+                state.user = MockState.user
+                state.accounts = MockState.accounts(registered: false)
+                state.signIn.step = .provisioning
+                state.signIn.domain = MockState.domain
+            case .main:
+                state = MockState.signedIn(devMode: false)
+            case .mainDev:
+                state = MockState.signedIn(devMode: true)
+            case .mainEphemeral:
+                state = MockState.signedIn(devMode: false)
+                state.secretStore = WireSecretStore(backend: .ephemeral, reason: "no_keychain")
+            case .mainNoAccounts:
+                state = MockState.signedIn(devMode: false)
+                state.accounts = []
+            }
+            return state
+        }
+    }
+#endif

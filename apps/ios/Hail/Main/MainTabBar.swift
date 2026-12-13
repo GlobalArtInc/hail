@@ -1,0 +1,68 @@
+import SwiftUI
+
+enum MainTab: Hashable, CaseIterable {
+    case keypad
+    case favourites
+    case recents
+    case directory
+
+    var icon: Icon {
+        switch self {
+        case .keypad: .keypad
+        case .favourites: .star
+        case .recents: .clock
+        case .directory: .users
+        }
+    }
+
+    var titleKey: String {
+        switch self {
+        case .keypad: "ios.tab.keypad"
+        case .favourites: "ios.tab.favourites"
+        case .recents: "ios.tab.recents"
+        case .directory: "ios.tab.directory"
+        }
+    }
+}
+
+struct MainTabBar: View {
+    @Binding var selection: MainTab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(MainTab.allCases, id: \.self) { tab in
+                Button {
+                    selection = tab
+                } label: {
+                    item(tab)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == tab ? .isSelected : [])
+            }
+        }
+        .background(alignment: .top) {
+            Rectangle().fill(Color(.border)).frame(height: 1)
+        }
+        .background(Color(.surface), ignoresSafeAreaEdges: .bottom)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
+        .accessibilityLabel(L10n.string("ios.tab.sections"))
+    }
+
+    private func item(_ tab: MainTab) -> some View {
+        let selected = selection == tab
+        return VStack(spacing: 0) {
+            IconView(tab.icon, size: 22)
+                .frame(width: 56, height: 28)
+                .background(selected ? Color(.accentSoft) : Color.clear, in: Capsule())
+            Text(L10n.string(tab.titleKey))
+                .hailFont(14, weight: selected ? .semibold : .regular)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(selected ? Color(.accent) : Color(.text2))
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .contentShape(Rectangle())
+    }
+}

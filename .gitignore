@@ -12,3 +12,4 @@ deploy/secrets/
 /spikes/ios-callkit/.swiftpm/
 /spikes/ios-callkit/CallFlow/.build/
 /spikes/ios-callkit/CallFlow/.swiftpm/
+/.tools/
