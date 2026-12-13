@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use hail_core::auth::{AuthConfig, CallbackPages, Transport};
+use hail_core::auth::{AuthConfig, CallbackPages, RedirectMode, Transport};
 use hail_proto::auth::ClientId;
 use hail_proto::client::ClientInfo;
 use hail_proto::device::Platform;
@@ -41,6 +41,7 @@ pub fn auth_config(allow_loopback_http: bool) -> AuthConfig {
             failure: PAGE.to_owned(),
         },
         browser_timeout: BROWSER_TIMEOUT,
+        redirect: RedirectMode::Loopback,
     }
 }
 

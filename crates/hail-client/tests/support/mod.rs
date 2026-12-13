@@ -19,8 +19,8 @@ use hail_core::audio::{
     AudioBackend, AudioDeviceId, AudioError, DeviceInfo, DeviceList, DeviceWatch, HotPlug,
 };
 use hail_core::auth::{
-    AuthConfig, BrowserOpenError, BrowserOpener, CallbackPages, MemorySecretStore, SecretStore,
-    SrvFuture, SrvLookup, SystemClock, Transport,
+    AuthConfig, BrowserOpenError, BrowserOpener, CallbackPages, MemorySecretStore, RedirectMode,
+    SecretStore, SrvFuture, SrvLookup, SystemClock, Transport,
 };
 use hail_core::secrets::{Backend, SecretStoreChoice};
 use hail_proto::auth::ClientId;
@@ -126,6 +126,7 @@ pub fn auth_config() -> AuthConfig {
             failure: "sign-in failed".to_owned(),
         },
         browser_timeout: Duration::from_secs(10),
+        redirect: RedirectMode::Loopback,
     }
 }
 

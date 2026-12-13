@@ -1,5 +1,5 @@
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -7,12 +7,14 @@ use hail_proto::Secret;
 use hail_proto::auth::{AuthorizeQuery, CodeChallengeMethod, ResponseType};
 use hail_proto::discovery::{EndpointName, Flow};
 use thiserror::Error;
+use tokio::sync::oneshot;
 use url::Url;
 
+use crate::auth::callback::{AppRedirect, Callback, Expected};
 use crate::auth::client::AuthClient;
 use crate::auth::discovery::Server;
 use crate::auth::error::AuthError;
-use crate::auth::loopback::{Callback, Expected, Loopback};
+use crate::auth::loopback::Loopback;
 use crate::auth::pkce::{Pkce, random_secret};
 use crate::auth::session::Session;
 
@@ -64,10 +66,35 @@ impl BrowserOpener for SystemBrowser {
     }
 }
 
+enum Return {
+    Loopback(Loopback),
+    App {
+        redirect: AppRedirect,
+        inbox: oneshot::Receiver<Secret>,
+    },
+}
+
+pub struct BrowserCallback {
+    sender: oneshot::Sender<Secret>,
+}
+
+impl fmt::Debug for BrowserCallback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BrowserCallback").finish_non_exhaustive()
+    }
+}
+
+impl BrowserCallback {
+    pub fn deliver(self, url: Secret) -> Result<(), AuthError> {
+        self.sender.send(url).map_err(|_| AuthError::Finished)
+    }
+}
+
 pub struct BrowserSignin {
     client: AuthClient,
     server: Server,
-    loopback: Loopback,
+    returns: Return,
+    callback: Option<BrowserCallback>,
     pkce: Pkce,
     state: Secret,
     redirect_uri: String,
@@ -78,7 +105,7 @@ impl fmt::Debug for BrowserSignin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BrowserSignin")
             .field("issuer", self.server.issuer())
-            .field("listen_addr", &self.loopback.address())
+            .field("redirect_uri", &self.redirect_uri)
             .finish_non_exhaustive()
     }
 }
@@ -96,10 +123,24 @@ impl BrowserSignin {
         let authorize = server.endpoint(EndpointName::Authorize)?;
         client.http().check(&authorize)?;
         let device_id = client.device_id(server.issuer()).await?;
-        let loopback = Loopback::bind().await?;
+        let (returns, callback, redirect_uri) = match client.app_redirect() {
+            None => {
+                let loopback = Loopback::bind().await?;
+                let redirect_uri = loopback.redirect_uri();
+                (Return::Loopback(loopback), None, redirect_uri)
+            }
+            Some(redirect) => {
+                let (sender, inbox) = oneshot::channel();
+                let returns = Return::App {
+                    redirect: redirect.clone(),
+                    inbox,
+                };
+                let callback = BrowserCallback { sender };
+                (returns, Some(callback), redirect.uri().to_owned())
+            }
+        };
         let pkce = Pkce::generate()?;
         let state = random_secret()?;
-        let redirect_uri = loopback.redirect_uri();
         let query = AuthorizeQuery {
             client_id: client.client_id().clone(),
             response_type: ResponseType::Code,
@@ -117,7 +158,8 @@ impl BrowserSignin {
         Ok(BrowserSignin {
             client,
             server: server.clone(),
-            loopback,
+            returns,
+            callback,
             pkce,
             state,
             redirect_uri,
@@ -130,20 +172,48 @@ impl BrowserSignin {
     }
 
     pub fn listen_addr(&self) -> SocketAddr {
-        self.loopback.address()
+        match &self.returns {
+            Return::Loopback(loopback) => loopback.address(),
+            Return::App { .. } => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+        }
+    }
+
+    pub fn take_callback(&mut self) -> Option<BrowserCallback> {
+        self.callback.take()
     }
 
     pub async fn complete(self) -> Result<Session, AuthError> {
-        let opener: Arc<dyn BrowserOpener> = Arc::clone(self.client.browser_opener());
-        let url = self.authorize_url.clone();
-        let mut opening = Some(tokio::task::spawn_blocking(move || opener.open(&url)));
-        let pages = self.client.callback_pages();
+        let BrowserSignin {
+            client,
+            server,
+            returns,
+            callback,
+            pkce,
+            state,
+            redirect_uri,
+            authorize_url,
+        } = self;
+        drop(callback);
+        let opener: Arc<dyn BrowserOpener> = Arc::clone(client.browser_opener());
+        let mut opening = Some(tokio::task::spawn_blocking(move || {
+            opener.open(&authorize_url)
+        }));
         let expected = Expected {
-            state: &self.state,
-            issuer: self.server.issuer().as_str(),
-            pages,
+            state: &state,
+            issuer: server.issuer().as_str(),
         };
-        let receiving = self.loopback.receive(expected);
+        let pages = client.callback_pages();
+        let receiving = async {
+            match returns {
+                Return::Loopback(loopback) => loopback.receive(&expected, pages).await,
+                Return::App { redirect, inbox } => {
+                    let received = inbox.await.map_err(|_| AuthError::TaskFailed)?;
+                    redirect
+                        .evaluate(received.expose(), &expected)
+                        .map_err(AuthError::from)
+                }
+            }
+        };
         tokio::pin!(receiving);
         let waiting = async {
             loop {
@@ -163,13 +233,13 @@ impl BrowserSignin {
                 }
             }
         };
-        let callback = tokio::time::timeout(self.client.browser_timeout(), waiting)
+        let callback = tokio::time::timeout(client.browser_timeout(), waiting)
             .await
             .map_err(|_| AuthError::BrowserTimeout)??;
         match callback {
             Callback::Code(code) => {
-                self.client
-                    .exchange(&self.server, code, &self.pkce, Some(self.redirect_uri))
+                client
+                    .exchange(&server, code, &pkce, Some(redirect_uri))
                     .await
             }
             Callback::Refused { code, description } => Err(AuthError::OAuth {

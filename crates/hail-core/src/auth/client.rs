@@ -11,6 +11,7 @@ use hail_proto::discovery::Issuer;
 use crate::auth::access::Started;
 use crate::auth::address::ServerAddress;
 use crate::auth::browser::{BrowserOpener, BrowserSignin, SystemBrowser};
+use crate::auth::callback::AppRedirect;
 use crate::auth::challenge::ChallengeSignin;
 use crate::auth::clock::{Clock, SystemClock};
 use crate::auth::discovery::{self, Server};
@@ -36,6 +37,15 @@ pub struct CallbackPages {
     pub failure: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RedirectMode {
+    #[default]
+    Loopback,
+    App {
+        uri: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
     pub client_id: ClientId,
@@ -43,6 +53,7 @@ pub struct AuthConfig {
     pub transport: Transport,
     pub callback_pages: CallbackPages,
     pub browser_timeout: Duration,
+    pub redirect: RedirectMode,
 }
 
 #[derive(Clone)]
@@ -68,6 +79,7 @@ struct ClientInner {
     config: AuthConfig,
     deps: AuthDeps,
     http: Http,
+    app_redirect: Option<AppRedirect>,
 }
 
 #[derive(Clone)]
@@ -80,6 +92,7 @@ impl fmt::Debug for AuthClient {
         f.debug_struct("AuthClient")
             .field("client_id", &self.inner.config.client_id)
             .field("transport", &self.inner.config.transport)
+            .field("redirect", &self.inner.config.redirect)
             .finish_non_exhaustive()
     }
 }
@@ -94,9 +107,18 @@ impl AuthClient {
                 "browser_timeout must be between 1 second and 1 hour",
             ));
         }
+        let app_redirect = match &config.redirect {
+            RedirectMode::Loopback => None,
+            RedirectMode::App { uri } => Some(AppRedirect::parse(uri)?),
+        };
         let http = Http::new(config.transport, &config.client_info)?;
         Ok(AuthClient {
-            inner: Arc::new(ClientInner { config, deps, http }),
+            inner: Arc::new(ClientInner {
+                config,
+                deps,
+                http,
+                app_redirect,
+            }),
         })
     }
 
@@ -162,6 +184,10 @@ impl AuthClient {
 
     pub(crate) fn browser_opener(&self) -> &Arc<dyn BrowserOpener> {
         &self.inner.deps.browser
+    }
+
+    pub(crate) fn app_redirect(&self) -> Option<&AppRedirect> {
+        self.inner.app_redirect.as_ref()
     }
 
     pub(crate) fn callback_pages(&self) -> &CallbackPages {

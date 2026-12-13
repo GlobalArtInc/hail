@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use hail_client::{Client, ClientConfig, ClientDeps, StartError};
-use hail_core::auth::{AuthConfig, CallbackPages, Transport};
+use hail_core::auth::{AuthConfig, CallbackPages, RedirectMode, Transport};
 use hail_core::secrets::{SecretStoreChoice, UnknownSecretStore};
 use hail_proto::auth::ClientId;
 use hail_proto::client::ClientInfo;
@@ -78,6 +78,7 @@ pub fn auth_config() -> AuthConfig {
             failure: SIGN_IN_FAILED_PAGE.to_owned(),
         },
         browser_timeout: BROWSER_TIMEOUT,
+        redirect: RedirectMode::Loopback,
     }
 }
 

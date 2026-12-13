@@ -9,8 +9,8 @@ use common::TestDb;
 use common::secrets::{keyring, scope};
 use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, BrowserOpenError, BrowserOpener, CallbackPages,
-    ChallengeProgress, ManualClock, MemorySecretStore, SecretKey, SecretStore, Session, SrvFuture,
-    SrvLookup, Transport,
+    ChallengeProgress, ManualClock, MemorySecretStore, RedirectMode, SecretKey, SecretStore,
+    Session, SrvFuture, SrvLookup, Transport,
 };
 use hail_core::provisioning::{
     AccountEngine, EngineFuture, Line, LineState, Provisioning, ProvisioningConfig,
@@ -120,6 +120,7 @@ async fn sign_in(port: u16, store: Arc<MemorySecretStore>) -> Session {
             failure: "failed".to_owned(),
         },
         browser_timeout: Duration::from_secs(60),
+        redirect: RedirectMode::Loopback,
     };
     let deps = AuthDeps {
         secrets: store,
