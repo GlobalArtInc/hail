@@ -27,7 +27,7 @@ import os, shlex, sys
 line = sys.stdin.read()
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(repr(sys.argv[1:]) + "\\t" + repr(shlex.split(line)) + "\\n")
-if shlex.split(line)[0] == os.environ.get("FAKE_FAIL"):
+if os.environ.get("FAKE_FAIL") in shlex.split(line):
     print("security: failed for " + line.strip(), file=sys.stderr)
     sys.exit(1)
 """
@@ -177,8 +177,11 @@ class KeychainTest(unittest.TestCase):
             "MAS_CERT_PASSWORD": PASSWORD,
         }
         values.update(extra)
+        certificates = [self.tmp / "AppleWWDRCAG3.cer", self.tmp / "AppleRootCA-G3.cer"]
+        for path in certificates:
+            path.write_bytes(b"certificate")
         with mock.patch.dict(os.environ, values):
-            ios.fill_keychain(self.keychain)
+            ios.fill_keychain(self.keychain, certificates)
 
     def calls(self):
         return [line.split("\t") for line in self.log.read_text().splitlines()]
@@ -186,18 +189,24 @@ class KeychainTest(unittest.TestCase):
     def test_the_passwords_reach_security_only_through_its_input(self):
         self.fill()
         calls = self.calls()
-        self.assertEqual([arguments for arguments, _ in calls], ["['-i']"] * 5)
+        self.assertEqual([arguments for arguments, _ in calls], ["['-i']"] * 7)
         words = [ast.literal_eval(line) for _, line in calls]
-        self.assertEqual([command[0] for command in words], [
-            "create-keychain", "set-keychain-settings", "unlock-keychain", "import", "set-key-partition-list",
+        self.assertEqual([command[:2] for command in words], [
+            ["create-keychain", "-p"],
+            ["set-keychain-settings", "-lut"],
+            ["unlock-keychain", "-p"],
+            ["import", str(self.tmp / "AppleWWDRCAG3.cer")],
+            ["import", str(self.tmp / "AppleRootCA-G3.cer")],
+            ["import", str(self.tmp / "app.p12")],
+            ["set-key-partition-list", "-S"],
         ])
-        self.assertEqual(words[3][words[3].index("-P") + 1], PASSWORD)
+        self.assertEqual(words[5][words[5].index("-P") + 1], PASSWORD)
         self.assertEqual(words[0][2], words[2][2])
         self.assertFalse((self.tmp / "app.p12").exists())
 
     def test_a_failure_hides_the_passwords_and_removes_the_certificate(self):
         with self.assertRaises(ReleaseError) as caught:
-            self.fill(FAKE_FAIL="import")
+            self.fill(FAKE_FAIL="pkcs12")
         self.assertIn("security import failed", str(caught.exception))
         self.assertNotIn(PASSWORD, str(caught.exception))
         self.assertNotIn(ios._quoted(PASSWORD)[1:-1], str(caught.exception))

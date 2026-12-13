@@ -2,10 +2,16 @@
 set -euo pipefail
 
 : "${RUNNER_TEMP:?}"
+hosted=""
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+  hosted=1
+fi
 for dir in "$RUNNER_TEMP"/hail-ios-signing.* "$RUNNER_TEMP"/hail-ios-upload.*; do
   [ -e "$dir" ] || continue
   keychain="$dir/signing.keychain-db"
-  if [ -e "$keychain" ]; then
+  if [ -e "$keychain" ] && [ -n "$hosted" ]; then
+    security delete-keychain "$keychain" || echo "ios-cleanup: security could not delete $keychain" >&2
+  elif [ -e "$keychain" ]; then
     HOME="$dir/home" security delete-keychain "$keychain" || echo "ios-cleanup: security could not delete $keychain" >&2
   fi
   rm -rf "$dir"

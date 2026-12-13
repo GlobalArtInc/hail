@@ -222,9 +222,12 @@ the core statically):
 ## TestFlight from this Mac
 
 The scripts are the ones `.github/workflows/testflight-ios.yml` runs (docs/RELEASE.md, section 10). Signing
-uses a throw-away keychain in a private directory under `$RUNNER_TEMP`; every `security` and `codesign`
-call of the signing runs with `HOME` set to that directory, so the user's keychain search list and default
-keychain are never read or written, and the script fails if either changed. Put the secrets into the
+uses a throw-away keychain in a private directory under `$RUNNER_TEMP`; on a Mac every `security` and
+`codesign` call of the signing runs with `HOME` set to that directory, so the user's keychain search list and
+default keychain are never written, and the script fails if either changed. The signing downloads Apple's
+WWDR intermediates and roots from apple.com and checks their pinned hashes. Signing with the real Apple
+Distribution certificate has not been tried this way: if `codesign` cannot build the chain to Apple's root
+outside the search list, `sign-ios.sh` stops and says so, and nothing is uploaded. Put the secrets into the
 shell without echoing them and without writing them to a file in the repository:
 
 ```sh

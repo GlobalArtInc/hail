@@ -8,7 +8,6 @@ from pathlib import Path
 import ios_fixtures as fx
 
 VERIFY = fx.RELEASE / "verify-ios.sh"
-SIGN = fx.RELEASE / "sign-ios.sh"
 
 
 @unittest.skipUnless(fx.available(), "needs macOS with Xcode, the iPhoneOS SDK and /usr/bin/openssl")
@@ -22,6 +21,7 @@ class VerifyIosTest(unittest.TestCase):
         cls.private_main = fx.compile_main(fx.PRIVATE_MAIN, cls.root / "private-main")
         cls.assets = fx.compile_assets(cls.root / "assets")
         cls.keychain = fx.Keychain(cls.root / "keychain", cls.identity)
+        cls.sign_script = fx.SignScript(cls.root / "sign")
         cls.before = fx.user_keychains()
 
     @classmethod
@@ -58,10 +58,10 @@ class VerifyIosTest(unittest.TestCase):
         runner.mkdir()
         embedded = self.identity.wrap(fx.profile([self.identity.der]), self.tmp / "profile.mobileprovision")
         signed = subprocess.run(
-            [str(SIGN), str(app), str(self.tmp / "dist"), fx.VERSION],
+            [str(self.sign_script.path), str(app), str(self.tmp / "dist"), fx.VERSION],
             capture_output=True,
             text=True,
-            env=fx.secrets_env(self.identity, embedded, runner),
+            env=self.sign_script.env(fx.secrets_env(self.identity, embedded, runner)),
         )
         self.assertEqual(signed.returncode, 0, signed.stderr)
         result = self.verify(self.tmp / "dist" / f"Hail_{fx.VERSION}_ios.ipa")

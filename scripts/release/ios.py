@@ -139,7 +139,7 @@ def _hidden(text: str, values: tuple[str, ...]) -> str:
     return text
 
 
-def fill_keychain(keychain: Path) -> None:
+def fill_keychain(keychain: Path, certificates: list[Path]) -> None:
     secret = os.environ.get(PASSWORD_SECRET, "")
     if not secret:
         raise ReleaseError(f"{PASSWORD_SECRET} is empty")
@@ -147,12 +147,18 @@ def fill_keychain(keychain: Path) -> None:
         raise ReleaseError(f"{PASSWORD_SECRET} holds a line break or a NUL, which security -i cannot read")
     if keychain.exists():
         raise ReleaseError(f"{keychain} already exists")
+    if not certificates or not all(path.is_file() for path in certificates):
+        raise ReleaseError("the Apple intermediate and root certificates are missing")
     password = secrets.token_hex(32)
     p12 = keychain.parent / "app.p12"
     steps = (
         ("create-keychain", ["create-keychain", "-p", password, str(keychain)]),
         ("set-keychain-settings", ["set-keychain-settings", "-lut", "3600", str(keychain)]),
         ("unlock-keychain", ["unlock-keychain", "-p", password, str(keychain)]),
+        *(
+            (f"import {path.name}", ["import", str(path), "-k", str(keychain), "-t", "cert"])
+            for path in certificates
+        ),
         ("import", ["import", str(p12), "-k", str(keychain), "-f", "pkcs12", "-P", secret, "-T", "/usr/bin/codesign"]),
         (
             "set-key-partition-list",

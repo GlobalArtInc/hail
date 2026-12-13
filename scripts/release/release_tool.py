@@ -131,7 +131,7 @@ def command_ios_entitlements(args) -> None:
 
 
 def command_ios_keychain(args) -> None:
-    ios.fill_keychain(Path(args.keychain))
+    ios.fill_keychain(Path(args.keychain), [Path(path) for path in args.certificates])
 
 
 def command_ios_ipa(args) -> None:
@@ -286,6 +286,7 @@ def parser() -> argparse.ArgumentParser:
 
     sub = commands.add_parser("ios-keychain")
     sub.add_argument("keychain")
+    sub.add_argument("certificates", nargs="+")
     sub.set_defaults(run=command_ios_keychain)
 
     sub = commands.add_parser("ios-ipa")

@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,17 @@ O = Hail Test
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature
 extendedKeyUsage = critical, codeSigning
+"""
+APPLE_CERTIFICATE = re.compile(r'"(https://www\.apple\.com/\S+/([A-Za-z0-9-]+\.cer)) ([0-9a-f]{64})"')
+FAKE_CURL = """#!/usr/bin/env bash
+set -euo pipefail
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = -o ]; then
+    out="$2"
+  fi
+  shift
+done
+cp "$HAIL_TEST_CERTIFICATES/${1##*/}" "$out"
 """
 PLAIN_MAIN = "int main(void) { return 0; }\n"
 PRIVATE_MAIN = (
@@ -175,9 +187,41 @@ class Keychain:
         run(["security", "delete-keychain", self.path], env=self.env())
 
 
+def pinned_certificates(script: Path) -> list[tuple[str, str, str]]:
+    return APPLE_CERTIFICATE.findall(script.read_text())
+
+
+class SignScript:
+    def __init__(self, root: Path):
+        self.release = root / "release"
+        self.certificates = root / "certificates"
+        self.bin = root / "bin"
+        for directory in (self.release, self.certificates, self.bin):
+            directory.mkdir(parents=True)
+        for path in RELEASE.glob("*.py"):
+            (self.release / path.name).symlink_to(path)
+        script = (RELEASE / "sign-ios.sh").read_text()
+        for url, name, digest in pinned_certificates(RELEASE / "sign-ios.sh"):
+            certificate = self.certificates / name
+            run([OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", certificate.with_suffix(".key"),
+                 "-subj", f"/CN=Hail Test {certificate.stem}", "-days", "30", "-outform", "DER", "-out", certificate])
+            certificate.with_suffix(".key").unlink()
+            served = hashlib.sha256(certificate.read_bytes()).hexdigest()
+            script = script.replace(f"{url} {digest}", f"{url} {served}", 1)
+        self.path = self.release / "sign-ios.sh"
+        self.path.write_text(script)
+        self.path.chmod(0o755)
+        (self.bin / "curl").write_text(FAKE_CURL)
+        (self.bin / "curl").chmod(0o755)
+
+    def env(self, base: dict, certificates: Path | None = None) -> dict:
+        return dict(base, PATH=f"{self.bin}:{base['PATH']}", HAIL_TEST_CERTIFICATES=str(certificates or self.certificates))
+
+
 def secrets_env(identity: Identity, embedded: bytes, runner: Path, team: str = TEAM, password: str = PASSWORD) -> dict:
+    inherited = {key: value for key, value in os.environ.items() if key not in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT")}
     return dict(
-        os.environ,
+        inherited,
         RUNNER_TEMP=str(runner),
         APPLE_TEAM_ID=team,
         MAS_APP_CERT_P12=base64.b64encode(identity.p12.read_bytes()).decode(),

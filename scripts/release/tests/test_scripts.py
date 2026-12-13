@@ -112,8 +112,11 @@ class ScriptRulesTest(unittest.TestCase):
         for script, old, new in (
             ("build-ios.sh", "  CODE_SIGNING_ALLOWED=NO ", "  "),
             ("sign-ios.sh", "trap cleanup EXIT\n", ""),
-            ("sign-ios.sh", '  HOME="$home" "$@"', '  "$@"'),
-            ("sign-ios.sh", '  if [ "$(user_keychains)" != "$before" ]; then', "  if false; then"),
+            ("sign-ios.sh", '    HOME="$home" "$@"', '    "$@"'),
+            ("sign-ios.sh", ' || [ "$(user_keychains)" != "$before" ]; then', "; then"),
+            ("sign-ios.sh", ' = true ] && [ "${RUNNER_ENVIRONMENT', ' = true ] || [ "${RUNNER_ENVIRONMENT'),
+            ("sign-ios.sh", '    security list-keychains -d user -s ${previous[@]+"${previous[@]}"} || restored=""\n', ""),
+            ("sign-ios.sh", "unset MAS_APP_CERT_P12 MAS_CERT_PASSWORD IOS_PROVISIONING_PROFILE\n", ""),
             ("sign-ios.sh", 'isolated security cms -D -k "$keychain" ', 'security cms -D '),
             ("verify-ios.sh", 'nm -u -arch arm64 "$main" > "$work/undefined.txt"\n', ""),
             ("upload-testflight-ios.sh", "umask 077\n", ""),
