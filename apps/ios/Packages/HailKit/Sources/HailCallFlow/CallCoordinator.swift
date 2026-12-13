@@ -13,7 +13,7 @@ public final class CallCoordinator {
         case dialling
         case awaitingStartAction
         case ringing
-        case answerAwaitingAudio
+        case answerAwaitingAudio(callId: String)
         case answering
         case live
 
@@ -35,6 +35,7 @@ public final class CallCoordinator {
         var kitMuted = false
         var coreHeld: Bool?
         var coreMuted: Bool?
+        var seenInState = false
         var established = false
         var answered = false
         var connectedReported = false
@@ -65,6 +66,7 @@ public final class CallCoordinator {
     }
 
     public static let maximumCalls = CallKitConfiguration.hail.maximumCallGroups
+    private static let releasedConsultMemory = 8
 
     private let sink: any CommandSink
     private let reporter: any CallKitReporter
@@ -74,6 +76,7 @@ public final class CallCoordinator {
     private var snapshot = CallSnapshot.empty
     private var retired: Set<String> = []
     private var vanishedDuringDial: Set<String> = []
+    private var releasedConsults: [UUID] = []
     private var audioInterrupted = false
 
     public private(set) var audioActive = false
@@ -123,8 +126,9 @@ public final class CallCoordinator {
                 continue
             }
             if present.contains(callId) {
+                entries[index].seenInState = true
                 sync(uuid)
-            } else {
+            } else if entries[index].seenInState {
                 endRemotely(uuid)
             }
         }
@@ -148,10 +152,7 @@ public final class CallCoordinator {
                 send(
                     .request(.callDial(accountId: accountId, target: target)),
                     purpose: .dial, call: uuid, action: nil)
-            case .answerAwaitingAudio:
-                guard let callId = entries[index].callId else {
-                    continue
-                }
+            case .answerAwaitingAudio(let callId):
                 entries[index].stage = .answering
                 send(
                     .request(.callAnswer(callId: callId)), purpose: .answer, call: uuid,
@@ -235,9 +236,13 @@ public final class CallCoordinator {
                 return
             }
             entries[index].stage = .live
-            reporter.fulfill(action.id)
             reporter.reportOutgoingCallStartedConnecting(action.call)
+            reporter.fulfill(action.id)
             sync(action.call)
+            return
+        }
+        if releasedConsults.contains(action.call) {
+            refuse(action, .unknownCall(action.call))
             return
         }
         guard entries.count < Self.maximumCalls else {
@@ -249,8 +254,8 @@ public final class CallCoordinator {
                 Entry(
                     uuid: action.call, direction: .outgoing, callId: nil,
                     stage: .awaitingAudio(accountId: accountId, target: target)))
-            reporter.fulfill(action.id)
             reporter.reportOutgoingCallStartedConnecting(action.call)
+            reporter.fulfill(action.id)
             return
         }
         entries.append(
@@ -271,7 +276,7 @@ public final class CallCoordinator {
         }
         entries[index].answered = true
         guard audioActive else {
-            entries[index].stage = .answerAwaitingAudio
+            entries[index].stage = .answerAwaitingAudio(callId: callId)
             reporter.fulfill(action.id)
             return
         }
@@ -346,6 +351,7 @@ public final class CallCoordinator {
                 return
             }
             entries[index].callId = callId
+            entries[index].seenInState = snapshot.calls.contains { $0.id == callId }
             entries[index].stage = .live
             if let action = record.action {
                 reporter.fulfill(action)
@@ -380,9 +386,15 @@ public final class CallCoordinator {
         }
         switch outcome {
         case .failed(let failure):
+            let callId = entries[index].callId
             failStart(
                 uuid, action: record.action,
                 failure: .commandFailed(command: record.command, failure: failure))
+            if let callId, failure != .code(.notFound) {
+                send(
+                    .request(.callHangup(callId: callId)), purpose: .hangup, call: nil,
+                    action: nil)
+            }
         case .succeeded:
             if entries[index].stage == .answering {
                 entries[index].stage = .live
@@ -530,6 +542,7 @@ public final class CallCoordinator {
         let identity = CallIdentity(call: call, snapshot: snapshot)
         var entry = Entry(uuid: UUID(), direction: direction, callId: call.id, stage: stage)
         entry.identity = identity
+        entry.seenInState = true
         entry.coreHeld = Self.held(call.media)
         entry.kitHeld = entry.coreHeld ?? false
         entry.coreMuted = call.muted
@@ -567,6 +580,12 @@ public final class CallCoordinator {
         let entry = entries.remove(at: index)
         if let callId = entry.callId {
             retired.insert(callId)
+        }
+        if entry.stage == .awaitingStartAction {
+            releasedConsults.append(entry.uuid)
+            if releasedConsults.count > Self.releasedConsultMemory {
+                releasedConsults.removeFirst()
+            }
         }
         var orphaned: [(CommandID, UUID)] = []
         for (id, record) in pending where record.call == entry.uuid {

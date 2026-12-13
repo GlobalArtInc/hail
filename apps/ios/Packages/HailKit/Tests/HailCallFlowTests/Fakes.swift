@@ -1,6 +1,7 @@
 import Foundation
 import HailCallFlow
 import HailModel
+import Testing
 
 enum Event: Equatable {
     case command(CoreCommand)
@@ -115,4 +116,15 @@ let dialled: JSONValue = .object(["callId": .string("c1")])
 
 func dial(_ target: String = "200") -> CoreCommand {
     .request(.callDial(accountId: "a1", target: target))
+}
+
+@MainActor
+func establishOutgoing(_ coordinator: CallCoordinator, _ recorder: Recorder) throws -> UUID {
+    let call = UUID()
+    coordinator.perform(CallAction(call: call, kind: .start(accountId: "a1", target: "200")))
+    coordinator.audioSessionActivated()
+    let id = try #require(recorder.id(of: dial()))
+    coordinator.commandCompleted(id, outcome: .succeeded(dialled))
+    coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
+    return call
 }

@@ -21,23 +21,42 @@ struct AudioOrderTests {
     }
 
     private func establishedOutgoing() throws -> UUID {
-        let call = UUID()
-        coordinator.perform(CallAction(call: call, kind: .start(accountId: "a1", target: "200")))
-        coordinator.audioSessionActivated()
-        let id = try #require(recorder.id(of: dial()))
-        coordinator.commandCompleted(id, outcome: .succeeded(dialled))
-        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
-        return call
+        try establishOutgoing(coordinator, recorder)
     }
 
     @Test func outgoingCallReportsConnectingAndDialsOnlyAfterActivation() {
         let start = CallAction(call: UUID(), kind: .start(accountId: "a1", target: "200"))
         coordinator.perform(start)
-        #expect(recorder.events == [.fulfilled(start.id), .startedConnecting(start.call)])
+        #expect(recorder.events == [.startedConnecting(start.call), .fulfilled(start.id)])
         coordinator.audioSessionActivated()
         #expect(
             recorder.events == [
-                .fulfilled(start.id), .startedConnecting(start.call), .command(dial()),
+                .startedConnecting(start.call), .fulfilled(start.id), .command(dial()),
+            ])
+    }
+
+    @Test func secondActivationDialsNothingAgain() {
+        coordinator.perform(CallAction(call: UUID(), kind: .start(accountId: "a1", target: "200")))
+        coordinator.audioSessionActivated()
+        coordinator.audioSessionActivated()
+        #expect(recorder.commands == [dial()])
+    }
+
+    @Test func endAndAcceptHangsUpTheFirstCallBeforeAnsweringTheSecond() throws {
+        let first = try establishedOutgoing()
+        coordinator.stateChanged(
+            snapshot([
+                wireCall("c1", .outgoing, .established), wireCall("c2", .incoming, .incoming),
+            ]))
+        guard case .incoming(let second, _) = recorder.events.last else {
+            throw MissingEvent()
+        }
+        recorder.clear()
+        coordinator.perform(CallAction(call: first, kind: .end))
+        coordinator.perform(CallAction(call: second, kind: .answer))
+        #expect(
+            recorder.commands == [
+                .request(.callHangup(callId: "c1")), .request(.callAnswer(callId: "c2")),
             ])
     }
 

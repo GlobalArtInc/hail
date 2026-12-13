@@ -13,13 +13,7 @@ struct ReportingTests {
     }
 
     private func establishedOutgoing() throws -> UUID {
-        let call = UUID()
-        coordinator.perform(CallAction(call: call, kind: .start(accountId: "a1", target: "200")))
-        coordinator.audioSessionActivated()
-        let id = try #require(recorder.id(of: dial()))
-        coordinator.commandCompleted(id, outcome: .succeeded(dialled))
-        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
-        return call
+        try establishOutgoing(coordinator, recorder)
     }
 
     @Test func namesCarryTheAccountOnlyWithTwoAccounts() {
@@ -81,6 +75,25 @@ struct ReportingTests {
         #expect(recorder.commands.isEmpty)
         #expect(recorder.events.contains(.fulfilled(start.id)))
         #expect(recorder.events.last == .connected(consult))
+    }
+
+    @Test func startForAConsultationThatAlreadyEndedDialsNothing() throws {
+        _ = try establishedOutgoing()
+        coordinator.stateChanged(
+            snapshot([
+                wireCall("c1", .outgoing, .established, media: .held),
+                wireCall("c2", .outgoing, .calling, consultFor: "c1"),
+            ]))
+        guard case .requestOutgoing(let consult, _) = recorder.events.last else {
+            throw MissingEvent()
+        }
+        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established, media: .held)]))
+        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
+        recorder.clear()
+        let start = CallAction(call: consult, kind: .start(accountId: "a1", target: "300"))
+        coordinator.perform(start)
+        #expect(recorder.events == [.failed(start.id)])
+        #expect(coordinator.lastFailure == .unknownCall(consult))
     }
 
     @Test func atMostTwoCallsReachCallKit() throws {

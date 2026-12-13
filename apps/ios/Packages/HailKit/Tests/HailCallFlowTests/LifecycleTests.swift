@@ -13,13 +13,7 @@ struct LifecycleTests {
     }
 
     private func establishedOutgoing() throws -> UUID {
-        let call = UUID()
-        coordinator.perform(CallAction(call: call, kind: .start(accountId: "a1", target: "200")))
-        coordinator.audioSessionActivated()
-        let id = try #require(recorder.id(of: dial()))
-        coordinator.commandCompleted(id, outcome: .succeeded(dialled))
-        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .established)]))
-        return call
+        try establishOutgoing(coordinator, recorder)
     }
 
     @Test func remoteEndReportsRemoteEndedAndFailsNothingTwice() throws {
@@ -134,6 +128,51 @@ struct LifecycleTests {
         let id = try #require(recorder.id(of: dial()))
         coordinator.commandCompleted(id, outcome: .succeeded(dialled))
         #expect(recorder.events.suffix(2) == [.fulfilled(start.id), .ended(start.call, .failed)])
+        #expect(coordinator.callCount == 0)
+    }
+
+    @Test func dialAnsweredBeforeItsCallsSliceWaitsForTheCall() throws {
+        coordinator.audioSessionActivated()
+        let start = CallAction(call: UUID(), kind: .start(accountId: "a1", target: "200"))
+        coordinator.perform(start)
+        let id = try #require(recorder.id(of: dial()))
+        coordinator.commandCompleted(id, outcome: .succeeded(dialled))
+        coordinator.stateChanged(snapshot([]))
+        #expect(coordinator.callId(for: start.call) == "c1")
+        coordinator.stateChanged(snapshot([wireCall("c1", .outgoing, .calling)]))
+        coordinator.stateChanged(snapshot([]))
+        #expect(recorder.events.last == .ended(start.call, .failed))
+        #expect(!recorder.commands.contains(.request(.callHangup(callId: "c1"))))
+    }
+
+    @Test func failedAnswerHangsUpTheCallInTheCore() throws {
+        coordinator.stateChanged(snapshot([wireCall("c1", .incoming, .incoming)]))
+        guard case .incoming(let call, _) = recorder.events.first else {
+            throw MissingEvent()
+        }
+        coordinator.audioSessionActivated()
+        recorder.clear()
+        let answer = CallAction(call: call, kind: .answer)
+        coordinator.perform(answer)
+        let id = try #require(recorder.id(of: .request(.callAnswer(callId: "c1"))))
+        coordinator.commandCompleted(id, outcome: .failed(.code(.unavailable)))
+        #expect(
+            recorder.events == [
+                .command(.request(.callAnswer(callId: "c1"))), .failed(answer.id),
+                .ended(call, .failed), .command(.request(.callHangup(callId: "c1"))),
+            ])
+    }
+
+    @Test func answerOfAVanishedCallHangsUpNothing() throws {
+        coordinator.stateChanged(snapshot([wireCall("c1", .incoming, .incoming)]))
+        guard case .incoming(let call, _) = recorder.events.first else {
+            throw MissingEvent()
+        }
+        coordinator.audioSessionActivated()
+        coordinator.perform(CallAction(call: call, kind: .answer))
+        let id = try #require(recorder.id(of: .request(.callAnswer(callId: "c1"))))
+        coordinator.commandCompleted(id, outcome: .failed(.code(.notFound)))
+        #expect(recorder.commands == [.request(.callAnswer(callId: "c1"))])
         #expect(coordinator.callCount == 0)
     }
 
