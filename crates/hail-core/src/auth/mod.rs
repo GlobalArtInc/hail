@@ -8,11 +8,18 @@ mod clock;
 mod discovery;
 #[cfg(test)]
 mod discovery_srv_tests;
+#[cfg(target_vendor = "apple")]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod dnssd;
 mod error;
 pub(crate) mod http;
+#[cfg(all(test, target_os = "ios"))]
+mod http_ios_tests;
 #[cfg(test)]
 mod http_tests;
 mod loopback;
+#[cfg(any(target_os = "ios", test))]
+mod off_worker;
 mod pkce;
 pub(crate) mod secrets;
 mod session;

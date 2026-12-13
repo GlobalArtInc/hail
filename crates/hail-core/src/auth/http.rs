@@ -11,7 +11,9 @@ use reqwest::header::{
 };
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder, StatusCode};
+use rustls::client::WantsClientCert;
 use rustls::pki_types::CertificateDer;
+use rustls::{ConfigBuilder, WantsVerifier};
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 use zeroize::Zeroizing;
@@ -34,7 +36,7 @@ pub(crate) struct Http {
     client: Mutex<Client>,
     request_timeout: Duration,
     transport: Transport,
-    trust_anchors: usize,
+    trust_anchors: bool,
     hail_client: HeaderValue,
     tls: Arc<rustls::ClientConfig>,
 }
@@ -56,22 +58,47 @@ pub(crate) fn bearer(token: &Secret) -> Result<HeaderValue, AuthError> {
     Ok(value)
 }
 
-fn tls_config(
+type NeedsVerifier = ConfigBuilder<rustls::ClientConfig, WantsVerifier>;
+type NeedsClientAuth = ConfigBuilder<rustls::ClientConfig, WantsClientCert>;
+
+#[cfg(not(target_os = "ios"))]
+fn verifier(
+    builder: NeedsVerifier,
     extra_roots: Vec<CertificateDer<'static>>,
-) -> Result<(rustls::ClientConfig, usize), AuthError> {
+) -> Result<(NeedsClientAuth, bool), AuthError> {
     let loaded = rustls_native_certs::load_native_certs();
     let mut roots = rustls::RootCertStore::empty();
     let (native, _unparsable) = roots.add_parsable_certificates(loaded.certs);
     let (extra, _unparsable) = roots.add_parsable_certificates(extra_roots);
-    let added = native + extra;
+    Ok((builder.with_root_certificates(roots), native + extra > 0))
+}
+
+#[cfg(target_os = "ios")]
+fn verifier(
+    builder: NeedsVerifier,
+    extra_roots: Vec<CertificateDer<'static>>,
+) -> Result<(NeedsClientAuth, bool), AuthError> {
+    let provider = Arc::clone(builder.crypto_provider());
+    let platform = rustls_platform_verifier::Verifier::new_with_extra_roots(extra_roots, provider)
+        .map_err(|_| AuthError::InvalidConfig("an extra TLS root cannot be read"))?;
+    let verifier = crate::auth::off_worker::OffWorkerVerifier(platform);
+    let builder = builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier));
+    Ok((builder, true))
+}
+
+fn tls_config(
+    extra_roots: Vec<CertificateDer<'static>>,
+) -> Result<(rustls::ClientConfig, bool), AuthError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|_| AuthError::InvalidConfig("the TLS configuration cannot be built"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .map_err(|_| AuthError::InvalidConfig("the TLS configuration cannot be built"))?;
+    let (builder, anchored) = verifier(builder, extra_roots)?;
+    let mut config = builder.with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((config, added))
+    Ok((config, anchored))
 }
 
 pub fn is_loopback(url: &Url) -> bool {
@@ -209,7 +236,7 @@ impl Http {
         if !allowed || !url.username().is_empty() || url.password().is_some() {
             return Err(AuthError::InsecureUrl);
         }
-        if url.scheme() == "https" && self.trust_anchors == 0 {
+        if url.scheme() == "https" && !self.trust_anchors {
             return Err(AuthError::NoTrustAnchors);
         }
         Ok(())
