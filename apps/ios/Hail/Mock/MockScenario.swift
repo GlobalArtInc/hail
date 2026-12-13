@@ -16,6 +16,7 @@
         case mainNoAccounts = "main-no-accounts"
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
+        case mainConnecting = "main-connecting"
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
 
@@ -81,6 +82,13 @@
                 state.core = CoreWire(status: .failed, dataDirReady: false)
             case .coreUnavailable:
                 break
+            case .mainConnecting:
+                state = MockState.signedIn(devMode: false)
+                state.accounts = state.accounts.map {
+                    var account = $0
+                    account.status = .registering
+                    return account
+                }
             case .mainNoAccounts:
                 state = MockState.signedIn(devMode: false)
                 state.accounts = []

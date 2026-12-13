@@ -125,18 +125,21 @@ struct KeypadTab: View {
     }
 
     private var suggestions: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if dialFailed {
-                Banner(kind: .error, title: L10n.string("ios.error.command_failed.title")) {
-                    Text(L10n.string("ios.error.command_failed.body"))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if dialFailed {
+                    Banner(kind: .error, title: L10n.string("ios.error.command_failed.title")) {
+                        Text(L10n.string("ios.error.command_failed.body"))
+                    }
+                } else if let note = readinessNote {
+                    Text(note)
+                        .hailSecondary()
                 }
-            } else if let note = readinessNote {
-                Text(note)
-                    .hailSecondary()
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 16)
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: 132, alignment: .topLeading)
         .layoutPriority(1)
     }

@@ -89,7 +89,7 @@ All of this is compiled out of Release builds.
 | Launch argument | Meaning |
 |---|---|
 | `-HailBackend mock` | Use the in-process mock backend instead of the real core |
-| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `password-fields`, `password-http`, `error`, `setup`, `setup-http`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral`, `core-failed` (the core reports `failed`), `core-unavailable` (the core does not start) |
+| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `password-fields`, `password-http`, `error`, `setup`, `setup-http`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral`, `main-connecting` (every account registering), `core-failed` (the core reports `failed`), `core-unavailable` (the core does not start) |
 | `-HailMockTab <name>` | Open the main screen on `keypad` (default), `favourites`, `recents` or `directory`, or push the Settings screen with `settings` |
 
 The mock is interactive. Typing `hail.example.com` and pressing Continue walks through discovery to the
