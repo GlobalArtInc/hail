@@ -4,12 +4,19 @@ public enum JSONValue: Hashable, Sendable {
     case null
     case bool(Bool)
     case number(Double)
+    case integer(Int64)
+    case unsigned(UInt64)
     case string(String)
     case array([JSONValue])
     case object([String: JSONValue])
 
+    private static let exactDoubleLimit: Double = 9_007_199_254_740_992
+
     public static func int(_ value: Int) -> JSONValue {
-        .number(Double(value))
+        guard Double(value.magnitude) >= exactDoubleLimit else {
+            return .number(Double(value))
+        }
+        return .integer(Int64(value))
     }
 
     public var objectValue: [String: JSONValue]? {
@@ -47,7 +54,7 @@ extension JSONValue: Codable {
         } else if let value = try? container.decode(Bool.self) {
             self = .bool(value)
         } else if let value = try? container.decode(Double.self) {
-            self = .number(value)
+            self = Self.exact(value, in: container)
         } else if let value = try? container.decode(String.self) {
             self = .string(value)
         } else if let value = try? container.decode([JSONValue].self) {
@@ -57,12 +64,30 @@ extension JSONValue: Codable {
         }
     }
 
+    private static func exact(
+        _ value: Double,
+        in container: any SingleValueDecodingContainer
+    ) -> JSONValue {
+        guard value.magnitude >= exactDoubleLimit, value.rounded() == value else {
+            return .number(value)
+        }
+        if let integer = try? container.decode(Int64.self) {
+            return .integer(integer)
+        }
+        if let unsigned = try? container.decode(UInt64.self) {
+            return .unsigned(unsigned)
+        }
+        return .number(value)
+    }
+
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
         case .null: try container.encodeNil()
         case .bool(let value): try container.encode(value)
         case .number(let value): try container.encode(value)
+        case .integer(let value): try container.encode(value)
+        case .unsigned(let value): try container.encode(value)
         case .string(let value): try container.encode(value)
         case .array(let value): try container.encode(value)
         case .object(let value): try container.encode(value)
