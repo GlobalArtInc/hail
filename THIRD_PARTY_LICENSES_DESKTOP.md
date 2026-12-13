@@ -3684,10 +3684,10 @@ Packages:
 - crate rustc-hash 2.1.3; authors: The Rust Project Developers
 - crate ryu 1.0.23; authors: David Tolnay
 - crate semver 1.0.28; authors: David Tolnay
-- crate serde 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde-untagged 0.1.9; authors: David Tolnay
-- crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde_core 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_derive 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.29.1; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
 - crate serde_json 1.0.157
@@ -13903,10 +13903,10 @@ Packages:
 - crate ref-cast-impl 1.0.27; authors: David Tolnay
 - crate rustc-hash 2.1.3; authors: The Rust Project Developers
 - crate semver 1.0.28; authors: David Tolnay
-- crate serde 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde-untagged 0.1.9; authors: David Tolnay
-- crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde_core 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_derive 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.29.1; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
 - crate serde_json 1.0.157
