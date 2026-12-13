@@ -4,6 +4,7 @@ const KEPT_DIGITS: usize = 2;
 const MIN_URI_DIGITS: usize = 5;
 const MIN_E164_DIGITS: usize = 7;
 const MAX_USER_PART: usize = 64;
+const ESCAPED_HASH: &[u8] = b"%23";
 
 fn user_part_stop(byte: u8) -> bool {
     matches!(
@@ -21,10 +22,6 @@ fn user_part_stop(byte: u8) -> bool {
             | b'?'
             | b'&'
     )
-}
-
-fn digit_count(b: &[u8]) -> usize {
-    b.iter().filter(|byte| byte.is_ascii_digit()).count()
 }
 
 fn mask_digits(b: &[u8], start: usize, end: usize, out: &mut Vec<usize>) {
@@ -49,12 +46,25 @@ fn uri_user(b: &[u8], at: usize, out: &mut Vec<usize>) -> usize {
         end += 1;
     }
     let user = &b[start..end];
-    let phone_like = user
-        .iter()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'(' | b')' | b'.'))
-        && (!needs_host || (b.get(end) == Some(&b'@') && !user.contains(&b'.')));
-    if phone_like && digit_count(user) >= MIN_URI_DIGITS {
-        mask_digits(b, start, end, out);
+    let mut digits = Vec::new();
+    let mut phone_like = !needs_host || (b.get(end) == Some(&b'@') && !user.contains(&b'.'));
+    let mut index = 0;
+    while phone_like && index < user.len() {
+        if user[index..].starts_with(ESCAPED_HASH) {
+            index += ESCAPED_HASH.len();
+            continue;
+        }
+        let byte = user[index];
+        if byte.is_ascii_digit() {
+            digits.push(start + index);
+        } else if !matches!(byte, b'+' | b'-' | b'(' | b')' | b'.' | b'#') {
+            phone_like = false;
+        }
+        index += 1;
+    }
+    if phone_like && digits.len() >= MIN_URI_DIGITS {
+        let masked = digits.len().saturating_sub(KEPT_DIGITS);
+        out.extend_from_slice(&digits[..masked]);
     }
     end.max(at + 1)
 }

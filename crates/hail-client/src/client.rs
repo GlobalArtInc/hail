@@ -4,6 +4,7 @@ use std::time::Duration;
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, AuthDeps};
+use hail_core::diagnostics::Diagnostics;
 use hail_core::network::NetworkChanges;
 use hail_core::provisioning::TokioTimer;
 use hail_core::{Core, CoreConfig};
@@ -168,6 +169,14 @@ impl Client {
                 core,
             })),
         })
+    }
+
+    pub fn diagnostics(&self) -> Option<Diagnostics> {
+        self.stopper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|stopper| stopper.core.diagnostics())
     }
 
     pub fn health(&self) -> watch::Receiver<Health> {

@@ -7,7 +7,7 @@ use hail_client::engine::{CallOp, CallView, EngineAccount, EngineSignal, Transfe
 use hail_client::wire::{
     AccountStatusWire, Applied, CallPhaseWire, CallWire, Message, Mirror, WireState,
 };
-use hail_client::{Client, ErrorCode, Subscription};
+use hail_client::{Client, ErrorCode, Request, Subscription};
 use hail_core::auth::{Clock, MemorySecretStore};
 use hail_core::call_model::{AccountRef, EndReason, EngineCall, EngineCallState, EngineInput};
 use hail_core::history::{Entry, HistoryQuery};
@@ -52,6 +52,10 @@ pub struct Phone {
 
 impl Phone {
     pub async fn start() -> Phone {
+        Phone::start_with(manual_create("pass-5150")).await
+    }
+
+    pub async fn start_with(create: Request) -> Phone {
         let dir = TempDir::new();
         let mut rig = Rig::new(
             dir.path(),
@@ -68,7 +72,7 @@ impl Phone {
         let mut stream = client.subscribe().await.unwrap();
         let mut mirror = Mirror::new();
         settled(&mut stream, &mut mirror).await;
-        let created = client.execute(manual_create("pass-5150")).await.unwrap();
+        let created = client.execute(create).await.unwrap();
         let account = created["id"].as_str().unwrap().to_owned();
         until(&mut stream, &mut mirror, |state| {
             state

@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 use crate::browser::{AppBrowser, BrowserLauncher, NoBrowser};
 use crate::error::{CoreError, joined};
 use crate::listener::{self, StateListener};
-use crate::logs::{self, Attached, LogWriter};
+use crate::logs::{self, Attached, FileAttached, LogWriter};
 use crate::request;
 use crate::settings::{self, CALLBACK_SCHEME, CORE_VERSION, CoreSettings, LOOPBACK_HTTP_WARNING};
 
@@ -68,6 +68,7 @@ struct Parts {
     runtime: Option<Runtime>,
     listeners: Vec<oneshot::Receiver<()>>,
     logs: Option<Attached>,
+    file_log: Option<FileAttached>,
     claim: Option<Claim>,
     stopped: bool,
     finished: watch::Sender<Stop>,
@@ -111,6 +112,7 @@ impl Drop for Parts {
         if !self.stopped {
             tracing::error!("the core did not stop, so no other core can start in this process");
         }
+        self.file_log.take();
         self.logs.take();
         let stop = match (self.claim.take(), self.stopped) {
             (Some(claim), false) => {
@@ -279,6 +281,35 @@ fn deps(browser: Option<Arc<dyn BrowserLauncher>>) -> ClientDeps {
     deps
 }
 
+fn file_log(client: &Client) -> Option<FileAttached> {
+    let attached = open_file_log(client);
+    if attached.is_none() {
+        logs::discard_backlog();
+    }
+    attached
+}
+
+fn open_file_log(client: &Client) -> Option<FileAttached> {
+    let Some(diagnostics) = client.diagnostics() else {
+        tracing::warn!("the client stopped before the diagnostics log file was opened");
+        return None;
+    };
+    let writer = match diagnostics.open_log_writer() {
+        Ok(writer) => writer,
+        Err(error) => {
+            tracing::warn!(%error, "the diagnostics log file could not be opened, so logs stay in memory");
+            return None;
+        }
+    };
+    match logs::attach_file(writer) {
+        Ok(attached) => Some(attached),
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "the diagnostics log file could not be attached");
+            None
+        }
+    }
+}
+
 fn build_runtime() -> std::io::Result<Runtime> {
     Builder::new_multi_thread()
         .worker_threads(RUNTIME_WORKERS)
@@ -320,6 +351,7 @@ pub async fn start_core(
             runtime: Some(runtime),
             listeners: Vec::new(),
             logs: Some(logs),
+            file_log: None,
             claim: Some(claim),
             stopped: false,
             finished: sender,
@@ -327,8 +359,10 @@ pub async fn start_core(
     };
     let failure = match started.await {
         Ok(Ok(client)) => {
+            let file_log = file_log(&client);
             if let Some(parts) = live.parts.as_mut() {
                 parts.client = Some(Arc::new(client));
+                parts.file_log = file_log;
             }
             return Ok(Arc::new(HailCore {
                 live: Mutex::new(Some(live)),

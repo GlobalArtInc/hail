@@ -206,10 +206,11 @@ impl Actor {
         target: &str,
     ) -> Result<(AccountRef, String), ErrorCode> {
         let target = call_target::checked(target).ok_or(ErrorCode::InvalidArgument)?;
-        let (account, aor) = self.account_line(account_id)?;
-        let domain = call_target::domain(&aor).ok_or(ErrorCode::Unavailable)?;
+        let line = self.account_line(account_id)?;
+        let domain =
+            call_target::domain(&line.aor, line.dial_port).ok_or(ErrorCode::Unavailable)?;
         let uri = call_target::sip_uri(target, &domain).ok_or(ErrorCode::InvalidArgument)?;
-        Ok((AccountRef::new(account.0), uri))
+        Ok((AccountRef::new(line.account.0), uri))
     }
 
     fn dial(&mut self, args: CallDial, reply: Reply) -> Result<(), (Reply, ErrorCode)> {
@@ -242,10 +243,11 @@ impl Actor {
         let id = call_id(&args.call_id)?;
         let target = call_target::checked(&args.target).ok_or(ErrorCode::InvalidArgument)?;
         let call = self.calls.model.call(id).ok_or(ErrorCode::NotFound)?;
-        let aor = self
-            .engine_aor(call.account())
+        let line = self
+            .engine_line(call.account())
             .ok_or(ErrorCode::Unavailable)?;
-        let domain = call_target::domain(&aor).ok_or(ErrorCode::Unavailable)?;
+        let domain =
+            call_target::domain(&line.aor, line.dial_port).ok_or(ErrorCode::Unavailable)?;
         let uri = call_target::sip_uri(target, &domain).ok_or(ErrorCode::InvalidArgument)?;
         Ok((id, uri))
     }
