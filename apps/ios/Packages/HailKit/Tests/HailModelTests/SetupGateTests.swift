@@ -12,7 +12,8 @@ struct SetupGateTests {
     }
 
     private func state(
-        _ kind: WireSessionKind, step: WireSignInStep = .address, accounts: [WireAccountStatus] = [],
+        _ kind: WireSessionKind, step: WireSignInStep = .address,
+        accounts: [WireAccountStatus] = [],
         personal: [WireAccountStatus] = []
     ) -> WireState {
         WireState(
