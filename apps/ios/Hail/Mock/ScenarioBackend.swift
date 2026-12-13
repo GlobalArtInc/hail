@@ -9,8 +9,13 @@
         private var pending: Task<Void, Never>?
         private let startFailure: CoreFailure?
         private var provisionsOnSubscribe: Bool
+        private var lookup: LookupMocks
 
-        init(initial: WireState, startFailure: CoreFailure? = nil, provisions: Bool = false) {
+        init(
+            initial: WireState, startFailure: CoreFailure? = nil, provisions: Bool = false,
+            lookup: LookupMocks = LookupMocks(history: [])
+        ) {
+            self.lookup = lookup
             self.state = initial
             self.startFailure = startFailure
             self.provisionsOnSubscribe = provisions
@@ -64,6 +69,8 @@
                             kind: .personalOnly, revoked: false, server: nil, reachable: true)))
             case .sessionSignOut:
                 try signOut()
+            case .historyPage, .historyDelete, .historyClear, .historyMarkSeen, .directorySearch:
+                return try lookup.handle(request)
             default:
                 break
             }

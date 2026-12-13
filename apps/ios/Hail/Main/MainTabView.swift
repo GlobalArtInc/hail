@@ -4,6 +4,7 @@ import SwiftUI
 struct MainContext {
     let state: WireState
     let callActions: any CallActions
+    let lookup: any LookupService
     let openSettings: () -> Void
     let select: (MainTab) -> Void
 }
@@ -11,16 +12,18 @@ struct MainContext {
 struct MainTabView: View {
     let state: WireState
     let callActions: any CallActions
+    let lookup: any LookupService
     let signOut: () -> Void
     @State private var selection: MainTab
     @State private var showsSettings: Bool
 
     init(
-        state: WireState, callActions: any CallActions, initialTab: MainTab,
-        opensSettings: Bool, signOut: @escaping () -> Void
+        state: WireState, callActions: any CallActions, lookup: any LookupService,
+        initialTab: MainTab, opensSettings: Bool, signOut: @escaping () -> Void
     ) {
         self.state = state
         self.callActions = callActions
+        self.lookup = lookup
         self.signOut = signOut
         _selection = State(initialValue: initialTab)
         _showsSettings = State(initialValue: opensSettings)
@@ -56,6 +59,7 @@ struct MainTabView: View {
         MainContext(
             state: state,
             callActions: callActions,
+            lookup: lookup,
             openSettings: { showsSettings = true },
             select: { selection = $0 })
     }

@@ -20,7 +20,7 @@
             }
             let backend = ScenarioBackend(
                 initial: scenario.initialState, startFailure: scenario.startFailure,
-                provisions: scenario == .setupLive)
+                provisions: scenario == .setupLive, lookup: scenario.lookup)
             let model = AppModel(backend: backend) { MockCallActions(store: $0) }
             if let name = value(of: tabFlag, in: arguments) {
                 if name == "settings" {

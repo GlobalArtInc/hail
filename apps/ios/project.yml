@@ -78,6 +78,9 @@ targets:
       - path: Hail/Platform/RustBackend.swift
       - path: Hail/Platform/CoreEnvironment.swift
       - path: Hail/Platform/CoreLog.swift
+      - path: Hail/Main/Contact/Model
+      - path: Hail/Main/Recents/Model
+      - path: Hail/Main/Directory/Model
     dependencies:
       - package: HailKit
         product: HailModel
