@@ -6,6 +6,7 @@ struct KeypadTab: View {
     @Environment(MicrophonePermissionModel.self) private var microphone
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.keyTones) private var keyTones
     @State private var input = KeypadInput()
     @State private var chosenAccountId: String?
     @State private var actionFailed = false
@@ -251,6 +252,11 @@ struct KeypadTab: View {
         }
         .padding(.top, 8)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .environment(\.keyTones, gridTones)
+    }
+
+    private var gridTones: any KeyTones {
+        dialing ? SilentKeyTones() : keyTones
     }
 
     private var callButton: some View {

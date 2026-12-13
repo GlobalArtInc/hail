@@ -10,6 +10,7 @@ final class AppModel {
     let callActions: any CallActions
     let audioRoutes: any AudioRouteControlling
     let diagnostics: any DiagnosticsExporting
+    let keyTones: any KeyTones
     let signIn: SignInModel
     let coreLog: CoreLog
     private(set) var setup = SetupGate()
@@ -21,6 +22,7 @@ final class AppModel {
         continueDelay: Duration = .seconds(10),
         audioRoutes: any AudioRouteControlling = UnavailableAudioRoutes(),
         diagnostics: any DiagnosticsExporting = UnavailableDiagnostics(),
+        keyTones: (Store) -> any KeyTones = { _ in SilentKeyTones() },
         callActions: (Store) -> any CallActions
     ) {
         self.coreLog = coreLog
@@ -30,6 +32,7 @@ final class AppModel {
         self.callActions = callActions(store)
         self.audioRoutes = audioRoutes
         self.diagnostics = diagnostics
+        self.keyTones = keyTones(store)
         self.signIn = SignInModel(store: store)
     }
 
@@ -48,7 +51,10 @@ final class AppModel {
         let backend = RustBackend(browser: BrowserAuth(), log: coreLog)
         return AppModel(
             backend: backend, coreLog: coreLog, audioRoutes: AudioRoutes(),
-            diagnostics: DiagnosticsShare(archiver: backend)
+            diagnostics: DiagnosticsShare(archiver: backend),
+            keyTones: { store in
+                KeyTonePlayer { KeyToneContext(calls: store.state?.calls ?? []) }
+            }
         ) {
             CallKitCallActions(store: $0)
         }

@@ -8,6 +8,7 @@ struct KeyButton: View {
     let side: Double
     let onTap: () -> Void
     let onAlternate: () -> Void
+    @Environment(\.keyTones) private var keyTones
     @GestureState private var isPressed = false
     @State private var pressing = false
     @State private var holdTask: Task<Void, Never>?
@@ -38,6 +39,7 @@ struct KeyButton: View {
             .onChanged { value in
                 if !pressing {
                     pressing = true
+                    playTone()
                     beginPress()
                 }
                 if !bounds.contains(value.location) {
@@ -63,6 +65,12 @@ struct KeyButton: View {
         alternateFired = false
         holdTask?.cancel()
         holdTask = nil
+    }
+
+    private func playTone() {
+        if let tone = key.digit.first {
+            keyTones.play(tone)
+        }
     }
 
     private func beginPress() {

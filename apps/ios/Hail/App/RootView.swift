@@ -24,6 +24,7 @@ struct RootView: View {
         .background(background(store.state).ignoresSafeArea())
         .environment(\.audioRoutes, model.audioRoutes)
         .environment(\.diagnostics, model.diagnostics)
+        .environment(\.keyTones, model.keyTones)
         .environment(\.settingsActions, model.settingsActions)
         .onChange(of: store.state, initial: true) {
             model.observe(store.state)

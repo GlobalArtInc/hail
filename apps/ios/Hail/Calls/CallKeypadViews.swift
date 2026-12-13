@@ -19,6 +19,7 @@ struct DialKey: Identifiable {
 
 struct DialKeys: View {
     let press: (String) -> Void
+    @Environment(\.keyTones) private var keyTones
 
     var body: some View {
         Grid(horizontalSpacing: 32, verticalSpacing: 10) {
@@ -50,8 +51,28 @@ struct DialKeys: View {
             .background(Color(.surface2), in: Circle())
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            DialKeyStyle {
+                if let tone = key.digit.first {
+                    keyTones.play(tone)
+                }
+            }
+        )
         .accessibilityLabel(key.digit)
+    }
+}
+
+private struct DialKeyStyle: ButtonStyle {
+    let touchDown: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .onChange(of: configuration.isPressed) {
+                if configuration.isPressed {
+                    touchDown()
+                }
+            }
     }
 }
 
