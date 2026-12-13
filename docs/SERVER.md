@@ -486,7 +486,8 @@ unscoped query compiles) until stage 4 adds real tenants.
   settings inlined, `requires`, credential mode, `edge` endpoint for edge accounts in the C-8 grammar,
   never the secret),
   directory and voicemail settings, update channel and allowed version range; stage 2 adds `push`
-  (enabled, relay `server_id`). Required fields, defaults and per-account tolerant parsing: §12 C-10.
+  (enabled, relay `server_id`); in direct mode (S-ADR-5, amendment) it is `{enabled: true}` without
+  `server_id`. Required fields, defaults and per-account tolerant parsing: §12 C-10.
 - `user` (optional) holds `display_name` (an empty string when the administrator set none) and `email` of
   the user the access token belongs to, read from that user's `app_user` row and never from the policy
   layers. Nothing else about the user (id, roles, attributes) is delivered. The ETag is a hash of the
@@ -790,6 +791,42 @@ readable only by the edge, documented); the owner personally operates and pays f
 abuse reports, and is the data controller for the relay data above; if the relay goes down, background
 calls on iOS stop for every installation using the store app.
 
+**Amendment (2026-12): direct mode first.** The first supported push mode is `push.mode = "direct"` on
+the publisher's own server, not the relay. The publisher also runs the only server that needs push
+today, so `hail-server` holds the publisher's APNs key (the `.p8` file, mounted as a secret file) and
+sends VoIP pushes to Apple itself through the `hail-push` crate. The relay above stays the design for
+servers run by anyone else and is not built yet; until it ships, the store app gets push only from the
+publisher's servers. Direct mode is no longer only "for forks".
+
+- **Handles.** In direct mode the app sends its raw PushKit token as the handle
+  `apns:<sandbox|production>:<64 lowercase hex characters>` (§12 C-5), and only to issuers on a
+  build-time allow-list, so a server outside that list never learns a raw token. The HPKE key is
+  registered as today and unused until sealing ships.
+- **What leaves the server toward Apple.** Per push: the device token (in the request path), an ES256
+  provider token signed with the key (key ID, team ID, issue time; reused for 40 minutes, never logged),
+  `apns-push-type: voip`, `apns-topic: <bundle ID>.voip`, `apns-priority: 10`, `apns-expiration` = now
+  + the hold time (25 s by default), and the payload
+  `{"hail":{"v":1,"k":"call","w":"<wake id>","a":"<account id>","t":<milliseconds since the epoch>}}`.
+  The wake and account ids are opaque UUIDs: no caller name or number, SIP address, user, organisation or
+  server URL reaches Apple. The lock screen shows a generic caller until the INVITE arrives.
+- **Failures.** APNs 410, `BadDeviceToken` and `DeviceTokenNotForTopic` mean the token is no longer
+  valid: the server clears the push registration of every device that holds that token, so
+  `push_registered` turns false until the app registers again. 429 and 5xx are retried once, then
+  reported, except 429 `TooManyProviderTokenUpdates`. A provider token APNs refuses as expired or
+  invalid is replaced on a later push, but never sooner than 20 minutes after it was made, Apple's
+  minimum between provider token updates. Every attempt writes `push_sent` or `push_failed` to the audit log with the device,
+  account and wake ids, the environment and the APNs status and reason, never the token. Error messages
+  and logs carry neither the device token nor the provider token nor the response body.
+- **Test.** `hail-server push test --device <id>` sends one VoIP push with a new wake id to that device
+  and prints only the outcome. It refuses to run unless `push.mode` is `direct`.
+- **Threat.** Whoever controls a server holding the key can send VoIP pushes to every store-app token
+  it knows: the tokens its own devices registered and any token obtained elsewhere. Each push rings
+  CallKit on that phone with a generic caller, and iOS throttles an app whose pushes it considers abused,
+  so a stolen key is a nuisance and denial-of-service risk for every store-app user, not a data leak
+  (the push carries nothing and reads nothing). The key never leaves the publisher's servers; on
+  compromise the publisher revokes it in the Apple developer account and mounts a new one. Third-party
+  servers get no key.
+
 ## 7. Directory and contacts
 
 - Stage 1: internal directory built from the organisation's users and their account extensions;
@@ -971,6 +1008,16 @@ up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Con
   cloud metadata address and every private network the server reaches, which is server-side request
   forgery by design; set it only on a lab installation whose PBX lives on a private network, and the
   server logs a warning at start while it is on (§6.2).
+- **Direct push.** `[push] mode` (`off` by default, or `direct`; `HAIL_PUSH_MODE`). In `direct` mode
+  four more keys are required: `key_file` (`HAIL_PUSH_KEY_FILE`), the path of the APNs `.p8` key, read
+  only from a file and never from an environment value, mode 0400; `key_id` and `team_id`
+  (`HAIL_PUSH_KEY_ID`, `HAIL_PUSH_TEAM_ID`), the 10-character IDs from the Apple developer account; and
+  `topic` (`HAIL_PUSH_TOPIC`), the app's bundle ID without `.voip`. `base_url` (`HAIL_PUSH_BASE_URL`)
+  sends every push to another address instead of Apple's sandbox and production hosts; it exists for
+  tests with the fake APNs (`hail-fake-apns` from the `hail-push` crate) and the server logs a warning
+  at start while it is set. `serve` and `push test` refuse to start when the key file is missing or is
+  not a PKCS#8 P-256 key; the error names the file, never its content. The server needs outbound HTTPS
+  (HTTP/2) to `api.push.apple.com` and `api.sandbox.push.apple.com` on port 443.
 - **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
   Every replica deletes older audit events once an hour. Stored idempotent admin responses live for
   24 hours; each idempotent creation deletes up to 100 expired ones before it stores its own. The
@@ -1122,6 +1169,13 @@ shown; `message` is optional display text.
   `{handle, hpke_public_key, hpke_suite}` or `null` (unregister). Full replacement of these fields; sent
   after every sign-in and whenever a value changes. `GET /api/v1/me/device` returns the Device. Versions
   and `last_seen` are updated from the header on every request, not from the body.
+- Handle format. A handle starting with `apns:` is a raw APNs token for direct mode (S-ADR-5,
+  amendment): exactly `apns:<sandbox|production>:<64 lowercase hex characters>`, where the environment
+  is the app's `aps-environment`. The server accepts it only when `push.mode` is `direct` and refuses
+  any other `apns:` value with 400 `invalid_body`. Other handles are opaque relay handles: 1 to 4096
+  characters without whitespace or control characters. A handle belongs to one app installation: when a
+  Device stores a handle, every other Device holding the same handle (any user of the organisation) loses
+  its push registration in the same transaction, so the last registration wins.
 - Sessions belong to a Device; revoking the Device revokes its sessions; the next refresh gets
   `invalid_grant` and the client wipes provisioned secrets (DESIGN §3).
 - Device representation approved: `{id, platform, app_version, core_version, model?, os_version?,

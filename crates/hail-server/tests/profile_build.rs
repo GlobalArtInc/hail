@@ -1,6 +1,8 @@
 use hail_proto::capabilities::Capability;
 use hail_proto::discovery::Branding;
-use hail_proto::profile::{AccountState, CredentialMode, ManualAccounts, Profile, ProfileUser};
+use hail_proto::profile::{
+    AccountState, CredentialMode, ManualAccounts, Profile, ProfileUser, PushSettings,
+};
 use hail_proto::tolerant::UpdateReason;
 use hail_server::config::DiscoveryConfig;
 use hail_server::profile::{
@@ -316,4 +318,23 @@ fn the_profile_user_comes_from_the_inputs_and_not_from_policy() {
     let layers = org_policy(json!({"user": {"display_name": "Mallory", "email": "m@evil.test"}}));
     let built = assemble(&settings(), &inputs(vec![], layers));
     assert_eq!(built.profile.user, Some(user()));
+}
+
+#[test]
+fn direct_push_turns_push_on_in_the_profile() {
+    let mut config = DiscoveryConfig::new("https://hail.example.com".parse().unwrap());
+    config.direct_push = true;
+    let built = assemble(
+        &ProfileSettings::from_discovery(&config),
+        &inputs(vec![], PolicyLayers::default()),
+    );
+    assert_eq!(
+        built.profile.push,
+        Some(PushSettings {
+            enabled: true,
+            server_id: None
+        })
+    );
+    let encoded = serde_json::to_value(&built.profile).unwrap();
+    assert_eq!(encoded["push"], json!({"enabled": true}));
 }

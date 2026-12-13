@@ -27,6 +27,7 @@ use crate::http::{self, AppState, PeerAddr, Readiness};
 use crate::metrics::Metrics;
 use crate::oauth::{OAuthLimits, OAuthState};
 use crate::passwords::PasswordHasher;
+use crate::push;
 use crate::secrets::{KekUsage, Keyring, PgSecretStore, SecretStore};
 use crate::signin::{self, SigninService};
 use crate::store::{self, auth_methods, organisations};
@@ -145,6 +146,12 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
     let organisation = mode.organisation(&config.organisation);
     let discovery_config = config.discovery_config().context("invalid configuration")?;
     let keyring = Keyring::load(&mut config.secrets).context("invalid configuration")?;
+    if push::sender(&config.push)
+        .context("invalid configuration")?
+        .is_some()
+    {
+        tracing::info!("direct APNs push is configured");
+    }
     let config = &config;
     let mut signals = Signals::install().context("cannot install signal handlers")?;
     let pool = db::pool(&config.database)?;

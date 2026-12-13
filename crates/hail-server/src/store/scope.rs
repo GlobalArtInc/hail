@@ -4,6 +4,7 @@ use uuid::Uuid;
 use super::StoreError;
 
 const ORGANISATION_LOCK: i64 = 0x6861_696c_5f6f_7267;
+const PUSH_HANDLE_LOCK: i32 = 0x7075_7368;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgScope {
@@ -29,6 +30,18 @@ impl OrgScope {
             _ => Err(StoreError::SeveralOrganisations),
         }
     }
+}
+
+pub(super) async fn lock_push_handle<'c>(
+    db: impl PgExecutor<'c>,
+    handle: &str,
+) -> Result<(), StoreError> {
+    sqlx::query("select pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(PUSH_HANDLE_LOCK)
+        .bind(handle)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn ensure_single_organisation(

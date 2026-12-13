@@ -30,6 +30,9 @@ const JSON: &str = "application/json";
 #[derive(Clone)]
 struct BodyReaders(Arc<Semaphore>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirectPush(bool);
+
 fn is_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
@@ -79,6 +82,7 @@ where
         ))
         .layer(middleware::map_response(no_store))
         .layer(Extension(BodyReaders(readers.clone())))
+        .layer(Extension(DirectPush(discovery.direct_push)))
         .with_state(tokens.clone());
     let settings = Arc::new(ProfileSettings::from_discovery(discovery));
     let state = profile::ProfileState {

@@ -3,6 +3,7 @@ use sqlx::{Acquire, PgExecutor, Postgres};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::scope::lock_push_handle;
 use super::{OrgScope, StoreError, column, events, found, parsed, sessions};
 
 macro_rules! columns {
@@ -195,13 +196,26 @@ pub async fn touch<'c>(
 }
 
 pub async fn update_details<'c>(
-    db: impl PgExecutor<'c>,
+    db: impl Acquire<'c, Database = Postgres>,
     scope: &OrgScope,
     id: Uuid,
     user_id: Uuid,
     details: &DeviceDetails,
 ) -> Result<Device, StoreError> {
     let push = details.push.as_ref();
+    let mut tx = db.begin().await?;
+    if let Some(push) = push {
+        lock_push_handle(&mut *tx, &push.handle).await?;
+        sqlx::query(
+            "update device set push_handle = null, hpke_public_key = null, hpke_suite = null \
+             where org_id = $1 and push_handle = $2 and id <> $3",
+        )
+        .bind(scope.org_id())
+        .bind(&push.handle)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let row = sqlx::query(concat!(
         "update device set model = $4, os_version = $5, push_handle = $6, hpke_public_key = $7, ",
         "hpke_suite = $8 where org_id = $1 and id = $2 and user_id = $3 and status = 'active' ",
@@ -216,9 +230,30 @@ pub async fn update_details<'c>(
     .bind(push.map(|push| push.handle.as_str()))
     .bind(push.map(|push| push.hpke_public_key.as_slice()))
     .bind(push.map(|push| push.hpke_suite.as_str()))
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
-    Device::from_row(&found(row)?)
+    let device = Device::from_row(&found(row)?)?;
+    tx.commit().await?;
+    Ok(device)
+}
+
+pub async fn clear_push<'c>(
+    db: impl Acquire<'c, Database = Postgres>,
+    scope: &OrgScope,
+    handle: &str,
+) -> Result<u64, StoreError> {
+    let mut tx = db.begin().await?;
+    lock_push_handle(&mut *tx, handle).await?;
+    let cleared = sqlx::query(
+        "update device set push_handle = null, hpke_public_key = null, hpke_suite = null \
+         where org_id = $1 and push_handle = $2",
+    )
+    .bind(scope.org_id())
+    .bind(handle)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(cleared.rows_affected())
 }
 
 pub async fn revoke<'c>(

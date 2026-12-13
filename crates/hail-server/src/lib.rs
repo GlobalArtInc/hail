@@ -16,6 +16,7 @@ pub mod metrics;
 pub mod oauth;
 pub mod passwords;
 pub mod profile;
+pub mod push;
 pub mod secrets;
 pub mod serve;
 pub mod signin;

@@ -2,7 +2,7 @@ use hail_proto::capabilities::Capability;
 use hail_proto::discovery::Branding;
 use hail_proto::profile::{
     Account, CredentialMode, DirectorySettings, Edge, ManualAccounts, NatMode, Organisation,
-    Profile, ProfileUser, SipServer, UpdateSettings, VoicemailSettings,
+    Profile, ProfileUser, PushSettings, SipServer, UpdateSettings, VoicemailSettings,
 };
 use hail_proto::tolerant::{NeedsUpdate, Tolerant, UpdateReason};
 use serde_json::{Value, json};
@@ -29,6 +29,7 @@ pub struct ProfileSettings {
     pub directory_enabled: bool,
     pub voicemail_enabled: bool,
     pub edge_uri: Option<String>,
+    pub push_enabled: bool,
 }
 
 impl ProfileSettings {
@@ -46,6 +47,7 @@ impl ProfileSettings {
             directory_enabled: false,
             voicemail_enabled: true,
             edge_uri: None,
+            push_enabled: config.direct_push,
         }
     }
 }
@@ -250,7 +252,10 @@ pub fn assemble(settings: &ProfileSettings, inputs: &ProfileInputs) -> BuiltProf
             enabled: settings.voicemail_enabled,
         }),
         update: Some(settings.update.clone()),
-        push: None,
+        push: settings.push_enabled.then_some(PushSettings {
+            enabled: true,
+            server_id: None,
+        }),
         user: Some(inputs.user.clone()),
     };
     BuiltProfile {

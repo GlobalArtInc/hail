@@ -1,0 +1,47 @@
+[package]
+name = "hail-push"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+fake = [
+    "dep:bytes",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "tokio/rt-multi-thread",
+    "tokio/signal",
+]
+
+[[bin]]
+name = "hail-fake-apns"
+path = "src/bin/hail-fake-apns.rs"
+required-features = ["fake"]
+
+[dependencies]
+base64 = "0.23.1"
+bytes = { version = "1.11", optional = true }
+http-body-util = { version = "0.1.3", optional = true }
+hyper = { version = "1.13.0", features = ["http1", "http2", "server"], optional = true }
+hyper-util = { version = "0.1.21", features = ["http1", "http2", "server", "server-auto", "tokio"], optional = true }
+reqwest = { version = "0.12.28", default-features = false, features = ["http2", "rustls-tls-manual-roots-no-provider"] }
+ring = "0.17.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing = "0.1.44"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+bytes = "1.11"
+http-body-util = "0.1.3"
+hyper = { version = "1.13.0", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1.21", features = ["http1", "http2", "server", "server-auto", "tokio"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

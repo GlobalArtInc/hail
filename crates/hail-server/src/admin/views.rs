@@ -29,6 +29,7 @@ const FAILURE_ACTIONS: &[&str] = &[
     "authorization_code_abuse",
     "auth.sign_in_failed",
     "auth.token_reuse",
+    crate::push::PUSH_FAILED,
 ];
 const SIGN_IN_ACTIONS: &[&str] = &[
     "sign_in_succeeded",
@@ -45,7 +46,11 @@ const SIGN_IN_ACTIONS: &[&str] = &[
     "authorization_code_reuse",
     "authorization_code_abuse",
 ];
-const DEVICE_ACTIONS: &[&str] = &["device_updated"];
+const DEVICE_ACTIONS: &[&str] = &[
+    "device_updated",
+    crate::push::PUSH_SENT,
+    crate::push::PUSH_FAILED,
+];
 pub const CONTRACT_CODES: &[(&str, &str)] = &[
     (crate::signin::SIGN_IN_SUCCEEDED, "auth.sign_in"),
     (crate::signin::SIGN_IN_FAILED, "auth.sign_in_failed"),
