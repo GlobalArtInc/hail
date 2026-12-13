@@ -8,7 +8,7 @@ struct KeypadTab: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.keyTones) private var keyTones
     @State private var input = KeypadInput()
-    @State private var chosenAccountId: String?
+    @AppStorage(PreferenceKey.callFromAccountId) private var rememberedAccountId: String?
     @State private var actionFailed = false
     @State private var dialing = false
     @State private var showsCallFrom = false
@@ -24,14 +24,11 @@ struct KeypadTab: View {
     }
 
     private var accounts: [WireAccount] {
-        context.state.accounts.filter { $0.status != .offByPolicy }
+        DialAccounts.candidates(context.state.accounts)
     }
 
     private var account: WireAccount? {
-        if let chosenAccountId, let match = accounts.first(where: { $0.id == chosenAccountId }) {
-            return match
-        }
-        return accounts.first(where: { $0.status == .registered }) ?? accounts.first
+        DialAccounts.pick(accounts: context.state.accounts, chosenId: rememberedAccountId)
     }
 
     private var banner: KeypadBanner? {
@@ -65,7 +62,7 @@ struct KeypadTab: View {
         .sheet(isPresented: $showsCallFrom) {
             CallFromSheet(
                 accounts: accounts, selectedId: account?.id,
-                choose: { chosenAccountId = $0 },
+                choose: { rememberedAccountId = $0 },
                 done: { showsCallFrom = false })
         }
         .onChange(of: input.digits, initial: true) {

@@ -1,4 +1,5 @@
 #if DEBUG
+    import Foundation
     import HailModel
 
     enum MockLaunch {
@@ -11,6 +12,7 @@
             guard MockArguments.value(of: backendFlag, in: arguments) == "mock" else {
                 return nil
             }
+            UserDefaults.standard.removeObject(forKey: PreferenceKey.callFromAccountId)
             var scenario = MockScenario.address
             if let name = MockArguments.value(of: scenarioFlag, in: arguments) {
                 guard let named = MockScenario(rawValue: name) else {

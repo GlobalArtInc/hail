@@ -6,7 +6,8 @@ enum DialAccounts {
     }
 
     static func pick(
-        accounts: [WireAccount], chosenId: String? = nil, preferredId: String? = nil
+        accounts: [WireAccount], chosenId: String? = nil, preferredId: String? = nil,
+        rememberedId: String? = nil
     ) -> WireAccount? {
         let usable = candidates(accounts)
         if let chosenId, let match = usable.first(where: { $0.id == chosenId }) {
@@ -14,6 +15,9 @@ enum DialAccounts {
         }
         if let preferredId {
             return usable.first(where: { $0.id == preferredId })
+        }
+        if let rememberedId, let match = usable.first(where: { $0.id == rememberedId }) {
+            return match
         }
         return usable.first(where: { $0.status == .registered }) ?? usable.first
     }

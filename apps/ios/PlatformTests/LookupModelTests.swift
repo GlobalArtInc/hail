@@ -179,6 +179,30 @@ struct CallBackTests {
         #expect(
             DialAccounts.pick(accounts: accounts, chosenId: "a", preferredId: "gone")?.id == "a")
     }
+
+    @Test func rememberedAccountIsUsedOnlyWhenOffered() {
+        let accounts = [
+            account("a", .failed), account("b", .registered), account("c", .offByPolicy),
+        ]
+        #expect(DialAccounts.pick(accounts: accounts, rememberedId: "a")?.id == "a")
+        #expect(DialAccounts.pick(accounts: accounts, rememberedId: "gone")?.id == "b")
+        #expect(DialAccounts.pick(accounts: accounts, rememberedId: "c")?.id == "b")
+        #expect(DialAccounts.pick(accounts: accounts, rememberedId: nil)?.id == "b")
+    }
+
+    @Test func rememberedAccountComesAfterChosenAndPreferred() {
+        let accounts = [
+            account("a", .failed), account("b", .registered), account("d", .registered),
+        ]
+        #expect(DialAccounts.pick(accounts: accounts, chosenId: "d", rememberedId: "a")?.id == "d")
+        #expect(
+            DialAccounts.pick(accounts: accounts, preferredId: "b", rememberedId: "a")?.id == "b")
+        #expect(
+            DialAccounts.pick(accounts: accounts, preferredId: "gone", rememberedId: "a") == nil)
+        #expect(
+            DialAccounts.pick(
+                accounts: accounts, chosenId: "d", preferredId: "b", rememberedId: "a")?.id == "d")
+    }
 }
 
 struct DirectoryQueryTests {

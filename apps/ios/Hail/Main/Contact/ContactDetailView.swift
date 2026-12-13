@@ -7,6 +7,7 @@ struct ContactDetailView: View {
     let backTitle: String
     @Environment(\.dismiss) private var dismiss
     @State private var chosenAccountId: String?
+    @AppStorage(PreferenceKey.callFromAccountId) private var rememberedAccountId: String?
     @State private var placer = CallPlacer()
 
     private var accounts: [WireAccount] {
@@ -16,7 +17,7 @@ struct ContactDetailView: View {
     private var account: WireAccount? {
         DialAccounts.pick(
             accounts: context.state.accounts, chosenId: chosenAccountId,
-            preferredId: person.preferredAccountId)
+            preferredId: person.preferredAccountId, rememberedId: rememberedAccountId)
     }
 
     private var canCall: Bool {
@@ -164,6 +165,7 @@ struct ContactDetailView: View {
                 ForEach(accounts) { item in
                     Button {
                         chosenAccountId = item.id
+                        rememberedAccountId = item.id
                     } label: {
                         if item.id == account?.id {
                             Label(item.callFromTitle, systemImage: "checkmark")
