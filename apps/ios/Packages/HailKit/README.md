@@ -45,6 +45,26 @@ The Swift mirror of the client contract (`docs/design/BRIDGE.md`, sections 3 to 
 - The Store does not keep itself alive: a Store that is dropped without `stop()` is released and its pump is
   cancelled. It does not call `shutdown()` on the backend then; that stays the owner's job.
 
+### CoreBackend lifecycle
+
+What the Store promises a backend and what a backend over the real core (the app's `RustBackend`) provides.
+`MockBackend` is a test double and only follows the call order.
+
+- `start()` is called once per backend session: once before the first `subscribe()`, and again only after
+  `shutdown()` has returned. A `start()` while a session is live fails with `refused`; it never crashes.
+- `start()` is bounded: it returns or throws within a fixed limit even when the core hangs, so it never
+  blocks the Store's serial lifecycle. A start that missed the limit, or whose caller was cancelled, throws
+  (`unavailable` or `cancelled`) and the backend shuts the late core down by itself when it arrives.
+- `shutdown()` comes after `start()` has returned or thrown, never during it (the Store orders them). It is
+  idempotent and returns only when a running core has stopped, so the next `start()` can claim the core
+  again. It ends every stream that `subscribe()` returned. A core abandoned by a timed-out start is still
+  held until it arrives and is shut down, and until then a new `start()` fails with `refused`.
+- One live subscription per client: a new `subscribe()` replaces the previous one, whose stream ends. Each
+  stream starts with a snapshot. `subscribe()` and `execute()` before `start()` or after `shutdown()`
+  fail with `unavailable` or `stopping`.
+- `execute()` sends `{ "cmd", "args" }` only, at most 64 KiB; a larger or unencodable request fails with
+  `invalid_argument` without reaching the core.
+
 ### JSONValue
 
 - A JSON number decodes to `.number` while a `Double` holds it exactly, and to `.integer` or `.unsigned`
