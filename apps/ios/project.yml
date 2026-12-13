@@ -22,6 +22,9 @@ targets:
     platform: iOS
     sources:
       - path: Hail
+      - path: ../../THIRD_PARTY_LICENSES_IOS.md
+        group: Hail/Resources
+        buildPhase: resources
     dependencies:
       - package: HailKit
         product: HailModel

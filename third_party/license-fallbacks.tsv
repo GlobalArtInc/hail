@@ -33,3 +33,9 @@ objc2-web-kit	objc2-LICENSE-APACHE	https://github.com/madsmtm/objc2/blob/ee9a7ad
 objc2-web-kit	objc2-LICENSE-MIT	https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt
 objc2-web-kit	objc2-LICENSE-ZLIB	https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-ZLIB.txt
 selectors	selectors-LICENSE	https://github.com/servo/rust-cssparser/blob/5327f91776673d9052ef6ce45004f9c878105344/LICENSE
+uniffi	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
+uniffi_core	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
+uniffi_internal_macros	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
+uniffi_macros	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
+uniffi_meta	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
+uniffi_pipeline	uniffi-LICENSE	https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/LICENSE
