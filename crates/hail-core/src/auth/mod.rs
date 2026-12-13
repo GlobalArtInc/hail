@@ -20,6 +20,7 @@ mod srv;
 
 pub use address::ServerAddress;
 pub use browser::{BrowserCallback, BrowserOpenError, BrowserOpener, BrowserSignin, SystemBrowser};
+pub use callback::MAX_CALLBACK_BYTES;
 pub use challenge::{ChallengeProgress, ChallengeSignin, StepPrompt};
 pub use client::{AuthClient, AuthConfig, AuthDeps, CallbackPages, RedirectMode, Transport};
 pub use clock::{Clock, ManualClock, SystemClock};

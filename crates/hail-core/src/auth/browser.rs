@@ -2,6 +2,7 @@ use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hail_proto::Secret;
 use hail_proto::auth::{AuthorizeQuery, CodeChallengeMethod, ResponseType};
@@ -19,6 +20,7 @@ use crate::auth::pkce::{Pkce, random_secret};
 use crate::auth::session::Session;
 
 const ENDPOINT: &str = "authorize";
+const SHEET_FAILED: &str = "the app reported that its sign-in sheet failed";
 
 #[cfg(target_os = "macos")]
 const OPENER: Option<&str> = Some("/usr/bin/open");
@@ -37,6 +39,8 @@ pub trait BrowserOpener: Send + Sync {
     fn available(&self) -> bool {
         true
     }
+
+    fn close(&self, _url: &Url) {}
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -66,16 +70,21 @@ impl BrowserOpener for SystemBrowser {
     }
 }
 
+enum Delivery {
+    Url(Secret),
+    Failed,
+}
+
 enum Return {
     Loopback(Loopback),
     App {
         redirect: AppRedirect,
-        inbox: oneshot::Receiver<Secret>,
+        inbox: oneshot::Receiver<Delivery>,
     },
 }
 
 pub struct BrowserCallback {
-    sender: oneshot::Sender<Secret>,
+    sender: oneshot::Sender<Delivery>,
 }
 
 impl fmt::Debug for BrowserCallback {
@@ -86,7 +95,40 @@ impl fmt::Debug for BrowserCallback {
 
 impl BrowserCallback {
     pub fn deliver(self, url: Secret) -> Result<(), AuthError> {
-        self.sender.send(url).map_err(|_| AuthError::Finished)
+        self.sender
+            .send(Delivery::Url(url))
+            .map_err(|_| AuthError::Finished)
+    }
+
+    pub fn fail(self) -> Result<(), AuthError> {
+        self.sender
+            .send(Delivery::Failed)
+            .map_err(|_| AuthError::Finished)
+    }
+}
+
+struct Shown {
+    opener: Arc<dyn BrowserOpener>,
+    url: Url,
+    ended: AtomicBool,
+}
+
+impl Shown {
+    fn open(&self) -> Result<(), BrowserOpenError> {
+        let opened = self.opener.open(&self.url);
+        if opened.is_ok() && self.ended.load(Ordering::SeqCst) {
+            self.opener.close(&self.url);
+        }
+        opened
+    }
+}
+
+struct Closing(Arc<Shown>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.ended.store(true, Ordering::SeqCst);
+        self.0.opener.close(&self.0.url);
     }
 }
 
@@ -194,10 +236,13 @@ impl BrowserSignin {
             authorize_url,
         } = self;
         drop(callback);
-        let opener: Arc<dyn BrowserOpener> = Arc::clone(client.browser_opener());
-        let mut opening = Some(tokio::task::spawn_blocking(move || {
-            opener.open(&authorize_url)
-        }));
+        let shown = Arc::new(Shown {
+            opener: Arc::clone(client.browser_opener()),
+            url: authorize_url,
+            ended: AtomicBool::new(false),
+        });
+        let closing = Closing(Arc::clone(&shown));
+        let mut opening = Some(tokio::task::spawn_blocking(move || shown.open()));
         let expected = Expected {
             state: &state,
             issuer: server.issuer().as_str(),
@@ -206,12 +251,13 @@ impl BrowserSignin {
         let receiving = async {
             match returns {
                 Return::Loopback(loopback) => loopback.receive(&expected, pages).await,
-                Return::App { redirect, inbox } => {
-                    let received = inbox.await.map_err(|_| AuthError::TaskFailed)?;
-                    redirect
+                Return::App { redirect, inbox } => match inbox.await {
+                    Ok(Delivery::Url(received)) => redirect
                         .evaluate(received.expose(), &expected)
-                        .map_err(AuthError::from)
-                }
+                        .map_err(AuthError::from),
+                    Ok(Delivery::Failed) => Err(AuthError::Browser(SHEET_FAILED.to_owned())),
+                    Err(_) => Err(AuthError::TaskFailed),
+                },
             }
         };
         tokio::pin!(receiving);
@@ -233,9 +279,9 @@ impl BrowserSignin {
                 }
             }
         };
-        let callback = tokio::time::timeout(client.browser_timeout(), waiting)
-            .await
-            .map_err(|_| AuthError::BrowserTimeout)??;
+        let waited = tokio::time::timeout(client.browser_timeout(), waiting).await;
+        drop(closing);
+        let callback = waited.map_err(|_| AuthError::BrowserTimeout)??;
         match callback {
             Callback::Code(code) => {
                 client

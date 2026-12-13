@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::error::{AuthError, CallbackError};
 
-const MAX_CALLBACK_BYTES: usize = 8 * 1024;
+pub const MAX_CALLBACK_BYTES: usize = 8 * 1024;
 const SPECIAL_SCHEMES: [&str; 6] = ["http", "https", "ws", "wss", "ftp", "file"];
 
 pub(crate) struct Expected<'a> {
