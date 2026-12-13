@@ -82,6 +82,12 @@ pub trait SipPort: Send + Sync + 'static {
 
     fn network_changed(&self) -> PortFuture<'_, ()>;
 
+    fn audio_session(&self, _active: bool) -> PortFuture<'static, ()> {
+        Box::pin(std::future::ready(Err(EngineError::Unsupported(
+            "audio session",
+        ))))
+    }
+
     fn shutdown(&self) -> StopFuture;
 }
 
@@ -125,6 +131,10 @@ impl SipPort for NoEngine {
     }
 
     fn network_changed(&self) -> PortFuture<'_, ()> {
+        Box::pin(async { Err(EngineError::Stopped) })
+    }
+
+    fn audio_session(&self, _: bool) -> PortFuture<'static, ()> {
         Box::pin(async { Err(EngineError::Stopped) })
     }
 

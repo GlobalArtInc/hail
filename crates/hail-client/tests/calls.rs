@@ -394,3 +394,28 @@ async fn an_engine_that_stops_by_itself_ends_every_call() {
         .signal(EngineSignal::Stopped { requested: false });
     phone.wait(|state| state.calls.is_empty()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_decline_rejects_with_486_and_a_plain_one_with_603() {
+    let mut phone = Phone::start().await;
+    for (engine_id, busy, status) in [(7, true, 486), (8, false, 603)] {
+        let peer = format!("sip:30{engine_id}@pbx.example");
+        let id = phone.ring(engine_id, &peer).await;
+        assert_eq!(
+            phone
+                .run("call_decline", json!({ "callId": id, "busy": busy }))
+                .await,
+            Ok(json!(null))
+        );
+        assert_eq!(
+            phone.ops().last(),
+            Some(&CallOp::Reject {
+                call: engine(engine_id),
+                status
+            })
+        );
+        phone.end(engine_id, EndReason::LocalReject);
+        phone.wait(|state| state.calls.is_empty()).await;
+    }
+    assert_eq!(phone.ops().len(), 2);
+}

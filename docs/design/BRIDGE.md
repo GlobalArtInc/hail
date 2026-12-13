@@ -167,7 +167,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `manual_update` | `{ id, input: ManualInput }` | null | M | password optional (kept when absent) |
 | `manual_delete` | `{ id }` | null | M | |
 | `call_dial` | `{ accountId, target }` | `{ callId }` | M | target ≤ 256 bytes, no control chars; client turns digits into a URI on the account's domain, `sip:`/`tel:` through the D6 parser |
-| `call_answer`, `call_decline` | `{ callId }` | null | M, I | I: only a call in phase `incoming`, else `not_found`; for a call that left that phase after the bridge check, the actor answers as in the C16 notes below |
+| `call_answer`, `call_decline` | `{ callId }`, `call_decline` also `busy?` | null | M, I | I: only a call in phase `incoming`, else `not_found`; for a call that left that phase after the bridge check, the actor answers as in the C16 notes below; `busy` see the I4c notes |
 | `call_hangup`, `call_hold`, `call_resume` | `{ callId }` | null | M | |
 | `call_set_mute` | `{ callId, muted }` | null | M | executor state + engine command (C17), not the reducer |
 | `call_dtmf` | `{ callId, digits }` | null | M | `[0-9*#A-D]`, ≤ `MAX_DTMF_DIGITS` |
@@ -177,6 +177,7 @@ All ids are strings (call ids decimal). Windows: M = main, I = incoming. Result 
 | `call_transfer_request_accept`, `..._reject` | `{ transferId }` | null | M | |
 | `call_set_dnd` | `{ enabled }` | null | M | |
 | `audio_select` | `{ role: "capture"|"playback"|"ring", device: "default"|id }` | null | M | id must be in the current list |
+| `audio_session` | `{ active }` | null | — | iOS: the CallKit audio session was activated or deactivated; see the I4c notes |
 | `diagnostics_set_trace` | `{ enabled }` | null | — | stage 3, with C18: no command, permission or switch until the SIP trace has a source |
 | `diagnostics_export` | — | `{ fileName, bytes, logsTruncated }` | M | Rust opens the save dialog; `cancelled`, `already_exists` |
 | `history_page` | `{ cursor?, search? }` | `{ entries, nextCursor }` | M | HISTORY.md limits |
@@ -587,13 +588,30 @@ Implementation notes (D2-screens):
 - `TauriBackend` now fills `user` from `session.server` (`name` and `email` empty) and the provisioning counts
   from the provisioned accounts, so the sign-out entry is reachable from a core session.
 
+Implementation notes (I4c):
+
+- `audio_session` carries the CallKit audio session state (`didActivate` is `active: true`, `didDeactivate` is
+  `active: false`). `active` must be a boolean; a missing or other value does not parse (`invalid_argument`).
+  The actor hands it to the engine when the request arrives, so changes reach the engine in the order the actor
+  received them, and answers `null` once the engine thread has applied it. On iOS the engine thread calls
+  `audiosess_interrupt(!active)` of the `audiounit` module, which stops the audio units of the running calls on
+  deactivation and starts them again on activation; with no call audio it does nothing. On other systems the
+  command is accepted and does nothing. An engine that is stopped or failed answers `unavailable`, a full
+  engine queue `busy`. The engine keeps no session state: audio units a call creates after a deactivation start
+  as usual, so the app sends `call_dial` and `call_answer` only while the session is active.
+- `call_decline` takes an optional `busy` boolean (default `false`; `null` or another type does not parse).
+  Without it an incoming call is declined with `603 Decline`, which also stops the call ringing on the user's
+  other devices. With `busy: true` the client turns the reducer's `Reject 603` for that call into
+  `Reject 486 Busy Here`, which ends only this device's branch of a forked call. The reducer and the call
+  record are the same in both cases (`LocalReject`).
+
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
 
 ## 6. Window rights
 
-- `capabilities/main.json`: every command above except `incoming_subscribe` and `diagnostics_set_trace` (stage
-  3); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
+- `capabilities/main.json`: every command above except `incoming_subscribe`, `diagnostics_set_trace` (stage
+  3) and `audio_session` (iOS only); `core:event:allow-listen` stays only for `hail://dialer-prefill`.
 - `capabilities/incoming.json`: `incoming_subscribe`, `call_answer`, `call_decline`, `window_hide_incoming`.
   Nothing else: no event listen, no window plugin, no dialog.
 - Each command repeats the label check in Rust (`require`); `call_answer`/`call_decline` from I also check

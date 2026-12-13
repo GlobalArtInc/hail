@@ -39,7 +39,8 @@ count is 1 to 8; stage 1 uses 2 (`DEFAULT_LINES`). With one line there is no cal
   `HoldPending` until the engine confirms with `Held`). Answering or dialling while another call is still being
   set up is refused (`CallSettingUp`).
 - Hold and resume are idempotent. `Resume` is the line switch. DTMF needs a live call.
-- Hang up is idempotent and keeps the line until `Terminated`; an incoming call is declined with `603`.
+- Hang up is idempotent and keeps the line until `Terminated`; an incoming call is declined with `603`
+  (the client sends `486` instead for a `call_decline` with `busy`, BRIDGE.md I4c notes).
 - Blind transfer: one `REFER`; progress is `Requested`, `Trying`, `Ringing`, `Succeeded` and never goes back;
   `Failed` clears it. The engine ends the call itself on success.
 - Attended transfer: `StartConsultation` holds the call and dials the target (any account) as a consultation leg;

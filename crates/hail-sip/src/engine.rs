@@ -135,6 +135,10 @@ pub(crate) enum Command {
     NetworkChanged {
         reply: Responder<()>,
     },
+    AudioSession {
+        active: bool,
+        reply: Responder<()>,
+    },
     #[cfg(test)]
     Test(Box<dyn FnOnce() + Send>),
 }
@@ -163,6 +167,7 @@ impl Command {
             | Command::RejectTransfer { reply, .. }
             | Command::SetAudioDevice { reply, .. }
             | Command::SetMute { reply, .. }
+            | Command::AudioSession { reply, .. }
             | Command::NetworkChanged { reply } => {
                 answer(reply, Err(error));
             }
@@ -537,6 +542,10 @@ impl SipEngine {
 
     pub fn network_changed(&self) -> Result<Reply<()>, EngineError> {
         self.submit(|reply| Command::NetworkChanged { reply })
+    }
+
+    pub fn set_audio_session(&self, active: bool) -> Result<Reply<()>, EngineError> {
+        self.submit(|reply| Command::AudioSession { active, reply })
     }
 
     pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {

@@ -32,6 +32,7 @@ use crate::retry::{self, Retry};
 use crate::uri::MAX_URI_LEN;
 
 mod audio;
+mod audio_session;
 mod mute;
 mod network;
 
@@ -643,6 +644,9 @@ impl EngineCtx {
             }
             Command::NetworkChanged { reply } => {
                 answer(reply, self.network_changed());
+            }
+            Command::AudioSession { active, reply } => {
+                answer(reply, self.set_audio_session(active));
             }
             #[cfg(test)]
             Command::Test(job) => job(),

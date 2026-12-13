@@ -31,6 +31,7 @@ pub struct FakePort {
     pub transfers: Mutex<Vec<TransferView>>,
     pub network_changes: AtomicU64,
     pub network_busy: AtomicU64,
+    pub audio_sessions: Mutex<Vec<bool>>,
     next_call: AtomicU64,
     signals: mpsc::UnboundedSender<FakeSignal>,
 }
@@ -146,6 +147,11 @@ impl SipPort for FakePort {
         Box::pin(async move { if busy { Err(EngineError::Busy) } else { Ok(()) } })
     }
 
+    fn audio_session(&self, active: bool) -> PortFuture<'static, ()> {
+        self.audio_sessions.lock().unwrap().push(active);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
     fn shutdown(&self) -> StopFuture {
         self.stopped.store(true, Ordering::SeqCst);
         self.hold.send_replace(false);
@@ -186,6 +192,7 @@ pub fn fake_engine() -> (Arc<FakePort>, StartEngine) {
         transfers: Mutex::new(Vec::new()),
         network_changes: AtomicU64::new(0),
         network_busy: AtomicU64::new(0),
+        audio_sessions: Mutex::new(Vec::new()),
         next_call: AtomicU64::new(100),
         signals,
     });

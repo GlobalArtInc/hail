@@ -128,3 +128,23 @@ async fn a_device_outside_the_current_list_of_its_role_is_not_found() {
     assert_eq!(support::quiet(&mut stream).await, None);
     client.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audio_session_change_reaches_the_engine_in_order_and_answers_null() {
+    let dir = TempDir::new();
+    let rig = Rig::new(
+        dir.path(),
+        Arc::new(MemorySecretStore::new()),
+        Backend::Memory,
+    );
+    let (client, _stream, _mirror) = ready(&rig).await;
+    for active in [true, false, true] {
+        let change = request(json!({ "cmd": "audio_session", "args": { "active": active } }));
+        assert_eq!(client.execute(change).await, Ok(Value::Null), "{active}");
+    }
+    assert_eq!(
+        *rig.port.audio_sessions.lock().unwrap(),
+        [true, false, true]
+    );
+    client.shutdown().await;
+}

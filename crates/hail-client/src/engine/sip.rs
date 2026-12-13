@@ -174,6 +174,13 @@ impl SipPort for SipEnginePort {
         Box::pin(async move { self.engine.network_changed()?.await })
     }
 
+    fn audio_session(&self, active: bool) -> PortFuture<'static, ()> {
+        match self.engine.set_audio_session(active) {
+            Ok(reply) => Box::pin(reply),
+            Err(error) => Box::pin(std::future::ready(Err(error))),
+        }
+    }
+
     fn shutdown(&self) -> StopFuture {
         Box::pin(self.engine.shutdown())
     }

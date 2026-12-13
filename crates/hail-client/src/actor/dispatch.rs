@@ -23,6 +23,7 @@ impl Actor {
                 let outcome = self.select_audio(args);
                 self.answer(reply, outcome);
             }
+            Request::AudioSession(args) => self.audio_session(&args, reply),
             Request::AccountsRetry
                 if matches!(
                     self.session,
