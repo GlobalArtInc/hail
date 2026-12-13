@@ -46,6 +46,7 @@ end (two executors drift, C12 and D3 would re-solve the same history and sign-ou
   slice can arrive after the promise has resolved. Open until D2 (ROADMAP D9-open): either the UI never treats
   the state as updated when a promise resolves, or a command returns the `rev` it produced and the UI waits
   for `lastRev ≥ rev`.
+- **iOS (UniFFI):** `hail-ffi` carries the same JSON as `hail-cli`. A request is a JSON object with the keys `cmd` and `args` only, at most 64 KiB, handed to `Client::execute`; the answer is the JSON result or a `CoreError` with one of the codes below. `subscribe` takes a foreign `StateListener`; its `on_message` receives the `snapshot`, `slice` and `notice` strings of this section from one Rust thread, in order, and must return quickly. There is one core per process. The Swift `Store` keeps the last `rev` and applies the rules of section 4; commands never change it optimistically. The window rights of section 6 do not apply there: the app has one window.
 - **Errors:** bare snake_case strings (existing contract extended): `failed`, `stopping`, `invalid_argument`,
   `forbidden`, `busy` (a sign-in step or export is already running), `not_found` (unknown or stale id),
   `refused` (state rule: call model `CommandError`, manual-account policy, wrong phase), `not_signed_in`,
@@ -145,7 +146,7 @@ call, `nowMs` and every duration (from `startedAtMs`/`answeredAtMs`), the 60-sam
   dropped; a gap (`rev > last + 1`) makes it call `state_subscribe` again, which starts with a fresh snapshot.
 - `CoreEvent::EventsSkipped` and `EngineEvent::EventsSkipped` inside the client: take an engine snapshot, feed
   `Terminated` for calls that no longer exist (CALL-MODEL.md), recompute every slice and send one `snapshot`.
-- A notice is fire-and-forget; missing one never needs a resync.
+- A notice carries `rev` and follows the same rules as a slice: a notice with `rev ≤ last` is dropped, a gap makes the UI subscribe again, an accepted notice advances `last`. The Rust client does not emit notices yet; the desktop backend and the iOS `Store` already apply these rules to them.
 
 ## 5. Requests
 
@@ -589,6 +590,7 @@ level meter, per-account ring preference, favourites, updates. They come with D4
   `[redacted]`, are turned into `Secret` at once and are dropped when the request ends. They never enter
   `WireState`, notices, `report()` text, tracing fields or error strings. Known gap: the IPC body and its
   `serde_json::Value` are copies outside our control (like the Security.framework copies in ADR-6).
+  On iOS the request string and the Swift `String` that holds it are such copies too.
 - The Tauri `tracing` feature stays off (it would log command arguments).
 - The webview clears secret inputs after every submit, whatever the result; mock backends follow the same rule.
 - Secret store: desktop passes `SecretStoreChoice::from_env_in_debug_builds()`, or
