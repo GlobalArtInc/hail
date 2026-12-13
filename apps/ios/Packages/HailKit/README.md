@@ -67,6 +67,12 @@ AVFoundation, so every rule runs under `swift test` on the Mac.
   `CommandSink` sends a `CoreCommand` to the core and later calls `commandCompleted(_:outcome:)` with the same
   `CommandID`; `CallKitReporter` turns reports into `CXProvider` and `CXCallController` calls and resolves the
   `CXAction` whose `uuid` is the action id it was given.
+- The sink must deliver commands to the core in the order `send` was called, which is the order of increasing
+  `CommandID`: each command reaches the core only after the one before it. The ordering rules below depend on
+  it (`audio_session {active: true}` before a `call_dial` or `call_answer` after reactivation, `call_hangup` of
+  the first call before `call_answer` of the second in end-and-accept). A sink that starts a separate `Task`
+  per command breaks this; it has to queue commands and submit them one at a time. Answers may come back in
+  any order.
 - Inputs: `stateChanged(_:)` on every change of the Store state, `perform(_:)` for each CallKit action
   (`start`, `answer`, `end`, `hold`, `mute`, `dtmf`), `audioSessionActivated()` and `audioSessionDeactivated()`,
   `commandCompleted(_:outcome:)`, `callKitRejected(_:)` when CallKit refuses a reported or requested call, and
@@ -91,7 +97,13 @@ the core. The coordinator holds both ports strongly; it lives as long as the ada
   activates the session only after that, and the command goes out on `didActivate`. With an active session
   (a second call, a consultation call) the command goes out at once and the action is fulfilled or failed by
   the core's answer.
-- `reportOutgoingCallStartedConnecting` goes out right after the start action is handled and before the dial.
+- So a core refusal fails the start action (`action.fail`) only when the session was already active. On the
+  first call, the usual path, the action is already fulfilled when the dial goes out, and a refusal ends the
+  call with `failed` instead. That CallKit activates the session only after the start action is fulfilled is
+  rule X1 of the spike and is not yet confirmed on a device; if the device run shows otherwise, this rule
+  changes.
+- `reportOutgoingCallStartedConnecting` goes out when the start action is handled, before the action is
+  fulfilled and before the dial, in every path (inactive session, active session, consultation call).
   `reportOutgoingCallConnected` goes out when the call reaches `established`.
 - Answer and activation in either order give exactly one `call_answer`, after both.
 - `didDeactivate` while a call has a path to the core sends `audio_session {active: false}`; the next
@@ -99,7 +111,12 @@ the core. The coordinator holds both ports strongly; it lives as long as the ada
   survives the end of the call, so the next call starts with audio restored.
 - A refused `call_dial` or `call_answer` (any `CoreFailure`) fails the action if it is still pending, reports
   the call ended with `failed` and drops the UUID. A dial whose call left the state before its answer arrived
-  ends the same way.
+  ends the same way. After a refused `call_answer` the coordinator sends `call_hangup` for the call (it may
+  still ring, or be answered already, and CallKit no longer shows it), except for `not_found`, when the call
+  is gone.
+- The answer to `call_dial` and the `calls` slice that carries the new call reach the main actor in no fixed
+  order. A call named by a dial answer is ended by its absence from the state only after a state that
+  contains it has been seen.
 - A call that leaves the state ends in CallKit once: `remoteEnded` after it was answered or established,
   `unanswered` for an incoming call that only rang, `failed` for an outgoing call that never connected.
   Actions still waiting for the core on that call are failed once; their late answers are dropped.
@@ -123,6 +140,8 @@ the core. The coordinator holds both ports strongly; it lives as long as the ada
   no grouping, no video. A third call is not reported while two are in CallKit (it is reported once one ends)
   and a third start action fails.
 - `callKitRejected` drops the UUID and never reports the call again; it sends nothing to the core.
+- A consultation call that ends before CallKit sends its start action keeps its UUID in a short list (the last
+  eight); a late start action for that UUID fails and dials nothing.
 
 ### Open dependency on I4c
 
