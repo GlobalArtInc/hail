@@ -3285,9 +3285,9 @@ Packages:
 - crate ref-cast 1.0.27; authors: David Tolnay
 - crate ref-cast-impl 1.0.27; authors: David Tolnay
 - crate ryu 1.0.23; authors: David Tolnay
-- crate serde 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_core 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_derive 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
 - crate serde_json 1.0.157
 - crate serde_urlencoded 0.7.1; authors: Anthony Ramine
@@ -11776,9 +11776,9 @@ Packages:
 - crate quote 1.0.47; authors: David Tolnay
 - crate ref-cast 1.0.27; authors: David Tolnay
 - crate ref-cast-impl 1.0.27; authors: David Tolnay
-- crate serde 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_core 1.0.229; authors: Erick Tryzelaar, David Tolnay
-- crate serde_derive 1.0.229; authors: Erick Tryzelaar, David Tolnay
+- crate serde 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_core 1.0.230; authors: Erick Tryzelaar, David Tolnay
+- crate serde_derive 1.0.230; authors: Erick Tryzelaar, David Tolnay
 - crate serde_derive_internals 0.30.0; authors: Erick Tryzelaar, David Tolnay
 - crate serde_json 1.0.157
 - crate syn 2.0.119; authors: David Tolnay
