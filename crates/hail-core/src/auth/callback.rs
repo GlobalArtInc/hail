@@ -35,8 +35,14 @@ impl AppRedirect {
             "the app redirect must be a scheme and an absolute path without host, query or fragment",
         );
         let url = Url::parse(uri).map_err(|_| refused.clone())?;
+        let after_scheme = uri.get(url.scheme().len() + 1..).unwrap_or_default();
         let usable = url.as_str() == uri
             && !SPECIAL_SCHEMES.contains(&url.scheme())
+            && url.scheme().contains('.')
+            && after_scheme.starts_with('/')
+            && !after_scheme.starts_with("//")
+            && !url.path().contains("//")
+            && !url.path().ends_with('/')
             && !url.has_host()
             && url.username().is_empty()
             && url.password().is_none()
@@ -242,6 +248,11 @@ mod tests {
             "dev.globalart.hail:/oauth/callback?x=1",
             "dev.globalart.hail:oauth/callback",
             "dev.globalart.hail:/",
+            "dev.globalart.hail:///oauth/callback",
+            "dev.globalart.hail:/oauth/callback/",
+            "dev.globalart.hail:/oauth//callback",
+            "hail:/oauth/callback",
+            "javascript:/oauth/callback",
             "not a uri",
         ] {
             assert!(AppRedirect::parse(uri).is_err(), "{uri}");
