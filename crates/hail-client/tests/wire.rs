@@ -3,10 +3,10 @@ mod support;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use hail_client::ErrorCode;
 use hail_client::wire::{
-    CallStatsWire, DiagnosticsWire, ManualPolicyWire, Message, Slice, TraceWire,
+    CallStatsWire, DiagnosticsWire, ManualPolicyWire, Message, Notice, Slice, TraceWire,
 };
+use hail_client::{ErrorCode, Request};
 use hail_core::diagnostics::{CallStats, MediaEncryption, MediaPath, SignallingSecurity};
 use serde_json::Value;
 
@@ -159,4 +159,38 @@ fn the_wire_format_matches_the_pinned_fixtures() {
         let pinned: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(produced, pinned, "{name} no longer matches the wire format");
     }
+}
+
+#[test]
+fn the_push_requests_and_the_wake_notice_match_their_pinned_fixtures() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/push");
+    let read = |name: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let notice = Message::Notice {
+        rev: 21,
+        notice: Notice::WakeExpired {
+            account_id: "edge-1".to_owned(),
+            wake_id: "w-7f3a".to_owned(),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(notice).unwrap(),
+        read("notice-wake-expired.json")
+    );
+    let wake: Request = serde_json::from_value(read("request-push-wake.json")).unwrap();
+    assert!(
+        matches!(&wake, Request::PushWake(args) if args.account_id == "edge-1" && args.wake_id == "w-7f3a"),
+        "{wake:?}"
+    );
+    let register: Request = serde_json::from_value(read("request-push-register.json")).unwrap();
+    assert!(
+        matches!(
+            &register,
+            Request::PushRegister(args)
+                if args.model.as_deref() == Some("iPhone16,2")
+                    && args.os_version.as_deref() == Some("18.2")
+        ),
+        "{register:?}"
+    );
 }

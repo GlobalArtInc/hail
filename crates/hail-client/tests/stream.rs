@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hail_client::engine::{EngineAccount, EngineSignal, LineRegistration};
-use hail_client::wire::{AccountStatusWire, Applied, Message, Mirror, Slice};
+use hail_client::wire::{AccountStatusWire, Applied, Message, Mirror, Notice, Slice};
 use hail_core::auth::MemorySecretStore;
 use hail_core::secrets::Backend;
 use hail_sip::{AudioDevice, AudioRole};
@@ -223,4 +223,28 @@ fn the_mirror_drops_old_messages_and_asks_to_resubscribe_on_a_gap() {
     };
     assert_eq!(mirror.apply(later), Applied::Updated);
     assert_eq!(mirror.state().unwrap().core.status, CoreStatus::Failed);
+}
+
+#[test]
+fn a_notice_moves_the_revision_like_a_slice_and_leaves_the_state_alone() {
+    let notice = |rev| Message::Notice {
+        rev,
+        notice: Notice::WakeExpired {
+            account_id: "edge-1".to_owned(),
+            wake_id: "w-1".to_owned(),
+        },
+    };
+    let mut mirror = Mirror::new();
+    assert_eq!(mirror.apply(notice(1)), Applied::Resubscribe);
+    let state = support::sample::sample_state();
+    let snapshot = Message::Snapshot {
+        rev: 4,
+        state: Box::new(state.clone()),
+    };
+    assert_eq!(mirror.apply(snapshot), Applied::Updated);
+    assert_eq!(mirror.apply(notice(5)), Applied::Updated);
+    assert_eq!(mirror.last_rev(), Some(5));
+    assert_eq!(mirror.state(), Some(&state));
+    assert_eq!(mirror.apply(notice(5)), Applied::Stale);
+    assert_eq!(mirror.apply(notice(7)), Applied::Resubscribe);
 }

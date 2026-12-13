@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hail_proto::capabilities::Capability;
-use hail_proto::profile::{Account, AccountState, Profile};
+use hail_proto::profile::{Account, AccountState, CredentialMode, Profile};
 use hail_proto::tolerant::UpdateReason;
 use sha2::{Digest, Sha256};
 
@@ -16,6 +16,7 @@ pub(crate) enum Entry {
     Line {
         id: String,
         label: String,
+        edge: bool,
     },
     NeedsUpdate {
         id: Option<String>,
@@ -79,6 +80,7 @@ pub(crate) fn desired(profile: &Profile, capabilities: &[Capability]) -> Desired
                 desired.entries.push(Entry::Line {
                     id: account.id.clone(),
                     label,
+                    edge: account.credential_mode == CredentialMode::Edge,
                 });
                 desired.lines.insert(
                     account.id.clone(),
@@ -240,6 +242,26 @@ mod tests {
             &wanted.entries[0],
             Entry::Line { label, .. } if label == "KMPS 100"
         ));
+    }
+
+    #[test]
+    fn only_an_account_in_the_edge_credential_mode_is_an_edge_line() {
+        let mut edge = account("edge", "a.example", &["edge"]);
+        edge["credential_mode"] = json!("edge");
+        edge["edge"] = json!({ "uri": "sips:edge.example:5061" });
+        let wanted = desired(
+            &profile(vec![edge, account("fixed", "a.example", &[])]),
+            &[Capability::Edge],
+        );
+        let flags: Vec<(&str, bool)> = wanted
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Line { id, edge, .. } => Some((id.as_str(), *edge)),
+                Entry::NeedsUpdate { .. } => None,
+            })
+            .collect();
+        assert_eq!(flags, [("edge", true), ("fixed", false)]);
     }
 
     #[test]

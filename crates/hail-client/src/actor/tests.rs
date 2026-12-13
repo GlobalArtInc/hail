@@ -22,6 +22,7 @@ use super::{Actor, Parts, Subscription};
 use crate::client::Health;
 use crate::engine::{Lines, NoEngine, NoSignals, SipPort};
 use crate::error::ErrorCode;
+use crate::request::LifecyclePhase;
 use crate::wire::Message;
 
 pub(super) const WAIT: Duration = Duration::from_secs(10);
@@ -123,6 +124,8 @@ impl Harness {
                 core.runtime_handle(),
             )
             .unwrap(),
+            initial_phase: LifecyclePhase::Foreground,
+            direct_push_issuers: Vec::new(),
         });
         Harness {
             actor,

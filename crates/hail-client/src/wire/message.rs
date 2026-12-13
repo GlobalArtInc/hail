@@ -19,14 +19,30 @@ pub enum Message {
         #[serde(flatten)]
         slice: Box<Slice>,
     },
+    Notice {
+        rev: u64,
+        notice: Notice,
+    },
 }
 
 impl Message {
     pub fn rev(&self) -> u64 {
         match self {
-            Message::Snapshot { rev, .. } | Message::Slice { rev, .. } => *rev,
+            Message::Snapshot { rev, .. }
+            | Message::Slice { rev, .. }
+            | Message::Notice { rev, .. } => *rev,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum Notice {
+    WakeExpired { account_id: String, wake_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

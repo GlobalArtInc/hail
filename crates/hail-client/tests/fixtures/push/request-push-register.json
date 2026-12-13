@@ -1,0 +1,10 @@
+{
+  "args": {
+    "environment": "sandbox",
+    "hpkePublicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+    "model": "iPhone16,2",
+    "osVersion": "18.2",
+    "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "cmd": "push_register"
+}

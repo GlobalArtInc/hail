@@ -37,6 +37,25 @@ mod tests {
     }
 
     #[test]
+    fn the_push_wake_and_registration_requests_are_read() {
+        assert!(matches!(
+            parse(r#"{"cmd":"push_wake","args":{"accountId":"edge-1","wakeId":"w-1"}}"#),
+            Ok(Request::PushWake(_))
+        ));
+        let register = concat!(
+            r#"{"cmd":"push_register","args":{"token":"#,
+            r#""0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","#,
+            r#""environment":"sandbox","hpkePublicKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","#,
+            r#""model":"iPhone16,2","osVersion":"18.2"}}"#
+        );
+        assert!(matches!(
+            parse(register),
+            Ok(Request::PushRegister(args)) if args.os_version.as_deref() == Some("18.2")
+        ));
+        assert!(parse(r#"{"cmd":"push_wake","args":{"accountId":"edge-1"}}"#).is_err());
+    }
+
+    #[test]
     fn malformed_requests_are_refused_without_a_panic() {
         for text in [
             "",

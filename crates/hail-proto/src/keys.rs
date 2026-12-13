@@ -32,7 +32,9 @@ impl fmt::Display for HpkePublicKey {
 
 impl fmt::Debug for HpkePublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "HpkePublicKey({self})")
+        f.debug_struct("HpkePublicKey")
+            .field("len", &self.0.len())
+            .finish()
     }
 }
 
@@ -165,3 +167,17 @@ impl utoipa::PartialSchema for CaPin {
 }
 
 impl utoipa::ToSchema for CaPin {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_debug_output_of_an_hpke_key_shows_only_its_length() {
+        let text = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+        let key: HpkePublicKey = text.parse().unwrap();
+        let printed = format!("{key:?} {key:#?}");
+        assert!(!printed.contains(text), "{printed}");
+        assert!(printed.contains("32"), "{printed}");
+    }
+}

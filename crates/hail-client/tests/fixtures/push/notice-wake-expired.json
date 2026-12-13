@@ -1,0 +1,9 @@
+{
+  "notice": {
+    "accountId": "edge-1",
+    "kind": "wake_expired",
+    "wakeId": "w-7f3a"
+  },
+  "rev": 21,
+  "type": "notice"
+}

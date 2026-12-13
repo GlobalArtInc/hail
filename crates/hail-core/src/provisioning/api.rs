@@ -8,19 +8,24 @@ use hail_proto::problem::Problem;
 use hail_proto::profile::CredentialMode;
 use reqwest::StatusCode;
 use url::Url;
+use zeroize::Zeroizing;
 
 use crate::auth::http::Reply;
 use crate::auth::{AuthError, Session};
+use crate::provisioning::push::{self, DeviceFailure};
 use crate::provisioning::rejection::{Channel, Rejections};
 
 pub(crate) const EVENTS_PATH: &str = "/api/v1/events";
 const PROFILE_PATH: &str = "/api/v1/me/profile";
 const ACCOUNTS_PATH: &str = "/api/v1/me/accounts";
+const DEVICE_PATH: &str = "/api/v1/me/device";
 const CREDENTIALS_SEGMENT: &str = "credentials";
 const PROFILE: &str = "profile";
 const CREDENTIALS: &str = "credentials";
+const DEVICE: &str = "device";
 const MAX_PROFILE_BYTES: usize = 1024 * 1024;
 const MAX_CREDENTIALS_BYTES: usize = 16 * 1024;
+const MAX_DEVICE_BYTES: usize = 16 * 1024;
 const MAX_ETAG_LEN: usize = 256;
 const EMPTY_OBJECT: &str = "{}";
 const REFUSALS: [(StatusCode, &str); 4] = [
@@ -52,6 +57,7 @@ pub(crate) struct Api {
     rejections: Arc<Rejections>,
     profile_url: Url,
     accounts_url: Url,
+    device_url: Url,
 }
 
 fn session_failure(error: AuthError) -> ApiFailure {
@@ -118,6 +124,7 @@ impl Api {
         Ok(Api {
             profile_url: join(PROFILE_PATH)?,
             accounts_url: join(ACCOUNTS_PATH)?,
+            device_url: join(DEVICE_PATH)?,
             session,
             rejections,
         })
@@ -179,6 +186,35 @@ impl Api {
         } else {
             Err(ApiFailure::Invalid)
         }
+    }
+
+    pub(crate) async fn put_device(&self, body: &Zeroizing<Vec<u8>>) -> Result<(), DeviceFailure> {
+        let http = self.session.client().http();
+        let url = &self.device_url;
+        let send = |token: Secret| async move {
+            let body = Zeroizing::new(body.to_vec());
+            http.put_api(url, DEVICE, &token, body, MAX_DEVICE_BYTES)
+                .await
+        };
+        let failed = |error: AuthError| push::auth_failure(&error);
+        let token = self.session.access_token().await.map_err(failed)?;
+        let reply = send(token.clone()).await.map_err(failed)?;
+        if reply.status != StatusCode::UNAUTHORIZED {
+            return push::outcome(&reply);
+        }
+        if !self.rejections.may_refresh() {
+            return Err(DeviceFailure::Unreachable {
+                status: Some(StatusCode::UNAUTHORIZED.as_u16()),
+                retry_after: None,
+            });
+        }
+        let token = self
+            .session
+            .refresh_after_rejection(&token)
+            .await
+            .map_err(failed)?;
+        let reply = send(token).await.map_err(failed)?;
+        push::outcome(&reply)
     }
 
     async fn authorized<'a, F, Fut>(

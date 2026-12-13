@@ -109,6 +109,8 @@ impl Actor {
             Request::HistoryMarkSeen => self.history_mark_seen(reply),
             Request::DirectorySearch(args) => self.directory_search(args, reply),
             Request::AppLifecycle(args) => self.app_lifecycle(args.phase, reply),
+            Request::PushWake(args) => self.push_wake(args, reply),
+            Request::PushRegister(args) => self.push_register(args, reply),
         }
     }
 

@@ -34,6 +34,7 @@ pub struct ProvisionedAccount {
     pub id: Option<String>,
     pub label: Option<String>,
     pub state: LineState,
+    pub edge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub struct ProvisioningSnapshot {
     pub events_connected: bool,
     pub problems: Vec<String>,
     pub user: Option<ProfileUser>,
+    pub push_enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +79,7 @@ impl Shared {
                 events_connected: false,
                 problems: Vec::new(),
                 user: None,
+                push_enabled: false,
             }),
             bus,
         }

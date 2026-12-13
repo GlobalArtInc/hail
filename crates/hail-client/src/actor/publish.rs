@@ -1,6 +1,6 @@
 use tokio::sync::mpsc;
 
-use crate::wire::{Message, Slice, WireState};
+use crate::wire::{Message, Notice, Slice, WireState};
 
 pub(crate) const SUBSCRIBER_QUEUE: usize = 256;
 
@@ -58,6 +58,10 @@ impl Publisher {
                 slice: Box::new(slice),
             });
         }
+    }
+
+    pub(crate) fn notice(&mut self, notice: Notice) {
+        self.send(|rev| Message::Notice { rev, notice });
     }
 
     pub(crate) fn resync(&mut self, state: WireState) {

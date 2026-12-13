@@ -1,3 +1,5 @@
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -34,11 +36,21 @@ pub enum HpkeSuite {
     X25519Sha256Chacha20Poly1305,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
 pub struct PushRegistration {
     pub handle: String,
     pub hpke_public_key: HpkePublicKey,
     pub hpke_suite: HpkeSuite,
+}
+
+impl fmt::Debug for PushRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PushRegistration")
+            .field("handle", &"[redacted]")
+            .field("hpke_public_key", &"[redacted]")
+            .field("hpke_suite", &self.hpke_suite)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -65,4 +77,29 @@ pub struct Device {
     pub last_seen: Timestamp,
     #[serde(default)]
     pub push_registered: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_debug_output_of_a_device_update_hides_the_push_handle_and_key() {
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+        let update = DeviceUpdate {
+            model: Some("iPhone16,2".to_owned()),
+            os_version: None,
+            push: Some(PushRegistration {
+                handle: format!("apns:sandbox:{token}"),
+                hpke_public_key: key.parse().unwrap(),
+                hpke_suite: HpkeSuite::X25519Sha256Chacha20Poly1305,
+            }),
+        };
+        let printed = format!("{update:?} {update:#?}");
+        for hidden in [token, key, "apns:"] {
+            assert!(!printed.contains(hidden), "{printed}");
+        }
+        assert!(printed.contains("iPhone16,2") && printed.contains("X25519Sha256Chacha20Poly1305"));
+    }
 }

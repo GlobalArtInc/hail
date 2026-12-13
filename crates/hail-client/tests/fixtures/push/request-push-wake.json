@@ -1,0 +1,7 @@
+{
+  "args": {
+    "accountId": "edge-1",
+    "wakeId": "w-7f3a"
+  },
+  "cmd": "push_wake"
+}
