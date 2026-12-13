@@ -8,10 +8,12 @@
         private var live: AsyncStream<String>.Continuation?
         private var pending: Task<Void, Never>?
         private let startFailure: CoreFailure?
+        private var provisionsOnSubscribe: Bool
 
-        init(initial: WireState, startFailure: CoreFailure? = nil) {
+        init(initial: WireState, startFailure: CoreFailure? = nil, provisions: Bool = false) {
             self.state = initial
             self.startFailure = startFailure
+            self.provisionsOnSubscribe = provisions
         }
 
         func start() async throws(CoreFailure) {
@@ -26,6 +28,12 @@
             live = continuation
             rev += 1
             try send(.snapshot(rev: rev, state: state))
+            if provisionsOnSubscribe {
+                provisionsOnSubscribe = false
+                schedule(after: 0.3) { backend in
+                    backend.leaveProvisioning()
+                }
+            }
             return stream
         }
 
@@ -178,22 +186,42 @@
             let devMode = state.session.server?.devMode ?? false
             try publish(.session(MockState.session(kind: .signedIn, devMode: devMode)))
             try publish(.user(MockState.user))
-            try publish(.accounts(MockState.accounts(registered: false)))
             var signIn = state.signIn
             signIn.step = .provisioning
             signIn.challenge = nil
             try publish(.signIn(signIn))
-            schedule(after: 2) { backend in
-                backend.finishProvisioning()
+            schedule(after: 0.3) { backend in
+                backend.leaveProvisioning()
             }
         }
 
-        private func finishProvisioning() {
+        private func leaveProvisioning() {
             do {
-                try publish(.accounts(MockState.accounts(registered: true)))
                 var signIn = state.signIn
                 signIn.step = .address
                 try publish(.signIn(signIn))
+            } catch {
+                return
+            }
+            schedule(after: 1.5) { backend in
+                backend.deliverAccounts()
+            }
+        }
+
+        private func deliverAccounts() {
+            do {
+                try publish(.accounts(MockState.accounts(registered: false)))
+            } catch {
+                return
+            }
+            schedule(after: 2) { backend in
+                backend.registerAccounts()
+            }
+        }
+
+        private func registerAccounts() {
+            do {
+                try publish(.accounts(MockState.accounts(registered: true)))
             } catch {
                 return
             }

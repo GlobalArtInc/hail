@@ -12,6 +12,8 @@
         case error
         case setup
         case setupHTTP = "setup-http"
+        case setupWaiting = "setup-waiting"
+        case setupLive = "setup-live"
         case main
         case mainNoAccounts = "main-no-accounts"
         case mainDev = "main-dev"
@@ -62,6 +64,11 @@
                 state.session = MockState.session(kind: .signedIn, devMode: false)
                 state.user = MockState.user
                 state.accounts = MockState.accounts(registered: false)
+                state.signIn.step = .provisioning
+                state.signIn.domain = MockState.domain
+            case .setupWaiting, .setupLive:
+                state.session = MockState.session(kind: .signedIn, devMode: false)
+                state.user = MockState.user
                 state.signIn.step = .provisioning
                 state.signIn.domain = MockState.domain
             case .setupHTTP:

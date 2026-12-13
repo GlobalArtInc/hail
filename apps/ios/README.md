@@ -89,11 +89,11 @@ All of this is compiled out of Release builds.
 | Launch argument | Meaning |
 |---|---|
 | `-HailBackend mock` | Use the in-process mock backend instead of the real core |
-| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `password-fields`, `password-http`, `error`, `setup`, `setup-http`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral`, `main-connecting` (every account registering), `core-failed` (the core reports `failed`), `core-unavailable` (the core does not start) |
+| `-HailMockScenario <name>` | Start the mock in a given state: `address` (default), `resolving`, `not-found`, `untrusted`, `password`, `password-fields`, `password-http`, `error`, `setup`, `setup-waiting`, `setup-live` (the real core's order: accounts arrive after the step ends), `setup-http`, `main`, `main-no-accounts`, `main-dev`, `main-ephemeral`, `main-connecting` (every account registering), `core-failed` (the core reports `failed`), `core-unavailable` (the core does not start) |
 | `-HailMockTab <name>` | Open the main screen on `keypad` (default), `favourites`, `recents` or `directory`, or push the Settings screen with `settings` |
 
 The mock is interactive. Typing `hail.example.com` and pressing Continue walks through discovery to the
-password form; any password except `wrong` signs in, then the accounts register after two seconds.
+password form; any password except `wrong` signs in. The mock then follows the real core's order: the provisioning step ends after 0.3 s, the accounts arrive after another 1.5 s and register after 2 s more.
 Hosts containing `notfound`, `untrusted` or `tls`, and `offline` end on the matching failure screen.
 `example.com` itself also ends on the not-found screen; use `hail.example.com`.
 

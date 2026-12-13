@@ -27,6 +27,10 @@ final class SignInModel {
         if address.isEmpty {
             address = signIn.address
         }
+        rememberScheme(of: signIn)
+    }
+
+    func rememberScheme(of signIn: WireSignIn) {
         if ServerAddress.isPlainHTTP(signIn.address) {
             plainHTTP = true
         }

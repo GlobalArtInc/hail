@@ -22,10 +22,8 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(background(store.state).ignoresSafeArea())
-        .onChange(of: store.state?.signIn.step) {
-            if store.state?.signIn.step != .provisioning {
-                model.setupDismissed = false
-            }
+        .onChange(of: store.state, initial: true) {
+            model.observe(store.state)
         }
     }
 
@@ -45,10 +43,12 @@ struct RootView: View {
             StartupView(failure: .code(.failed))
         } else {
             switch route(state) {
-            case .signIn, .setup:
-                SignInView(state: state, model: model.signIn) {
-                    model.setupDismissed = true
-                }
+            case .signIn:
+                SignInView(state: state, model: model.signIn)
+            case .setup:
+                SetupScreen(
+                    state: state, encrypted: !model.signIn.plainHTTP,
+                    showsContinue: model.setup.continueAvailable, finish: model.continueSetup)
             case .main:
                 MainTabView(
                     state: state, callActions: model.callActions, initialTab: model.initialTab,
@@ -62,7 +62,7 @@ struct RootView: View {
         if state.session.kind == .noSession {
             return .signIn
         }
-        if state.signIn.step == .provisioning && !model.setupDismissed {
+        if model.setup.observing(state).isActive {
             return .setup
         }
         return .main
