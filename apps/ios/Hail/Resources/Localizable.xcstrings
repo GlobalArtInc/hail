@@ -232,6 +232,17 @@
         }
       }
     },
+    "ios.contact.account_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The account for this call isn't available. Pick another account."
+          }
+        }
+      }
+    },
     "ios.contact.back" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -272,6 +283,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Call %1$@"
+          }
+        }
+      }
+    },
+    "ios.contact.choose_account" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose"
           }
         }
       }
@@ -1322,6 +1344,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load older calls."
+          }
+        }
+      }
+    },
+    "ios.recents.refresh_failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh your calls."
           }
         }
       }

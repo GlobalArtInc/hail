@@ -132,12 +132,11 @@ struct DirectoryTab: View {
     private func retryState(icon: Icon, title: String, message: String) -> some View {
         EmptyState(
             icon: icon, title: title, message: message,
-            actionTitle: L10n.string("ios.directory.retry")
+            actionTitle: L10n.string("ios.directory.retry"),
+            actionEnabled: model.canRetry
         ) {
             model.retry()
         }
-        .disabled(!model.canRetry)
-        .opacity(model.canRetry ? 1 : 0.6)
     }
 
     private var results: some View {

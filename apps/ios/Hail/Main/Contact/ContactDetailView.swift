@@ -39,6 +39,7 @@ struct ContactDetailView: View {
         }
         .background(Color(.bg))
         .toolbar(.hidden, for: .navigationBar)
+        .edgeSwipeBack()
         .dialFailedAlert(placer)
     }
 
@@ -177,7 +178,7 @@ struct ContactDetailView: View {
                         .hailFont(15)
                         .foregroundStyle(Color(.text))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(account?.callFromTitle ?? "")
+                    Text(account?.callFromTitle ?? L10n.string("ios.contact.choose_account"))
                         .hailSecondary()
                         .multilineTextAlignment(.trailing)
                     IconView(.chevronRight, size: 16)
@@ -191,7 +192,7 @@ struct ContactDetailView: View {
             }
             .padding(.top, 20)
             .accessibilityLabel(L10n.string("ios.contact.call_from"))
-            .accessibilityValue(account?.callFromTitle ?? "")
+            .accessibilityValue(account?.callFromTitle ?? L10n.string("ios.contact.choose_account"))
         }
     }
 
@@ -216,7 +217,9 @@ struct ContactDetailView: View {
 
     private var accountNote: String? {
         guard let account else {
-            return L10n.string("ios.contact.no_account")
+            let unavailable = person.preferredAccountId != nil && !accounts.isEmpty
+            return L10n.string(
+                unavailable ? "ios.contact.account_unavailable" : "ios.contact.no_account")
         }
         return account.status == .registered
             ? nil : L10n.format("ios.contact.account_not_registered", account.label)

@@ -9,10 +9,11 @@ enum DialAccounts {
         accounts: [WireAccount], chosenId: String? = nil, preferredId: String? = nil
     ) -> WireAccount? {
         let usable = candidates(accounts)
-        for id in [chosenId, preferredId] {
-            if let id, let match = usable.first(where: { $0.id == id }) {
-                return match
-            }
+        if let chosenId, let match = usable.first(where: { $0.id == chosenId }) {
+            return match
+        }
+        if let preferredId {
+            return usable.first(where: { $0.id == preferredId })
         }
         return usable.first(where: { $0.status == .registered }) ?? usable.first
     }

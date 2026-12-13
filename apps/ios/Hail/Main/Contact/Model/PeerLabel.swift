@@ -13,8 +13,10 @@ struct PeerLabel: Equatable, Hashable {
             text = String(text[text.index(after: open)..<close])
         }
         let lowered = text.lowercased()
-        for scheme in ["sips:", "sip:", "tel:"] where lowered.hasPrefix(scheme) {
-            text.removeFirst(scheme.count)
+        var scheme = ""
+        for known in ["sips:", "sip:", "tel:"] where lowered.hasPrefix(known) {
+            text.removeFirst(known.count)
+            scheme = known
             break
         }
         if let semicolon = text.firstIndex(of: ";") {
@@ -34,9 +36,8 @@ struct PeerLabel: Equatable, Hashable {
             isExtension =
                 decoded.count <= Self.extensionMaxLength && decoded.allSatisfy(\.isASCIIDigit)
         } else {
-            let shown = text.isEmpty ? peer : text
-            number = shown
-            dialTarget = peer
+            number = text.isEmpty ? peer : text
+            dialTarget = text.isEmpty ? peer : scheme + text
             isExtension = false
         }
     }

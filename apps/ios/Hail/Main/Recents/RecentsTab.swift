@@ -160,13 +160,23 @@ struct RecentsTab: View {
 
     @ViewBuilder
     private var footer: some View {
-        if model.moreFailed {
+        if model.moreFailed || model.refreshFailed {
             VStack(spacing: 0) {
-                Text(L10n.string("ios.recents.more_failed"))
-                    .hailSecondary()
-                    .multilineTextAlignment(.center)
+                Text(
+                    L10n.string(
+                        model.refreshFailed
+                            ? "ios.recents.refresh_failed" : "ios.recents.more_failed")
+                )
+                .hailSecondary()
+                .multilineTextAlignment(.center)
                 Button(L10n.string("ios.recents.retry")) {
-                    Task { await model.retryMore() }
+                    Task {
+                        if model.refreshFailed {
+                            await model.reload()
+                        } else {
+                            await model.retryMore()
+                        }
+                    }
                 }
                 .buttonStyle(LinkButtonStyle())
             }

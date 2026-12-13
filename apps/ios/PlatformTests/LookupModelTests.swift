@@ -6,12 +6,16 @@ import Testing
 final class FakeLookup: LookupService {
     var pages: [String: WireHistoryPage] = [:]
     var deleteFailure: CoreFailure?
+    var historyFailure: CoreFailure?
     var search: (String, String?) async throws(CoreFailure) -> WireDirectoryResult = { _, _ in
         .superseded
     }
 
     func historyPage(cursor: String?) async throws(CoreFailure) -> WireHistoryPage {
-        pages[cursor ?? ""] ?? WireHistoryPage(entries: [], nextCursor: nil)
+        if let historyFailure {
+            throw historyFailure
+        }
+        return pages[cursor ?? ""] ?? WireHistoryPage(entries: [], nextCursor: nil)
     }
 
     func deleteHistoryEntry(id: String) async throws(CoreFailure) {
@@ -77,6 +81,15 @@ struct PeerAndNameTests {
         let peer = PeerLabel(peer: "sip:alice@host.example")
         #expect(peer.number == "alice@host.example")
         #expect(peer.dialTarget == "sip:alice@host.example")
+    }
+
+    @Test func uriWithParametersOrNameIsReducedToAPlainUriToDial() {
+        #expect(
+            PeerLabel(peer: "sip:alice@host.example;transport=tls").dialTarget
+                == "sip:alice@host.example")
+        #expect(
+            PeerLabel(peer: "Alice <sips:alice@host.example;user=phone>").dialTarget
+                == "sips:alice@host.example")
     }
 
     @Test func initialsUseFirstAndLastWord() {
@@ -157,6 +170,15 @@ struct CallBackTests {
         #expect(DialAccounts.pick(accounts: accounts, chosenId: "a")?.id == "a")
         #expect(DialAccounts.pick(accounts: accounts, chosenId: "c")?.id == "b")
     }
+
+    @Test func missingAccountOfTheEntryIsNeverReplacedSilently() {
+        let accounts = [account("a", .registered), account("c", .offByPolicy)]
+        #expect(DialAccounts.pick(accounts: accounts, preferredId: "a")?.id == "a")
+        #expect(DialAccounts.pick(accounts: accounts, preferredId: "gone") == nil)
+        #expect(DialAccounts.pick(accounts: accounts, preferredId: "c") == nil)
+        #expect(
+            DialAccounts.pick(accounts: accounts, chosenId: "a", preferredId: "gone")?.id == "a")
+    }
 }
 
 struct DirectoryQueryTests {
@@ -229,6 +251,29 @@ struct RecentsModelTests {
         await model.loadMore()
         #expect(model.entries.map(\.id) == ["2", "1", "0"])
         #expect(!model.hasMore)
+    }
+
+    @Test func failedRefreshKeepsTheLoadedList() async {
+        let lookup = FakeLookup()
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        lookup.historyFailure = .code(.failed)
+        await model.reload()
+        #expect(model.phase == .loaded)
+        #expect(model.refreshFailed)
+        #expect(model.entries.map(\.id) == ["1"])
+        lookup.historyFailure = nil
+        await model.reload()
+        #expect(!model.refreshFailed)
+    }
+
+    @Test func failedFirstLoadShowsTheFailure() async {
+        let lookup = FakeLookup()
+        lookup.historyFailure = .code(.failed)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        #expect(model.phase == .failed)
     }
 
     @Test func deleteIgnoresAGoneEntryButReportsOtherFailures() async {

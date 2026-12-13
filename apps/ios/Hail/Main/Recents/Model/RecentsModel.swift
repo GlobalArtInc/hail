@@ -17,6 +17,7 @@ final class RecentsModel {
     private(set) var nextCursor: String?
     private(set) var loadingMore = false
     private(set) var moreFailed = false
+    private(set) var refreshFailed = false
     var commandFailed = false
     var filter = HistoryFilter.all
 
@@ -39,6 +40,7 @@ final class RecentsModel {
         generation += 1
         let mine = generation
         moreFailed = false
+        refreshFailed = false
         if entries.isEmpty {
             phase = .loading
         }
@@ -57,7 +59,11 @@ final class RecentsModel {
             }
             LookupLog.logger.error("history page failed: \(error.logCode, privacy: .public)")
             loadingMore = false
-            phase = .failed
+            if entries.isEmpty {
+                phase = .failed
+            } else {
+                refreshFailed = true
+            }
         }
     }
 
