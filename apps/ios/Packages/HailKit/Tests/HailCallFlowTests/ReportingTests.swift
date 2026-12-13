@@ -32,6 +32,14 @@ struct ReportingTests {
                 == CallIdentity(name: "alice", handle: "alice", handleKind: .generic))
     }
 
+    @Test func anEscapedHashIsReportedAsAHash() {
+        let call = wireCall("c1", .incoming, .incoming, peer: "sip:*72%23@lab:5062")
+        let identity = CallIdentity(call: call, snapshot: snapshot([]))
+        #expect(identity.handle == "*72#")
+        #expect(identity.name == "*72#")
+        #expect(identity.handleKind == .phoneNumber)
+    }
+
     @Test func devModePrefixesTheReportedName() {
         let call = wireCall("c1", .incoming, .incoming, displayName: "Priya Nair")
         coordinator.stateChanged(

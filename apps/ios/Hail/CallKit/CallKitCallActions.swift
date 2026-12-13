@@ -15,6 +15,10 @@ final class CallKitCallActions: CallActions {
         adapter.settingUpCall
     }
 
+    func takeEndedByPerson() -> Set<String> {
+        adapter.takeEndedByPerson()
+    }
+
     func dial(accountId: String, target: String) async throws(CoreFailure) {
         try await adapter.dial(accountId: accountId, target: target)
     }

@@ -7,6 +7,10 @@
 
         let settingUpCall = false
 
+        func takeEndedByPerson() -> Set<String> {
+            []
+        }
+
         init(store: Store) {
             self.store = store
         }

@@ -141,6 +141,9 @@ final class CallPresenter {
     }
 
     func observe(calls: [WireCall], failure: WireCallFailure?) {
+        for callId in actions.takeEndedByPerson() {
+            tracker.noteHangUp(callId)
+        }
         let nowMs = Self.nowMs()
         let hadFailure = tracker.failed != nil
         let wasSettling = tracker.awaitingFailure

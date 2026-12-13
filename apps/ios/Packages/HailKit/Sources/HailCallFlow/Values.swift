@@ -142,6 +142,6 @@ public struct CallIdentity: Equatable, Sendable {
             break
         }
         let user = rest.prefix { $0 != "@" && $0 != ";" }
-        return user.isEmpty ? peer : String(user)
+        return user.isEmpty ? peer : String(user).replacingOccurrences(of: "%23", with: "#")
     }
 }

@@ -11,6 +11,8 @@ describe('displayNumber', () => {
     ['201', '201'],
     ['sip:+381658108951@sip.kompaas.tech', '+381658108951'],
     ['sip:@pbx.example.org', '@pbx.example.org'],
+    ['sip:*72%23@pbx.example.org', '*72#'],
+    ['sips:*72%23@pbx.example.org:5062', '*72#'],
   ])('shows %s as %s', (peer, shown) => {
     expect(displayNumber(peer)).toBe(shown);
   });

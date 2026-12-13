@@ -20,6 +20,7 @@ final class CallKitAdapter: NSObject {
     private var fed: CallSnapshot?
     private var loggedFailure: CallFlowFailure?
     private var feeding: Task<Void, Never>?
+    private var endedByPerson: Set<String> = []
 
     var settingUpCall: Bool {
         !starts.isEmpty
@@ -70,6 +71,11 @@ final class CallKitAdapter: NSObject {
 
     deinit {
         feeding?.cancel()
+    }
+
+    func takeEndedByPerson() -> Set<String> {
+        defer { endedByPerson.removeAll() }
+        return endedByPerson
     }
 
     func call(forCallId callId: String) -> UUID? {
@@ -184,6 +190,7 @@ final class CallKitAdapter: NSObject {
         ringback.stop()
         reporting.discardAll()
         dials.removeAll()
+        endedByPerson.removeAll()
         input { $0.reset() }
         starts.settleAll(.ended)
     }
@@ -204,6 +211,9 @@ extension CallKitAdapter: @MainActor CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        if let callId = coordinator.callId(for: action.callUUID) {
+            endedByPerson.insert(callId)
+        }
         perform(action, .end)
     }
 

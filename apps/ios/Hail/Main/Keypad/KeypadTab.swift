@@ -240,7 +240,7 @@ struct KeypadTab: View {
                             input.append(key.digit)
                         } onAlternate: {
                             if let alternate = key.altSymbol {
-                                input.append(alternate)
+                                input.appendAlternate(alternate, fallback: key.digit)
                             }
                         }
                     }
@@ -284,7 +284,7 @@ struct KeypadTab: View {
             return
         }
         guard let account, ready ?? readiness.canCall else {
-            input.replace(with: target)
+            input.replace(with: PeerLabel(peer: target).dialTarget)
             return
         }
         dialing = true

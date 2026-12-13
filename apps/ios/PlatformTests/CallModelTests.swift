@@ -39,6 +39,13 @@ struct CallFormatTests {
         #expect(unknown.initials == "#")
     }
 
+    @Test func partyShowsAnEscapedHashAsAHash() {
+        #expect(CallParty.displayNumber("sip:*72%23@pbx.example.com") == "*72#")
+        #expect(CallParty.displayNumber("sip:*72%23@pbx.example.com:5062") == "*72#")
+        #expect(CallParty.displayNumber("sips:3012@pbx.example.com") == "3012")
+        #expect(CallParty(name: nil, peer: "sip:*72%23@pbx.example.com").title == "*72#")
+    }
+
     @Test func failureStatusWinsOverReason() {
         #expect(CallFailureText(failure(seq: 1)).key == "ios.calls.failure.busy")
         #expect(
@@ -151,6 +158,22 @@ struct CallTrackerTests {
         hungUp.noteHangUp("c2")
         hungUp.observe(calls: [], failure: nil, nowMs: 2)
         #expect(!hungUp.awaitingFailure)
+    }
+
+    @Test func aRingingDialEndedByThePersonLeavesNoWaitAndARejectedOneStillWaits() {
+        var ended = CallTracker()
+        ended.observe(calls: [call("c1", phase: .ringing, answered: nil)], failure: nil, nowMs: 1)
+        ended.noteHangUp("c1")
+        ended.observe(calls: [], failure: nil, nowMs: 2)
+        #expect(!ended.awaitingFailure && ended.failed == nil && ended.ended == nil)
+        var rejected = CallTracker()
+        rejected.observe(
+            calls: [call("c2", phase: .ringing, answered: nil)], failure: nil, nowMs: 1)
+        rejected.noteHangUp("c3")
+        rejected.observe(calls: [], failure: nil, nowMs: 2)
+        #expect(rejected.awaitingFailure)
+        rejected.observe(calls: [], failure: failure(seq: 1), nowMs: 3)
+        #expect(!rejected.awaitingFailure && rejected.failed != nil)
     }
 
     @Test func aNewFailureShowsOnceAndANewCallClearsIt() {

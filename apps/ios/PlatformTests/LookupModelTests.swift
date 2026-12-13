@@ -83,6 +83,15 @@ struct PeerAndNameTests {
         #expect(peer.dialTarget == "sip:alice@host.example")
     }
 
+    @Test func anEscapedHashReachesTheKeypadAndAFullUriDoesNot() {
+        let peer = PeerLabel(peer: "sip:*72%23@pbx.example.com:5062")
+        #expect(peer.number == "*72#")
+        #expect(peer.dialTarget == "*72#")
+        #expect(DialTarget.accepts(peer.dialTarget))
+        let named = PeerLabel(peer: "sip:alexander.petrov@pbx.example.com")
+        #expect(!DialTarget.accepts(named.dialTarget))
+    }
+
     @Test func uriWithParametersOrNameIsReducedToAPlainUriToDial() {
         #expect(
             PeerLabel(peer: "sip:alice@host.example;transport=tls").dialTarget
