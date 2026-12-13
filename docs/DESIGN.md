@@ -323,9 +323,12 @@ contract is in `docs/design/BRIDGE.md`.
   SRV lookup it can differ from the host typed (an e-mail domain whose document lives on another host).
   Browser sign-in only opens URLs on the issuer's origin, over HTTPS or over HTTP on a loopback host; the
   URL never reaches the webview. Stage 1: the client core verifies with rustls against the roots read from
-  the OS trust store (`rustls-native-certs`), which checks neither revocation nor platform trust settings
-  such as Apple's per-certificate policies; moving to the platform verifier is revisited together with its
-  `deny.toml` exception. `AuthClient::new` reads the trust store synchronously, so it is created at
+  the OS trust store (`rustls-native-certs`) on desktop, which checks neither revocation nor platform trust
+  settings such as Apple's per-certificate policies; on iOS it verifies through the platform verifier
+  (`rustls-platform-verifier`, SecTrust) off the runtime worker, with configured extra roots added as
+  anchors and the host name still checked, and looks SRV records up through `DNSServiceQueryRecord`.
+  `deny.toml` leaves `webpki-root-certs` out of the graph: the platform verifier pulls it in for wasm32
+  only, and Hail builds nothing for wasm32. `AuthClient::new` reads the trust store synchronously, so it is created at
   start-up or in a blocking task, and a new client is needed to pick up roots added later. System proxies
   are not used in stage 1.
 - **Dev-mode servers.** If discovery reports `dev_mode: true` (SERVER §4), every app screen shows a

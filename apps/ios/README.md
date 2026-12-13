@@ -249,9 +249,14 @@ uses a throw-away keychain in a private directory under `$RUNNER_TEMP`; on a Mac
 `codesign` call of the signing runs with `HOME` set to that directory, so the user's keychain search list and
 default keychain are never written, and the script fails if either changed. The signing downloads Apple's
 WWDR intermediates and roots from apple.com and checks their pinned hashes. Signing with the real Apple
-Distribution certificate has not been tried this way: if `codesign` cannot build the chain to Apple's root
-outside the search list, `sign-ios.sh` stops and says so, and nothing is uploaded. Put the secrets into the
-shell without echoing them and without writing them to a file in the repository:
+Distribution certificate does not work this way on the Mac mini (macOS 27): `codesign` stops with
+`Trust evaluate failure: [leaf MissingIntermediate]` and `errSecInternalComponent`, because the Apple WWDR G3
+intermediate stays invisible to it outside the real keychain search list, whatever the private `HOME` holds,
+and `sign-ios.sh` stops before anything is uploaded. Use `.github/workflows/testflight-ios.yml` instead
+(dispatch on `main`; it needs the `IOS_PROVISIONING_PROFILE` secret of the `testflight` environment): its
+hosted-runner recipe produced iOS 0.1.0 (1) on 13.12.2026, which App Store Connect accepted. The recipe below
+is for a Mac whose own keychain search list already holds the WWDR intermediate. Put the secrets into the shell
+without echoing them and without writing them to a file in the repository:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer CARGO_INCREMENTAL=0
