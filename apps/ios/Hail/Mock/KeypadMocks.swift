@@ -20,17 +20,6 @@ enum KeypadLaunch {
 }
 
 #if DEBUG
-    enum MockArguments {
-        static func value(
-            of flag: String, in arguments: [String] = ProcessInfo.processInfo.arguments
-        ) -> String? {
-            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else {
-                return nil
-            }
-            return arguments[index + 1]
-        }
-    }
-
     enum KeypadMocks {
         private static let variantFlag = "-HailMockKeypad"
 
@@ -58,77 +47,6 @@ enum KeypadLaunch {
                 preconditionFailure("unknown keypad variant \(variant)")
             }
             return state
-        }
-
-        static func history(search: String?) throws(CoreFailure) -> JSONValue {
-            let entries = historyEntries().filter { entry in
-                guard let search, !search.isEmpty else {
-                    return true
-                }
-                return entry.peer.hasPrefix(search)
-            }
-            return try encode(WireHistoryPage(entries: entries, nextCursor: nil))
-        }
-
-        static func directory(text: String) throws(CoreFailure) -> JSONValue {
-            let needle = text.lowercased()
-            let entries = people.filter { person in
-                person.name.lowercased().contains(needle)
-                    || person.extensions.contains { $0.hasPrefix(needle) }
-            }
-            let page = WireDirectoryPage(entries: entries, nextCursor: nil)
-            guard case .object(var object) = try encode(page) else {
-                throw CoreFailure.invalidResponse
-            }
-            object["status"] = .string("ok")
-            return .object(object)
-        }
-
-        private static func encode(_ value: some Encodable) throws(CoreFailure) -> JSONValue {
-            do {
-                return try JSONValue(encoding: value)
-            } catch {
-                throw CoreFailure.invalidResponse
-            }
-        }
-
-        private static let people = [
-            WireDirectoryEntry(
-                id: "d1", name: "Sales queue", extensions: ["2000"], email: nil,
-                department: "Shared line", source: "directory"),
-            WireDirectoryEntry(
-                id: "d2", name: "Priya Nair", extensions: ["2002"], email: nil,
-                department: "Sales", source: "directory"),
-            WireDirectoryEntry(
-                id: "d3", name: "Hana Kobayashi", extensions: ["2014"], email: nil,
-                department: "Sales", source: "directory"),
-            WireDirectoryEntry(
-                id: "d4", name: "Marcus Chen", extensions: ["3012"], email: nil,
-                department: "Support", source: "directory"),
-            WireDirectoryEntry(
-                id: "d5", name: "Helena Weiss", extensions: ["4410"], email: nil,
-                department: "Finance", source: "directory"),
-        ]
-
-        private static func historyEntries() -> [WireHistoryEntry] {
-            [
-                entry("h1", .answered, "3012", "Marcus Chen", hour: 10, minute: 2),
-                entry("h2", .missed, "+1 555 0142", nil, hour: 9, minute: 47),
-                entry("h3", .outgoing, "2002", "Priya Nair", hour: 9, minute: 10),
-            ]
-        }
-
-        private static func entry(
-            _ id: String, _ kind: WireHistoryKind, _ peer: String, _ name: String?, hour: Int,
-            minute: Int
-        ) -> WireHistoryEntry {
-            let day = Calendar.current.date(
-                bySettingHour: hour, minute: minute, second: 0, of: Date())
-            let millis = UInt64((day ?? Date()).timeIntervalSince1970 * 1000)
-            return WireHistoryEntry(
-                id: id, kind: kind, peer: peer, displayName: name, accountId: "acc-sales-line",
-                startedAtMs: millis, durationMs: 0, connected: kind != .missed, reason: "",
-                sipStatus: nil)
         }
     }
 

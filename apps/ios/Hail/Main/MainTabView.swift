@@ -5,6 +5,7 @@ struct MainContext {
     let state: WireState
     let store: Store
     let callActions: any CallActions
+    let lookup: any LookupService
     let openSettings: () -> Void
     let select: (MainTab) -> Void
 }
@@ -13,18 +14,20 @@ struct MainTabView: View {
     let state: WireState
     let store: Store
     let callActions: any CallActions
+    let lookup: any LookupService
     let signOut: () -> Void
     @State private var selection: MainTab
     @State private var showsSettings: Bool
     @State private var microphone = MicrophonePermissionModel.live()
 
     init(
-        state: WireState, store: Store, callActions: any CallActions, initialTab: MainTab,
-        opensSettings: Bool, signOut: @escaping () -> Void
+        state: WireState, store: Store, callActions: any CallActions, lookup: any LookupService,
+        initialTab: MainTab, opensSettings: Bool, signOut: @escaping () -> Void
     ) {
         self.state = state
         self.store = store
         self.callActions = callActions
+        self.lookup = lookup
         self.signOut = signOut
         _selection = State(initialValue: initialTab)
         _showsSettings = State(initialValue: opensSettings)
@@ -67,6 +70,7 @@ struct MainTabView: View {
             state: state,
             store: store,
             callActions: callActions,
+            lookup: lookup,
             openSettings: { showsSettings = true },
             select: { selection = $0 })
     }

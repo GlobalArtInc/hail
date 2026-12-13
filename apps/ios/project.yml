@@ -87,6 +87,9 @@ targets:
       - path: Hail/Platform/UnavailableDiagnostics.swift
       - path: Hail/App/DiagnosticsExporting.swift
       - path: Hail/App/DiagnosticsSharePresenter.swift
+      - path: Hail/Main/Contact/Model
+      - path: Hail/Main/Recents/Model
+      - path: Hail/Main/Directory/Model
     dependencies:
       - package: HailKit
         product: HailModel

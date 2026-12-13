@@ -20,6 +20,10 @@
         case mainEphemeral = "main-ephemeral"
         case mainConnecting = "main-connecting"
         case keypad
+        case recents
+        case recentsPaged = "recents-paged"
+        case recentsEmpty = "recents-empty"
+        case directory
         case coreFailed = "core-failed"
         case coreUnavailable = "core-unavailable"
 
@@ -92,7 +96,7 @@
                 state.signIn.step = .provisioning
                 state.signIn.domain = MockState.domain
                 state.signIn.address = "http://127.0.0.1:8080"
-            case .main:
+            case .main, .recents, .recentsPaged, .recentsEmpty, .directory:
                 state = MockState.signedIn(devMode: false)
             case .mainDev:
                 state = MockState.signedIn(devMode: true)

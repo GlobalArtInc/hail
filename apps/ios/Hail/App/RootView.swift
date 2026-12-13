@@ -54,7 +54,7 @@ struct RootView: View {
             case .main:
                 MainTabView(
                     state: state, store: model.store, callActions: model.callActions,
-                    initialTab: model.initialTab,
+                    lookup: StoreLookup(store: model.store), initialTab: model.initialTab,
                     opensSettings: model.opensSettings,
                     signOut: model.signOut)
             }

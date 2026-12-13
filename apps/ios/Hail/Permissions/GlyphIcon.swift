@@ -5,6 +5,9 @@ enum Glyph {
     case micOff
     case bellOff
     case externalLink
+    case arrowIn
+    case arrowOut
+    case close
 
     var pathData: String {
         switch self {
@@ -16,6 +19,12 @@ enum Glyph {
             "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4M3 3l18 18"
         case .externalLink:
             "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"
+        case .arrowIn:
+            "M17 7L7 17M7 9v8h8"
+        case .arrowOut:
+            "M7 17L17 7M9 7h8v8"
+        case .close:
+            "M6 6l12 12M18 6L6 18"
         }
     }
 }

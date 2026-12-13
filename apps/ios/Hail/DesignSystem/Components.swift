@@ -225,6 +225,7 @@ struct EmptyState: View {
     var message: String?
     var actionTitle: String?
     var note: String?
+    var actionEnabled = true
     var action: () -> Void = {}
 
     var body: some View {
@@ -246,6 +247,8 @@ struct EmptyState: View {
             if let actionTitle {
                 Button(actionTitle, action: action)
                     .buttonStyle(CompactSecondaryButtonStyle())
+                    .disabled(!actionEnabled)
+                    .opacity(actionEnabled ? 1 : 0.6)
                     .padding(.top, 8)
             }
             if let note {

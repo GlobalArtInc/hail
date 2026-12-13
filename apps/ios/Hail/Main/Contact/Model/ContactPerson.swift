@@ -1,0 +1,60 @@
+import HailModel
+
+struct ContactNumber: Equatable, Hashable, Identifiable {
+    enum Kind: Equatable, Hashable {
+        case phoneExtension
+        case number
+    }
+
+    let kind: Kind
+    let value: String
+    let dialTarget: String
+
+    var id: String { "\(kind)-\(value)" }
+}
+
+struct ContactPerson: Equatable, Hashable {
+    let name: String
+    let hasName: Bool
+    let department: String?
+    let numbers: [ContactNumber]
+    let email: String?
+    let fromDirectory: Bool
+    let preferredAccountId: String?
+
+    init(directory entry: WireDirectoryEntry) {
+        name = entry.name
+        hasName = true
+        department = Self.cleaned(entry.department)
+        numbers = entry.extensions.map {
+            ContactNumber(kind: .phoneExtension, value: $0, dialTarget: $0)
+        }
+        email = Self.cleaned(entry.email)
+        fromDirectory = true
+        preferredAccountId = nil
+    }
+
+    init(peer: PeerLabel, displayName: String?, accountId: String?) {
+        let shown = Self.cleaned(displayName)
+        name = shown ?? peer.number
+        hasName = shown != nil
+        department = nil
+        numbers = [
+            ContactNumber(
+                kind: peer.isExtension ? .phoneExtension : .number, value: peer.number,
+                dialTarget: peer.dialTarget)
+        ]
+        email = nil
+        fromDirectory = false
+        preferredAccountId = accountId
+    }
+
+    private static func cleaned(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmed.isEmpty
+        else {
+            return nil
+        }
+        return trimmed
+    }
+}
