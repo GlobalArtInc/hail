@@ -19,8 +19,9 @@ export function uniqueRecent(history: readonly HistoryEntry[]): readonly History
   const seen = new Set<string>();
   const result: HistoryEntry[] = [];
   for (const entry of history) {
-    if (!seen.has(entry.party.number)) {
-      seen.add(entry.party.number);
+    const shown = displayNumber(entry.party.number);
+    if (!seen.has(shown)) {
+      seen.add(shown);
       result.push(entry);
     }
   }

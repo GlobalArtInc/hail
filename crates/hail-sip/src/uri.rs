@@ -7,6 +7,7 @@ pub const MAX_URI_LEN: usize = 256;
 pub(crate) const MAX_USER_LEN: usize = 64;
 const MAX_HOST_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
+const ESCAPED_HASH: &str = "%23";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scheme {
@@ -57,13 +58,25 @@ pub(crate) struct SipUri {
 
 impl SipUri {
     pub(crate) fn parse(text: &str, what: &'static str) -> Result<SipUri, EngineError> {
+        SipUri::parse_with(text, what, parse_user)
+    }
+
+    pub(crate) fn parse_target(text: &str, what: &'static str) -> Result<SipUri, EngineError> {
+        SipUri::parse_with(text, what, parse_target_user)
+    }
+
+    fn parse_with(
+        text: &str,
+        what: &'static str,
+        check_user: fn(&str) -> Option<String>,
+    ) -> Result<SipUri, EngineError> {
         if text.len() > MAX_URI_LEN {
             return Err(EngineError::LimitExceeded(Limit::UriLength));
         }
         let invalid = EngineError::InvalidArgument(what);
         let (scheme, rest) = split_scheme(text).ok_or(invalid.clone())?;
         let (user, hostport) = match rest.rsplit_once('@') {
-            Some((user, hostport)) => (Some(parse_user(user).ok_or(invalid.clone())?), hostport),
+            Some((name, hostport)) => (Some(check_user(name).ok_or(invalid.clone())?), hostport),
             None => (None, rest),
         };
         let (host, port) = split_host_port(hostport).ok_or(invalid.clone())?;
@@ -91,6 +104,15 @@ impl fmt::Display for SipUri {
 
 pub(crate) fn parse_user(text: &str) -> Option<String> {
     let valid = !text.is_empty() && text.len() <= MAX_USER_LEN && text.bytes().all(user_byte);
+    valid.then(|| text.to_owned())
+}
+
+fn parse_target_user(text: &str) -> Option<String> {
+    let valid = !text.is_empty()
+        && text.len() <= MAX_USER_LEN
+        && text
+            .split(ESCAPED_HASH)
+            .all(|piece| piece.bytes().all(user_byte));
     valid.then(|| text.to_owned())
 }
 

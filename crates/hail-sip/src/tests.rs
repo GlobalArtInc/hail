@@ -356,9 +356,20 @@ fn call_targets_are_validated() {
         Ok("sip:9196@asterisk.lab:5060")
     );
     assert!(prepare_target("sip:+15551234@[2001:db8::1]").is_ok());
+    assert_eq!(
+        prepare_target("sip:*72%23@asterisk.lab:5062")
+            .expect("an escaped hash")
+            .to_str(),
+        Ok("sip:*72%23@asterisk.lab:5062")
+    );
     for bad in [
         "9196",
         "tel:9196",
+        "sip:72#@asterisk.lab",
+        "sip:72%2@asterisk.lab",
+        "sip:72%25@asterisk.lab",
+        "sip:72%0d%0a@asterisk.lab",
+        "sip:72%3B@asterisk.lab",
         "sip:9196@asterisk.lab;transport=udp",
         "sip:9196@asterisk.lab?Subject=x",
         "sip:9196@asterisk.lab\r\nVia: x",

@@ -5,6 +5,12 @@
     final class MockCallActions: CallActions {
         private let store: Store
 
+        let settingUpCall = false
+
+        func takeEndedByPerson() -> Set<String> {
+            []
+        }
+
         init(store: Store) {
             self.store = store
         }

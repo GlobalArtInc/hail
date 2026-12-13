@@ -154,7 +154,24 @@ async fn a_registration_seen_before_the_reply_is_kept_for_the_line() {
     let info = view.get("line-1").unwrap();
     assert_eq!(info.registration, Some(LineRegistration::Registered));
     assert_eq!(info.aor, "sip:alice@pbx.example");
+    assert_eq!(info.dial_port, None);
     assert_eq!(info.auth_user.as_deref(), Some("alice"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_dials_on_its_registrar_port_also_through_an_outbound_proxy() {
+    let port = Port::new();
+    let lines = Lines::new(port.clone(), Handle::current());
+    let mut direct = line(false);
+    direct.account.sip_server.port = Some(5062);
+    let mut proxied = direct.clone();
+    proxied.account.sip_server.outbound_proxy = Some("proxy.example:5070".to_owned());
+    for (key, line) in [("direct", &direct), ("proxied", &proxied)] {
+        settle(lines.apply(key, line, credentials())).await.unwrap();
+    }
+    let view = lines.view();
+    assert_eq!(view["direct"].dial_port, Some(5062));
+    assert_eq!(view["proxied"].dial_port, Some(5062));
 }
 
 #[tokio::test(flavor = "multi_thread")]

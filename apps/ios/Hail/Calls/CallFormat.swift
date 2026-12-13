@@ -1,3 +1,4 @@
+import Foundation
 import HailModel
 
 enum CallClock {
@@ -75,10 +76,14 @@ struct CallParty: Equatable {
             break
         }
         guard address.count != peer.count, let at = address.lastIndex(of: "@") else {
-            return address
+            return unescaped(address)
         }
         let user = String(address[address.startIndex..<at])
-        return user.isEmpty ? address : user
+        return unescaped(user.isEmpty ? address : user)
+    }
+
+    private static func unescaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "%23", with: "#")
     }
 }
 

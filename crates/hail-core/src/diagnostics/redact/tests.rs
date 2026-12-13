@@ -185,6 +185,18 @@ fn number_policy_masks_phone_numbers_only_when_asked() {
 }
 
 #[test]
+fn a_number_with_an_escaped_hash_is_masked_like_one_without() {
+    let input = "dial sip:+79991234567%23@pbx.example and sip:12#34567@pbx and sip:*72%23@pbx";
+    let masked = Redactor::new(NumberPolicy::Mask).redact(input);
+    assert!(
+        masked.contains("sip:+*********67%23@pbx.example"),
+        "{masked}"
+    );
+    assert!(masked.contains("sip:**#***67@pbx"), "{masked}");
+    assert!(masked.contains("sip:*72%23@pbx"), "{masked}");
+}
+
+#[test]
 fn sdes_attribute_hides_keys_of_any_key_method() {
     let input = format!(
         "m=audio 4000 RTP/SAVP 0\r\na=crypto:2 AES_256_CM_HMAC_SHA1_32 future:{SDES_KEY}\r\n"

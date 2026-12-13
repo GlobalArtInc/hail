@@ -62,7 +62,7 @@ final class CallKitReporting: CallKitReporter {
             }
             Task { @MainActor [weak self] in
                 Self.logger.error(
-                    "CallKit refused a consultation call: \(CallKitErrors.transactionFailure(error).logCode, privacy: .public)"
+                    "CallKit refused an outgoing call the core started: \(CallKitErrors.transactionFailure(error).logCode, privacy: .public)"
                 )
                 self?.requested[call] = nil
                 self?.refused?(call)

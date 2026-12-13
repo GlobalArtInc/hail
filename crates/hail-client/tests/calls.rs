@@ -11,6 +11,7 @@ use hail_sip::EngineError;
 use serde_json::json;
 
 use support::calls::{Phone, call};
+use support::request;
 
 fn engine(id: u64) -> EngineCall {
     EngineCall::new(id)
@@ -49,6 +50,46 @@ async fn a_dialled_number_becomes_a_uri_on_the_account_domain_and_follows_the_en
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_line_with_a_port_dials_and_transfers_on_the_port_it_registers_on() {
+    let mut phone = Phone::start_with(request(json!({
+        "cmd": "manual_create",
+        "args": {
+            "label": "Port PBX", "username": "alice", "domain": "pbx.example", "port": 5062,
+            "transport": "tls", "srtp": "required", "password": "pass-5162"
+        }
+    })))
+    .await;
+    let id = phone.dial("201").await;
+    assert_eq!(
+        phone.ops(),
+        [CallOp::Dial {
+            account: EngineAccount(phone.line.get()),
+            target: "sip:201@pbx.example:5062".to_owned(),
+        }]
+    );
+    phone.state(101, EngineCallState::Established);
+    phone
+        .wait(|state| call(state, &id).is_some_and(|call| call.phase == CallPhaseWire::Established))
+        .await;
+    assert_eq!(
+        phone
+            .run(
+                "call_transfer_blind",
+                json!({ "callId": id, "target": "202" })
+            )
+            .await,
+        Ok(json!(null))
+    );
+    assert_eq!(
+        phone.ops().last(),
+        Some(&CallOp::TransferBlind {
+            call: engine(101),
+            target: "sip:202@pbx.example:5062".to_owned(),
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_target_or_account_that_fails_validation_never_reaches_the_engine() {
     let mut phone = Phone::start().await;
     let account = phone.account.clone();
@@ -56,7 +97,7 @@ async fn a_target_or_account_that_fails_validation_never_reaches_the_engine() {
     for target in [
         "",
         "alice",
-        "12#3",
+        "12+3",
         "20\u{7}1",
         "sip:alice:secret@pbx.example",
         "sip:alice@pbx.example;user=phone",

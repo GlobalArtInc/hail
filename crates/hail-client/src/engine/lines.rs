@@ -17,6 +17,7 @@ const ADAPTER_STOPPED: &str = "the SIP engine adapter stopped";
 pub(crate) struct LineInfo {
     pub(crate) account: EngineAccount,
     pub(crate) aor: String,
+    pub(crate) dial_port: Option<u16>,
     pub(crate) auth_user: Option<String>,
     pub(crate) registration: Option<LineRegistration>,
     pub(crate) touched: u64,
@@ -24,6 +25,7 @@ pub(crate) struct LineInfo {
 
 struct Target {
     aor: String,
+    dial_port: Option<u16>,
     auth_user: Option<String>,
 }
 
@@ -146,6 +148,7 @@ impl AccountEngine for Lines {
         let planned = account_config(line, credentials);
         let target = Target {
             aor: line.account.aor.clone(),
+            dial_port: planned.as_ref().ok().and_then(|config| config.port),
             auth_user: planned
                 .as_ref()
                 .ok()
@@ -194,6 +197,7 @@ impl Inner {
             LineInfo {
                 account,
                 aor: target.aor,
+                dial_port: target.dial_port,
                 auth_user: target.auth_user,
                 registration: registration.or(kept),
                 touched,

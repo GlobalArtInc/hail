@@ -1,5 +1,5 @@
 public struct KeypadInput: Equatable, Sendable {
-    public static let maxLength = 32
+    public static let maxLength = DialTarget.maxLength
 
     public private(set) var digits = ""
 
@@ -8,10 +8,18 @@ public struct KeypadInput: Equatable, Sendable {
     public var isEmpty: Bool { digits.isEmpty }
 
     public mutating func append(_ symbol: String) {
-        guard digits.count + symbol.count <= Self.maxLength else {
+        guard DialTarget.accepts(digits + symbol) else {
             return
         }
         digits += symbol
+    }
+
+    public mutating func appendAlternate(_ symbol: String, fallback digit: String) {
+        let before = digits
+        append(symbol)
+        if digits == before {
+            append(digit)
+        }
     }
 
     public mutating func deleteLast() {
@@ -23,7 +31,10 @@ public struct KeypadInput: Equatable, Sendable {
     }
 
     public mutating func replace(with text: String) {
-        digits = String(text.prefix(Self.maxLength))
+        guard DialTarget.accepts(text) else {
+            return
+        }
+        digits = text
     }
 }
 

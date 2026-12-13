@@ -82,11 +82,13 @@ targets:
       - path: Hail/Platform/CoreLog.swift
       - path: Hail/App/AudioRouteControlling.swift
       - path: Hail/Platform/UnavailableAudioRoutes.swift
+      - path: Hail/App/LifecycleGate.swift
       - path: Hail/CallKit/AudioRouteMapping.swift
       - path: Hail/Platform/DiagnosticsShare.swift
       - path: Hail/Platform/UnavailableDiagnostics.swift
       - path: Hail/App/DiagnosticsExporting.swift
       - path: Hail/App/DiagnosticsSharePresenter.swift
+      - path: Hail/App/DiagnosticsShareWindow.swift
       - path: Hail/Main/Contact/Model
       - path: Hail/Main/Recents/Model
       - path: Hail/Main/Directory/Model

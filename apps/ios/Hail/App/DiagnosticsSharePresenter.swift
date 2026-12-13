@@ -21,7 +21,7 @@ struct DiagnosticsSharePresenter: UIViewControllerRepresentable {
 
         private(set) var current: URL?
         private var open: Shared?
-        private weak var sheet: UIViewController?
+        private var hosted: DiagnosticsShareSession?
         var finished: @MainActor (Result) -> Void = { _ in }
 
         func begin(_ file: URL, exporter: any DiagnosticsExporting) {
@@ -33,32 +33,29 @@ struct DiagnosticsSharePresenter: UIViewControllerRepresentable {
             _ file: URL, exporter: any DiagnosticsExporting, from controller: UIViewController
         ) {
             begin(file, exporter: exporter)
-            guard let view = controller.viewIfLoaded, view.window != nil,
-                controller.presentedViewController == nil
-            else {
+            guard let scene = controller.viewIfLoaded?.window?.windowScene else {
                 finishLater(.failed)
                 return
             }
-            let activity = UIActivityViewController(
-                activityItems: [file], applicationActivities: nil)
-            activity.completionWithItemsHandler = { [weak self] _, completed, _, _ in
-                self?.finish(completed ? .completed : .cancelled)
+            let session = DiagnosticsShareSession(file: file, exporter: exporter) {
+                [weak self] result in
+                self?.hosted = nil
+                self?.finished(result)
             }
-            activity.popoverPresentationController?.sourceView = view
-            activity.popoverPresentationController?.sourceRect = view.bounds
-            sheet = activity
-            controller.present(activity, animated: true)
-        }
-
-        func finish(_ result: Result) {
-            guard release() else {
+            guard DiagnosticsShareWindow.present(session, in: scene) else {
+                finishLater(.failed)
                 return
             }
-            finished(result)
+            open = nil
+            hosted = session
         }
 
         func close() {
-            sheet?.dismiss(animated: false)
+            if let hosted {
+                hosted.detach()
+                self.hosted = nil
+                return
+            }
             finishLater(.cancelled)
         }
 
@@ -75,7 +72,6 @@ struct DiagnosticsSharePresenter: UIViewControllerRepresentable {
                 return false
             }
             open = nil
-            sheet = nil
             shared.exporter.discard(shared.url)
             return true
         }

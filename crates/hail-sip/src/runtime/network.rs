@@ -26,7 +26,9 @@ impl EngineCtx {
         if reset.due().is_some_and(|due| due > now) {
             return;
         }
-        if unsafe { ffi::hail_sip_network_reset() } != 0 {
+        let code = unsafe { ffi::hail_sip_network_reset() };
+        let verified = self.refresh_verifier();
+        if code != 0 || verified.is_err() {
             reset.failed(now);
             self.network_retry.set(reset);
             return;

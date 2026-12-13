@@ -28,6 +28,12 @@ public enum CallEndReason: Equatable, Sendable {
     case unanswered
 }
 
+public enum StartOutcome: Equatable, Sendable {
+    case placed
+    case failed(CallFlowFailure)
+    case ended
+}
+
 public enum CallFlowFailure: Equatable, Sendable {
     case unknownCall(UUID)
     case notAllowed(UUID)
@@ -136,6 +142,6 @@ public struct CallIdentity: Equatable, Sendable {
             break
         }
         let user = rest.prefix { $0 != "@" && $0 != ";" }
-        return user.isEmpty ? peer : String(user)
+        return user.isEmpty ? peer : String(user).replacingOccurrences(of: "%23", with: "#")
     }
 }

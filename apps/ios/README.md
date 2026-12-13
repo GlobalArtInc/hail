@@ -26,13 +26,15 @@ switch to an in-process mock backend with a launch argument.
 
 ## Platform seams
 
-`AppModel` carries three seams that views reach without threading parameters: `CallActions` (call commands by core call id; the model property `callActions`; `CallKitCallActions` with the real core, see "Calls through CallKit"), `AudioRouteControlling` (output routes, `@Environment(\.audioRoutes)`) and `DiagnosticsExporting` (`@Environment(\.diagnostics)` and `DiagnosticsExportButton`; the release app uses `DiagnosticsShare`, see "Diagnostics export"). Each has an `Unavailable*` implementation in `Hail/Platform/` that fails with `unavailable` and a Debug mock in `Hail/Mock/` that `MockLaunch` injects. `PreferenceKey` holds the `UserDefaults` keys shared between lanes. The Keypad tab and the contact screen remember the last line chosen in "Call from" under `PreferenceKey.callFromAccountId` (an opaque account id, ignored while that account is not offered; the Debug mock clears it at launch).
+`AppModel` carries three seams that views reach without threading parameters: `CallActions` (call commands by core call id, and `settingUpCall` while a dial has not reached the core yet; the model property `callActions`; `CallKitCallActions` with the real core, see "Calls through CallKit"), `AudioRouteControlling` (output routes, `@Environment(\.audioRoutes)`) and `DiagnosticsExporting` (`@Environment(\.diagnostics)` and `DiagnosticsExportButton`; the release app uses `DiagnosticsShare`, see "Diagnostics export"). Each has an `Unavailable*` implementation in `Hail/Platform/` that fails with `unavailable` and a Debug mock in `Hail/Mock/` that `MockLaunch` injects. `PreferenceKey` holds the `UserDefaults` keys shared between lanes. The Keypad tab and the contact screen remember the last line chosen in "Call from" under `PreferenceKey.callFromAccountId` (an opaque account id, ignored while that account is not offered; the Debug mock clears it at launch).
 
-The real `AudioRouteControlling` is `AudioRoutes` in `Hail/CallKit/`. It reads routes from `AVAudioSession` and switches them with an output override and the preferred input. It never changes the category, the mode or the activation. A speaker request stays in `speakerRequested` until it is turned off, another route is chosen or a new device connects. Before the session is in `playAndRecord` the request only waits. It is applied again after a category change, a wake from sleep and `audioSessionDidActivate()`, which the CallKit adapter calls from `didActivate`. The adapter calls `allCallsEnded()` when no call is left, which drops the request and releases the speaker. Routes that cannot be selected report `unavailable`, and `RoutePickerView` wraps the system picker for them. The pure route mapping and the speaker request rules live in `AudioRouteMapping.swift`, the only file of the lane that `HailPlatformTests` compiles.
+The real `AudioRouteControlling` is `AudioRoutes` in `Hail/CallKit/`. It reads routes from `AVAudioSession` and switches them with an output override and the preferred input. It never changes the category, the mode or the activation. A speaker request stays in `speakerRequested` until it is turned off, another route is chosen or a new device connects. Before the session is in `playAndRecord` the request only waits. It is applied again after a category change, a wake from sleep and `audioSessionDidActivate()`, which the CallKit adapter calls from `didActivate`. The adapter calls `allCallsEnded()` when the last CallKit call ends (or CallKit resets the provider), which drops the request and releases the speaker. Both are hooks of `AudioRouteControlling` that the other implementations leave empty; `AppModel.launch` hands the same `AudioRoutes` to the environment and to `CallKitCallActions`. Routes that cannot be selected report `unavailable`, and `RoutePickerView` wraps the system picker for them. The pure route mapping and the speaker request rules live in `AudioRouteMapping.swift`, the only file of the lane that `HailPlatformTests` compiles.
 
 Key tones: `AppModel.keyTones` (`KeyTones`, `@Environment(\.keyTones)`) plays the DTMF pair of a key on touch-down of the Keypad tab keys and of the in-call keypads (not on delete, paste or a suggestion); it is local feedback only, the digit sent to the remote side goes through the core. `KeyTonePlayer` in `Hail/Platform/` builds a 120 ms tone per key in memory (`DTMFTone`; `HailPlatformTests` compiles it with `KeyTones.swift` and `SilentKeyTones.swift` to test the tone and the context mapping) and restarts it on every press; the Debug mock, previews and UI tests use the silent `SilentKeyTones`. The player reads a `KeyToneContext` from the Store's calls each time a key is pressed: `idle` (no call), `inCall` (some call has `answeredAtMs`) or `callPending` (calls exist, none answered yet). In `idle` it sets the category `.ambient` (mode default, `.mixWithOthers`) before playing, so the person's music keeps playing and the silent switch mutes the tones, stays silent if that fails, and once no tone is playing and the context is still `idle` it releases the session with `setActive(false, options: .notifyOthersOnDeactivation)`. In `inCall` it plays on the session CallKit activated and never touches the category or the activation. In `callPending` it plays nothing, because CallKit has not activated the call audio yet and `AVAudioPlayer.play()` would activate the session itself. The Keypad tab also silences its keys while a dial request is in flight. Failures are logged in category `keytones` without the digits.
 
-`Hail/App/Lifecycle.swift` sends the scene phase to the core (`app_lifecycle`, `docs/design/BRIDGE.md` section 5): without push the core releases the SIP registrations when the app goes to the background with no call and registers again when it comes back, so calls arrive while Hail is open and a call in progress continues in the background and on the lock screen.
+Dial targets: `DialTarget.accepts` (`HailModel`) is the core's rule for the Keypad buffer: at most 32 symbols not counting a leading `+`, only digits, `*`, `#` and `+`, and a `+` only as the very first symbol, after which neither `*` nor `#` is accepted (the empty buffer and a lone `+` are accepted while typing). `KeypadInput` follows it, so the Keypad tab refuses a `+` that is not first and a `*` or `#` after a leading `+`; when the long press on 0 would type a refused `+`, the key types its `0` instead; `replace` leaves the buffer unchanged for a text that breaks it. A Recents or history suggestion that cannot be dialled yet puts only its dialable user part in the buffer (`PeerLabel.dialTarget`), and nothing when the user part is not a number. The core writes a typed `#` into the SIP URI as `%23`; `CallParty.displayNumber` and `PeerLabel` show it as `#`. `DialTarget.acceptedByCore` is the check the core runs on a dial target: control characters and more than 256 bytes are refused, the text is trimmed, a target that starts with `sip:`, `sips:`, `tel:` or `callto:` is accepted as it is, and otherwise the separators space, `-`, `.`, `(` and `)` are dropped (after an optional leading `+`) and the rest must follow the rule above with at least one symbol that is not the `+`. The Debug mock throws `invalid_argument` from `call_dial`, the consult start and the blind transfer for a target that fails it, after it has found the account or the call. `CallIdentity` hands CallKit the user part of a peer with `%23` written as `#`. A CallKit start that Hail did not place (the Phone app's Recents) is failed by the adapter, as before.
+
+`Hail/App/Lifecycle.swift` sends the scene phase to the core (`app_lifecycle`, `docs/design/BRIDGE.md` section 5): without push the core releases the SIP registrations when the app goes to the background with no call and registers again when it comes back, so calls arrive while Hail is open and a call in progress continues in the background and on the lock screen. `CallActions.settingUpCall` is true from the tap on a dial until that dial is placed, refused or ended (most of that time the dial waits for CallKit and for `didActivate`). Meanwhile the core has no call yet, so the app holds the `background` phase back and sends it once the dial is placed, refused or ended; otherwise the core would release the lines under the call being set up.
 
 ## Build order
 
@@ -134,14 +136,14 @@ Debug and Release rules:
   phase copies `interop/.generated/ca.pem` into the app as `lab-ca.pem` when the file exists and removes a
   stale copy otherwise; the core then verifies SIP TLS against that CA only, so such a Debug build cannot
   register with a SIP server that has a public certificate. Deleting `interop/.generated/ca.pem` and
-  rebuilding does not change that: without the lab CA the iOS engine trusts nothing until slice I3d (see
-  below). `interop/certs/gen.sh` renews the lab CA, and an app built before that keeps the old CA until it
+  rebuilding does not change that: without the lab CA the iOS engine verifies SIP TLS through `SecTrust`
+  (see below). `interop/certs/gen.sh` renews the lab CA, and an app built before that keeps the old CA until it
   is rebuilt.
 - Release builds never allow plain HTTP and pass no CA files: no code path in Release reads a lab file,
   and the build phase removes `lab-ca.pem` from a Release app.
 - Without CA files (every Release build, and a Debug build without the lab CA) the SIP engine on iOS
-  trusts nothing until slice I3d checks SIP TLS through `SecTrust`: it starts with an empty trust store,
-  so every SIP TLS server is refused and such a line fails with a TLS reason, while UDP and TCP lines work.
+  checks SIP TLS through `SecTrust`. It also starts when no local address is usable and then refuses every
+  TLS handshake until the callback is set on the TLS context that appears with the first address.
 - The mock backend and its scenarios exist only in Debug.
 
 Secrets (refresh token, device id, SIP passwords) live in the data protection keychain under the service
@@ -303,11 +305,18 @@ placed from the app or reported to CallKit, so a change of the Recents preferenc
   the `@objc` entry points (`swift_task_isCurrentExecutor`, in the runtime since iOS 15), not by the runtime's
   conformance lookup. Start and answer set the category `.playAndRecord` with mode `.voiceChat` before the
   action is fulfilled; Hail never activates the session itself, CallKit does.
+- `dial` returns once the core has named the new call and throws when it refuses the dial, also after CallKit
+  accepted the start action and the dial waited for `didActivate`; a call ended from CallKit before that returns
+  without an error. A dial that is not placed within `StartWaits.limit` (20 s) is ended through CallKit and
+  throws `unavailable`. While one dial is being set up, `CallKitCallActions` refuses another with `busy`, the
+  Keypad tab and `CallPlacer` (the contact, Recents and Directory screens) ignore the tap, and every screen
+  shows its usual failure message on an error.
 - `dial`, `answer`, `end`, `setHeld`, `setMuted` and `sendDigits` of `CallKitCallActions` are
   `CXTransaction` requests; a refused request throws the matching `CoreFailure` (an unknown call
   `not_found`, too many calls `refused`, an unentitled or missing provider `unavailable`). An `end` for a call
   CallKit does not know (one it refused to show) goes straight to the core. Transfers and consultations go
-  straight to the core through the Store; the consultation call then appears in CallKit as an outgoing call.
+  straight to the core through the Store; the consultation call, and the call the core starts when a transfer
+  request from the far end is accepted, then appear in CallKit as outgoing calls.
 - When CallKit refuses to show an incoming call (Do Not Disturb or a Focus, the block list), the call is
   declined with `call_decline` and `busy`, so the caller hears 486 Busy Here. The core's own Do Not Disturb
   refuses calls before they reach CallKit.
@@ -339,8 +348,10 @@ replace that directory with a link between the check and the write can redirect 
 only the app itself writes to its temporary directory, so this is accepted; a handle-based write in
 `hail-core` would close the gap.
 
-The share sheet's coordinator removes the file and its directory once, when the sheet closes (saved or not),
-when it cannot be shown, and when the button leaves the screen while it is open. `DiagnosticsShare` removes
+The share sheet is presented from its own window (`DiagnosticsShareWindow`), not from the screen that holds
+the button, so it stays open when that screen goes away, for example when the far end hangs up while the
+sheet is open during a call. The file and its directory are removed once, by the share session, when the
+sheet completes (saved or not) and when it cannot be shown. `DiagnosticsShare` removes
 the directory when the core fails, names the file unexpectedly, or the export is cancelled. The next export
 also removes `hail-export-*` directories left by an earlier process, but not those of an export the core is
 still writing. `PlatformTests/DiagnosticsShareTests.swift` covers these paths with a fake core and without

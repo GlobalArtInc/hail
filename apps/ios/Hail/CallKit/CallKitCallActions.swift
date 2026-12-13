@@ -6,9 +6,17 @@ final class CallKitCallActions: CallActions {
     private let store: Store
     private let adapter: CallKitAdapter
 
-    init(store: Store) {
+    init(store: Store, audioRoutes: any AudioRouteControlling) {
         self.store = store
-        adapter = CallKitAdapter(store: store)
+        adapter = CallKitAdapter(store: store, audioRoutes: audioRoutes)
+    }
+
+    var settingUpCall: Bool {
+        adapter.settingUpCall
+    }
+
+    func takeEndedByPerson() -> Set<String> {
+        adapter.takeEndedByPerson()
     }
 
     func dial(accountId: String, target: String) async throws(CoreFailure) {

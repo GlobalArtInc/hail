@@ -54,12 +54,81 @@ struct KeypadTests {
 
     @Test func inputStopsAtTheLimitAndDeletesOneSymbol() {
         var input = KeypadInput()
-        input.replace(with: String(repeating: "1", count: 40))
+        input.replace(with: String(repeating: "1", count: KeypadInput.maxLength))
         #expect(input.digits.count == KeypadInput.maxLength)
         input.append("2")
         #expect(input.digits.count == KeypadInput.maxLength)
         input.deleteLast()
         #expect(input.digits.count == KeypadInput.maxLength - 1)
+    }
+
+    @Test func inputFollowsTheCoreDialRule() {
+        var input = KeypadInput()
+        input.append("1")
+        input.append("+")
+        #expect(input.digits == "1")
+        input.clear()
+        input.append("+")
+        input.append("*")
+        input.append("#")
+        input.append("+")
+        input.append("4")
+        #expect(input.digits == "+4")
+        input.clear()
+        input.append("*")
+        input.append("7")
+        input.append("#")
+        #expect(input.digits == "*7#")
+        input.replace(with: String(repeating: "1", count: KeypadInput.maxLength + 1))
+        #expect(input.digits == "*7#")
+        input.replace(with: "+1*")
+        #expect(input.digits == "*7#")
+    }
+
+    @Test func dialTargetRuleMatchesTheCore() {
+        #expect(DialTarget.accepts("*72#"))
+        #expect(DialTarget.accepts(""))
+        #expect(DialTarget.accepts("+"))
+        #expect(DialTarget.accepts("+442079460958"))
+        #expect(DialTarget.accepts(String(repeating: "1", count: 32)))
+        #expect(DialTarget.accepts("+" + String(repeating: "1", count: 32)))
+        #expect(!DialTarget.accepts(String(repeating: "1", count: 33)))
+        #expect(!DialTarget.accepts("+" + String(repeating: "1", count: 33)))
+        #expect(!DialTarget.accepts("12+3"))
+        #expect(!DialTarget.accepts("++1"))
+        #expect(!DialTarget.accepts("+1#"))
+        #expect(!DialTarget.accepts("+*1"))
+        #expect(!DialTarget.accepts("12ab"))
+        #expect(!DialTarget.accepts("1 2"))
+    }
+
+    @Test func theCoreDropsSeparatorsAndKnowsFourSchemes() {
+        #expect(DialTarget.acceptedByCore("  +1 555 0142 "))
+        #expect(DialTarget.acceptedByCore("+44 (20) 7946-0958"))
+        #expect(DialTarget.acceptedByCore("*72#"))
+        #expect(DialTarget.acceptedByCore("SIP:alice@host.example"))
+        #expect(DialTarget.acceptedByCore("sips:alice@host.example"))
+        #expect(DialTarget.acceptedByCore("tel:+15550142"))
+        #expect(DialTarget.acceptedByCore("callto:alice"))
+        #expect(!DialTarget.acceptedByCore(""))
+        #expect(!DialTarget.acceptedByCore("   "))
+        #expect(!DialTarget.acceptedByCore("+"))
+        #expect(!DialTarget.acceptedByCore("(+1) 555"))
+        #expect(!DialTarget.acceptedByCore("12+3"))
+        #expect(!DialTarget.acceptedByCore("+1#"))
+        #expect(!DialTarget.acceptedByCore("alice@host.example"))
+        #expect(!DialTarget.acceptedByCore(String(repeating: "1", count: 33)))
+    }
+
+    @Test func aRefusedAlternateSymbolTypesTheDigitInstead() {
+        var input = KeypadInput()
+        input.replace(with: "10")
+        input.appendAlternate("+", fallback: "0")
+        input.append("1")
+        #expect(input.digits == "1001")
+        input.clear()
+        input.appendAlternate("+", fallback: "0")
+        #expect(input.digits == "+")
     }
 
     @Test func readinessFollowsTheChosenAccount() {

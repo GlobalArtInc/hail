@@ -2,6 +2,8 @@ import HailModel
 
 @MainActor
 protocol CallActions: AnyObject {
+    var settingUpCall: Bool { get }
+    func takeEndedByPerson() -> Set<String>
     func dial(accountId: String, target: String) async throws(CoreFailure)
     func answer(callId: String) async throws(CoreFailure)
     func end(callId: String) async throws(CoreFailure)

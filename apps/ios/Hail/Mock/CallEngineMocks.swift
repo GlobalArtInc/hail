@@ -38,8 +38,8 @@
                 try resume(callId)
             case .callSetMute(let callId, let muted):
                 try update(callId) { $0.muted = muted }
-            case .callTransferBlind(let callId, _):
-                try startBlind(callId)
+            case .callTransferBlind(let callId, let target):
+                try startBlind(callId, target: target)
             case .callConsultStart(let callId, let accountId, let target):
                 try startConsult(callId, accountId: accountId, target: target)
             case .callTransferComplete(let callId):
@@ -102,6 +102,7 @@
             guard state.accounts.contains(where: { $0.id == accountId }) else {
                 throw CoreFailure.code(.notFound)
             }
+            try checkTarget(target)
             let line = try freeLine()
             let id = newId()
             let now = CallMocks.nowMs()
@@ -218,7 +219,17 @@
             try publish(.calls(state.calls.filter { $0.id != id && $0.consultFor != id }))
         }
 
-        private func startBlind(_ id: String) throws(CoreFailure) {
+        private func checkTarget(_ target: String) throws(CoreFailure) {
+            guard DialTarget.acceptedByCore(target) else {
+                throw CoreFailure.code(.invalidArgument)
+            }
+        }
+
+        private func startBlind(_ id: String, target: String) throws(CoreFailure) {
+            guard state.calls.contains(where: { $0.id == id }) else {
+                throw CoreFailure.code(.notFound)
+            }
+            try checkTarget(target)
             try mutate(id) {
                 $0.transfer = WireTransfer(kind: .blind, stage: .requested, consultId: nil)
             }
@@ -251,6 +262,7 @@
         private func startConsult(_ id: String, accountId: String, target: String)
             throws(CoreFailure)
         {
+            try checkTarget(target)
             let line = try freeLine()
             let legId = newId()
             var calls = state.calls

@@ -153,26 +153,38 @@ struct DiagnosticsShareTests {
         let (results, resultSink) = AsyncStream.makeStream(
             of: DiagnosticsSharePresenter.Result.self)
         coordinator.finished = { resultSink.yield($0) }
-        let saved = root.appending(path: "saved.tar")
         let left = root.appending(path: "left.tar")
         let refused = root.appending(path: "refused.tar")
 
-        coordinator.begin(saved, exporter: exporter)
-        coordinator.finish(.completed)
-        coordinator.close()
         coordinator.begin(left, exporter: exporter)
         coordinator.close()
-        coordinator.finish(.completed)
+        coordinator.close()
         coordinator.present(refused, exporter: exporter, from: UIViewController())
 
-        #expect(exporter.discarded == [saved, left, refused])
+        #expect(exporter.discarded == [left, refused])
         var seen: [DiagnosticsSharePresenter.Result] = []
         for await result in results {
             seen.append(result)
-            if seen.count == 3 {
+            if seen.count == 2 {
                 break
             }
         }
-        #expect(seen == [.completed, .cancelled, .failed])
+        #expect(seen == [.cancelled, .failed])
+    }
+
+    @Test func aHostedShareKeepsItsFileUntilTheSheetCompletesEvenWithoutItsView() {
+        let exporter = RecordingExporter()
+        let file = root.appending(path: "hosted.tar")
+        var seen: [DiagnosticsSharePresenter.Result] = []
+        let orphan = DiagnosticsShareSession(file: file, exporter: exporter) { seen.append($0) }
+        orphan.detach()
+        #expect(exporter.discarded.isEmpty)
+        orphan.complete(.cancelled)
+        orphan.complete(.completed)
+        #expect(exporter.discarded == [file])
+        #expect(seen.isEmpty)
+        let attached = DiagnosticsShareSession(file: file, exporter: exporter) { seen.append($0) }
+        attached.complete(.completed)
+        #expect(seen == [.completed])
     }
 }
