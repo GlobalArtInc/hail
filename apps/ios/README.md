@@ -113,7 +113,10 @@ Debug and Release rules:
 
 - Only Debug builds (`#if DEBUG`) allow plain HTTP to loopback hosts and trust the lab CA. A Debug build
   phase copies `interop/.generated/ca.pem` into the app as `lab-ca.pem` when the file exists and removes a
-  stale copy otherwise; the core then verifies SIP TLS against that CA.
+  stale copy otherwise; the core then verifies SIP TLS against that CA only. The lab CA replaces the
+  system roots, so such a Debug build cannot register with a SIP server that has a public certificate;
+  delete `interop/.generated/ca.pem` and rebuild to use the system roots. `interop/certs/gen.sh` renews
+  the lab CA, and an app built before that keeps the old CA until it is rebuilt.
 - Release builds never allow plain HTTP and pass no CA files: no code path in Release reads a lab file,
   and the build phase removes `lab-ca.pem` from a Release app.
 - The mock backend and its scenarios exist only in Debug.
