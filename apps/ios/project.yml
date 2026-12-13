@@ -14,6 +14,8 @@ configFiles:
 packages:
   HailKit:
     path: Packages/HailKit
+  HailCore:
+    path: Packages/HailCore
 targets:
   Hail:
     type: application
@@ -23,6 +25,24 @@ targets:
     dependencies:
       - package: HailKit
         product: HailModel
+      - package: HailCore
+        product: HailCoreFFI
+    postBuildScripts:
+      - name: Lab CA (Debug only)
+        shell: /bin/sh
+        inputFiles:
+          - $(SRCROOT)/../../interop/.generated/ca.pem
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lab-ca.pem
+        script: |
+          set -eu
+          source="${SRCROOT}/../../interop/.generated/ca.pem"
+          destination="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/lab-ca.pem"
+          if [ "${CONFIGURATION}" = "Debug" ] && [ -f "$source" ]; then
+            cp "$source" "$destination"
+          else
+            rm -f "$destination"
+          fi
     info:
       path: Hail/Resources/Info.plist
       properties:
@@ -47,6 +67,40 @@ targets:
     entitlements:
       path: Hail/Resources/Hail.entitlements
       properties: {}
+  HailPlatformTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PlatformTests
+      - path: Hail/Platform/RustBackend.swift
+      - path: Hail/Platform/CoreEnvironment.swift
+      - path: Hail/Platform/CoreLog.swift
+    dependencies:
+      - package: HailKit
+        product: HailModel
+      - package: HailCore
+        product: HailCoreFFI
+    settings:
+      base:
+        PRODUCT_NAME: HailPlatformTests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.globalart.hail.platformtests
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+  HailUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Hail
+    settings:
+      base:
+        PRODUCT_NAME: HailUITests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.globalart.hail.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
 schemes:
   Hail:
     build:
@@ -54,6 +108,11 @@ schemes:
         Hail: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - HailPlatformTests
+        - HailUITests
     profile:
       config: Release
     analyze:

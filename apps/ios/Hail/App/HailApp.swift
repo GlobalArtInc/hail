@@ -6,16 +6,10 @@ struct HailApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let model {
-                    RootView(model: model)
-                        .task { await model.start() }
-                } else {
-                    PlaceholderView()
-                }
-            }
-            .tint(Color(.accent))
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            RootView(model: model)
+                .task { await model.start() }
+                .tint(Color(.accent))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
     }
 }

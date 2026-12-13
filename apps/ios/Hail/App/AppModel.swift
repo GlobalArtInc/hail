@@ -1,6 +1,7 @@
 import Foundation
 import HailModel
 import Observation
+import os
 
 @MainActor
 @Observable
@@ -19,19 +20,22 @@ final class AppModel {
         self.signIn = SignInModel(store: store)
     }
 
-    static func launch() -> AppModel? {
+    private static let logger = Logger(subsystem: CoreLog.subsystem, category: "app")
+
+    static func launch() -> AppModel {
         #if DEBUG
-            return MockLaunch.model(arguments: ProcessInfo.processInfo.arguments)
-        #else
-            return nil
+            if let mock = MockLaunch.model(arguments: ProcessInfo.processInfo.arguments) {
+                return mock
+            }
         #endif
+        return AppModel(backend: RustBackend()) { _ in UnavailableCallActions() }
     }
 
     func start() async {
         do {
             try await store.start()
         } catch {
-            return
+            Self.logger.error("the core did not start: \(error.logCode, privacy: .public)")
         }
     }
 
