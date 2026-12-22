@@ -288,7 +288,8 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
   administrators remove each other's role at the same time. Audited as `user.role_granted` and
   `user.role_revoked`; the latter also carries `details.ended_console_sessions`, the number of console
   sessions it ended. `PATCH /users/{id}` never changes roles (decision 22).
-- `avatar` on `User` is an opaque version token, absent when the user has no picture. The console builds
+- `avatar` on `User` is an opaque version token, absent when the user has no uploaded picture; a
+  Gravatar picture (SERVER §7) never appears in the console. The console builds
   `/api/v1/admin/users/{id}/avatar?v={token}` itself and draws initials when the token is absent or the image
   fails to load. `PUT` and `DELETE` take no `If-Match` and no `Idempotency-Key`, and `DELETE` without a
   picture is `200`. The console scales the chosen file to at most 1024 px on the longer side and sends a JPEG

@@ -14,7 +14,8 @@ use super::directory::{Admission, Limiter};
 use crate::auth::{self, AuthContext, problem};
 use crate::avatar::response;
 use crate::http::OwnCacheControl;
-use crate::store::{OrgScope, StoreError, avatars};
+use crate::store::avatars::{self, Sources};
+use crate::store::{OrgScope, StoreError};
 use crate::tokens::TokenService;
 
 pub const AVATAR_PATH: &str = "/api/v1/users/{id}/avatar";
@@ -25,6 +26,7 @@ pub struct AvatarSettings {
     pub per_user_per_minute: u32,
     pub tracked_users: usize,
     pub store_timeout: Duration,
+    pub sources: Sources,
 }
 
 impl Default for AvatarSettings {
@@ -33,6 +35,7 @@ impl Default for AvatarSettings {
             per_user_per_minute: 600,
             tracked_users: 10_000,
             store_timeout: Duration::from_secs(5),
+            sources: Sources::Uploads,
         }
     }
 }
@@ -41,6 +44,7 @@ impl Default for AvatarSettings {
 pub struct AvatarApi {
     limiter: Arc<Limiter>,
     store_timeout: Duration,
+    sources: Sources,
 }
 
 impl AvatarApi {
@@ -51,6 +55,7 @@ impl AvatarApi {
                 settings.tracked_users,
             )),
             store_timeout: settings.store_timeout,
+            sources: settings.sources,
         }
     }
 }
@@ -135,18 +140,19 @@ async fn find(
     pool: &PgPool,
     scope: &OrgScope,
     user_id: Uuid,
+    sources: Sources,
     query: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<Option<Response>, StoreError> {
     if headers.contains_key(header::IF_NONE_MATCH) {
-        let Some(version) = avatars::version_for_active_user(pool, scope, user_id).await? else {
+        let Some(tag) = avatars::tag_for_active_user(pool, scope, user_id, sources).await? else {
             return Ok(None);
         };
-        if let Some(unchanged) = response::unchanged(&version, query, headers) {
+        if let Some(unchanged) = response::unchanged(&tag, query, headers) {
             return Ok(Some(unchanged));
         }
     }
-    let Some(avatar) = avatars::for_active_user(pool, scope, user_id).await? else {
+    let Some(avatar) = avatars::for_active_user(pool, scope, user_id, sources).await? else {
         return Ok(None);
     };
     Ok(Some(
@@ -176,6 +182,7 @@ async fn show(
         state.tokens.pool(),
         context.scope(),
         user_id,
+        state.api.sources,
         query,
         &headers,
     );

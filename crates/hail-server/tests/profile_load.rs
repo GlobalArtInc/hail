@@ -9,6 +9,7 @@ use hail_proto::capabilities::Capability;
 use hail_proto::profile::{AccountState, CredentialMode};
 use hail_proto::tolerant::UpdateReason;
 use hail_server::profile;
+use hail_server::store::avatars::Sources;
 use hail_server::store::policies::PolicyScope;
 use hail_server::store::sip_accounts;
 use hail_server::store::users::{self, NewUser, UserChanges};
@@ -133,7 +134,9 @@ async fn another_organisation_never_reaches_the_profile() {
         parse(&after).policy.recording,
         Some(hail_proto::profile::Recording::Off)
     );
-    let foreign = profile::load(&h.pool, &h.scope, user).await.unwrap();
+    let foreign = profile::load(&h.pool, &h.scope, user, Sources::Uploads)
+        .await
+        .unwrap();
     assert!(foreign.is_none());
     h.finish().await;
 }
@@ -144,7 +147,7 @@ async fn a_user_who_turns_inactive_after_authentication_gets_no_profile() {
     let h = Harness::new(4).await;
     let ada = h.user("ada@own.test").await;
     assert!(
-        profile::load(&h.pool, &h.scope, ada)
+        profile::load(&h.pool, &h.scope, ada, Sources::Uploads)
             .await
             .unwrap()
             .is_some()
@@ -155,13 +158,13 @@ async fn a_user_who_turns_inactive_after_authentication_gets_no_profile() {
         .await
         .unwrap();
     assert!(
-        profile::load(&h.pool, &h.scope, ada)
+        profile::load(&h.pool, &h.scope, ada, Sources::Uploads)
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        profile::load(&h.pool, &h.scope, Uuid::now_v7())
+        profile::load(&h.pool, &h.scope, Uuid::now_v7(), Sources::Uploads)
             .await
             .unwrap()
             .is_none()

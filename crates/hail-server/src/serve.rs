@@ -18,6 +18,7 @@ use tower::ServiceExt;
 
 use crate::admin::{self, SipChecks};
 use crate::api::CredentialsApi;
+use crate::avatar::gravatar::{self, GravatarResolver};
 use crate::bootstrap::{self as setup, Mode};
 use crate::config::{Config, OrganisationConfig};
 use crate::db::{self, Migration};
@@ -165,6 +166,13 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
         shared_secrets.clone(),
     )
     .context("cannot create the token metrics")?;
+    let gravatar =
+        gravatar::resolver(&config.avatars, &tokens).context("cannot set up Gravatar")?;
+    if gravatar.is_some() {
+        tracing::info!(
+            "Gravatar pictures are on: the server fetches them from gravatar.com for users without an uploaded picture"
+        );
+    }
     let plugins = PluginRegistry::stage_one();
     let hash_settings = config.signin.hash_settings();
     let hasher = tokio::task::spawn_blocking(move || PasswordHasher::new(&hash_settings))
@@ -266,8 +274,13 @@ pub async fn serve(mut config: Config, mode: Mode) -> Result<()> {
                     listener = Some(Listener::start(&events, &pool));
                     readiness.set_serving();
                     tracing::info!("migrations are up to date, serving");
-                    let background =
-                        Background::start(&tokens, &signin, &events, config.audit.retention);
+                    let background = Background::start(
+                        &tokens,
+                        &signin,
+                        &events,
+                        config.audit.retention,
+                        gravatar,
+                    );
                     let stop = tokio::select! {
                         () = signals.recv() => Stop::Signal,
                         error = servers.stopped_unexpectedly() => Stop::Failed(error),
@@ -509,13 +522,14 @@ impl Background {
         signin: &SigninService,
         events: &Events,
         retention: Duration,
+        gravatar: Option<GravatarResolver>,
     ) -> Background {
         let maintained = tokens.clone();
         let cleaned = tokens.clone();
         let audited = tokens.clone();
         let signin = signin.clone();
         let events = events.clone();
-        Background {
+        let mut background = Background {
             tasks: vec![
                 tokio::spawn(every(KEY_MAINTENANCE_INTERVAL, move || {
                     let tokens = maintained.clone();
@@ -562,7 +576,11 @@ impl Background {
                     }
                 })),
             ],
+        };
+        if let Some(resolver) = gravatar {
+            background.tasks.push(tokio::spawn(resolver.run()));
         }
+        background
     }
 
     fn stop(self) {

@@ -3,7 +3,7 @@ mod isolation_support;
 
 use common::TestDb;
 use hail_server::store::StoreError;
-use hail_server::store::avatars::{self, NewUpload};
+use hail_server::store::avatars::{self, NewUpload, Sources};
 use isolation_support::own_organisation;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -100,30 +100,37 @@ async fn only_the_uploaded_picture_is_read_written_and_cleared() {
     let mut connection = pool.acquire().await.unwrap();
     let ids = [user.id];
     assert!(
-        avatars::tokens(&pool, &scope, &ids)
+        avatars::tokens(&pool, &scope, &ids, Sources::UploadsThenGravatar)
             .await
             .unwrap()
             .is_empty()
     );
-    assert_eq!(avatars::token(&pool, &scope, user.id).await.unwrap(), None);
     assert_eq!(
-        avatars::for_active_user(&pool, &scope, user.id)
+        avatars::token(&pool, &scope, user.id, Sources::UploadsThenGravatar)
             .await
             .unwrap(),
         None
     );
     assert_eq!(
-        avatars::for_user(&pool, &scope, user.id).await.unwrap(),
-        None
-    );
-    assert_eq!(
-        avatars::version_for_active_user(&pool, &scope, user.id)
+        avatars::for_active_user(&pool, &scope, user.id, Sources::UploadsThenGravatar)
             .await
             .unwrap(),
         None
     );
     assert_eq!(
-        avatars::version_for_user(&pool, &scope, user.id)
+        avatars::upload_for_user(&pool, &scope, user.id)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        avatars::tag_for_active_user(&pool, &scope, user.id, Sources::UploadsThenGravatar)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        avatars::upload_tag_for_user(&pool, &scope, user.id)
             .await
             .unwrap(),
         None
@@ -148,9 +155,11 @@ async fn only_the_uploaded_picture_is_read_written_and_cleared() {
     avatars::set_upload(&mut connection, &scope, user.id, &upload)
         .await
         .unwrap();
-    let tokens = avatars::tokens(&pool, &scope, &ids).await.unwrap();
+    let tokens = avatars::tokens(&pool, &scope, &ids, Sources::UploadsThenGravatar)
+        .await
+        .unwrap();
     assert_eq!(tokens.get(&user.id).map(String::as_str), Some(UPLOADED));
-    let stored = avatars::for_user(&pool, &scope, user.id)
+    let stored = avatars::upload_for_user(&pool, &scope, user.id)
         .await
         .unwrap()
         .unwrap();
@@ -159,9 +168,10 @@ async fn only_the_uploaded_picture_is_read_written_and_cleared() {
         (UPLOADED, PICTURE)
     );
     assert_eq!(
-        avatars::version_for_user(&pool, &scope, user.id)
+        avatars::upload_tag_for_user(&pool, &scope, user.id)
             .await
             .unwrap()
+            .map(|tag| tag.version)
             .as_deref(),
         Some(UPLOADED)
     );

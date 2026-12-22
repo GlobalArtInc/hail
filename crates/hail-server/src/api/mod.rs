@@ -16,6 +16,7 @@ use tokio::sync::Semaphore;
 use crate::auth;
 use crate::config::DiscoveryConfig;
 use crate::profile::ProfileSettings;
+use crate::store::avatars::Sources;
 use crate::tokens::TokenService;
 
 pub use avatar::{AVATAR_PATH, AvatarApi, AvatarSettings, router as avatar_router};
@@ -100,11 +101,21 @@ where
         ))
         .layer(middleware::map_response(no_store_on_failure))
         .with_state(state);
+    let sources = Sources::for_apps(discovery.gravatar);
     let directory = directory::router(
         tokens.clone(),
-        DirectoryApi::new(&DirectorySettings::default()),
+        DirectoryApi::new(&DirectorySettings {
+            sources,
+            ..DirectorySettings::default()
+        }),
     );
-    let avatars = avatar::router(tokens.clone(), AvatarApi::new(&AvatarSettings::default()));
+    let avatars = avatar::router(
+        tokens.clone(),
+        AvatarApi::new(&AvatarSettings {
+            sources,
+            ..AvatarSettings::default()
+        }),
+    );
     let delivery = Router::new()
         .route(
             CREDENTIALS_PATH,
