@@ -1,0 +1,37 @@
+FROM ghcr.io/kamailio/kamailio:6.0.9-trixie@sha256:d8adf3853e23d58701a52ddc606443fb9eaf6b646143b40958a9080f8cdb39bf
+
+ARG HAIL_EDGE_VERSION=dev
+ARG HAIL_EDGE_REVISION=unknown
+ARG HAIL_EDGE_CREATED=1970-01-01T00:00:00Z
+
+LABEL org.opencontainers.image.title="hail-edge" \
+      org.opencontainers.image.description="Hail edge configuration (MIT) on the unmodified upstream Kamailio 6.0.9 image (GPL-2.0-or-later)" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later AND MIT" \
+      org.opencontainers.image.source="https://github.com/GlobalArtInc/hail" \
+      org.opencontainers.image.url="https://github.com/GlobalArtInc/hail" \
+      org.opencontainers.image.authors="Hail contributors" \
+      org.opencontainers.image.version="${HAIL_EDGE_VERSION}" \
+      org.opencontainers.image.revision="${HAIL_EDGE_REVISION}" \
+      org.opencontainers.image.created="${HAIL_EDGE_CREATED}" \
+      org.opencontainers.image.base.name="ghcr.io/kamailio/kamailio:6.0.9-trixie" \
+      org.opencontainers.image.base.digest="sha256:d8adf3853e23d58701a52ddc606443fb9eaf6b646143b40958a9080f8cdb39bf" \
+      dev.globalart.hail.base.version="6.0.9-trixie" \
+      dev.globalart.hail.base.revision="cff061ebcdc99add1459d11a623b4e77726f0f90" \
+      dev.globalart.hail.base.url="https://github.com/kamailio/kamailio-docker" \
+      dev.globalart.hail.base.authors="Victor Seva" \
+      dev.globalart.hail.base.created="2026-11-30T10:05:12.312Z" \
+      dev.globalart.hail.kamailio.version="6.0.9" \
+      dev.globalart.hail.kamailio.licenses="GPL-2.0-or-later" \
+      dev.globalart.hail.kamailio.source="https://github.com/kamailio/kamailio/archive/refs/tags/6.0.9.tar.gz" \
+      dev.globalart.hail.kamailio.packages="deb https://deb-archive.kamailio.org/repos/kamailio-6.0.9 trixie main (kamailio 6.0.9+bpo13)"
+
+ENV PGSSLMODE=verify-full
+
+COPY --chown=0:0 --chmod=0444 edge/kamailio.cfg edge/tls.cfg /etc/hail-edge/
+COPY --chown=0:0 --chmod=0444 edge/healthcheck.py /usr/local/lib/hail-edge/
+COPY --chown=0:0 --chmod=0444 LICENSE /usr/share/doc/hail-edge/
+
+EXPOSE 5060/udp 5060/tcp 5061/tcp
+
+ENTRYPOINT ["kamailio"]
+CMD ["-DD", "-E", "-m", "64", "-M", "8", "-f", "/etc/hail-edge/kamailio.cfg"]

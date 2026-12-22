@@ -14,14 +14,25 @@ concurrency:
   group: build-image-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: false
 
-env:
-  IMAGE: globalartltd/hail-server
-
 jobs:
   build:
-    name: Build and push the image
+    name: Build and push ${{ matrix.title }}
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: hail-server
+            image: globalartltd/hail-server
+            file: deploy/Containerfile.server
+            licenses: MIT
+          - title: hail-edge
+            image: globalartltd/hail-edge
+            file: edge/Containerfile
+            licenses: GPL-2.0-or-later AND MIT
+            version_arg: HAIL_EDGE_VERSION
+            created_arg: HAIL_EDGE_CREATED
 
     steps:
       - name: Check out the repository
@@ -42,37 +53,52 @@ jobs:
         id: tag
         env:
           BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          VERSION_ARG: ${{ matrix.version_arg }}
+          CREATED_ARG: ${{ matrix.created_arg }}
         run: |
-          echo "version=$(date -u +%Y%m%d%H%M%S)-${BUILD_SHA::7}" >> "$GITHUB_OUTPUT"
+          now="$(date -u +%s)"
+          version="$(date -u -d "@${now}" +%Y%m%d%H%M%S)-${BUILD_SHA::7}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [ -n "${VERSION_ARG}" ] && [ -n "${CREATED_ARG}" ]; then
+            {
+              echo "build_args<<BUILD_ARGS"
+              echo "${VERSION_ARG}=${version}"
+              echo "${CREATED_ARG}=$(date -u -d "@${now}" +%Y-%m-%dT%H:%M:%SZ)"
+              echo "BUILD_ARGS"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build and push the image
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/Containerfile.server
+          file: ${{ matrix.file }}
+          build-args: ${{ steps.tag.outputs.build_args }}
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.IMAGE }}:${{ steps.tag.outputs.version }}
-            ${{ env.IMAGE }}:latest
+            ${{ matrix.image }}:${{ steps.tag.outputs.version }}
+            ${{ matrix.image }}:latest
           labels: |
             org.opencontainers.image.source=https://github.com/GlobalArtInc/hail
             org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
-            org.opencontainers.image.licenses=MIT
-            org.opencontainers.image.title=hail-server
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            org.opencontainers.image.licenses=${{ matrix.licenses }}
+            org.opencontainers.image.title=${{ matrix.title }}
+          cache-from: type=gha,scope=${{ matrix.title }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.title }}
           provenance: false
           sbom: false
 
       - name: Write the image reference to the job summary
         env:
+          TITLE: ${{ matrix.title }}
+          IMAGE: ${{ matrix.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           {
-            echo "### Image pushed"
+            echo "### Image pushed: ${TITLE}"
             echo ""
             echo "- Image: \`${IMAGE}\`"
             echo "- Tags: \`${VERSION}\`, \`latest\`"
