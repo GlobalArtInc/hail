@@ -9,6 +9,7 @@ final class KeypadSuggestionLoader {
     private(set) var rows: [KeypadSuggestion] = []
     private(set) var loadedDigits: String?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var inFlight = false
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let debounce: Duration
     private static let directoryMinimum = 2
@@ -21,6 +22,7 @@ final class KeypadSuggestionLoader {
 
     func refresh(digits: String) {
         task?.cancel()
+        inFlight = true
         task = Task { [debounce] in
             if !digits.isEmpty {
                 do {
@@ -34,6 +36,7 @@ final class KeypadSuggestionLoader {
             guard !Task.isCancelled else {
                 return
             }
+            inFlight = false
             guard let history, let directory else {
                 rows = []
                 loadedDigits = nil
@@ -41,6 +44,12 @@ final class KeypadSuggestionLoader {
             }
             rows = KeypadSuggestions.build(digits: digits, directory: directory, history: history)
             loadedDigits = digits
+        }
+    }
+
+    func resume(digits: String) {
+        if task == nil && inFlight {
+            refresh(digits: digits)
         }
     }
 

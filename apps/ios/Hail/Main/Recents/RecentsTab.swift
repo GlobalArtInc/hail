@@ -3,16 +3,22 @@ import SwiftUI
 
 struct RecentsTab: View {
     let context: MainContext
+    let active: Bool
     @State private var model: RecentsModel
     @State private var contact: ContactPerson?
-    @State private var shown = false
     @State private var placer = CallPlacer()
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(context: MainContext) {
+    init(context: MainContext, active: Bool) {
         self.context = context
+        self.active = active
         _model = State(
             initialValue: RecentsModel(
                 lookup: context.lookup, filter: RecentsLaunch.initialFilter))
+    }
+
+    private var visible: Bool {
+        active && scenePhase == .active && !context.settingsShown && contact == nil
     }
 
     private var sections: [HistorySection] {
@@ -29,20 +35,13 @@ struct RecentsTab: View {
             content
         }
         .background(Color(.surface))
-        .task {
-            shown = true
-            await model.reload()
-            await model.markSeen()
-        }
-        .onDisappear { shown = false }
+        .task { await model.reload() }
         .onChange(of: context.state.history.rev) {
-            guard shown else {
-                return
-            }
-            Task {
-                await model.reload()
-                await model.markSeen()
-            }
+            Task { await model.reload() }
+        }
+        .onChange(of: visible, initial: true) {
+            let value = visible
+            Task { await model.setVisible(value) }
         }
         .navigationDestination(item: $contact) { person in
             ContactDetailView(
@@ -73,7 +72,7 @@ struct RecentsTab: View {
                 message: L10n.string("ios.recents.error.body"),
                 actionTitle: L10n.string("ios.recents.retry")
             ) {
-                Task { await model.reload() }
+                Task { await model.retry() }
             }
         case .loaded:
             if sections.isEmpty && !model.hasMore {
@@ -106,7 +105,7 @@ struct RecentsTab: View {
 
     private func list(_ sections: [HistorySection]) -> some View {
         let lastId = sections.last?.rows.last?.id
-        let visible = sections.reduce(0) { $0 + $1.rows.count }
+        let rowCount = sections.reduce(0) { $0 + $1.rows.count }
         return List {
             ForEach(items(sections)) { item in
                 switch item {
@@ -128,7 +127,7 @@ struct RecentsTab: View {
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .task(id: FillKey(filter: model.filter, count: model.entries.count, more: model.hasMore)) {
-            if model.needsFilling(visibleRows: visible) {
+            if model.needsFilling(visibleRows: rowCount) {
                 await model.loadMore()
             }
         }

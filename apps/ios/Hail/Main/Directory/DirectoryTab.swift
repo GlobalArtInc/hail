@@ -3,13 +3,15 @@ import SwiftUI
 
 struct DirectoryTab: View {
     let context: MainContext
+    let active: Bool
     @State private var model: DirectoryModel
     @State private var contact: ContactPerson?
     @State private var placer = CallPlacer()
     @FocusState private var focused: Bool
 
-    init(context: MainContext) {
+    init(context: MainContext, active: Bool) {
         self.context = context
+        self.active = active
         _model = State(
             initialValue: DirectoryModel(
                 lookup: context.lookup, initialText: DirectoryLaunch.initialText))
@@ -25,6 +27,10 @@ struct DirectoryTab: View {
             LargeTitle(text: L10n.string("ios.tab.directory"))
             searchField
             content
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { focused = false })
+                .scrollDismissesKeyboard(.interactively)
+                .keyboardAvoiding()
         }
         .background(Color(.surface))
         .task {
@@ -32,8 +38,25 @@ struct DirectoryTab: View {
                 model.textChanged()
             }
         }
+        .onChange(of: active) {
+            if !active {
+                focused = false
+            }
+        }
+        .onChange(of: context.settingsShown) {
+            if context.settingsShown {
+                focused = false
+            }
+        }
+        .onChange(of: contact) {
+            if contact != nil {
+                focused = false
+            }
+        }
         .onChange(of: model.entries) {
-            if DirectoryLaunch.opensFirstResult, contact == nil, let first = model.entries.first {
+            if active, DirectoryLaunch.opensFirstResult, contact == nil,
+                let first = model.entries.first
+            {
                 contact = ContactPerson(directory: first)
             }
         }
@@ -102,7 +125,8 @@ struct DirectoryTab: View {
                 message: L10n.string("ios.directory.no_results.body"),
                 actionTitle: L10n.string("ios.directory.no_results.action")
             ) {
-                context.select(.keypad)
+                focused = false
+                Task { context.select(.keypad) }
             }
         case .rateLimited:
             retryState(
@@ -165,7 +189,6 @@ struct DirectoryTab: View {
                 footer
             }
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder

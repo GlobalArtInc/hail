@@ -23,6 +23,7 @@ final class RecentsModel {
 
     @ObservationIgnored private let lookup: any LookupService
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var visible = false
 
     init(lookup: any LookupService, filter: HistoryFilter = .all) {
         self.lookup = lookup
@@ -41,9 +42,6 @@ final class RecentsModel {
         let mine = generation
         moreFailed = false
         refreshFailed = false
-        if entries.isEmpty {
-            phase = .loading
-        }
         do {
             let page = try await lookup.historyPage(cursor: nil)
             guard mine == generation else {
@@ -53,6 +51,9 @@ final class RecentsModel {
             nextCursor = page.nextCursor
             loadingMore = false
             phase = .loaded
+            if visible {
+                await markSeen()
+            }
         } catch {
             guard mine == generation else {
                 return
@@ -65,6 +66,11 @@ final class RecentsModel {
                 refreshFailed = true
             }
         }
+    }
+
+    func retry() async {
+        phase = .loading
+        await reload()
     }
 
     func loadMore() async {
@@ -115,6 +121,14 @@ final class RecentsModel {
         if failed {
             commandFailed = true
             await reload()
+        }
+    }
+
+    func setVisible(_ value: Bool) async {
+        let appeared = value && !visible
+        visible = value
+        if appeared {
+            await markSeen()
         }
     }
 
