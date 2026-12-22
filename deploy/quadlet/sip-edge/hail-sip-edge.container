@@ -1,0 +1,37 @@
+[Unit]
+Description=Hail SIP edge (Kamailio)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=hail-sip-edge
+Image=docker.io/globalartltd/hail-edge:CHANGE_ME_TO_A_RELEASE_TAG_OR_DIGEST
+Network=host
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+EnvironmentFile=%h/.config/hail/sip-edge.env
+Environment=PGPASSFILE=/run/secrets/pgpass
+Environment=PGSSLMODE=verify-full
+Environment=PGSSLROOTCERT=/run/secrets/db_ca
+Secret=hail-sip-edge-pgpass,type=mount,target=pgpass,mode=0400
+Secret=hail-sip-edge-db-ca,type=mount,target=db_ca,mode=0400
+Secret=hail-sip-edge-tls-cert,type=mount,target=tls_cert,mode=0400
+Secret=hail-sip-edge-tls-key,type=mount,target=tls_key,mode=0400
+Secret=hail-sip-edge-upstream-ca,type=mount,target=upstream_ca,mode=0400
+Secret=hail-sip-edge-rpc-token,type=mount,target=rpc_token,mode=0400
+HealthCmd=["CMD", "python3", "-I", "/usr/local/lib/hail-edge/healthcheck.py"]
+HealthInterval=10s
+HealthTimeout=3s
+HealthRetries=3
+HealthStartPeriod=30s
+StopTimeout=10
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

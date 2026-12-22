@@ -320,6 +320,84 @@ passed in about 24 seconds of test time. The contact left Asterisk 0.3 s and 0.7
 one unregister REGISTER in the log, and `hail-cli` had dropped its accounts by the time the revocation request returned
 or 0.1 s later. The GitHub job (`.github/workflows/e2e.yml`) has not run yet.
 
+## Edge lab
+
+The Hail edge (`edge/`, a Kamailio that registers with the PBX on behalf of an account and forks its calls to the
+device lines) is tested in the lab against Postgres, a separate Asterisk and SIPp phones:
+
+```
+scripts/edge-tests.sh        # up, run every check, logs on failure, down; holds the lab lock
+scripts/edge-tests.sh down   # removes what an interrupted run left behind
+```
+
+The services are behind the compose profile `edge`, so `podman compose up` without `--profile edge` never starts
+them: `edge-db` (the pinned `postgres:17`, data in tmpfs), `edge-pbx` (the lab Asterisk image under the name
+`edge-pbx.lab` with its own `asterisk/edge-pjsip.conf`: extensions 1001 to 1003, each AOR with `max_contacts=1` and
+`remove_existing=no`, so once the edge holds the contact of 1002 a direct registration of 1002 is refused; no published
+ports) and `edge` (built from `edge/Containerfile` with the repository root as context, as `localhost/hail-edge:lab`,
+read-only, every capability dropped). Nothing is published on the host, so the run does not clash with another lab
+run, but it still takes the lab lock.
+
+Status. A complete run has not been confirmed yet. The last local run (the `docker-compose` v5 provider on Apple
+silicon) stopped at the paused-database check, so the checks after it, and every check added since, have not passed
+anywhere. Their first run is the CI job of the next slice; until then treat a failure as a finding about the lab or
+the edge, not as noise.
+
+The script applies every server migration to `edge-db` with `psql`, runs `deploy/edge-role.sql`, sets a generated
+password for `hail_edge` through stdin, and seeds the rows the way the server will: an organisation, two users (the
+second one only a member of a group), the group, a SIP server and the account `1002` in `edge` mode under the domain
+`pbx.invalid`, an assignment of the account to the first user and one to the group, five `hail-ios` devices (a to d
+of the first user, e of the second), one `edge.edge_line` per device with a random lower-case `line_user` and
+password (HA1 from `md5sum`), and later the `edge.edge_upstream` row with the HA1 of `1002:asterisk.lab:test-1002`,
+the domain `pbx.invalid` and the host `edge-pbx.lab`. The account domain does not resolve on purpose: REGISTER and
+calls reach the PBX only if the edge sends them to the row's host. The edge reaches Postgres as `hail_edge` with a
+`pgpass` file and `PGSSLMODE=disable` (lab only; the image default is `verify-full`). Its certificate for `edge.lab`
+is signed by the lab CA into `interop/.generated/edge/`; the lab CA is also its `upstream_ca`. The PBX source set of
+the edge is two CIDR blocks, the address `edge-db` got on the lab network and the address of `edge-pbx`, written as
+`<db>/32, <pbx>/32` so the split at start-up also has to trim a space. The RPC bearer token is generated per run and
+mounted as `/run/secrets/rpc_token`; the RPC calls of the script read it inside the edge container, so it never
+appears in an argument.
+
+| Check | What has to be true |
+|---|---|
+| 1 upstream | before the `edge_upstream` row exists a line cannot register and the PBX has no contact for 1002; after the insert and `uac.reg_refresh` it has exactly one, `sip:<account id>@...` (`pjsip show contacts`); a SIPp REGISTER of 1002 straight at the PBX with the right password gets 403, the PBX logs `will exceed max contacts of 1` and still holds only the edge's contact; after `expires` is changed to 120 and the RPC is called again the PBX logs a REGISTER with `Expires: 120` and still holds one contact |
+| 1 RPC | with the token, `uac.reg_dump`, `uac.reg_reload` and `ul.dump` get 403, a parameter that is not a UUID (or, for `ul.lookup`, not a line name) gets 400, `uac.reg_refresh` sent as HTTP to SIP TCP 5060 and SIP TLS 5061 gets 403, HTTP over UDP 5060 gets no answer while SIP from the same socket does; without a token, with a random one and with the token as Basic credentials `POST /RPC` gets 401, `GET /metrics` without it 401, an unknown path with it 404; TLS 1.2 with `AES128-SHA` is refused and `ECDHE-RSA-AES128-GCM-SHA256` accepted; one probe address opens 65 TLS connections and only the first 64 complete the handshake, while an `OPTIONS` over TCP from the PBX address gets 200 |
+| 1 PBX sources | the edge logs two PBX source networks at start-up; an `OPTIONS` over UDP from the network namespace of `edge-db` (the first block) gets 200 as from the PBX, from a plain lab container 403; from the network namespace of `edge-pbx` over TLS 5061 a REGISTER with line a's digest gets 200 and an INVITE to the account's `l_uuid` without credentials gets 407, the answers a device gets |
+| 2 register | a line registers over TLS with its password and gets 200 with `expires=600` (it asked for 3600); `uac.reg_info` answers with `l_uuid`, `flags`, `expires`, `diff_expires`, `timer_expires`, `reg_init` and `reg_delay` and no credential field, `ul.lookup` counts at least one contact for line a and 0 for an unknown line; a wrong password, an unknown user, a line deleted from `edge.edge_line`, a line of a `revoked` device, line a's credentials under line b's AOR and the upper-cased line user are refused after the digest; the database refuses a mixed-case `line_user`; a REGISTER and an INVITE whose digest user is `<line>@edge.lab` with a response from an empty or all-zero HA1 get 403 and the edge logs why, and with a second credentials header next to it 400; a REGISTER with a NUL byte in its Contact (in a parameter before `received`, in the URI before `>`, at the start, right before `;received`), an INVITE with a NUL before an `alias` and INVITEs with a bare CR before a second `Contact` or before `P-Asserted-Identity` get 400 and the edge logs it; a REGISTER whose To or From domain is `other.example` gets 403 while the edge domain in upper case gets 200; a REGISTER whose Contact carries `received` (quoted or upper case with spaces), an `alias` in the URI or `received` in the display name gets 200, and among the at most two bindings of the 200 the one whose `received` is the probe's own TLS source has no `alias`; a REGISTER in the Hail client's shape (port 5061 and `transport=tls` in the request URI, To and From, a `Route` header, `Allow`, `;expires=600` on the Contact and no `Expires` header) gets 401 and then 200 whose binding carries `;expires=600`; a Contact without a user part and one without a port are bound, two Contacts in one header (with and without angle brackets) get 400, the same Contact with `expires=0` removes the binding, and the edge logs no new `ERROR` line outside the TLS module meanwhile; an `OPTIONS` whose CSeq names INVITE gets 400 and a CANCEL that matches no transaction 481; line b registering from a third TLS connection 1.2 s after the second keeps the second and third contacts only; with the device's user `disabled`, with the account's assignment to the user deleted, and with line e's user taken out of the group the account is assigned to, the line is refused, and registers again once the row is back; with `edge-db` paused (`podman pause`) a REGISTER with a digest gets 503 with `Retry-After: 30` within 10 s (why 10: `edge/README.md`, database timeouts) while the edge's health check and another client's `OPTIONS` pass, and after `podman unpause` the line registers again; the probe prints a UTC timestamp for every message and the steps log keeps the edge's database lines with their container timestamps; every `ha1b` is `md5('ha1b:' \|\| ha1)` |
+| 3 inbound | 1001 (SIPp over UDP at the PBX) calls 1002; the registered line rings and answers; once the caller hangs up, once the line sends a re-INVITE, gets 403 for an in-dialog MESSAGE and hangs up, the BYE passing the edge both ways; once the line puts the call on hold with a re-INVITE from the new Contact `sip:hold@...` and the caller's hang-up reaches it as `BYE sip:hold@...`; once the line's 180 and 200 add `Record-Route: <sip:evil.example:9;lr>` and Asterisk's ACK and the caller's hang-up still reach the line through the edge; a line (the probe) answers an INVITE from the PBX address, and the PBX side's BYE names another TLS connection of the probe in its request URI and `alias`: the BYE reaches the answering connection and the other one gets nothing; a line (the probe) answers an INVITE from the PBX address with a 180 and a 200 whose Contact starts with a NUL byte, a 180 and a 200 with a bare CR before a second Contact with an `alias`, a 200 with a bare CR before `P-Asserted-Identity`, then a 503: the PBX side gets no 180 or 200, only 480, the edge logs the dropped replies and the line gets no ACK for its 200; with lines a and b registered both ring, b answers and a gets CANCEL, then the reverse; after line a registers and closes its TLS connection, with no line process running, the PBX gets 480 from the edge, which logs either that no branch could be sent or that the account has no registered line |
+| 4 outbound | the line calls 9198 over TLS with its own digest and holds the call for 45 s; the PBX challenges the edge, sees an `Authorization` header for `1002` and a new INVITE, and answers; the call connects and is hung up; on a second call (extension 9195, added to the PBX's dialplan at run time with `dialplan add extension`) the PBX sends a re-INVITE, the line answers it from the new Contact `sip:refreshed@...`, the PBX's ACK reaches it as `ACK sip:refreshed@...` and the line hangs up; on a third call to 9198 the probe sends in-dialog INFO with the request URI `sip:probe@<PBX address>:9999` and `...;transport=tcp`: both are answered by the PBX itself, and a UDP and TCP listener on port 9999 in the PBX's network namespace receives nothing; an INFO with a NUL in its Contact gets 400; on a call to 9194 (added at run time: `Ringing()`, `Wait(30)`) the line sends CANCEL after the 180, gets 200 for it and 487 for the INVITE, and the PBX logs the CANCEL; with a wrong `auth_ha1` in the upstream row and `uac.reg_refresh`, the PBX logs `Failed to authenticate`, `uac.reg_info` shows the next REGISTER more than 150 s away (`reg_retry_interval` 300), and a line's call to 9198 gets 502 and never the PBX's challenge (SIPp fails on any 401 or 407 after its own digest); with the right HA1 back and `uac.reg_refresh`, the next REGISTER is at most 150 s away again and the PBX holds one contact |
+| 5 refuse | an INVITE to the account's `l_uuid` from a source outside the PBX set gets 403; an INVITE over UDP from that source towards `edge-pbx.lab` gets 403; an INVITE over TLS without credentials gets 407; a line calling `foreign.example` gets 403 and the edge logs the domain rule; a MESSAGE and a BYE with a To tag and a Route to the PBX that belong to no dialog of the edge get 481; in the last four the PBX sees no new request; a stray `200`, `180` and `486` sent over UDP and over TLS with the edge as top Via and the probe as second Via are not relayed, while the probe's own OPTIONS is answered |
+| 6 database | as `hail_edge`, `edge.subscriber` is readable while `edge.edge_line`, `edge.edge_upstream`, `device` and `secret` are not, and creating a table in `edge` or `public` is refused; with sequential scans off, `edge.line` and `edge.uacreg` look rows up through `edge_line_account_idx` and `edge_upstream_uuid_idx`; `auth_username` takes `alice@example.com` and 128 characters and refuses a quote, a backslash, a newline and 129 characters; `edge_upstream.transport` takes `udp` and refuses `tls` and `tcp` |
+| 7 abuse | nine calls of line a to 9198 over one TLS connection, two new calls a second so that pike (30 requests in 2 s) stays out of it: the first eight connect and are hung up after 8 s, the ninth starts while they are all up, gets 486 and the edge logs the cap once; 120 `OPTIONS` in one burst over one TLS connection are cut by pike (fewer answered, the edge logs the rate limit) while a new source is answered; `GET /metrics` with the token names `registered_users`, the location contacts, `active_dialogs` and `edge_digest_blocks`, and `edge_forks`, `edge_upstream_auth_failures`, `edge_pike_blocked_requests` and `edge_call_cap_refusals` are non-zero |
+| 8 stop | with `credential_mode` switched to `static` and the upstream row still active, `edge.uacreg` shows flags 1, `uac.reg_refresh` and `uac.reg_unregister` make the PBX drop the contact and no REGISTER follows for 12 s, and switching back registers again; with line a registered, `state = 'disabled'` makes line b's REGISTER fail and an INVITE from the PBX address get 480 without a fork; `uac.reg_refresh` and `uac.reg_unregister` make the PBX log a REGISTER with `Expires: 0` and drop the contact; after `uac.reg_remove` an INVITE from the PBX address gets 404 and line a gets nothing |
+| 9 abuse | with the upstream row inserted again and line b registering, one probe source sends 25 REGISTERs of the revoked line d and 25 of an unknown line, each with its own digest: all get 401 and an `OPTIONS` from that source still gets 200; then 25 REGISTERs of line b with a wrong password, 0.15 s apart: the first 20 get 401, the other 5 and the next `OPTIONS` get no answer, the edge logs exactly one block at 20, and an `OPTIONS` from a new source gets 200; it is the last check because the blocked address stays blocked for 10 minutes |
+
+A phone line is a SIPp process that registers (`edge-register.xml`), stays up and answers the edge's INVITE as an
+out-of-call scenario (`-oocsf edge-line-answer.xml`, `edge-line-answer-rr.xml`, `edge-line-hangup.xml`,
+`edge-line-hold.xml` or `edge-line-cancelled.xml`). The INVITEs of check 8 and of the NUL, bare CR and `alias` checks in
+3 come from a SIPp that shares the network namespace of `edge-pbx`, so they have the PBX's source address. The callers
+at the PBX use the `edge-pbx-call*.xml` scenarios, which add a per-run suffix (`-key run`) to every Via branch: each
+SIPp container runs as the same process id, so plain `[branch]` values repeat from run to run, and Asterisk matches a
+BYE to a 32-second-old transaction of an earlier caller by its branch alone. The checks that SIPp cannot express (digest
+user with a domain, NUL bytes and bare CRs, Contact rebuilding and shapes, To and From domains, the client's REGISTER
+shape, the paused database, the per-address connection cap, the PBX address over TLS, in-dialog INFO towards another
+port, forged in-dialog requests, stray replies, HTTP over UDP, the contact limit, pike and the digest block) are a short
+Python probe that runs in the edge image (the port listener, the TCP `OPTIONS` of the connection cap check and the TLS
+check from the PBX address run it in the network namespace of `edge-pbx`, the first PBX source block check in that of
+`edge-db`); it reads the line passwords from the same mounted CSV directory as SIPp. Each check prints `PASS` or
+`FAIL`; the first failure stops the run, prints the tail of the SIPp log and saves the container logs, with container
+timestamps, to `interop/.generated/edge-report` (`EDGE_REPORT_DIR`). `EDGE_WAIT_SECONDS` (default 420) is the start-up
+wait and `EDGE_STEP_SECONDS` (default 30) the limit of one step. The run removes its containers together with their
+anonymous volumes.
+
+Secrets. The Postgres and `hail_edge` passwords, the RPC token and the line passwords are generated for every run into
+a mode 0700 directory of the lab state and removed with the lab; they are passed to the containers as mounted files,
+never as arguments or environment values, and in GitHub Actions they are masked first. SIPp gets only the subdirectory
+with its CSV files. A scan of the report directory fails the run and deletes any file that holds one of them. The PBX
+passwords (`test-1002`) are lab values, not secrets.
+
+The Kamailio image is `linux/amd64` only; on Apple silicon it runs under emulation and needs the longer start-up wait.
+
 ## Known limitations of the Hail SIP engine
 
 Found with the lab and the scripted peers. The vendored baresip and libre are not patched, so the

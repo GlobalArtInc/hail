@@ -116,3 +116,98 @@ services:
       - ./baresip/config:/etc/baresip/config:ro
       - ./baresip/accounts:/etc/baresip/accounts:ro
       - ./.generated/ca.pem:/certs/ca.pem:ro
+
+  edge-db:
+    image: docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    container_name: hail-interop-edge-db
+    profiles: ["edge"]
+    logging:
+      driver: k8s-file
+    hostname: edge-db.lab
+    networks:
+      lab:
+        aliases:
+          - edge-db.lab
+    environment:
+      POSTGRES_USER: hail
+      POSTGRES_DB: hail
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    volumes:
+      - ${HAIL_EDGE_LAB_SECRETS:-./.generated/edge-secrets}/postgres_password:/run/secrets/postgres_password:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "hail", "--dbname", "hail"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  edge-pbx:
+    image: docker.io/andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
+    container_name: hail-interop-edge-pbx
+    profiles: ["edge"]
+    logging:
+      driver: k8s-file
+    command: ["/usr/sbin/asterisk", "-vvvdddf", "-T", "-W", "-p"]
+    hostname: edge-pbx.lab
+    networks:
+      lab:
+        aliases:
+          - edge-pbx.lab
+    volumes:
+      - ./asterisk/edge-pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./asterisk/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./asterisk/logger.conf:/etc/asterisk/logger.conf:ro
+      - ./.generated/asterisk:/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5061"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  edge:
+    build:
+      context: ..
+      dockerfile: edge/Containerfile
+    image: localhost/hail-edge:lab
+    container_name: hail-interop-edge
+    profiles: ["edge"]
+    platform: linux/amd64
+    logging:
+      driver: k8s-file
+    hostname: edge.lab
+    networks:
+      lab:
+        aliases:
+          - edge.lab
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HAIL_EDGE_DOMAIN: edge.lab
+      HAIL_EDGE_PUBLIC_ADDR: edge.lab
+      HAIL_EDGE_LISTEN_IP: 0.0.0.0
+      HAIL_EDGE_DB_URL: postgres://hail_edge@edge-db.lab:5432/hail
+      HAIL_EDGE_PBX_SOURCES: ${HAIL_EDGE_LAB_PBX_SOURCES:-192.0.2.1/32,198.51.100.1/32}
+      HAIL_EDGE_RPC_LISTEN: 127.0.0.1:5080
+      PGPASSFILE: /run/secrets/pgpass
+      PGSSLMODE: disable
+    volumes:
+      - ./.generated/edge/cert.pem:/run/secrets/tls_cert:ro
+      - ./.generated/edge/key.pem:/run/secrets/tls_key:ro
+      - ./.generated/ca.pem:/run/secrets/upstream_ca:ro
+      - ${HAIL_EDGE_LAB_SECRETS:-./.generated/edge-secrets}/pgpass:/run/secrets/pgpass:ro
+      - ${HAIL_EDGE_LAB_SECRETS:-./.generated/edge-secrets}/value-rpc-token:/run/secrets/rpc_token:ro
+    depends_on:
+      edge-db:
+        condition: service_healthy
+      edge-pbx:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-I", "/usr/local/lib/hail-edge/healthcheck.py"]
+      interval: 3s
+      timeout: 5s
+      retries: 60

@@ -23,10 +23,19 @@ SECRET_CONSUMERS = {
 QUADLET_SECRETS = {
     "hail-postgres.container": {"hail-postgres-password"},
     "hail-server.container": {"hail-database-url", "hail-kek"},
+    "hail-sip-edge.container": {
+        "hail-sip-edge-pgpass",
+        "hail-sip-edge-db-ca",
+        "hail-sip-edge-tls-cert",
+        "hail-sip-edge-tls-key",
+        "hail-sip-edge-upstream-ca",
+        "hail-sip-edge-rpc-token",
+    },
 }
 QUADLET_NETWORKS = {
     "hail-postgres.container": {"hail-backend.network"},
     "hail-server.container": {"hail-backend.network", "hail-edge.network"},
+    "hail-sip-edge.container": {"host"},
 }
 GUIDE_PHRASES = {
     "2. Requirements": ["only with rootless Podman", "use Quadlet"],
@@ -335,13 +344,14 @@ def check_containerfile(path):
 def main():
     problems = check_compose(DEPLOY / "compose.yaml")
     problems += check_containerfile(DEPLOY / "Containerfile.server")
-    for unit in sorted((DEPLOY / "quadlet").glob("*.container")):
+    for unit in sorted((DEPLOY / "quadlet").rglob("*.container")):
         problems += check_container_unit(unit)
     for unit in sorted((DEPLOY / "quadlet").glob("*.network")):
         problems += check_network_unit(unit)
     problems += check_rotation(DEPLOY / "compose.rotation.yaml")
     problems += check_env_example(DEPLOY / "env.example")
     problems += check_env_example(DEPLOY / "quadlet" / "server.env.example")
+    problems += check_env_example(DEPLOY / "quadlet" / "sip-edge" / "sip-edge.env.example")
     problems += check_guide(ROOT / "docs" / "DEPLOYMENT.md")
     for problem in problems:
         print(problem, file=sys.stderr)
