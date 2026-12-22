@@ -2,7 +2,6 @@ import SwiftUI
 
 struct FavouritesTab: View {
     let context: MainContext
-    let active: Bool
 
     var body: some View {
         VStack(spacing: 0) {

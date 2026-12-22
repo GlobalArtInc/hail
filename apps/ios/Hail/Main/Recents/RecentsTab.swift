@@ -16,6 +16,10 @@ struct RecentsTab: View {
                 lookup: context.lookup, filter: RecentsLaunch.initialFilter))
     }
 
+    private var visible: Bool {
+        active && !context.settingsShown && contact == nil
+    }
+
     private var sections: [HistorySection] {
         HistoryRows.sections(
             entries: model.entries, filter: model.filter,
@@ -32,17 +36,11 @@ struct RecentsTab: View {
         .background(Color(.surface))
         .task { await model.reload() }
         .onChange(of: context.state.history.rev) {
-            Task {
-                await model.reload()
-                if active {
-                    await model.markSeen()
-                }
-            }
+            Task { await model.reload() }
         }
-        .onChange(of: active, initial: true) {
-            if active {
-                Task { await model.markSeen() }
-            }
+        .onChange(of: visible, initial: true) {
+            let value = visible
+            Task { await model.setVisible(value) }
         }
         .navigationDestination(item: $contact) { person in
             ContactDetailView(

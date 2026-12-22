@@ -29,10 +29,12 @@ final class TabSwitchUITests: XCTestCase {
     private static let titles = ["Keypad", "Favourites", "Recents", "Directory"]
     private static let searchPlaceholder = "Search people and numbers"
 
+    @MainActor
     private static func isShown(_ element: XCUIElement) -> Bool {
         element.exists && element.isHittable
     }
 
+    @MainActor
     private static func waitUntilShown(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -44,6 +46,7 @@ final class TabSwitchUITests: XCTestCase {
         return isShown(element)
     }
 
+    @MainActor
     private static func visible(_ query: XCUIElementQuery) -> XCUIElement {
         query.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? query.firstMatch
     }

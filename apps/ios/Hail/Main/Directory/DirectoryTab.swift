@@ -27,6 +27,9 @@ struct DirectoryTab: View {
             LargeTitle(text: L10n.string("ios.tab.directory"))
             searchField
             content
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { focused = false })
+                .scrollDismissesKeyboard(.interactively)
                 .keyboardAvoiding()
         }
         .background(Color(.surface))
@@ -110,7 +113,8 @@ struct DirectoryTab: View {
                 message: L10n.string("ios.directory.no_results.body"),
                 actionTitle: L10n.string("ios.directory.no_results.action")
             ) {
-                context.select(.keypad)
+                focused = false
+                Task { context.select(.keypad) }
             }
         case .rateLimited:
             retryState(
@@ -173,7 +177,6 @@ struct DirectoryTab: View {
                 footer
             }
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder

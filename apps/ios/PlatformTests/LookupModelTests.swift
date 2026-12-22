@@ -27,6 +27,7 @@ final class FakeLookup: LookupService {
     var pages: [String: WireHistoryPage] = [:]
     var deleteFailure: CoreFailure?
     var historyFailure: CoreFailure?
+    private(set) var seenCount = 0
     var beforeHistory: () async -> Void = {}
     var search: (String, String?) async throws(CoreFailure) -> WireDirectoryResult = { _, _ in
         .superseded
@@ -46,7 +47,9 @@ final class FakeLookup: LookupService {
         }
     }
 
-    func markHistorySeen() async throws(CoreFailure) {}
+    func markHistorySeen() async throws(CoreFailure) {
+        seenCount += 1
+    }
 
     func searchDirectory(text: String, cursor: String?) async throws(CoreFailure)
         -> WireDirectoryResult
@@ -376,5 +379,68 @@ struct RecentsModelTests {
         await model.delete(ids: ["1"])
         #expect(model.commandFailed)
         #expect(model.entries.count == 2)
+    }
+
+    @Test func retryShowsTheLoadingStateUntilTheAnswer() async {
+        let lookup = FakeLookup()
+        lookup.historyFailure = .code(.failed)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        #expect(model.phase == .failed)
+        lookup.historyFailure = nil
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let gate = HistoryGate()
+        lookup.beforeHistory = { await gate.wait() }
+        let pending = Task { await model.retry() }
+        await gate.waiting()
+        #expect(model.phase == .loading)
+        gate.open()
+        await pending.value
+        #expect(model.phase == .loaded)
+    }
+
+    @Test func aReloadFinishingWhileHiddenDoesNotMarkSeen() async {
+        let lookup = FakeLookup()
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        #expect(lookup.seenCount == 0)
+    }
+
+    @Test func aReloadFinishingWhileVisibleMarksSeen() async {
+        let lookup = FakeLookup()
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let model = RecentsModel(lookup: lookup)
+        await model.setVisible(true)
+        #expect(lookup.seenCount == 1)
+        await model.reload()
+        #expect(lookup.seenCount == 2)
+    }
+
+    @Test func becomingVisibleMarksSeenOnceAndHidingDoesNot() async {
+        let lookup = FakeLookup()
+        let model = RecentsModel(lookup: lookup)
+        await model.setVisible(true)
+        await model.setVisible(true)
+        #expect(lookup.seenCount == 1)
+        await model.setVisible(false)
+        #expect(lookup.seenCount == 1)
+        await model.setVisible(true)
+        #expect(lookup.seenCount == 2)
+    }
+
+    @Test func visibilityIsReadWhenTheReloadFinishes() async {
+        let lookup = FakeLookup()
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let model = RecentsModel(lookup: lookup)
+        await model.setVisible(true)
+        let gate = HistoryGate()
+        lookup.beforeHistory = { await gate.wait() }
+        let pending = Task { await model.reload() }
+        await gate.waiting()
+        await model.setVisible(false)
+        gate.open()
+        await pending.value
+        #expect(lookup.seenCount == 1)
     }
 }

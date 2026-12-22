@@ -3,7 +3,6 @@ import SwiftUI
 
 struct KeypadTab: View {
     let context: MainContext
-    let active: Bool
     @Environment(MicrophonePermissionModel.self) private var microphone
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
@@ -17,7 +16,6 @@ struct KeypadTab: View {
 
     init(context: MainContext, active: Bool) {
         self.context = context
-        self.active = active
         var input = KeypadInput()
         input.replace(with: KeypadLaunch.digits)
         _input = State(initialValue: input)
@@ -76,6 +74,7 @@ struct KeypadTab: View {
         .onChange(of: context.state.history.rev) {
             loader.refresh(digits: input.digits)
         }
+        .onAppear { loader.resume(digits: input.digits) }
         .onDisappear { loader.cancel() }
     }
 

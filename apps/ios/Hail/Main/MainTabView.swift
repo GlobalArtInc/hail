@@ -6,6 +6,7 @@ struct MainContext {
     let store: Store
     let callActions: any CallActions
     let lookup: any LookupService
+    let settingsShown: Bool
     let openSettings: () -> Void
     let select: (MainTab) -> Void
 }
@@ -45,7 +46,7 @@ struct MainTabView: View {
                 ZStack {
                     KeypadTab(context: context, active: selection == .keypad)
                         .tabPage(active: selection == .keypad)
-                    FavouritesTab(context: context, active: selection == .favourites)
+                    FavouritesTab(context: context)
                         .tabPage(active: selection == .favourites)
                     RecentsTab(context: context, active: selection == .recents)
                         .tabPage(active: selection == .recents)
@@ -72,6 +73,7 @@ struct MainTabView: View {
             store: store,
             callActions: callActions,
             lookup: lookup,
+            settingsShown: showsSettings,
             openSettings: { showsSettings = true },
             select: { selection = $0 })
     }
