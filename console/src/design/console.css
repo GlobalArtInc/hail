@@ -875,3 +875,16 @@ body {
     padding-top: var(--space-2);
   }
 }
+
+.avatar-control {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.avatar-control-body {
+  display: grid;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 240px;
+}

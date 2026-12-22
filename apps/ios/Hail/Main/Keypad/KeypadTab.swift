@@ -62,8 +62,10 @@ struct KeypadTab: View {
         .sheet(isPresented: $showsCallFrom) {
             CallFromSheet(
                 accounts: accounts, selectedId: account?.id,
-                choose: { rememberedAccountId = $0 },
-                done: { showsCallFrom = false })
+                choose: {
+                    rememberedAccountId = $0
+                    showsCallFrom = false
+                })
         }
         .onChange(of: input.digits, initial: true) {
             actionFailed = false

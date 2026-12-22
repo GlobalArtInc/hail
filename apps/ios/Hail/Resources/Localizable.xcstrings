@@ -3460,17 +3460,6 @@
         }
       }
     },
-    "ios.keypad.from.done" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Done"
-          }
-        }
-      }
-    },
     "ios.keypad.from.failed" : {
       "extractionState" : "manual",
       "localizations" : {

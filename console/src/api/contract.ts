@@ -36,6 +36,11 @@ export type KnownErrorCode =
   | 'cannot_disable_self'
   | 'cannot_revoke_self'
   | 'idempotency_conflict'
+  | 'avatar_too_large'
+  | 'avatar_unsupported_format'
+  | 'avatar_dimensions'
+  | 'avatar_invalid'
+  | 'avatar_busy'
   | 'rate_limited'
   | 'service_unavailable'
   | 'internal_error';
@@ -124,6 +129,7 @@ export interface UserSummary {
   account_count: number;
   device_count: number;
   last_sign_in: Timestamp | null;
+  avatar?: string;
   etag: Etag;
 }
 

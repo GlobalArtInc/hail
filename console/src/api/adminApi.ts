@@ -89,6 +89,9 @@ export interface AdminApi {
   setUserAccountOrder(id: Id, request: UserAccountOrderRequest, etag: Etag): Promise<UserDetail>;
   grantAdminRole(id: Id): Promise<User>;
   revokeAdminRole(id: Id): Promise<User>;
+  uploadUserAvatar(id: Id, image: Blob): Promise<UserDetail>;
+  deleteUserAvatar(id: Id): Promise<UserDetail>;
+  userAvatarUrl(id: Id, version: string): string;
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>>;
   createGroup(request: CreateGroupRequest, key: IdempotencyKey): Promise<Group>;

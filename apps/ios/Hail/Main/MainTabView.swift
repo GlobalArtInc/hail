@@ -56,6 +56,7 @@ struct MainTabView: View {
                         .toolbar(.hidden, for: .tabBar)
                         .tag(MainTab.directory)
                 }
+                .transaction(value: selection) { $0.animation = nil }
                 MainTabBar(selection: $selection)
             }
             .toolbar(.hidden, for: .navigationBar)

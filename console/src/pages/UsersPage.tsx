@@ -41,6 +41,7 @@ import {
 import { UserStatusBadge } from '../components/UserStatusBadge';
 import { formatDateTime } from '../format';
 import { useAction, useIdempotentAction } from '../hooks/useAction';
+import { useAvatarSrc } from '../hooks/useAvatarSrc';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { parseChoice, useUrlFilters, useUrlText } from '../hooks/useUrlState';
@@ -225,6 +226,7 @@ export function UsersPage() {
 
   const groups = useResource('groups-filter', () => api.listGroups({ limit: 100 }));
   const enable = useAction(api.enableUser.bind(api));
+  const avatarSrc = useAvatarSrc();
   const users = useResource(
     `users|${query}|${status ?? ''}|${groupId}|${pager.cursor ?? ''}`,
     () =>
@@ -261,7 +263,7 @@ export function UsersPage() {
       sorted: 'ascending',
       cell: (user) => (
         <div className="row">
-          <Avatar name={user.display_name} />
+          <Avatar name={user.display_name} src={avatarSrc(user.id, user.avatar)} />
           <div className="cell-main">
             <Link to={`/users/${user.id}`}>{user.display_name}</Link>
             <span className="muted">{user.email}</span>
