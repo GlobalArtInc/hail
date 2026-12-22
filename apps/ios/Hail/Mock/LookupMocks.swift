@@ -8,6 +8,7 @@
             case .recents: LookupMocks(history: LookupMocks.sampleHistory())
             case .recentsPaged: LookupMocks(history: LookupMocks.longHistory(count: 450))
             case .recentsEmpty, .directory: LookupMocks(history: [])
+            case .mainAvatars: LookupMocks(history: [], people: LookupMocks.avatarPeople())
             default: LookupMocks.keypad()
             }
         }
@@ -137,6 +138,18 @@
             person(
                 "p-sofia", "Sofia Lindqvist", "Management", ["1001"], "sofia.lindqvist@example.com"),
         ]
+
+        static func avatarPeople() -> [WireDirectoryEntry] {
+            let tokens = [
+                "p-priya": "h1111111111111111", "p-marcus": "g2222222222222222",
+                "p-hana": "h3333333333333333", "p-sofia": "g4444444444444444",
+            ]
+            return samplePeople.map { entry in
+                var entry = entry
+                entry.avatar = tokens[entry.id]
+                return entry
+            }
+        }
 
         private static func person(
             _ id: String, _ name: String, _ department: String?, _ extensions: [String],

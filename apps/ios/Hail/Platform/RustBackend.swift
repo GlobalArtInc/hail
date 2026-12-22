@@ -376,6 +376,17 @@ final class Rendezvous<Value: Sendable>: Sendable {
     }
 }
 
+extension RustBackend: AvatarSource {
+    func avatarData(userId: String, token: String) async throws(CoreFailure) -> Data? {
+        let core = try await session.running()
+        do {
+            return try await core.avatar(userId: userId, token: token)
+        } catch {
+            throw CoreFailure.from(error)
+        }
+    }
+}
+
 extension CoreFailure {
     static func from(_ error: any Error) -> CoreFailure {
         guard let coreError = error as? CoreError else {

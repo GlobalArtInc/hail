@@ -15,16 +15,30 @@ enum CoreEnvironment {
 
     static func settings() throws(CoreFailure) -> CoreSettings {
         let directory = try dataDirectory()
-        return settings(directory: directory, trust: labTrust())
+        return settings(directory: directory, trust: labTrust(), cacheDirectory: cachesDirectory())
     }
 
-    static func settings(directory: URL, trust: Trust) -> CoreSettings {
+    static func settings(directory: URL, trust: Trust, cacheDirectory: URL? = nil) -> CoreSettings {
         CoreSettings(
             dataDir: directory.path(percentEncoded: false),
             appVersion: appVersion(),
             sipCaFiles: trust.caFiles,
-            allowLoopbackHttp: trust.loopbackHttp
+            allowLoopbackHttp: trust.loopbackHttp,
+            cacheDir: cacheDirectory?.path(percentEncoded: false)
         )
+    }
+
+    static func cachesDirectory() -> URL? {
+        do {
+            return try FileManager.default.url(
+                for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        } catch {
+            let reason = error as NSError
+            logger.error(
+                "the caches directory is not available, pictures stay in memory: \(reason.domain, privacy: .public) \(reason.code, privacy: .public)"
+            )
+            return nil
+        }
     }
 
     static func appVersion() -> String {
