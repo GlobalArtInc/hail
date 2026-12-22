@@ -36,7 +36,7 @@ depends on S15; every iOS slice depends on the X1 verdict; I5 needs R1, E4 and E
 
 Monorepo `hail`, MIT throughout (DESIGN ADR-2): `crates/hail-proto`, `crates/hail-core`,
 `crates/hail-cli`, `crates/hail-server`, `crates/hail-push-relay`, `apps/desktop` (Tauri 2 + React),
-`apps/ios`, `apps/android`, `console`, `edge` (Kamailio config templates and Containerfile), `deploy`
+`apps/ios`, `apps/android`, `console`, `edge` (the fixed Kamailio configuration, its health check and Containerfile), `deploy`
 (compose, Quadlet, Helm), `interop` (lab, SIPp scenarios), `third_party` (vendored baresip, libre,
 BSD-3).
 

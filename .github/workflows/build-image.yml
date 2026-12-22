@@ -31,6 +31,8 @@ jobs:
             image: globalartltd/hail-edge
             file: edge/Containerfile
             licenses: GPL-2.0-or-later AND MIT
+            version_arg: HAIL_EDGE_VERSION
+            created_arg: HAIL_EDGE_CREATED
 
     steps:
       - name: Check out the repository
@@ -51,8 +53,20 @@ jobs:
         id: tag
         env:
           BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          VERSION_ARG: ${{ matrix.version_arg }}
+          CREATED_ARG: ${{ matrix.created_arg }}
         run: |
-          echo "version=$(date -u +%Y%m%d%H%M%S)-${BUILD_SHA::7}" >> "$GITHUB_OUTPUT"
+          now="$(date -u +%s)"
+          version="$(date -u -d "@${now}" +%Y%m%d%H%M%S)-${BUILD_SHA::7}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [ -n "${VERSION_ARG}" ] && [ -n "${CREATED_ARG}" ]; then
+            {
+              echo "build_args<<BUILD_ARGS"
+              echo "${VERSION_ARG}=${version}"
+              echo "${CREATED_ARG}=$(date -u -d "@${now}" +%Y-%m-%dT%H:%M:%SZ)"
+              echo "BUILD_ARGS"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build and push the image
         id: build
@@ -60,6 +74,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.file }}
+          build-args: ${{ steps.tag.outputs.build_args }}
           platforms: linux/amd64
           push: true
           tags: |

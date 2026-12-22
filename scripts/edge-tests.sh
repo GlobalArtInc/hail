@@ -16,6 +16,8 @@ account_domain="pbx.invalid"
 pbx_user="1002"
 pbx_realm="asterisk.lab"
 pbx_password="test-1002"
+pbx_user_y="1003"
+pbx_password_y="test-1003"
 pbx_line='(^|\] )'
 long_call_seconds=45
 connections_per_ip=64
@@ -38,7 +40,12 @@ group_user_id="0e1d0000-0000-4000-8000-000000000005"
 group_id="0e1d0000-0000-4000-8000-000000000006"
 user_assignment_id="0e1d0000-0000-4000-8000-000000000007"
 group_assignment_id="0e1d0000-0000-4000-8000-000000000008"
+account_y_id="0e1d0000-0000-4000-8000-000000000009"
+y_assignment_id="0e1d0000-0000-4000-8000-00000000000a"
+y_device_id="0e1d0000-0000-4000-8000-000000000091"
+group_device_prefix="0e1d0000-0000-4000-8000-0000000071"
 lines=(a b c d e)
+group_lines=(g01 g02 g03 g04 g05 g06 g07 g08 g09 g10 g11 g12 g13)
 tls=(-t l1 -tls_ca /certs/ca.pem -tls_cert /certs/client/cert.pem -tls_key /certs/client/key.pem)
 db_frozen_limit=10
 calls_per_account=8
@@ -52,7 +59,7 @@ logs_saved=0
 failed_steps=()
 
 read -r -d '' probe_py <<'PROBE' || true
-import datetime, hashlib, re, select, socket, ssl, sys, time, uuid
+import datetime, hashlib, re, select, signal, socket, ssl, sys, time, uuid
 
 def rid():
     return uuid.uuid4().hex[:12]
@@ -139,6 +146,52 @@ class Tls:
             if not head or not head.startswith("SIP/2.0 1"):
                 return head
 
+class Tcp(Tls):
+    def __init__(self, host):
+        self.sock = socket.create_connection((host, 5060), 10)
+        self.ip, self.port = self.sock.getsockname()[:2]
+        self.sock.settimeout(10)
+        self.buf = b""
+
+def plain_final(host, transport, build):
+    if transport == "tcp":
+        conn = Tcp(host)
+        conn.send(build("TCP", conn.ip, conn.port))
+        answer = conn.final(3).split("\r\n")[0]
+        conn.sock.close()
+        return answer or "no reply"
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.connect((socket.gethostbyname(host), 5060))
+    own, port = sock.getsockname()[:2]
+    sock.send(build("UDP", own, port).replace("\n", "\r\n").encode())
+    deadline = time.time() + 3
+    while True:
+        sock.settimeout(max(0.1, deadline - time.time()))
+        try:
+            answer = sock.recv(65535).split(b"\r\n")[0].decode(errors="replace")
+        except socket.timeout:
+            return "no reply"
+        if not answer.startswith("SIP/2.0 1"):
+            return answer
+
+def csv_name(csv):
+    return csv.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+
+def sdp(ip, port=40000):
+    return ("v=0\no=probe 1 1 IN IP4 %s\ns=-\nc=IN IP4 %s\nt=0 0\nm=audio %d RTP/AVP 0\na=rtpmap:0 PCMU/8000\n"
+            % (ip, ip, port))
+
+def answered(head):
+    target = re.search(r"<([^>]+)>", header(head, "Contact")).group(1)
+    routes = ", ".join(reversed([entry.strip() for entry in re.findall(r"(?im)^record-route:\s*(.*)$", head)]))
+    return target, routes, header(head, "To")
+
+def in_call(method, transport, ip, port, dialog, user, host, tag, call, cseq, extra=""):
+    target, routes, to = dialog
+    return ("%s %s SIP/2.0\nVia: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\nRoute: %s\nMax-Forwards: 70\n"
+            "From: <sip:%s@%s>;tag=%s\nTo: %s\nCall-ID: %s\nCSeq: %d %s\n%sContent-Length: 0\n\n"
+            % (method, target, transport, ip, port, rid(), routes, user, host, tag, to, call, cseq, method, extra))
+
 def digest_with_domain(host, line, method, ha1, pair=False):
     conn = Tls(host)
     call = rid()
@@ -213,15 +266,16 @@ def line_ha1(csv, host):
     user, password = line_credentials(csv)
     return user, md5(("%s:%s:%s" % (user, host, password)).encode())
 
-def line_invite(conn, host, user, ha1, callee, contact, body="", headers=""):
+def line_invite(conn, host, user, ha1, callee, contact, body="", headers="", sender=None):
     call, tag = rid(), rid()
     ruri = "sip:%s@%s" % (callee, host)
+    sender = sender or "<sip:%s@%s>" % (user, host)
 
     def build(cseq, extra):
         kind = "Content-Type: application/sdp\n" if body else ""
         return ("INVITE %s SIP/2.0\nVia: SIP/2.0/TLS %s:%d;branch=z9hG4bK%s;rport\nMax-Forwards: 70\n"
-                "From: <sip:%s@%s>;tag=%s\nTo: <%s>\nCall-ID: %s\nCSeq: %d INVITE\nContact: %s\n%s%s%sContent-Length: %d\n\n%s"
-                % (ruri, conn.ip, conn.port, rid(), user, host, tag, ruri, call, cseq, contact, headers, extra, kind,
+                "From: %s;tag=%s\nTo: <%s>\nCall-ID: %s\nCSeq: %d INVITE\nContact: %s\n%s%s%sContent-Length: %d\n\n%s"
+                % (ruri, conn.ip, conn.port, rid(), sender, tag, ruri, call, cseq, contact, headers, extra, kind,
                    len(body.replace("\n", "\r\n")), body))
 
     return authorised(conn, build, user, host, ha1, "INVITE", ruri), call, tag
@@ -339,6 +393,7 @@ def listen(address, port):
     tcp.listen(8)
     print("ready", flush=True)
     sockets = [udp, tcp]
+    peers = {}
     try:
         while True:
             for ready in select.select(sockets, [], [], 1)[0]:
@@ -349,15 +404,25 @@ def listen(address, port):
                     client, peer = tcp.accept()
                     print("packet tcp connection from %s:%d" % peer, flush=True)
                     sockets.append(client)
+                    peers[client] = peer
                 else:
                     data = ready.recv(65535)
                     if not data:
                         sockets.remove(ready)
                         ready.close()
                     else:
-                        print("packet tcp data: %r" % data[:80], flush=True)
+                        print("packet tcp data from %s:%d: %r" % (peers[ready][0], peers[ready][1], data[:80]), flush=True)
     except KeyboardInterrupt:
         print("done", flush=True)
+
+def knock(address, port):
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.sendto(b"knock", (address, port))
+    tcp = socket.create_connection((address, port), 5)
+    tcp.sendall(b"knock")
+    time.sleep(0.5)
+    tcp.close()
+    udp.close()
 
 def raw_replies(host, csv, seconds):
     user, password = line_credentials(csv)
@@ -396,7 +461,7 @@ def raw_replies(host, csv, seconds):
         if head:
             later.append((head.split("\r\n")[0], header(head, "To")))
     print("after the replies the line got: %s" % [line for line, _ in later])
-    return all(line.startswith("ACK ") and to.endswith("tag=" + refused) for line, to in later)
+    return bool(later) and all(line.startswith("ACK ") and to.endswith("tag=" + refused) for line, to in later)
 
 def alias_bye(host, csv, seconds):
     user, password = line_credentials(csv)
@@ -411,8 +476,9 @@ def alias_bye(host, csv, seconds):
     victim.send("OPTIONS sip:%s SIP/2.0\nVia: SIP/2.0/TLS %s:%d;branch=z9hG4bK%s;rport\nMax-Forwards: 70\n"
                 "From: <sip:probe@%s>;tag=%s\nTo: <sip:%s>\nCall-ID: %s\nCSeq: 1 OPTIONS\nContent-Length: 0\n\n"
                 % (host, victim.ip, victim.port, rid(), host, rid(), host, rid()))
-    print("victim connection: %s" % victim.final().split("\r\n")[0], flush=True)
-    print("victim sip:probe@%s:%d;transport=tls;alias=%s~%d~3" % (victim.ip, victim.port, victim.ip, victim.port), flush=True)
+    alive = victim.final().split("\r\n")[0] or "no reply"
+    print("victim connection: %s" % alive, flush=True)
+    print("victim uri sip:probe@%s:%d;transport=tls;alias=%s~%d~3" % (victim.ip, victim.port, victim.ip, victim.port), flush=True)
     print("ready", flush=True)
     invite = conn.message(seconds)
     if not invite.startswith("INVITE "):
@@ -442,7 +508,7 @@ def alias_bye(host, csv, seconds):
             other.append(head.split("\r\n")[0])
     print("the dialog's own line got: %s" % own)
     print("the other connection got: %s" % other)
-    return any(line.startswith("BYE ") for line in own) and not other
+    return alive.startswith("SIP/2.0 200") and any(line.startswith("BYE ") for line in own) and not other
 
 def db_frozen(host, csv, limit):
     user, ha1 = line_ha1(csv, host)
@@ -468,19 +534,41 @@ def db_frozen(host, csv, limit):
 def contact_shapes(host, csv):
     user, ha1 = line_ha1(csv, host)
     results = []
+    plain = "<sip:%s@{ip}:{port};transport=tls>" % user
+    long_host = ".".join(["a" * 63] * 3 + ["a" * 62])
     cases = (
-        ("Contact without a user part", "<sip:{ip}:{port};transport=tls>", "bound"),
-        ("Contact without a port", "<sip:%s@{ip};transport=tls>" % user, "bound"),
-        ("two Contacts in one header, comma-separated", "<sip:%s@{ip}:{port};transport=tls>, <sip:%s@{ip}:1;transport=tls>" % (user, user), "400"),
-        ("two Contacts in one header without angle brackets", "sip:%s@{ip}:{port},sip:%s@{ip}:1" % (user, user), "400"),
+        ("Contact without a user part", "<sip:{ip}:{port};transport=tls>", "bound", "<sip:{ip}:{port};transport=tls>"),
+        ("Contact without a port", "<sip:%s@{ip};transport=tls>" % user, "bound", "<sip:%s@{ip};transport=tls>" % user),
+        ("two Contacts in one header, comma-separated", "<sip:%s@{ip}:{port};transport=tls>, <sip:%s@{ip}:1;transport=tls>" % (user, user), "400", ""),
+        ("two Contacts in one header without angle brackets", "sip:%s@{ip}:{port},sip:%s@{ip}:1" % (user, user), "400", ""),
+        ("two Contact header lines", plain + "\nContact: <sip:%s@{ip}:1;transport=tls>" % user, "400", ""),
+        ("a comma inside a quoted display name", '"a, b" ' + plain, "bound", plain),
+        ("an unclosed quote in the display name", '"a ' + plain, "400", ""),
+        ("a sips URI", "<sips:%s@{ip}:{port}>" % user, "bound", plain),
+        ("a tel URI", "<tel:+4930123>", "400", ""),
+        ("a percent-escaped user", "<sip:%%41%s@{ip}:{port};transport=tls>" % user, "bound", "<sip:%%41%s@{ip}:{port};transport=tls>" % user),
+        ("a user of 64 characters", "<sip:%s@{ip}:{port};transport=tls>" % ("u" * 64), "bound", "<sip:%s@{ip}:{port};transport=tls>" % ("u" * 64)),
+        ("a user of 65 characters", "<sip:%s@{ip}:{port};transport=tls>" % ("u" * 65), "400", ""),
+        ("a $ in the user", "<sip:a$b@{ip}:{port};transport=tls>", "400", ""),
+        ("a bad escape in the user", "<sip:%%zz%s@{ip}:{port};transport=tls>" % user, "400", ""),
+        ("a host name", "<sip:%s@phone.example:{port};transport=tls>" % user, "bound", "<sip:%s@phone.example:{port};transport=tls>" % user),
+        ("a bracketed IPv6 host", "<sip:%s@[2001:db8::1]:{port};transport=tls>" % user, "bound", "<sip:%s@[2001:db8::1]:{port};transport=tls>" % user),
+        ("an underscore in the host", "<sip:%s@ph_one.example:{port};transport=tls>" % user, "400", ""),
+        ("a numeric host that is not an IPv4 address", "<sip:%s@1234:{port};transport=tls>" % user, "400", ""),
+        ("a host of 254 characters", "<sip:%s@%s:{port};transport=tls>" % (user, long_host), "400", ""),
+        ("port 0", "<sip:%s@{ip}:0;transport=tls>" % user, "bound", "<sip:%s@{ip};transport=tls>" % user),
+        ("a non-numeric expires parameter", plain + ";expires=abc", "400", ""),
+        ("an expires parameter of 11 digits", plain + ";expires=12345678901", "400", ""),
     )
-    for label, contact, expected in cases:
+    for label, contact, expected, must in cases:
+        time.sleep(0.15)
         conn = Tls(host)
         head = line_register(conn, host, user, ha1, contact.format(ip=conn.ip, port=conn.port))
-        status = head.split("\r\n")[0]
+        status = head.split("\r\n")[0] or "no reply"
         if expected == "bound":
             mine = [entry for entry in bindings(head) if own_binding(conn) in entry]
-            ok = status.startswith("SIP/2.0 200") and len(mine) == 1
+            ok = (status.startswith("SIP/2.0 200") and len(mine) == 1
+                  and mine[0].startswith(must.format(ip=conn.ip, port=conn.port)))
             status = "%s, bound %s" % (status, [entry.replace(user, "<line>") for entry in mine])
         else:
             ok = status.startswith("SIP/2.0 " + expected)
@@ -588,15 +676,16 @@ def pike(host, count):
     conn.sock.close()
     return answered
 
-def digest_attempts(conn, host, user, ha1, count, timeout):
+def digest_attempts(conn, host, user, ha1, count, timeout, aor=None):
     call = rid()
     ruri = "sip:%s" % host
+    aor = aor or user
 
     def build(cseq, extra):
         return ("REGISTER %s SIP/2.0\nVia: SIP/2.0/TLS %s:%d;branch=z9hG4bK%s;rport\nMax-Forwards: 70\n"
                 "From: <sip:%s@%s>;tag=%s\nTo: <sip:%s@%s>\nCall-ID: %s\nCSeq: %d REGISTER\n"
                 "Contact: <sip:%s@%s:%d;transport=tls>\n%sContent-Length: 0\n\n"
-                % (ruri, conn.ip, conn.port, rid(), user, host, call[:8], user, host, call, cseq,
+                % (ruri, conn.ip, conn.port, rid(), aor, host, call[:8], aor, host, call, cseq,
                    user, conn.ip, conn.port, extra))
 
     conn.send(build(1, ""))
@@ -637,18 +726,34 @@ def digest_block(host, csv, count, block, others):
     user, password = line_credentials(csv)
     wrong = md5(("%s:%s:%s" % (user, host, "not-" + password)).encode())
     statuses = digest_attempts(conn, host, user, wrong, count, 2)
+    ok = expect_block(conn, host, statuses, count, block, "of a valid line with a wrong password") and ok
+    conn.sock.close()
+    return ok
+
+def expect_block(conn, host, statuses, count, block, what):
     challenged = statuses[:block]
     dropped = statuses[block:]
-    print("%d REGISTERs of a valid line with a wrong password: the first %d answered %s, the rest %s"
-          % (count, block, sorted(set(challenged)), sorted(set(dropped))))
-    ok = (ok and len(statuses) == count and all(status.startswith("SIP/2.0 401") for status in challenged)
+    print("%d REGISTERs %s: the first %d answered %s, the rest %s"
+          % (count, what, block, sorted(set(challenged)), sorted(set(dropped))))
+    ok = (len(statuses) == count and all(status.startswith("SIP/2.0 401") for status in challenged)
           and all(status == "no reply" for status in dropped))
     time.sleep(0.15)
     conn.send(options_text(host, "TLS", conn.ip, conn.port))
     after = conn.final(3).split("\r\n")[0] or "no reply"
     print("OPTIONS from the same source afterwards: %s" % after)
-    conn.sock.close()
     return ok and after == "no reply"
+
+def mismatch_block(host, aor_csv, digest_csv, count, block):
+    conn = Tls(host)
+    conn.send(options_text(host, "TLS", conn.ip, conn.port))
+    before = conn.final(3).split("\r\n")[0] or "no reply"
+    print("OPTIONS from this source first: %s" % before)
+    aor = line_credentials(aor_csv)[0]
+    user, ha1 = line_ha1(digest_csv, host)
+    statuses = digest_attempts(conn, host, user, ha1, count, 2, aor)
+    ok = expect_block(conn, host, statuses, count, block, "under %s's AOR with %s's valid digest" % (csv_name(aor_csv), csv_name(digest_csv)))
+    conn.sock.close()
+    return before.startswith("SIP/2.0 200") and ok
 
 def per_source_cap(host, cap):
     ctx = ssl.create_default_context()
@@ -759,6 +864,170 @@ def udp_http(host):
         sip = "no reply"
     return http, sip
 
+def case_sensitive(host, csv):
+    user, ha1 = line_ha1(csv, host)
+    results = []
+    for what, name in (("the line itself", user), ("the upper-cased line user with the line's own HA1", user.upper())):
+        conn = Tls(host)
+        contact = "<sip:%s@%s:%d;transport=tls>" % (name, conn.ip, conn.port)
+        status = line_register(conn, host, name, ha1, contact).split("\r\n")[0] or "no reply"
+        conn.sock.close()
+        print("REGISTER of %s: %s" % (what, status))
+        results.append(status)
+    return results[0].startswith("SIP/2.0 200") and results[1].startswith("SIP/2.0 401")
+
+line_headers = ("P-Asserted-Identity: <sip:+4930123@evil.example>\nP-Preferred-Identity: <sip:+4930123@evil.example>\n"
+                "Remote-Party-ID: <sip:+4930123@evil.example>;party=calling;screen=yes;privacy=off\n"
+                "Diversion: <sip:+4930123@evil.example>;reason=unconditional\nHistory-Info: <sip:+4930123@evil.example>;index=1\n"
+                "Referred-By: <sip:+4930123@evil.example>\nP-Called-Party-ID: <sip:+4930123@evil.example>\n"
+                "Identity: evil.example;info=<https://evil.example/cert>;alg=ES256;ppt=shaken\n"
+                "P-Charging-Vector: icid-value=evil.example\nReplaces: call@evil.example;to-tag=1;from-tag=2\n"
+                "Join: call@evil.example;to-tag=1;from-tag=2\nTarget-Dialog: call@evil.example;local-tag=1;remote-tag=2\n"
+                "Route: <sip:evil.example;lr>\nRecord-Route: <sip:evil.example;lr>\n")
+
+def call_out(host, csv, callee, mode, expected):
+    user, ha1 = line_ha1(csv, host)
+    conn = Tls(host)
+    contact = "<sip:%s@%s:%d;transport=tls>" % (user, conn.ip, conn.port)
+    if mode == "dirty":
+        head, call, _ = line_invite(conn, host, user, ha1, callee, contact, headers=line_headers,
+                                    sender='"Boss evil.example" <sip:%s@evil.example>' % user)
+    elif mode == "foreign-user":
+        head, call, _ = line_invite(conn, host, user, ha1, callee, contact, sender="<sip:boss@%s>" % host)
+    else:
+        head, call, _ = line_invite(conn, host, user, ha1, callee, contact)
+    conn.sock.close()
+    status = head.split("\r\n")[0] or "no reply"
+    print("call-id %s" % call)
+    print("%s INVITE of %s to %s: %s" % (mode, csv_name(csv), callee, status))
+    return status.startswith("SIP/2.0 " + expected)
+
+def ring(lines, timeout):
+    for name, conn, user, ha1, contact, tos in lines:
+        head = conn.message(timeout)
+        if head.startswith("INVITE "):
+            found = re.search(r"sip:([^@>;]+)@", header(head, "To"))
+            tos.append(found.group(1) if found else "?")
+            conn.send("SIP/2.0 486 Busy Here\n%s\nFrom: %s\nTo: %s;tag=%s\nCall-ID: %s\nCSeq: %s\nContent-Length: 0\n\n" % (
+                "\n".join(line.strip() for line in re.findall(r"(?im)^via:.*$", head)), header(head, "From"),
+                header(head, "To"), rid(), header(head, "Call-ID"), header(head, "CSeq")))
+
+def watch(host, seconds, callee, csvs):
+    lines = []
+    for number, csv in enumerate(csvs):
+        if number:
+            time.sleep(0.3)
+        user, ha1 = line_ha1(csv, host)
+        conn = Tls(host)
+        contact = "<sip:%s@%s:%d;transport=tls>" % (user, conn.ip, conn.port)
+        status = line_register(conn, host, user, ha1, contact).split("\r\n")[0] or "no reply"
+        print("%s REGISTER: %s" % (csv_name(csv), status), flush=True)
+        if not status.startswith("SIP/2.0 200"):
+            return False
+        lines.append((csv_name(csv), conn, user, ha1, contact, []))
+    print("ready", flush=True)
+    deadline = time.time() + seconds
+    try:
+        while time.time() < deadline:
+            ring(lines, 0.05)
+    except KeyboardInterrupt:
+        pass
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    end = time.time() + 1
+    while time.time() < end:
+        ring(lines, 0.05)
+    for name, conn, user, ha1, contact, tos in lines:
+        print("%s got %d INVITE, to %s" % (name, len(tos), ",".join(tos) or "-"), flush=True)
+        if callee != "-":
+            head = line_invite(conn, host, user, ha1, callee, contact)[0]
+            print("%s outbound: %s" % (name, head.split("\r\n")[0] or "no reply"), flush=True)
+        conn.sock.close()
+    return True
+
+def plain_device(host):
+    results = []
+    for transport in ("udp", "tcp"):
+        for method, ruri, to in (("REGISTER", "sip:%s" % host, "sip:probe@%s" % host),
+                                 ("INVITE", "sip:9198@%s" % host, "sip:9198@%s" % host),
+                                 ("OPTIONS", "sip:%s" % host, "sip:%s" % host)):
+            def build(kind, ip, port):
+                return ("%s %s SIP/2.0\nVia: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\nMax-Forwards: 70\n"
+                        "From: <sip:probe@%s>;tag=%s\nTo: <%s>\nCall-ID: %s\nCSeq: 1 %s\n"
+                        "Contact: <sip:probe@%s:%d;transport=%s>\nContent-Length: 0\n\n"
+                        % (method, ruri, kind, ip, port, rid(), host, rid(), to, rid(), method, ip, port, kind.lower()))
+            results.append(("%s over %s" % (method, transport), plain_final(host, transport, build)))
+    return results
+
+def wait_signal(signalled, count, seconds):
+    deadline = time.time() + seconds
+    while len(signalled) < count and time.time() < deadline:
+        time.sleep(0.1)
+
+def plain_in_dialog(host, csv, callee, seconds):
+    signalled = []
+    signal.signal(signal.SIGUSR1, lambda number, frame: signalled.append(number))
+    user, ha1 = line_ha1(csv, host)
+    conn = Tls(host)
+    contact = "<sip:%s@%s:%d;transport=tls>" % (user, conn.ip, conn.port)
+    head, call, tag = line_invite(conn, host, user, ha1, callee, contact, sdp(conn.ip))
+    print("call-id %s" % call, flush=True)
+    if not head.startswith("SIP/2.0 200"):
+        print("INVITE: %s" % (head.split("\r\n")[0] or "no reply"), flush=True)
+        return False
+    dialog = answered(head)
+    conn.send(in_call("ACK", "TLS", conn.ip, conn.port, dialog, user, host, tag, call, 2))
+    print("call up", flush=True)
+    wait_signal(signalled, 1, seconds)
+    results = []
+    cseq = 2
+    for method in ("INVITE", "BYE"):
+        for transport in ("udp", "tcp"):
+            cseq += 1
+            extra = "Contact: <sip:%s@%s:%d;transport=%s>\n" % (user, conn.ip, conn.port, transport) if method == "INVITE" else ""
+
+            def build(kind, ip, port):
+                return in_call(method, kind, ip, port, dialog, user, host, tag, call, cseq, extra)
+            results.append(("in-dialog %s over %s" % (method, transport), plain_final(host, transport, build), "403"))
+    print("forged done", flush=True)
+    wait_signal(signalled, 2, seconds)
+    conn.send(in_call("BYE", "TLS", conn.ip, conn.port, dialog, user, host, tag, call, cseq + 1))
+    results.append(("the line's BYE over tls", conn.final().split("\r\n")[0] or "no reply", "200"))
+    conn.sock.close()
+    for what, status, expected in results:
+        print("%s: %s" % (what, status))
+    return all(status.startswith("SIP/2.0 " + expected) for _, status, expected in results)
+
+def cap_accounts(host, csv, other, callee, other_callee, most):
+    user, ha1 = line_ha1(csv, host)
+    conn = Tls(host)
+    contact = "<sip:%s@%s:%d;transport=tls>" % (user, conn.ip, conn.port)
+    up, status = [], "no call"
+    for number in range(most):
+        time.sleep(0.5)
+        head, call, tag = line_invite(conn, host, user, ha1, callee, contact, sdp(conn.ip, 40000 + 2 * number))
+        status = head.split("\r\n")[0] or "no reply"
+        if not head.startswith("SIP/2.0 200"):
+            break
+        dialog = answered(head)
+        conn.send(in_call("ACK", "TLS", conn.ip, conn.port, dialog, user, host, tag, call, 2))
+        up.append((dialog, call, tag))
+    print("%s: %d calls connected, then %s" % (csv_name(csv), len(up), status), flush=True)
+    other_user, other_ha1 = line_ha1(other, host)
+    side = Tls(host)
+    side_contact = "<sip:%s@%s:%d;transport=tls>" % (other_user, side.ip, side.port)
+    other_status = line_invite(side, host, other_user, other_ha1, other_callee, side_contact)[0].split("\r\n")[0] or "no reply"
+    side.sock.close()
+    print("meanwhile %s to %s: %s" % (csv_name(other), other_callee, other_status), flush=True)
+    byes = []
+    for dialog, call, tag in up:
+        time.sleep(0.2)
+        conn.send(in_call("BYE", "TLS", conn.ip, conn.port, dialog, user, host, tag, call, 3))
+        byes.append(conn.final().split("\r\n")[0] or "no reply")
+    conn.sock.close()
+    print("BYEs of the connected calls: %s" % sorted(set(byes)))
+    return (len(up) == most - 1 and status.startswith("SIP/2.0 486") and other_status.startswith("SIP/2.0 404")
+            and all(bye.startswith("SIP/2.0 200") for bye in byes))
+
 command = sys.argv[1]
 if command == "digest-domain":
     host, line = sys.argv[2], sys.argv[3]
@@ -840,6 +1109,26 @@ if command == "pike":
     sys.exit(0 if 0 < answered < count else 1)
 if command == "digest-block":
     sys.exit(0 if digest_block(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6:]) else 1)
+if command == "digest-mismatch":
+    sys.exit(0 if mismatch_block(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), int(sys.argv[6])) else 1)
+if command == "case-sensitive":
+    sys.exit(0 if case_sensitive(sys.argv[2], sys.argv[3]) else 1)
+if command == "call-out":
+    sys.exit(0 if call_out(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]) else 1)
+if command == "watch":
+    sys.exit(0 if watch(sys.argv[2], float(sys.argv[3]), sys.argv[4], sys.argv[5:]) else 1)
+if command == "knock":
+    knock(sys.argv[2], int(sys.argv[3]))
+    sys.exit(0)
+if command == "plain-device":
+    results = plain_device(sys.argv[2])
+    for what, status in results:
+        print("%s from a non-PBX source: %s" % (what, status))
+    sys.exit(0 if all(status.startswith("SIP/2.0 403") for _, status in results) else 1)
+if command == "plain-in-dialog":
+    sys.exit(0 if plain_in_dialog(sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5])) else 1)
+if command == "cap-accounts":
+    sys.exit(0 if cap_accounts(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], int(sys.argv[7])) else 1)
 sys.exit(2)
 PROBE
 
@@ -918,7 +1207,7 @@ write_csv() {
 }
 
 make_secrets() {
-    local name upper
+    local name
     rm -rf "$secrets_dir"
     mkdir -p "$state_dir"
     (
@@ -927,21 +1216,19 @@ make_secrets() {
         openssl rand -hex 24 >"$secrets_dir/value-postgres"
         openssl rand -hex 24 >"$secrets_dir/value-edge-db"
         openssl rand -hex 32 >"$secrets_dir/value-rpc-token"
-        for name in "${lines[@]}" wrong unknown; do
+        for name in "${lines[@]}" y "${group_lines[@]}" wrong unknown; do
             openssl rand -hex 16 >"$secrets_dir/value-line-$name"
             printf 'l%s\n' "$(openssl rand -hex 8)" >"$secrets_dir/user-$name"
         done
         tr -d '\n' <"$secrets_dir/value-postgres" >"$secrets_dir/postgres_password"
         printf 'edge-db.lab:5432:hail:hail_edge:%s\n' "$(cat "$secrets_dir/value-edge-db")" >"$secrets_dir/pgpass"
         printf "alter role hail_edge password '%s';\n" "$(cat "$secrets_dir/value-edge-db")" >"$secrets_dir/role.sql"
-        for name in "${lines[@]}" unknown; do
+        for name in "${lines[@]}" y "${group_lines[@]}" unknown; do
             write_csv "line-$name" "$(line_user "$name")" "$(line_password "$name")" "$(line_user "$name")"
             ha1 "$(line_user "$name")" "$edge_domain" "$(line_password "$name")" >"$secrets_dir/value-ha1-$name"
         done
         write_csv line-wrong "$(line_user a)" "$(line_password wrong)" "$(line_user a)"
         write_csv line-mismatch "$(line_user b)" "$(line_password a)" "$(line_user a)"
-        upper="$(line_user a | tr '[:lower:]' '[:upper:]')"
-        write_csv line-upper "$upper" "$(line_password a)" "$upper"
     )
     write_seed
     mask_secrets
@@ -977,8 +1264,23 @@ write_seed() {
                 printf "insert into edge.edge_line (id, org_id, account_id, device_id, line_user, domain, secret_ref, ha1) values ('0e1d0000-0000-4000-8000-0000000000%s2', '%s', '%s', '0e1d0000-0000-4000-8000-0000000000%s1', '%s', '%s', '0e1d0000-0000-4000-8000-0000000000%s3', '%s');\n" \
                     "$name" "$org_id" "$account_id" "$name" "$(line_user "$name")" "$edge_domain" "$name" "$(cat "$secrets_dir/value-ha1-$name")"
             done
+            printf "insert into sip_account (id, org_id, sip_server_id, aor, auth_user, credential_mode) values ('%s', '%s', '%s', 'sip:%s@%s', '%s', 'edge');\n" \
+                "$account_y_id" "$org_id" "$server_id" "$pbx_user_y" "$account_domain" "$pbx_user_y"
+            printf "insert into assignment (id, org_id, account_id, user_id) values ('%s', '%s', '%s', '%s');\n" "$y_assignment_id" "$org_id" "$account_y_id" "$user_id"
+            printf "insert into device (id, org_id, user_id, client_id, platform, app_version, core_version) values ('%s', '%s', '%s', 'hail-ios', 'ios', '0.0.0', '0.0.0');\n" \
+                "$y_device_id" "$org_id" "$user_id"
+            printf "insert into edge.edge_line (id, org_id, account_id, device_id, line_user, domain, secret_ref, ha1) values ('0e1d0000-0000-4000-8000-000000000092', '%s', '%s', '%s', '%s', '%s', '0e1d0000-0000-4000-8000-000000000093', '%s');\n" \
+                "$org_id" "$account_y_id" "$y_device_id" "$(line_user y)" "$edge_domain" "$(cat "$secrets_dir/value-ha1-y")"
             printf 'commit;\n'
         } >"$secrets_dir/seed.sql"
+        {
+            for name in "${group_lines[@]}"; do
+                printf "insert into device (id, org_id, user_id, client_id, platform, app_version, core_version) values ('%s%s', '%s', '%s', 'hail-ios', 'ios', '0.0.0', '0.0.0');\n" \
+                    "$group_device_prefix" "${name#g}" "$org_id" "$group_user_id"
+                printf "insert into edge.edge_line (id, org_id, account_id, device_id, line_user, domain, secret_ref, ha1) values ('0e1d0000-0000-4000-8000-0000000072%s', '%s', '%s', '%s%s', '%s', '%s', '0e1d0000-0000-4000-8000-0000000073%s', '%s');\n" \
+                    "${name#g}" "$org_id" "$account_id" "$group_device_prefix" "${name#g}" "$(line_user "$name")" "$edge_domain" "${name#g}" "$(cat "$secrets_dir/value-ha1-$name")"
+            done
+        } >"$secrets_dir/group-lines.sql"
     )
 }
 
@@ -1095,10 +1397,10 @@ start_probe() {
 }
 
 wait_ready() {
-    local name="hail-edge-sipp-$$-$1" deadline=$((SECONDS + step_seconds))
-    until podman logs "$name" 2>/dev/null | grep -q '^ready$'; do
+    local name="hail-edge-sipp-$$-$1" marker="${2:-ready}" deadline=$((SECONDS + step_seconds))
+    until podman logs "$name" 2>/dev/null | grep -q -x -F "$marker"; do
         if [ "$SECONDS" -ge "$deadline" ]; then
-            note "the probe $1 did not get ready within ${step_seconds}s"
+            note "the probe $1 did not print '$marker' within ${step_seconds}s"
             return 1
         fi
         sleep 1
@@ -1169,19 +1471,28 @@ registered_marker() {
 }
 
 pbx_contacts() {
-    podman exec "$edge_pbx" asterisk -rx 'pjsip show contacts' 2>/dev/null | grep -E "^ *Contact: +$pbx_user/" || true
+    local user="${1:-$pbx_user}" output
+    if ! output="$(podman exec "$edge_pbx" asterisk -rx 'pjsip show contacts' 2>&1)"; then
+        note "asterisk -rx 'pjsip show contacts' failed: $output"
+        return 1
+    fi
+    if ! printf '%s\n' "$output" | grep -q -E 'Objects found: [0-9]+|No objects found'; then
+        note "asterisk -rx 'pjsip show contacts' printed no object count: $output"
+        return 1
+    fi
+    printf '%s\n' "$output" | grep -E "^ *Contact: +$user/" || true
 }
 
 wait_contacts() {
-    local want="$1" contacts count deadline=$((SECONDS + step_seconds))
+    local want="$1" user="${2:-$pbx_user}" account="${3:-$account_id}" contacts count deadline=$((SECONDS + step_seconds))
     while :; do
-        contacts="$(pbx_contacts)"
+        contacts="$(pbx_contacts "$user")" || return 1
         count="$(printf '%s' "$contacts" | grep -c . || true)"
-        if [ "$count" = "$want" ] && { [ "$want" = 0 ] || printf '%s' "$contacts" | grep -q -F "/sip:$account_id@"; }; then
+        if [ "$count" = "$want" ] && { [ "$want" = 0 ] || printf '%s' "$contacts" | grep -q -F "/sip:$account@"; }; then
             return 0
         fi
         if [ "$SECONDS" -ge "$deadline" ]; then
-            note "the PBX holds $count contacts for $pbx_user, expected $want:"
+            note "the PBX holds $count contacts for $user, expected $want:"
             note "$contacts"
             return 1
         fi
@@ -1252,8 +1563,9 @@ wait_upstream_timer() {
 }
 
 upstream_sql() {
+    local account="${1:-$account_id}" user="${2:-$pbx_user}" password="${3:-$pbx_password}"
     printf "insert into edge.edge_upstream (org_id, account_id, username, auth_username, domain, realm, host, port, transport, auth_ha1, expires) values ('%s', '%s', '%s', '%s', '%s', '%s', '%s', 5060, 'udp', '%s', 300);\n" \
-        "$org_id" "$account_id" "$pbx_user" "$pbx_user" "$account_domain" "$pbx_realm" "$pbx_domain" "$(ha1 "$pbx_user" "$pbx_realm" "$pbx_password")"
+        "$org_id" "$account" "$user" "$user" "$account_domain" "$pbx_realm" "$pbx_domain" "$(ha1 "$user" "$pbx_realm" "$password")"
 }
 
 print_reason() {
@@ -1331,7 +1643,7 @@ check_mixed_case() {
     fi
     note "mixed-case insert: $(printf '%s\n' "$output" | grep -m 1 '^ERROR' || true)"
     printf '%s' "$output" | grep -q 'edge_line_line_user_check' || return 1
-    register_refused upper line-upper
+    run_probe upper case-sensitive "$edge_domain" /edge-secrets/line-a.csv
 }
 
 check_digest_domain() {
@@ -1470,7 +1782,9 @@ check_per_source_cap() {
 }
 
 check_upstream_registered() {
-    if [ -n "$(pbx_contacts)" ]; then
+    local contacts
+    contacts="$(pbx_contacts)" || return 1
+    if [ -n "$contacts" ]; then
         note "the PBX already holds a contact for $pbx_user before the upstream row exists"
         return 1
     fi
@@ -1539,7 +1853,7 @@ check_rpc_token() {
 }
 
 check_rpc_read() {
-    local count
+    local count=""
     rpc_call uac.reg_info || return 1
     printf '%s' "$rpc_response" | grep -q "\"l_uuid\":\"$account_id\"" || return 1
     printf '%s' "$rpc_response" | grep -q '"flags":[0-9]' || return 1
@@ -1561,7 +1875,7 @@ check_rpc_read() {
         return 1
     fi
     rpc_call ul.lookup "$(line_user unknown)" || return 1
-    printf '%s' "$rpc_response" | grep -q '"contacts":0'
+    printf '%s' "$rpc_response" | grep -q -F "{\"jsonrpc\":\"2.0\",\"result\":{\"line_user\":\"$(line_user unknown)\",\"contacts\":0},\"id\":7}"
 }
 
 check_tls_suites() {
@@ -1615,7 +1929,7 @@ check_fork() {
 }
 
 check_inbound_unavailable() {
-    local before no_line unreachable
+    local before no_line unreachable no_line_after unreachable_after
     before="$(log_count "$edge_pbx" "$pbx_line"'SIP/2.0 480')"
     no_line="$(log_count "$edge" "edge: account $account_id has no registered line")"
     unreachable="$(log_count "$edge" "edge: no registered line of account $account_id could be reached")"
@@ -1623,16 +1937,10 @@ check_inbound_unavailable() {
     run_sipp caller-unavailable "$pbx_domain:5060" -t u1 -sf /scenarios/edge-pbx-call-unavailable.xml \
         -inf /scenarios/users.csv -key domain "$pbx_domain" -key run "$RANDOM$RANDOM" -s "$pbx_user" || return 1
     [ "$(log_count "$edge_pbx" "$pbx_line"'SIP/2.0 480')" -gt "$before" ] || return 1
-    if [ "$(log_count "$edge" "edge: no registered line of account $account_id could be reached")" -gt "$unreachable" ]; then
-        note "the contacts outlived their TLS connections, no branch could be sent"
-        return 0
-    fi
-    if [ "$(log_count "$edge" "edge: account $account_id has no registered line")" -gt "$no_line" ]; then
-        note "usrloc had already dropped the contacts of the closed TLS connections"
-        return 0
-    fi
-    note "the PBX got 480, but the edge logged neither an unreachable nor a missing line"
-    return 1
+    no_line_after="$(log_count "$edge" "edge: account $account_id has no registered line")"
+    unreachable_after="$(log_count "$edge" "edge: no registered line of account $account_id could be reached")"
+    note "edge log: 'has no registered line' $no_line -> $no_line_after, 'could be reached' $unreachable -> $unreachable_after"
+    [ "$no_line_after" -gt "$no_line" ] && [ "$unreachable_after" = "$unreachable" ]
 }
 
 check_hold() {
@@ -1663,11 +1971,13 @@ check_alias_bye() {
         stop_line alias-line
         return 1
     fi
-    victim="$(podman logs "hail-edge-sipp-$$-alias-line" 2>/dev/null | sed -n 's/^victim //p' | head -n 1)"
+    victim="$(podman logs "hail-edge-sipp-$$-alias-line" 2>/dev/null | sed -n 's/^victim uri \(sip:[^ ]*\)$/\1/p' | head -n 1)"
     if [ -z "$victim" ]; then
+        note "the probe alias-line printed no victim URI"
         stop_line alias-line
         return 1
     fi
+    note "BYE request URI: $victim"
     run_sipp_as_pbx alias-bye -sf /scenarios/edge-pbx-alias-bye.xml -key domain "$edge_domain" -key victim "$victim" \
         -s "$account_id" || status=1
     wait_line alias-line || status=1
@@ -1712,7 +2022,7 @@ check_refresh() {
 }
 
 check_in_dialog_hop() {
-    local nul packets status=0
+    local nul packets knocks status=0
     nul="$(log_count "$edge" 'its header carries a NUL byte or a bare CR')"
     start_probe hop-listener "container:$edge_pbx" listen 0.0.0.0 9999 || return 1
     if ! wait_ready hop-listener; then
@@ -1721,11 +2031,14 @@ check_in_dialog_hop() {
     fi
     run_probe in-dialog in-dialog "$edge_domain" /edge-secrets/line-a.csv 9198 "$pbx_ip" 9999 || status=1
     sleep 2
+    packets="$(podman logs "hail-edge-sipp-$$-hop-listener" 2>/dev/null | grep -c '^packet' || true)"
+    run_probe knock knock "$pbx_ip" 9999 || status=1
+    sleep 1
     podman kill --signal INT "hail-edge-sipp-$$-hop-listener" >/dev/null 2>&1 || true
     wait_line hop-listener || status=1
-    packets="$(grep -c '^packet' "$report_dir/sipp/hop-listener.log" || true)"
-    note "packets at $pbx_ip:9999 during the in-dialog probe: $packets"
-    [ "$status" = 0 ] && [ "$packets" = 0 ] && grep -q '^done$' "$report_dir/sipp/hop-listener.log" \
+    knocks="$(grep -c -E "^packet tcp connection from |^packet .*: b'knock'\$" "$report_dir/sipp/hop-listener.log" || true)"
+    note "packets at $pbx_ip:9999 during the in-dialog probe: $packets; the direct knock afterwards: $knocks of 3"
+    [ "$status" = 0 ] && [ "$packets" = 0 ] && [ "$knocks" = 3 ] && grep -q '^done$' "$report_dir/sipp/hop-listener.log" \
         && [ "$(log_count "$edge" 'its header carries a NUL byte or a bare CR')" -gt "$nul" ]
 }
 
@@ -1781,7 +2094,7 @@ check_forbidden() {
     before="$(pbx_invites)"
     run_sipp "$name" "$edge_domain:5060" -t u1 -sf /scenarios/edge-invite-forbidden.xml \
         -key domain "$domain" -s "$target" || return 1
-    [ "$(pbx_invites)" = "$before" ]
+    pbx_invites_unchanged "$before"
 }
 
 check_unauthenticated() {
@@ -1789,7 +2102,7 @@ check_unauthenticated() {
     before="$(pbx_invites)"
     run_sipp unauthenticated "$edge_domain:5061" "${tls[@]}" -sf /scenarios/edge-invite-challenged.xml \
         -key domain "$edge_domain" -s 9198 || return 1
-    [ "$(pbx_invites)" = "$before" ]
+    pbx_invites_unchanged "$before"
 }
 
 check_foreign_domain() {
@@ -1798,18 +2111,22 @@ check_foreign_domain() {
     marker="$(log_count "$edge" 'tried the foreign domain foreign.example')"
     run_sipp foreign-domain "$edge_domain:5061" "${tls[@]}" -sf /scenarios/edge-call-foreign.xml \
         -inf /edge-secrets/line-a.csv -key domain "$edge_domain" -s 9198 || return 1
-    [ "$(pbx_invites)" = "$before" ] || return 1
+    pbx_invites_unchanged "$before" || return 1
     [ "$(log_count "$edge" 'tried the foreign domain foreign.example')" -gt "$marker" ]
 }
 
 check_forged_in_dialog() {
-    local before_messages before_byes
+    local before_messages before_byes refused_messages refused_byes
     before_messages="$(log_count "$edge_pbx" "$pbx_line"'MESSAGE sip:')"
     before_byes="$(log_count "$edge_pbx" "$pbx_line"'BYE sip:probe@')"
+    refused_messages="$(log_count "$edge" 'edge: in-dialog MESSAGE from .* matches no dialog of the edge')"
+    refused_byes="$(log_count "$edge" 'edge: in-dialog BYE from .* matches no dialog of the edge')"
     run_probe forged forged "$edge_domain" "$pbx_ip" || return 1
     sleep 1
     [ "$(log_count "$edge_pbx" "$pbx_line"'MESSAGE sip:')" = "$before_messages" ] || return 1
-    [ "$(log_count "$edge_pbx" "$pbx_line"'BYE sip:probe@')" = "$before_byes" ]
+    [ "$(log_count "$edge_pbx" "$pbx_line"'BYE sip:probe@')" = "$before_byes" ] || return 1
+    [ "$(log_count "$edge" 'edge: in-dialog MESSAGE from .* matches no dialog of the edge')" -gt "$refused_messages" ] || return 1
+    [ "$(log_count "$edge" 'edge: in-dialog BYE from .* matches no dialog of the edge')" -gt "$refused_byes" ]
 }
 
 denied_as_edge_role() {
@@ -1891,7 +2208,7 @@ set_credential_mode() {
 }
 
 check_mode_switch() {
-    local unregisters registers flags
+    local unregisters registers flags contacts
     unregisters="$(log_count "$edge_pbx" "$pbx_line"'Expires: 0')"
     set_credential_mode static || return 1
     flags="$(db -t -A -c "select flags from edge.uacreg where l_uuid = '$account_id';")" || return 1
@@ -1903,7 +2220,8 @@ check_mode_switch() {
     wait_contacts 0 || return 1
     registers="$(log_count "$edge_pbx" "$pbx_line"'REGISTER sip:')"
     sleep 12
-    if [ "$(log_count "$edge_pbx" "$pbx_line"'REGISTER sip:')" != "$registers" ] || [ -n "$(pbx_contacts)" ]; then
+    contacts="$(pbx_contacts)" || return 1
+    if [ "$(log_count "$edge_pbx" "$pbx_line"'REGISTER sip:')" != "$registers" ] || [ -n "$contacts" ]; then
         note "the edge registered the account again although it left edge mode"
         return 1
     fi
@@ -1950,6 +2268,7 @@ check_remove_upstream() {
 check_call_cap() {
     local refusals invites calls=$((calls_per_account + 1)) marker
     marker="edge: account $account_id already has $calls_per_account calls through the edge"
+    wait_no_dialogs || return 1
     refusals="$(log_count "$edge" "$marker")"
     invites="$(pbx_invites)"
     sipp_calls="$calls" run_sipp call-cap "$edge_domain:5061" "${tls[@]}" -sf /scenarios/edge-call-cap.xml \
@@ -2004,6 +2323,350 @@ check_digest_block() {
     run_probe digest-block-other options "$edge_domain" tls 200
 }
 
+check_digest_mismatch() {
+    local blocks marker
+    marker="failed the digest check [0-9]+ times within 5 minutes"
+    blocks="$(log_count "$edge" "$marker")"
+    run_probe digest-mismatch digest-mismatch "$edge_domain" /edge-secrets/line-b.csv /edge-secrets/line-a.csv \
+        "$digest_attempts" "$digest_failures_block" || return 1
+    if [ "$(log_count "$edge" "$marker")" != "$((blocks + 1))" ]; then
+        note "expected exactly one digest block, the edge logged $(($(log_count "$edge" "$marker") - blocks))"
+        return 1
+    fi
+    run_probe digest-mismatch-other options "$edge_domain" tls 200
+}
+
+re_quote() {
+    printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+}
+
+pbx_received() {
+    local mode="$1" call="$2"
+    podman logs "$edge_pbx" 2>&1 | tr -d '\r' | awk -v mode="$mode" -v call="$call" '
+        function flush(   i, id, low, method, branch, tagged) {
+            id = ""
+            for (i = 1; i <= n; i++) {
+                low = tolower(lines[i])
+                if (low ~ /^(call-id|i)[ \t]*:/) {
+                    id = lines[i]
+                    sub(/^[^:]*:[ \t]*/, "", id)
+                    sub(/[ \t]+$/, "", id)
+                }
+            }
+            if (id != call) {
+                return
+            }
+            if (mode == "headers") {
+                for (i = 1; i <= n; i++) {
+                    print lines[i]
+                }
+                print "--"
+                return
+            }
+            method = lines[1]
+            sub(/ .*/, "", method)
+            branch = "-"
+            tagged = "notag"
+            for (i = 2; i <= n; i++) {
+                low = tolower(lines[i])
+                if (branch == "-" && low ~ /^(via|v)[ \t]*:/ && match(lines[i], /branch=[^;, ]+/)) {
+                    branch = substr(lines[i], RSTART + 7, RLENGTH - 7)
+                }
+                if (low ~ /^(to|t)[ \t]*:/ && low ~ /;[ \t]*tag=/) {
+                    tagged = "tag"
+                }
+            }
+            print method, branch, tagged
+        }
+        {
+            text = $0
+            cut = index(text, "] ")
+            if (substr(text, 1, 1) == "[" && cut > 0) {
+                text = substr(text, cut + 2)
+            }
+        }
+        text ~ /^<--- / {
+            if (inblock && n > 0) {
+                flush()
+            }
+            inblock = (text ~ /^<--- Received SIP request /)
+            n = 0
+            next
+        }
+        inblock && text == "" {
+            if (n > 0) {
+                flush()
+            }
+            inblock = 0
+            n = 0
+            next
+        }
+        inblock {
+            lines[++n] = text
+        }
+    '
+}
+
+pbx_saw_only() {
+    local call="$1" user="$2" heads froms auths bad
+    heads="$(pbx_received headers "$call")"
+    if ! printf '%s\n' "$heads" | grep -q -E "^INVITE sip:9100@$(re_quote "$account_domain") "; then
+        note "the PBX got no INVITE sip:9100@$account_domain with Call-ID $call"
+        return 1
+    fi
+    froms="$(printf '%s\n' "$heads" | grep -i -E '^(from|f)[[:space:]]*:' || true)"
+    auths="$(printf '%s\n' "$heads" | grep -i -E '^(authorization|proxy-authorization)[[:space:]]*:' || true)"
+    note "From at the PBX for Call-ID $call: $(printf '%s\n' "$froms" | sed -E 's/;tag=.*//' | sort -u | tr '\n' ' ')"
+    note "credentials at the PBX for Call-ID $call: $(printf '%s\n' "$auths" | sed -E 's/(nonce|response|cnonce|opaque)="[^"]*"/\1="..."/g' | sort -u | tr '\n' ' ')"
+    if [ -z "$froms" ] || printf '%s\n' "$froms" | grep -v -E "^From: *<sip:$(re_quote "$user")@$(re_quote "$account_domain")>;tag=" | grep -q .; then
+        note "a From at the PBX is not <sip:$user@$account_domain>"
+        return 1
+    fi
+    if [ -z "$auths" ] || printf '%s\n' "$auths" | grep -v -E "^Authorization: Digest username=\"$(re_quote "$user")\", realm=\"$(re_quote "$pbx_realm")\", " | grep -q .; then
+        note "a credentials header at the PBX is not the edge's digest for $user"
+        return 1
+    fi
+    bad="$(printf '%s\n' "$heads" | grep -i -E '^(p-asserted-identity|p-preferred-identity|remote-party-id|diversion|history-info|referred-by|p-called-party-id|identity|p-charging-vector|replaces|join|target-dialog|route)[[:space:]]*:|evil\.example' || true)"
+    if [ -n "$bad" ]; then
+        note "headers of the line reached the PBX: $bad"
+        return 1
+    fi
+}
+
+probe_call_id() {
+    sed -n 's/^call-id \([0-9a-f]\{12\}\)$/\1/p' "$report_dir/sipp/$1.log" | head -n 1
+}
+
+check_line_headers() {
+    local call
+    run_probe dirty call-out "$edge_domain" /edge-secrets/line-a.csv 9100 dirty 404 || return 1
+    call="$(probe_call_id dirty)"
+    [ -n "$call" ] || return 1
+    pbx_saw_only "$call" "$pbx_user" || return 1
+    run_probe foreign-user call-out "$edge_domain" /edge-secrets/line-a.csv 9100 foreign-user 407 || return 1
+    call="$(probe_call_id foreign-user)"
+    [ -n "$call" ] || return 1
+    if [ -n "$(pbx_received headers "$call")" ]; then
+        note "the PBX got a request with Call-ID $call of the foreign From user"
+        return 1
+    fi
+}
+
+dialog_counts() {
+    local metrics active early
+    metrics="$(edge_http 5080 "" token "GET /metrics" | tr -d '\r')"
+    active="$(printf '%s\n' "$metrics" | awk '$1 ~ /(^|_)active_dialogs([{].*[}])?$/ && $2 ~ /^[0-9]+$/ && !seen {print $2; seen = 1}')"
+    early="$(printf '%s\n' "$metrics" | awk '$1 ~ /(^|_)early_dialogs([{].*[}])?$/ && $2 ~ /^[0-9]+$/ && !seen {print $2; seen = 1}')"
+    if [ -z "$active" ] || [ -z "$early" ]; then
+        note "GET /metrics has no active_dialogs or early_dialogs value: $(printf '%s\n' "$metrics" | grep -E 'dialogs' | head -n 4 | tr '\n' ' ')"
+        return 1
+    fi
+    printf '%s %s\n' "$active" "$early"
+}
+
+wait_no_dialogs() {
+    local counts deadline=$((SECONDS + step_seconds))
+    while :; do
+        counts="$(dialog_counts)" || return 1
+        if [ "$counts" = "0 0" ]; then
+            return 0
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            note "the edge still counts active and early dialogs '$counts' ${step_seconds}s after the earlier calls ended"
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+check_no_dialogs() {
+    wait_no_dialogs
+}
+
+check_plain_device() {
+    local pattern before after
+    pattern='edge: refusing (REGISTER|INVITE|OPTIONS) over (udp|tcp) from [0-9.]+, not a PBX source'
+    before="$(log_count "$edge" "$pattern")"
+    run_probe plain-device plain-device "$edge_domain" || return 1
+    sleep 1
+    after="$(log_count "$edge" "$pattern")"
+    note "edge log lines refusing a device request over udp or tcp: $before -> $after"
+    [ "$after" = "$((before + 6))" ]
+}
+
+check_plain_in_dialog() {
+    local name=plain-dialog call first="" second="" third="" summary status=0
+    start_probe "$name" "$network" plain-in-dialog "$edge_domain" /edge-secrets/line-a.csv 9198 "$step_seconds" || return 1
+    if ! wait_ready "$name" "call up"; then
+        stop_line "$name"
+        return 1
+    fi
+    call="$(podman logs "hail-edge-sipp-$$-$name" 2>/dev/null | sed -n 's/^call-id \([0-9a-f]\{12\}\)$/\1/p' | head -n 1)"
+    first="$(dialog_counts)" || status=1
+    podman kill --signal USR1 "hail-edge-sipp-$$-$name" >/dev/null 2>&1 || status=1
+    wait_ready "$name" "forged done" || status=1
+    second="$(dialog_counts)" || status=1
+    podman kill --signal USR1 "hail-edge-sipp-$$-$name" >/dev/null 2>&1 || status=1
+    wait_line "$name" || status=1
+    third="$(dialog_counts)" || status=1
+    summary="$(pbx_received summary "$call")"
+    note "active and early dialogs: '$first' with the call up, '$second' after the forged requests, '$third' after the line's BYE"
+    note "requests with Call-ID $call at the PBX: $(printf '%s\n' "$summary" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+    [ "$status" = 0 ] && [ -n "$call" ] || return 1
+    first="${first%% *}"
+    second="${second%% *}"
+    third="${third%% *}"
+    [ "$first" -ge 1 ] && [ "$second" = "$first" ] && [ "$third" = "$((first - 1))" ] || return 1
+    [ "$(printf '%s\n' "$summary" | awk '$1 == "BYE" {print $2}' | sort -u | grep -c . || true)" = 1 ] || return 1
+    [ "$(printf '%s\n' "$summary" | awk '$1 == "INVITE" && $3 == "tag"' | grep -c . || true)" = 0 ]
+}
+
+pbx_invites_unchanged() {
+    local before="$1" now
+    now="$(pbx_invites)"
+    note "INVITE sip:9198@ lines at the PBX: $before before, $now after"
+    [ "$before" -ge 1 ] && [ "$now" = "$before" ]
+}
+
+pbx_busy_call() {
+    run_sipp_as_pbx "$1" -sf /scenarios/edge-pbx-busy.xml -key domain "$edge_domain" -key run "$RANDOM$RANDOM" -s "$2"
+}
+
+fork_excluded() {
+    local name="$1" held="$2" control="$3" change="$4" restore="$5" forked log status=0
+    log="$report_dir/sipp/$name.log"
+    forked="$(log_count "$edge" 'forked to the registered lines')"
+    start_probe "$name" "$network" watch "$edge_domain" "$((step_seconds * 2))" 9100 \
+        "/edge-secrets/line-$held.csv" "/edge-secrets/line-$control.csv" || return 1
+    if ! wait_ready "$name"; then
+        stop_line "$name"
+        return 1
+    fi
+    if ! printf '%s\n' "$change" | db >/dev/null; then
+        stop_line "$name"
+        return 1
+    fi
+    pbx_busy_call "$name-call" "$account_id" || status=1
+    podman kill --signal INT "hail-edge-sipp-$$-$name" >/dev/null 2>&1 || true
+    wait_line "$name" || status=1
+    if ! printf '%s\n' "$restore" | db >/dev/null; then
+        note "could not undo: $change"
+        status=1
+    fi
+    note "$(grep -E ' got [0-9]+ INVITE| outbound: ' "$log" | tr '\n' ';' || true)"
+    [ "$status" = 0 ] || return 1
+    grep -q -x -F "line-$held got 0 INVITE, to -" "$log" || return 1
+    grep -q -x -F "line-$control got 1 INVITE, to $account_id" "$log" || return 1
+    grep -q -E "^line-$held outbound: SIP/2\.0 407 " "$log" || return 1
+    grep -q -E "^line-$control outbound: SIP/2\.0 404 " "$log" || return 1
+    [ "$(log_count "$edge" 'forked to the registered lines')" -gt "$forked" ]
+}
+
+check_fork_revoked() {
+    fork_excluded fork-revoked a e \
+        "update device set status = 'revoked', revoked_at = now() where id = '0e1d0000-0000-4000-8000-0000000000a1';" \
+        "update device set status = 'active', revoked_at = null where id = '0e1d0000-0000-4000-8000-0000000000a1';"
+}
+
+check_fork_disabled() {
+    fork_excluded fork-disabled a e \
+        "update app_user set status = 'disabled' where id = '$user_id';" \
+        "update app_user set status = 'active' where id = '$user_id';"
+}
+
+check_fork_unassigned() {
+    fork_excluded fork-unassigned a e \
+        "delete from assignment where id = '$user_assignment_id';" \
+        "insert into assignment (id, org_id, account_id, user_id) values ('$user_assignment_id', '$org_id', '$account_id', '$user_id');"
+}
+
+check_fork_ungrouped() {
+    fork_excluded fork-ungrouped e a \
+        "delete from group_member where group_id = '$group_id' and user_id = '$group_user_id';" \
+        "insert into group_member (org_id, group_id, user_id) values ('$org_id', '$group_id', '$group_user_id');"
+}
+
+check_wide_fork() {
+    local name forked log status=0 csvs=()
+    log="$report_dir/sipp/wide-fork.log"
+    forked="$(log_count "$edge" 'forked to the registered lines')"
+    db <"$secrets_dir/group-lines.sql" >/dev/null || return 1
+    for name in "${group_lines[@]}"; do
+        csvs+=("/edge-secrets/line-$name.csv")
+    done
+    if ! start_probe wide-fork "$network" watch "$edge_domain" "$((step_seconds * 2))" - "${csvs[@]}" \
+        || ! wait_ready wide-fork; then
+        stop_line wide-fork
+        status=1
+    else
+        pbx_busy_call wide-fork-call "$account_id" || status=1
+        podman kill --signal INT "hail-edge-sipp-$$-wide-fork" >/dev/null 2>&1 || true
+        wait_line wide-fork || status=1
+    fi
+    if ! printf "delete from device where id::text like '%s%%';\n" "$group_device_prefix" | db >/dev/null; then
+        note "could not remove the group lines"
+        status=1
+    fi
+    note "$(grep -E ' got [0-9]+ INVITE' "$log" | tr '\n' ';' || true)"
+    [ "$status" = 0 ] || return 1
+    for name in "${group_lines[@]}"; do
+        grep -q -x -F "line-$name got 1 INVITE, to $account_id" "$log" || return 1
+    done
+    [ "$(log_count "$edge" 'forked to the registered lines')" -gt "$forked" ]
+}
+
+check_account_y_upstream() {
+    upstream_sql "$account_y_id" "$pbx_user_y" "$pbx_password_y" | db >/dev/null || return 1
+    rpc_call uac.reg_refresh "$account_y_id" || return 1
+    wait_contacts 1 "$pbx_user_y" "$account_y_id" || return 1
+    wait_contacts 1
+}
+
+check_account_isolation() {
+    local log status=0
+    log="$report_dir/sipp/accounts-lines.log"
+    start_probe accounts-lines "$network" watch "$edge_domain" "$((step_seconds * 2))" - \
+        /edge-secrets/line-a.csv /edge-secrets/line-y.csv || return 1
+    if ! wait_ready accounts-lines; then
+        stop_line accounts-lines
+        return 1
+    fi
+    pbx_busy_call accounts-call-x "$account_id" || status=1
+    pbx_busy_call accounts-call-y "$account_y_id" || status=1
+    podman kill --signal INT "hail-edge-sipp-$$-accounts-lines" >/dev/null 2>&1 || true
+    wait_line accounts-lines || status=1
+    note "$(grep -E ' got [0-9]+ INVITE' "$log" | tr '\n' ';' || true)"
+    [ "$status" = 0 ] || return 1
+    grep -q -x -F "line-a got 1 INVITE, to $account_id" "$log" || return 1
+    grep -q -x -F "line-y got 1 INVITE, to $account_y_id" "$log"
+}
+
+check_account_identity() {
+    local call marker before
+    marker="edge: line $(line_user y) calls out through account $account_y_id"
+    before="$(log_count "$edge" "$marker")"
+    run_probe accounts-out call-out "$edge_domain" /edge-secrets/line-y.csv 9100 plain 404 || return 1
+    call="$(probe_call_id accounts-out)"
+    [ -n "$call" ] || return 1
+    [ "$(log_count "$edge" "$marker")" -gt "$before" ] || return 1
+    pbx_saw_only "$call" "$pbx_user_y"
+}
+
+check_account_cap() {
+    local x_marker y_marker x_before y_before x_after y_after
+    x_marker="edge: account $account_id already has $calls_per_account calls through the edge"
+    y_marker="edge: account $account_y_id already has [0-9]+ calls through the edge"
+    wait_no_dialogs || return 1
+    x_before="$(log_count "$edge" "$x_marker")"
+    y_before="$(log_count "$edge" "$y_marker")"
+    run_probe accounts-cap cap-accounts "$edge_domain" /edge-secrets/line-a.csv /edge-secrets/line-y.csv \
+        9198 9100 "$((calls_per_account + 1))" || return 1
+    x_after="$(log_count "$edge" "$x_marker")"
+    y_after="$(log_count "$edge" "$y_marker")"
+    note "cap refusals: account $account_id $x_before -> $x_after, account $account_y_id $y_before -> $y_after"
+    [ "$x_after" = "$((x_before + 1))" ] && [ "$y_after" = "$y_before" ]
+}
+
 cmd_run() {
     : >"$report_dir/steps.log"
     step "1 upstream: a line cannot register while its account has no edge_upstream row" early-b \
@@ -2024,10 +2687,10 @@ cmd_run() {
     step "2 register: line removed from edge_line refused" removed-c check_register_removed
     step "2 register: line of a revoked device refused" revoked-d check_register_revoked
     step "2 register: line a's credentials under line b's AOR refused" mismatch check_register_mismatch
-    step "2 register: mixed-case line_user refused by the database, upper-cased user refused" upper check_mixed_case
+    step "2 register: mixed-case line_user refused by the database; the line gets 200 and its upper-cased user with the line's own HA1 gets 401" upper check_mixed_case
     step "2 register: digest user name <line>@<domain> refused (403), and with a second credentials header (400)" digest-domain check_digest_domain
     step "2 register: NUL or bare CR in a header refused (four REGISTER placements, three INVITEs), foreign To/From domain 403, received/alias/display-name spellings stored as the edge's own contact, the Hail client's REGISTER shape gets expires=600" contact-rules check_contact_rules
-    step "2 register: Contact without a user part and without a port bound, two Contacts in one header 400, expires=0 removes the binding, no new ERROR line in the edge log" contact-shapes check_contact_shapes
+    step "2 register: every branch of the line Contact rule (user, host, port, scheme, display name, header count, expires) binds the rebuilt Contact or answers 400, expires=0 removes the binding, no new ERROR line in the edge log" contact-shapes check_contact_shapes
     step "2 register: a request that fails the sanity check gets 400, a CANCEL that matches no transaction gets 481" malformed check_malformed
     step "2 register: a third connection of one line replaces the least recently refreshed of its two contacts" contact-limit check_contact_limit
     step "2 register: the device's user disabled, its line refused; enabled again, it registers" user-disabled check_user_disabled
@@ -2045,8 +2708,15 @@ cmd_run() {
         check_inbound edge-line-answer-rr.xml edge-pbx-call.xml line-rr
     step "3 inbound: a BYE whose request URI and alias name another TLS connection reaches the dialog's own line, the other connection gets nothing" alias-line check_alias_bye
     step "3 inbound: the line's 180 and 200 with a NUL or a bare CR (second Contact with an alias, P-Asserted-Identity) are dropped, the PBX gets 480 and the line no ACK" raw-invite check_raw_replies
-    step "3 inbound: the line registered and closed its TLS connection, no line is reachable, the edge answers 480" caller-unavailable check_inbound_unavailable
+    step "3 inbound: the line registered and closed its TLS connection, the edge skips the contact of the closed connection and answers 480 without a branch" caller-unavailable check_inbound_unavailable
+    step "3 inbound: line a's device revoked while it holds a registration, the PBX's call rings only line e, line a's own INVITE gets 407" fork-revoked check_fork_revoked
+    step "3 inbound: line a's user disabled while it holds a registration, the PBX's call rings only line e, line a's own INVITE gets 407" fork-disabled check_fork_disabled
+    step "3 inbound: line a's assignment removed while it holds a registration, the PBX's call rings only line e, line a's own INVITE gets 407" fork-unassigned check_fork_unassigned
+    step "3 inbound: the group user leaves the group while group-assigned line e holds a registration, the PBX's call rings only line a, line e's own INVITE gets 407" fork-ungrouped check_fork_ungrouped
+    step "3 inbound: ${#group_lines[@]} group-assigned lines registered at once all get the PBX's INVITE" wide-fork check_wide_fork
+    step "3 inbound: once the inbound calls have ended the edge counts no active or early dialog, none of them keeps a slot of the call cap" none check_no_dialogs
     step "4 outbound: ${long_call_seconds} s call, authenticated upstream by the edge, the PBX saw the INVITE" outbound check_outbound
+    step "4 outbound: a line's INVITE with identity, diversion, Replaces, Join, Target-Dialog, preloaded Route and Record-Route headers, a foreign From display name and host and its own Proxy-Authorization reaches the PBX without them, From <sip:$pbx_user@$account_domain> and only the edge's digest; a foreign From user gets 407 and nothing reaches the PBX" dirty check_line_headers
     step "4 outbound: the PBX refreshes the call with a re-INVITE, its ACK reaches the line's new Contact, the line hangs up" refresh check_refresh
     step "4 outbound: in-dialog INFO towards PBX-host port 9999 (udp, tcp) goes to the dialog's PBX hop, nothing reaches 9999, a NUL Contact gets 400" in-dialog check_in_dialog_hop
     step "4 outbound: the line cancels a ringing call, the PBX gets the CANCEL and the line 487" outbound-cancel check_outbound_cancel
@@ -2059,6 +2729,8 @@ cmd_run() {
     step "5 refuse: line calling a foreign domain, 403 by the domain rule, nothing relayed" foreign-domain check_foreign_domain
     step "5 refuse: in-dialog requests outside a dialog of the edge, 481, nothing relayed" forged check_forged_in_dialog
     step "5 refuse: stray 200, 180 and 486 over UDP and TLS are not relayed to their second Via" stray-reply check_stray_replies
+    step "5 refuse: REGISTER, INVITE and OPTIONS over UDP and TCP 5060 from a non-PBX source are device requests and get 403" plain-device check_plain_device
+    step "5 refuse: re-INVITE and BYE with a live dialog's Route and tags over UDP and TCP 5060 from a non-PBX source get 403, the dialog stays active and the PBX gets only the line's BYE over TLS" plain-dialog check_plain_in_dialog
     step "6 database: hail_edge reads only the views, not base tables, and cannot create tables" none check_role
     step "6 database: the view lookups use the expression indexes" none check_indexes
     step "6 database: edge_upstream.transport takes udp only, tls and tcp are refused" none check_upstream_transport
@@ -2066,11 +2738,16 @@ cmd_run() {
     step "7 abuse: $((calls_per_account + 1)) calls of one account at once, the edge connects ${calls_per_account} and answers the next 486" call-cap check_call_cap
     step "7 abuse: a burst of OPTIONS from one source is cut by pike, another source is answered" pike check_pike
     step "7 abuse: GET /metrics with the token lists contacts, dialogs and the edge counters, the counters of earlier steps are non-zero" none check_metrics
+    step "7 accounts: a second account (extension $pbx_user_y) gets its edge_upstream row and registers at the PBX next to the first" none check_account_y_upstream
+    step "7 accounts: a PBX call to each account rings only the line of that account" accounts-lines check_account_isolation
+    step "7 accounts: line y calls out as $pbx_user_y with the digest of $pbx_user_y" accounts-out check_account_identity
+    step "7 accounts: ${calls_per_account} calls of account $pbx_user fill its cap, the next gets 486 while a call of account $pbx_user_y reaches the PBX" accounts-cap check_account_cap
     step "8 stop: account switched out of edge mode with an active upstream row, the edge unregisters and does not register again" none check_mode_switch
     step "8 stop: state disabled, lines refused, PBX INVITE gets 480 without a fork" disabled-invite check_disable_lines
     step "8 stop: uac.reg_refresh and uac.reg_unregister, the PBX drops the contact" none check_disable_upstream
     step "8 stop: uac.reg_remove, PBX INVITE gets 404 without a fork" removed-invite check_remove_upstream
     step "9 abuse: ${digest_attempts} REGISTERs each of a revoked and an unknown line do not block their source, ${digest_attempts} wrong passwords of a valid line do after ${digest_failures_block}, another source is answered" digest-block check_digest_block
+    step "9 abuse: ${digest_attempts} REGISTERs under line b's AOR with line a's valid digest block their source after ${digest_failures_block}, another source is answered" digest-mismatch check_digest_mismatch
     if [ "${#failed_steps[@]}" -gt 0 ]; then
         printf '\n%d step(s) failed:\n' "${#failed_steps[@]}"
         printf 'FAILED  %s\n' "${failed_steps[@]}"

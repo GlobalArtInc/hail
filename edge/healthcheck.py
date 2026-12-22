@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import socket
 import ssl
@@ -5,12 +6,23 @@ import sys
 import uuid
 
 
+def target(listen):
+    host = listen.strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if not host:
+        return "127.0.0.1"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.is_unspecified:
+        return "::1" if address.version == 6 else "127.0.0.1"
+    return str(address)
+
+
 def check():
-    host = os.environ.get("HAIL_EDGE_LISTEN_IP", "")
-    if host in ("", "0.0.0.0"):
-        host = "127.0.0.1"
-    elif host == "::":
-        host = "::1"
+    host = target(os.environ.get("HAIL_EDGE_LISTEN_IP", ""))
     domain = os.environ["HAIL_EDGE_DOMAIN"]
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -18,6 +30,7 @@ def check():
     with socket.create_connection((host, 5061), timeout=2) as raw:
         with context.wrap_socket(raw, server_hostname=domain) as conn:
             address, port = conn.getsockname()[:2]
+            address = address.split("%", 1)[0]
             if ":" in address:
                 address = "[%s]" % address
             token = uuid.uuid4().hex

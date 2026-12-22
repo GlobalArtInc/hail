@@ -12,7 +12,7 @@ that must not hand PBX passwords to devices.
 |---|---|---|---|---|
 | `hail-server` | REST API, OAuth server, provisioning, admin console, directory, audit | Rust binary, OCI image | The organisation | Stage 1 |
 | PostgreSQL ≥ 16 | All state | Upstream image in compose, or external | The organisation | Stage 1 |
-| `hail-edge` | Kamailio (GPL, separate process) with a fixed config that reads device lines and upstream rows from database views written by `hail-server`: device registrar, upstream registration on behalf, push wake-up | OCI image (Quadlet unit `hail-sip-edge`) | The organisation | Stage 2 (iOS) |
+| `hail-edge` | Kamailio (GPL, separate process) with a fixed config that reads the device lines and upstream rows `hail-server` writes, through database views: device registrar over TLS, upstream registration on behalf of each account over UDP, forking of PBX calls to the lines; push wake-up is not built yet (S-ADR-5 part 1) | OCI image `docker.io/globalartltd/hail-edge` (Quadlet unit `hail-sip-edge`) | The organisation | Stage 2 (iOS) |
 | coturn | TURN relay with shared-secret credentials issued by the server | Upstream image | The organisation | Stage 2, optional |
 | `hail-push-relay` | Holds the APNs/FCM keys of the store apps; forwards encrypted pushes | Rust binary | The app publisher (project owner) | Stage 2 |
 
@@ -441,11 +441,11 @@ several identity links (local password + SSO).
 | IdentityLink | user_id, method_id, subject | Unique per method + subject |
 | AuthMethod | id, type, config (jsonb, secrets encrypted), order, enabled | One row per discovery entry |
 | SipServer | id, label, domain, port (null = SRV/NAPTR), registrar, outbound_proxy, force_outbound_proxy, register (on/off), register_expires, transport (auto / udp / tcp / tls), srtp (off / optional / required), allow_self_signed, ca_pins, rport, keepalive, nat (none / stun / ice / turn, urls, credential ref), custom_dns[2], port_ranges (sip, rtp_audio, rtp_video), dial_plan, voicemail number, pai, dtmf, codecs | PBX connection profile. Field set checked against the Bria Solo dashboard, see 6.1 |
-| SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, edge on/off, unique_user_per_registration | Concrete line. `credential_mode` is stored per account (not null, default `static`); the SIP server's `default_credential_mode` (added with the admin API, S11b) only seeds new accounts of that server (S-ADR-4) |
+| SipAccount | id, sip_server_id, aor, auth_user, display_name, call_display, credential_mode, secret ref, unique_user_per_registration | Concrete line. `credential_mode` is stored per account (not null, default `static`); the SIP server's `default_credential_mode` (added with the admin API, S11b) only seeds new accounts of that server (S-ADR-4). An `edge` account has one `edge.edge_upstream` row (S-ADR-5 amendment E-1) |
 | AccountTemplate (stage 3) | sip_server_id, AOR/auth patterns with `${attr}` | Generates accounts from user attributes |
 | Assignment | account_id, user_id or group_id, order | Group assignment = shared line |
 | Policy | scope (org / group / user), settings (jsonb), locked keys | Merge: org < group < user; locked keys cannot be overridden lower |
-| Device | id, user_id, client_id, platform, app/core versions, model, os_version, push handle (stage 2), HPKE public key and suite (stage 2), edge credential (stage 2), signing key (stage 3), last_seen, status | One per app installation; revocable, never reactivated (§12 C-5) |
+| Device | id, user_id, client_id, platform, app/core versions, model, os_version, push handle (stage 2), HPKE public key and suite (stage 2), signing key (stage 3), last_seen, status | One per app installation; revocable, never reactivated (§12 C-5). Its edge credentials (stage 2) are `edge.edge_line` rows, one per account the device uses through the edge |
 | Session | id, device_id (null for console sessions), client_id, refresh family, expiry, revoked_at | |
 | RelayRegistration (stage 2) | relay URL, server_id, key ref, status, last_ok, last_error | One row; console shows its health |
 | DirectorySource (stage 3) | type (internal / LDAP / CardDAV), config, schedule | Synced into DirectoryEntry |
@@ -671,7 +671,7 @@ native code.
 | Mode | Stage | Device receives | Revocation |
 |---|---|---|---|
 | `static` | 1 | The PBX password | Server stops delivering; device wipes it. A copied password stays valid until rotated at the PBX |
-| `edge` | 2 | Only a per-device digest credential for the Hail edge; PBX password stays on the server/edge | Delete the device row; immediate |
+| `edge` | 2 | Only a per-device digest credential for the Hail edge; the PBX password stays on the server, the edge holds only its HA1 | Revoke the device (or disable the user, or remove the assignment): the line's next REGISTER or INVITE is refused, its contacts stay up to 600 s and its calls go on. Sign-out, refresh-token reuse and password resets end sessions only and leave the line valid (amendment E-1 to S-ADR-5) |
 | `ephemeral` | 3 | Time-limited HMAC credentials (Kamailio `auth_ephemeral` style), refreshed through the API | Expiry (default 12 h) |
 
 PBX-native per-device endpoints through adapters (FreeSWITCH `mod_xml_curl` directory, Asterisk
@@ -831,15 +831,25 @@ publisher's servers. Direct mode is no longer only "for forks".
 **Amendment (2026-12): edge E-1, what was built.** The first edge (`edge/`, `edge/README.md`) differs
 from part 1 above in these points; part 1 stays the target for wake-up (E-2).
 
-- **No generated configuration.** The image carries one fixed `kamailio.cfg`; a deployment sets only
-  environment values (domain, addresses, database URL, PBX source blocks, RPC listener). Everything
-  per account or per device is a database row the server writes and the edge reads at request time.
+- **No generated configuration.** The image (`docker.io/globalartltd/hail-edge`, the unmodified upstream
+  Kamailio 6.0.9 image pinned by digest plus Hail's files) carries one fixed `kamailio.cfg`; a deployment
+  sets only environment values (domain, addresses, database URL, PBX source blocks, RPC listener, the
+  connection cap per source address). Everything per account or per device is a database row the server
+  writes and the edge reads at request time.
 - **Views, not tables.** The server owns `edge.edge_line` and `edge.edge_upstream` (migration
   `0020_edge.sql`); the role `hail_edge` reads only the views `edge.subscriber`, `edge.line` and
-  `edge.uacreg` and `edge.version`. A line is visible only while its device is active, the device's user is
-  active, the account is assigned to that user (directly or through a group), the account is in `edge`
-  mode and its upstream row is active, so revoking, disabling or unassigning takes effect at the next
-  request without a call to the edge.
+  `edge.uacreg` and the table `edge.version`. A line is visible only while its device is active, the
+  device's user is active, the account is assigned to that user (directly or through a group), the account
+  is in `edge` mode and its upstream row is active, so revoking, disabling or unassigning refuses the line's
+  next REGISTER or INVITE without a call to the edge. Contacts the line already holds stay until they
+  expire (600 s at most) and its calls go on.
+- **Revocation path.** A sign-out of the app, the reuse detection of a refresh token and a password change
+  or reset end the device's sessions but leave its `device` row active, so its edge lines stay valid after
+  them. Revoking the device is the way to cut its lines off; the server slice SRV-E3 will tie line
+  credentials to the device lifecycle.
+- **Secrets as files.** The database password (a `pgpass` file), the TLS key and certificate, the CA lists
+  and the RPC token reach the edge as Podman secrets mounted under `/run/secrets`; no secret is in the
+  environment or in the image.
 - **HA1 for the upstream.** `edge.edge_upstream` stores `md5(auth_username:realm:password)` of the
   account's PBX credentials, never the password; the PBX password stays in the server's secret store.
   The edge can still register and answer challenges for that realm with it, so the HA1 is as sensitive
@@ -847,6 +857,15 @@ from part 1 above in these points; part 1 stays the target for wake-up (E-2).
 - **UDP to the PBX only.** `edge.edge_upstream.transport` takes `udp` only: TLS 5061 is always a device,
   so calls from a PBX over TLS could not be told from device requests. TLS to the PBX, with a host name
   check, is a later slice.
+- **Answers on failure.** A PBX call for an account with no line, or no registered line, gets 480 at once
+  (nothing waits for a wake-up yet). A call of a line whose PBX challenge the edge cannot answer (a second
+  challenge after the one it answered with the HA1, or one it cannot answer at all) gets 502 Bad Gateway, so
+  the PBX's realm and challenge never reach a device; the same holds for a PBX challenge of a line's
+  in-dialog request. A digest check that cannot read the database gets 503 with `Retry-After: 30`.
+- **Forking.** A PBX call has at most 31 branches (`max_branches`, Kamailio's maximum): one per line of the
+  account and one per further contact, so 15 devices that hold two contacts each. Lines and contacts past
+  that are not called, and the edge logs a warning. A 6xx from one line, 603 Decline included, ends the call
+  for every line, as RFC 3261 section 16.7 requires of a forking proxy.
 - **Single instance.** One edge per organisation. Contacts and dialogs live in memory; a restart drops
   them and the phones register again. The two-instance edge HA once planned in section 10 is withdrawn.
 - **RPC with a bearer token.** The server reaches the edge's JSON-RPC over HTTP on a private listener
@@ -958,7 +977,8 @@ up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Con
 
 - **Artefacts.** `hail-server` for Linux x86_64 and arm64 (glibc, because system GSSAPI is loaded at
   run time from stage 3), OCI images, a Podman compose file (server + Postgres), Quadlet units for
-  systemd hosts; `hail-edge` image and edge compose profile (stage 2); Helm chart (stage 3).
+  systemd hosts; the `hail-edge` image and its Quadlet unit `hail-sip-edge` (stage 2; its compose
+  profile `edge` exists only in the interop lab); Helm chart (stage 3).
 - **Configuration.** One TOML file plus `HAIL_*` environment overrides; every secret also accepts a
   `*_file` path (Podman and Kubernetes secrets). Runtime settings (methods, policies, PBXs) live in the
   database and are edited in the console. Bootstrap: `hail-server admin init` (§4); dev mode only with

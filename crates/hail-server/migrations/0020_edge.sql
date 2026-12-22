@@ -32,7 +32,7 @@ create table edge.edge_upstream (
     auth_ha1 text not null check (auth_ha1 ~ '^[0-9a-f]{32}$'),
     expires integer not null default 600 check (expires between 60 and 3600),
     state text not null default 'active' check (state in ('active', 'disabled')),
-    contact_addr text check (contact_addr ~ '^[A-Za-z0-9.:\[\]-]{1,200}(;transport=udp)?$'),
+    contact_addr text check (length(contact_addr) <= 253 and contact_addr ~ '^(([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?|((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])|\[[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}\]|\[[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){1,5}:((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\])(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(;transport=udp)?$'),
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
     primary key (org_id, account_id),

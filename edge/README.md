@@ -37,7 +37,9 @@ environment, like a real start. The build arguments `HAIL_EDGE_VERSION`, `HAIL_E
 
 CI. The workflow `build-image` builds and pushes the image as `docker.io/globalartltd/hail-edge` (tags
 `<timestamp>-<short sha>` and `latest`, `linux/amd64`) next to `hail-server`, on the same triggers. Its
-`org.opencontainers.image.licenses` label is `GPL-2.0-or-later AND MIT`, the value of the `Containerfile`. The job `edge`
+`org.opencontainers.image.licenses` label is `GPL-2.0-or-later AND MIT`, the value of the `Containerfile`. It passes the
+tag `<timestamp>-<short sha>` as `HAIL_EDGE_VERSION` and the build time (UTC, RFC 3339, the same second as the tag) as
+`HAIL_EDGE_CREATED`, and sets the commit as `org.opencontainers.image.revision` through its own labels. The job `edge`
 of the workflow `interop` builds the image as `localhost/hail-edge:lab`, runs the configuration check above with the lab
 values of the settings, then runs `scripts/edge-tests.sh`, and uploads `interop/.generated/edge-report` as the artifact
 `edge-report`.
@@ -64,9 +66,9 @@ stops Kamailio at start with `env variable not defined`.
 |---|---|---|---|
 | `HAIL_EDGE_DOMAIN` | `EDGE_DOMAIN` | Domain of the device lines (`sip:<line_user>@<domain>`) and the digest realm the edge challenges with | `edge.lab` |
 | `HAIL_EDGE_PUBLIC_ADDR` | `EDGE_PUBLIC_ADDR` | Host name or address the edge advertises in Via, Record-Route and the upstream Contact (`<l_uuid>@<addr>:5060`); with TLS devices it should be the name in the certificate | `edge.lab` |
-| `HAIL_EDGE_LISTEN_IP` | `EDGE_LISTEN_IP` | Address the SIP sockets bind to (UDP and TCP 5060, TLS 5061) | `0.0.0.0` |
-| `HAIL_EDGE_DB_URL` | `EDGE_DB_URL` | `postgres://hail_edge@<host>:<port>/<database>`, without a password | `postgres://hail_edge@edge-db.lab:5432/hail` |
-| `HAIL_EDGE_PBX_SOURCES` | `EDGE_PBX_SOURCES` | Comma-separated list of 1 to 16 CIDR blocks (spaces around an entry allowed) of every address the PBX signals from, including the address in the Contact of its answers; trusted only on UDP and TCP 5060, see "Listeners" | the lab Postgres and PBX addresses, `/32` each |
+| `HAIL_EDGE_LISTEN_IP` | `EDGE_LISTEN_IP` | Address the SIP sockets bind to (UDP and TCP 5060, TLS 5061). An IPv6 address goes in brackets (`[2001:db8::10]`, `[::]` for every address): Kamailio reads the value as part of `listen=udp:<value>:5060`, and without brackets the port becomes part of the address | `0.0.0.0` |
+| `HAIL_EDGE_DB_URL` | `EDGE_DB_URL` | `postgres://hail_edge@<host>:<port>/<database>`, without a password; see "Reaching the database" | `postgres://hail_edge@edge-db.lab:5432/hail` |
+| `HAIL_EDGE_PBX_SOURCES` | `EDGE_PBX_SOURCES` | Comma-separated list of 1 to 16 CIDR blocks, IPv4 `/8` to `/32` or IPv6 `/32` to `/128` (spaces around an entry allowed), of every address the PBX signals from, including the address in the Contact of its answers; trusted only on UDP and TCP 5060, see "Listeners" | the lab Postgres and PBX addresses, `/32` each |
 | `HAIL_EDGE_RPC_LISTEN` | `EDGE_RPC_LISTEN` | `<private address>:<port>` of the JSON-RPC listener; never a public address | `127.0.0.1:5080` |
 | `HAIL_EDGE_MAX_CONNECTIONS_PER_IP` | `EDGE_MAX_CONNECTIONS_PER_IP` | Optional, default 64: how many TCP and TLS connections one source address may hold at once (`tcp_accept_iplimit`); see "Known limits" | not set (64) |
 
@@ -116,9 +118,10 @@ Secrets, mounted as files:
 
 `HAIL_EDGE_PBX_SOURCES` is split once at start (`event_route[htable:mod-init]`) into separate blocks that
 every request on 5060 is checked against with `is_in_subnet`. When the value is not a comma-separated list
-of CIDR blocks, has an empty entry or more than 16, the edge trusts no source as the PBX and logs a
-`CRITICAL` line at start; it still starts, so the health check passes, but every PBX request then gets the
-answer a device would get.
+of CIDR blocks, has an empty entry, an IPv4 block wider than `/8` or an IPv6 block wider than `/32` (so
+`0.0.0.0/0` or `::/0` can never make every source the PBX), or more than 16 entries, the edge trusts no source
+as the PBX and logs a `CRITICAL` line at start; it still starts, so the health check passes, but every PBX
+request then gets the answer a device would get.
 
 ## Database contract
 
@@ -144,9 +147,11 @@ Base tables (written by the server):
   `[A-Za-z0-9._~+:-]{1,64}`), `host` and `port` (where requests go), `transport` (`udp` only, the database
   refuses anything else; TLS to the PBX is a later slice), `auth_ha1`
   (`md5(auth_username:realm:password)`; the database never holds the PBX password), `expires` (60 to 3600
-  seconds, default 600), `state` (`active` or `disabled`), `contact_addr` (optional
-  `host[:port][;transport=udp]` for the Contact of this registration; empty means
-  `<HAIL_EDGE_PUBLIC_ADDR>:5060`), `created_at`, `updated_at`. The checks keep spaces, quotes, `;`, `,`,
+  seconds, default 600), `state` (`active` or `disabled`), `contact_addr` (optional, the host of the Contact
+  of this registration: a host name, an IPv4 address or a bracketed IPv6 address, then an optional
+  `:<port>` from 1 to 65535 and an optional `;transport=udp`, 253 characters at most; the IPv6 check is on
+  the shape only, three to eight groups of up to four hex digits or a trailing IPv4 address, not every rule
+  of RFC 4291; empty means `<HAIL_EDGE_PUBLIC_ADDR>:5060`), `created_at`, `updated_at`. The checks keep spaces, quotes, `;`, `,`,
   `<`, `>` and control characters out of every value the edge copies into a SIP URI, and quotes,
   backslashes and control characters out of `auth_username`, which only goes into a quoted digest field; an
   account whose PBX values do not fit cannot use edge mode.
@@ -263,6 +268,43 @@ with the default settings, so make it notice dead clients of this role sooner, f
 `alter role hail_edge set tcp_keepalives_idle = 60` together with `tcp_keepalives_interval` and
 `tcp_keepalives_count`, or the same settings server-wide.
 
+### Reaching the database
+
+The edge connects to Postgres over TCP as `hail_edge`, with the password of its `pgpass` secret and with
+TLS: the image and the unit set `PGSSLMODE=verify-full`. The PostgreSQL of `docs/DEPLOYMENT.md` does not
+offer that as shipped: it publishes no port, sits on an internal network (`hail-backend`, `backend` in
+compose) and does not turn TLS on, and `scripts/check-deploy.py` keeps those files that way. Nothing in this
+repository connects the edge to it, and no such setup has been tested. The database the edge reads must be
+the Hail database the server migrates, and the operator has to make it meet these requirements:
+
+- Reachable from the edge host at the host and port of `HAIL_EDGE_DB_URL`, over a private network between
+  the two where possible. `listen_addresses` must include the address the edge connects to; changing it
+  needs a restart of Postgres.
+- TLS on (`ssl = on`), with a server certificate that names the host of `HAIL_EDGE_DB_URL` and is issued by
+  the CA in the secret `hail-sip-edge-db-ca`.
+- `password_encryption` set to `scram-sha-256` (the default since PostgreSQL 14) when `\password hail_edge`
+  runs, so that the role holds a SCRAM verifier.
+- `pg_hba.conf` admits `hail_edge` from the edge's address only, over TLS and with `scram-sha-256`, and admits
+  no other role from that address. With the edge at `10.0.0.20` (the private address of
+  `sip-edge.env.example`) and the database `hail`, these three lines go above every other `host` and
+  `hostssl` line:
+
+  ```
+  hostssl  hail  hail_edge  10.0.0.20/32  scram-sha-256
+  host     all   hail_edge  all           reject
+  host     all   all        10.0.0.20/32  reject
+  ```
+
+  The first matching line decides. The first line admits the edge; the second refuses `hail_edge` from every
+  other address, and from the edge's address without TLS; the third refuses every other role from the edge's address, the
+  deployment guide's `hail` superuser included. The `postgres` image ends the `pg_hba.conf` it writes when it
+  creates the database with `host all all all scram-sha-256`, so without the last two lines any role could
+  sign in with its password from any address that reaches the port. The address in these lines is the one
+  Postgres sees the edge connect from; behind Podman's port forwarding that need not be the edge's own
+  address (`docs/DEPLOYMENT.md` section 6 shows how to read it). `select pg_reload_conf()` applies the file,
+  and `select * from pg_hba_file_rules` lists its lines with their errors: while TLS is off, the first line
+  shows `hostssl record cannot match because SSL is disabled`.
+
 ## What the configuration does
 
 A request is from the PBX only when it arrives over UDP or TCP 5060 from an address in one of the
@@ -347,7 +389,10 @@ From the PBX (a source in the set):
   registered, in parallel; when one line answers, the others get `CANCEL`. No line or no registered line:
   480 at once. Branches only reuse the line's existing TLS connection (`set_forward_no_connect`); a branch
   that cannot be sent ends as 480, and when no branch at all can be sent the edge answers 480 itself
-  (`t_set_disable_internal_reply`, so `tm` does not send its own 477).
+  (`t_set_disable_internal_reply`, so `tm` does not send its own 477). A call has at most 31 branches
+  (`max_branches` 31, the highest value Kamailio accepts): one per line of the account and one more for every
+  further contact of a registered line. When the lines do not fit, or the lines and contacts fill all 31, the
+  edge logs a warning with the account id and goes on with the branches it has (see "Known limits").
 - `OPTIONS` gets 200, other methods 405.
 
 Dialogs. Every call the edge relays, in either direction, is tracked by the `dialog` module (in memory only, 6
@@ -361,8 +406,11 @@ hours at most). The edge keeps both hops of the call in the dialog and takes nei
   PBX). It moves to the connection of every later in-dialog request and 2xx the line sends, so a phone that
   reconnects during a call keeps it.
 
-An in-dialog request (it has a To tag) must follow the edge's Record-Route and belong to one of these dialogs
-(Call-ID and both tags), otherwise it gets 481 and is not relayed. One from the PBX goes to the line hop over
+An in-dialog request (it has a To tag) must carry a `Route` header and belong to one of these dialogs (Call-ID
+and both tags). Without a `Route` header that `loose_route` can use it gets 404 Not Here; with one, but outside
+every dialog of the edge, it gets 481. Neither is relayed. An `ACK` gets no answer in either case: without a
+`Route` it is relayed only when it matches a transaction of the edge, outside every dialog it is dropped. The `Route` need not name the edge:
+the dialog decides, and the next hop is always the one the dialog stores. One from the PBX goes to the line hop over
 the existing connection, whatever its request URI says (an `alias` parameter in it means nothing to the edge);
 before the line hop exists it gets 403. One from a device must come over TLS and be `ACK`, `BYE`, `INFO`,
 `UPDATE`, `PRACK`, `REFER`, `NOTIFY` or a re-`INVITE` (anything else, `MESSAGE` included, gets 403); it always
@@ -398,22 +446,47 @@ In the interop lab: `scripts/edge-tests.sh` (see `interop/README.md`, "Edge lab"
 On a host (Podman Quadlet, rootless, host network, the address the PBX registers and sends to must be
 the host's own public address with no NAT in front):
 
-1. Run the server migrations, then create the role (above) and a `pgpass` line for it.
-2. Create the secrets: `podman secret create hail-sip-edge-pgpass <file>`, `hail-sip-edge-db-ca` (CA of the
-   Postgres server certificate), `hail-sip-edge-tls-cert`, `hail-sip-edge-tls-key`,
-   `hail-sip-edge-upstream-ca` (the CA list for upstream TLS, unused while the upstream is UDP only but
-   loaded at start, at least one certificate) and
-   `hail-sip-edge-rpc-token` (the RPC token; the Hail server gets the same value).
+1. Run the server migrations, then create the role and give the database the access of "Reaching the
+   database" (both above).
+2. Create the secrets from standard input (`podman secret create <name> -`), so that no copy stays in a file,
+   in the shell history or in a process list. `\password hail_edge` asked for the database password; type it
+   again at `read -rs` (a `:` or `\` in it is written `\:` or `\\` in the `pgpass` line, with the host, port
+   and database of `HAIL_EDGE_DB_URL`). The RPC token never leaves Podman; the Hail server gets the same
+   secret. The private key file is overwritten and removed once Podman holds it; the certificates and CA lists
+   are public and may stay.
+
+   ```
+   read -rs HAIL_EDGE_DB_PASSWORD
+   printf 'db.example.com:5432:hail:hail_edge:%s\n' "$HAIL_EDGE_DB_PASSWORD" | podman secret create hail-sip-edge-pgpass -
+   unset HAIL_EDGE_DB_PASSWORD
+   openssl rand -hex 32 | podman secret create hail-sip-edge-rpc-token -
+   podman secret create hail-sip-edge-tls-key - < edge-key.pem && shred --remove edge-key.pem
+   podman secret create hail-sip-edge-tls-cert - < edge-cert.pem
+   podman secret create hail-sip-edge-db-ca - < db-ca.pem
+   podman secret create hail-sip-edge-upstream-ca - < upstream-ca.pem
+   ```
+
+   `hail-sip-edge-db-ca` is the CA of the Postgres server certificate, `hail-sip-edge-upstream-ca` the CA
+   list for upstream TLS (unused while the upstream is UDP only, but loaded at start: at least one
+   certificate). `printf` is a shell builtin, so the password is in no process's arguments. `shred` cannot
+   promise to overwrite a file on a copy-on-write, journaling or flash file system; write the key to a tmpfs
+   such as `$XDG_RUNTIME_DIR` in the first place so that it never reaches a disk. Podman's default `file`
+   secret driver keeps the values unencrypted in the user's container storage, readable by that user only:
+   that is the one copy left.
 3. Copy `deploy/quadlet/sip-edge/sip-edge.env.example` to `~/.config/hail/sip-edge.env` and fill it in;
-   the database host must match the Postgres certificate, because the unit uses `PGSSLMODE=verify-full`.
+   the database host must match the Postgres certificate, because the unit uses `PGSSLMODE=verify-full`. The
+   file holds no secret, and `scripts/check-deploy.py` refuses a key that looks like one in the example and a
+   password in the database URL.
 4. Copy `deploy/quadlet/sip-edge/hail-sip-edge.container` to `~/.config/containers/systemd/`, set the image,
    then `systemctl --user daemon-reload` and `systemctl --user start hail-sip-edge`. The unit's `[Install]`
    section starts it at boot from then on.
 5. Firewall: 5060 (UDP and TCP) open to the PBX addresses only, 5061 (TCP) open to everyone with a limit of
-   new connections per source, the RPC port to the Hail server only.
+   new connections per source, the RPC port to the Hail server only, and the Postgres port open to the edge
+   host only.
 
 Health: the unit's health command (`python3 -I /usr/local/lib/hail-edge/healthcheck.py`, also used by the lab)
-opens a TLS connection to port 5061 on `HAIL_EDGE_LISTEN_IP` (the loopback address when that is `0.0.0.0`),
+opens a TLS connection to port 5061 on `HAIL_EDGE_LISTEN_IP` (brackets around an IPv6 address removed, and
+the loopback address of the same family when that is `0.0.0.0` or `[::]`),
 sends `OPTIONS` to `HAIL_EDGE_DOMAIN` and counts only a `200` as healthy, so SIP workers that hang show as
 unhealthy, not only a closed port. Podman reports the state (`podman healthcheck run hail-sip-edge`,
 `podman ps`); the unit has no `HealthOnFailure`, so nothing restarts the edge because of it.
@@ -474,6 +547,24 @@ into the container when it starts, and the server needs the new value at the sam
 - Revoking a device, disabling its user or removing the assignment stops new registrations and calls at
   once, but the contacts the line already holds stay until they expire (at most 600 s, or until the TLS
   connection closes) and its calls go on; the server slice that removes them through the RPC is not built.
+- A line stays valid after the app signs out, after the server detects the reuse of a refresh token and
+  after a password change or reset: these end the device's sessions, but its `device` row stays `active`,
+  and the views look only at the device, its user, the assignment and the account. Revoking the device (in
+  the console, or by signing the user out everywhere, which revokes every device of the user) is the way to
+  cut a line off. The server slice SRV-E3 will tie line credentials to the device lifecycle.
+- A call from the PBX has at most 31 branches (`max_branches` 31, the highest value Kamailio accepts, against
+  its default of 12): one per line of the account, registered or not, plus one for every further contact of
+  a registered line. So 31 lines with one contact each fit, but only 15 lines that hold two contacts each.
+  Lines past the 31st in `line_user` order are not called at all, even when earlier lines are not
+  registered, and contacts past the limit are not added; the edge logs a warning with the account id when it
+  leaves lines out or fills every branch, but cannot tell whether a contact was actually left out in the
+  second case. A shared extension assigned to a group with more devices than that loses calls on the extra
+  ones. Every `tm` transaction reserves room for all 31 branches in shared memory.
+- A phone that declines an incoming call with 603 Decline, or any other 6xx, ends it for every line of the
+  account, not only for itself: RFC 3261 section 16.7 makes a forking proxy cancel its other branches on a
+  6xx and pass the 6xx on, and Kamailio's `tm` does. A phone that should only stop its own ringing answers 486
+  Busy Here or 480; the PBX then gets the best final answer once every branch has ended, or the 200 of a
+  line that answers.
 - In-dialog requests from a phone are bound to their dialog by Call-ID and both tags only, not to the line
   or its connection. A line that was a party to a call keeps control of it after it is revoked or deleted,
   until the call or the dialog (6 hours) ends, and any TLS client that learned the three values could end or
@@ -500,7 +591,17 @@ into the container when it starts, and the server needs the new value at the sam
 - Media is not anchored: RTP flows between the phone and the PBX directly, the SDP passes the edge
   unchanged, so the PBX must reach the phone's media addresses (or the phone use TURN) as without the edge.
 - The container runs as root inside its user namespace (rootless Podman, all capabilities dropped,
-  read-only root file system); the image's `kamailio` user is not used.
+  read-only root file system, `no-new-privileges`): `Containerfile` sets no `USER`, and the image's `kamailio`
+  user is not used. It stays root for now because the interop lab mounts the edge's secrets as files only the
+  container's root can read, and the unit's Podman secrets carry no `uid`, so they belong to root as well. A
+  fixed non-root user needs `USER` in `Containerfile`, `uid=` and `gid=` on every `Secret=` of the unit and
+  the lab's mounts, changed together. `scripts/check-deploy.py` lists the unit as an exception to its non-root
+  rule with this reason, and fails once the exception is no longer needed.
+- The upstream image declares `VOLUME /etc/kamailio`, which `ReadOnly=true` alone would leave writable, as
+  an anonymous volume. The unit mounts an empty read-only tmpfs there (`Tmpfs=/etc/kamailio:ro`, checked by
+  `scripts/check-deploy.py`); `/etc/hail-edge` is part of the read-only image. The writable places left are
+  the tmpfs mounts Podman adds to a read-only container (`/dev`, `/dev/shm`, `/run`, `/tmp`, where `run_dir`
+  points, and `/var/tmp`). The lab's compose service has no such tmpfs.
 - After a call is answered, the edge relays the answering phone's 200 retransmissions for 32 seconds (the
   `tm` wait timer, `wt_timer`); a PBX whose ACK is lost for longer than that never sees another 200, and the
   phone ends the call. Every finished transaction stays in memory for the same 32 seconds.
@@ -513,4 +614,4 @@ into the container when it starts, and the server needs the new value at the sam
   minute after a restart; the upstream registrations are sent again within 10 seconds of the start.
 - `hail_edge` keeps the `TEMPORARY` privilege every role gets from `PUBLIC` on the database.
 - The upstream Contact uses `HAIL_EDGE_PUBLIC_ADDR:5060` (UDP) unless the row sets `contact_addr`; the
-  database accepts only `;transport=udp` or no transport there.
+  database accepts only a host with an optional port and `;transport=udp` or no transport there.

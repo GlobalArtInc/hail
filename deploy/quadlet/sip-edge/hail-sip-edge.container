@@ -9,6 +9,7 @@ ContainerName=hail-sip-edge
 Image=docker.io/globalartltd/hail-edge:CHANGE_ME_TO_A_RELEASE_TAG_OR_DIGEST
 Network=host
 ReadOnly=true
+Tmpfs=/etc/kamailio:ro
 NoNewPrivileges=true
 DropCapability=ALL
 EnvironmentFile=%h/.config/hail/sip-edge.env

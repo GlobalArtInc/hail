@@ -37,6 +37,21 @@ QUADLET_NETWORKS = {
     "hail-server.container": {"hail-backend.network", "hail-edge.network"},
     "hail-sip-edge.container": {"host"},
 }
+QUADLET_READ_ONLY_TMPFS = {
+    "hail-sip-edge.container": {"/etc/kamailio"},
+}
+QUADLET_IMAGE_FILES = {
+    "hail-server.container": ROOT / "deploy" / "Containerfile.server",
+    "hail-sip-edge.container": ROOT / "edge" / "Containerfile",
+}
+QUADLET_ROOT_EXCEPTIONS = {
+    "hail-postgres.container": "the upstream PostgreSQL image starts as root to prepare its data directory and then drops to postgres",
+    "hail-sip-edge.container": "edge/Containerfile sets no USER: the interop lab mounts the edge secrets as files only the container root can read and the unit's Podman secrets carry no uid; see edge/README.md, Known limits",
+}
+ROOT_USERS = ("0", "root")
+SECRETLESS_ENV_EXAMPLES = {"sip-edge.env.example"}
+SECRET_LOOKING_KEY = re.compile(r"(TOKEN|PASSWORD|SECRET|KEY|KEK|HA1|DATABASE_URL)", re.IGNORECASE)
+CREDENTIALS_IN_URL = re.compile(r"://[^/@\s]*:[^/@\s]*@")
 GUIDE_PHRASES = {
     "2. Requirements": ["only with rootless Podman", "use Quadlet"],
     "4. Install with compose": ["not as root", "keep-id", "podman-restart.service"],
@@ -193,6 +208,23 @@ def parse_unit(path):
     return entries
 
 
+def image_user(path):
+    user = "root"
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("FROM "):
+            user = "root"
+        elif stripped.startswith("USER "):
+            user = stripped.split(None, 1)[1]
+    return user
+
+
+def runs_as_root(name, users):
+    if not users:
+        users = [image_user(QUADLET_IMAGE_FILES[name])] if name in QUADLET_IMAGE_FILES else ["root"]
+    return any(user.split(":")[0] in ROOT_USERS for user in users)
+
+
 def check_container_unit(path):
     name = path.name
     problems = []
@@ -205,8 +237,15 @@ def check_container_unit(path):
     container = lambda key: values.get(("Container", key), [])
     if set(container("AddCapability")) - (POSTGRES_CAPS if "postgres" in name else set()):
         problems.append(f"{name}: AddCapability {container('AddCapability')} is not allowed")
-    if any(user.split(":")[0] in ("0", "root") for user in container("User")):
+    as_root = runs_as_root(name, container("User"))
+    if as_root and name not in QUADLET_ROOT_EXCEPTIONS:
         problems.append(f"{name}: must not run as root")
+    if not as_root and name in QUADLET_ROOT_EXCEPTIONS:
+        problems.append(f"{name}: does not run as root; remove it from QUADLET_ROOT_EXCEPTIONS")
+    tmpfs = set(container("Tmpfs"))
+    for target in sorted(QUADLET_READ_ONLY_TMPFS.get(name, set())):
+        if f"{target}:ro" not in tmpfs:
+            problems.append(f"{name}: Tmpfs={target}:ro is required; the image declares a volume there that ReadOnly=true leaves writable")
     if container("PodmanArgs"):
         problems.append(f"{name}: PodmanArgs can undo the hardening and is not allowed")
     for volume in container("Volume"):
@@ -269,6 +308,10 @@ def check_env_example(path):
             problems.append(f"{path.name}: comments are not allowed (line {number})")
         if key.endswith("TRUSTED_PROXIES") and value.strip():
             problems.append(f"{path.name}: {key} must be empty in the example")
+        if path.name in SECRETLESS_ENV_EXAMPLES and SECRET_LOOKING_KEY.search(key):
+            problems.append(f"{path.name}: {key} looks like a secret; the edge reads every secret from a file in /run/secrets")
+        if path.name in SECRETLESS_ENV_EXAMPLES and CREDENTIALS_IN_URL.search(value):
+            problems.append(f"{path.name}: {key} carries credentials in a URL; the password belongs in the pgpass secret")
     return problems
 
 
@@ -357,6 +400,8 @@ def main():
         print(problem, file=sys.stderr)
     if problems:
         sys.exit(1)
+    for name, reason in sorted(QUADLET_ROOT_EXCEPTIONS.items()):
+        print(f"{name} runs as root by exception: {reason}")
     print("deploy files satisfy the hardening rules")
 
 

@@ -113,8 +113,8 @@ redistributed: Cisco's OpenH264 binary (downloaded by the user's machine from Ci
 licence). PostgreSQL and coturn are referenced as upstream images.
 
 **Kamailio (GPL-2.0-or-later) in the edge.** It runs as a separate process in its own container and is
-never linked with Hail code; Hail talks to it over SIP, HTTP and its database tables. Hail's config
-templates and control code stay MIT. Because the `hail-edge` image redistributes Kamailio binaries, the
+never linked with Hail code; Hail talks to it over SIP, HTTP and the database views it reads. Hail's fixed
+configuration and control code stay MIT. Because the `hail-edge` image redistributes Kamailio binaries, the
 project meets GPL §3 for that image: the Containerfile copies Hail's configuration onto the unmodified
 upstream Kamailio image pinned by digest, the image carries `org.opencontainers.image.licenses` and
 source-URL labels, and the deployment guide's "third-party components" page names Kamailio, its licence,
