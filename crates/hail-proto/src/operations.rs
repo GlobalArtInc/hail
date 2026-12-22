@@ -263,11 +263,11 @@ pub fn directory() {}
     ),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "A 256 x 256 JPEG of an active user of the organisation",
+        (status = 200, description = "A 256 x 256 JPEG of an active user of the organisation: the picture uploaded in the console, or, when the server has Gravatar on and the user has no uploaded picture, the user's Gravatar picture as stored by the server",
             content(("image/jpeg")),
             headers(
-                ("ETag" = String, description = "The avatar token in quotes"),
-                ("Cache-Control" = String, description = "private, max-age=31536000, immutable when v is the current token, otherwise private, max-age=86400"),
+                ("ETag" = String, description = "In quotes: the avatar token for an uploaded picture; for a Gravatar picture the token, a dot and a digest of the stored bytes, so it changes when the picture does while the token stays"),
+                ("Cache-Control" = String, description = "private, max-age=31536000, immutable when v is the current token of an uploaded picture, otherwise private, max-age=86400, which includes every Gravatar picture"),
                 ("X-Content-Type-Options" = String, description = "nosniff"),
                 ("Content-Security-Policy" = String, description = "default-src 'none'")
             )),

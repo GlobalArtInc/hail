@@ -14,8 +14,9 @@ use hail_proto::directory::{DirectoryEntry, DirectoryPage};
 use uuid::Uuid;
 
 use crate::auth::{self, AuthContext, problem};
+use crate::store::StoreError;
+use crate::store::avatars::{self, Sources};
 use crate::store::directory::{self, Page};
-use crate::store::{StoreError, avatars};
 use crate::tokens::TokenService;
 pub(crate) use limiter::{Admission, Limiter};
 
@@ -27,6 +28,7 @@ pub struct DirectorySettings {
     pub per_user_per_minute: u32,
     pub tracked_users: usize,
     pub store_timeout: Duration,
+    pub sources: Sources,
 }
 
 impl Default for DirectorySettings {
@@ -35,6 +37,7 @@ impl Default for DirectorySettings {
             per_user_per_minute: 120,
             tracked_users: 10_000,
             store_timeout: Duration::from_secs(5),
+            sources: Sources::Uploads,
         }
     }
 }
@@ -43,6 +46,7 @@ impl Default for DirectorySettings {
 pub struct DirectoryApi {
     limiter: Arc<Limiter>,
     store_timeout: Duration,
+    sources: Sources,
 }
 
 impl DirectoryApi {
@@ -53,6 +57,7 @@ impl DirectoryApi {
                 settings.tracked_users,
             )),
             store_timeout: settings.store_timeout,
+            sources: settings.sources,
         }
     }
 }
@@ -122,7 +127,7 @@ async fn search(
         let pool = state.tokens.pool();
         let page = directory::search(pool, context.scope(), &search).await?;
         let ids: Vec<Uuid> = page.entries.iter().map(|entry| entry.id).collect();
-        let avatars = avatars::tokens(pool, context.scope(), &ids).await?;
+        let avatars = avatars::tokens(pool, context.scope(), &ids, state.api.sources).await?;
         Ok::<_, StoreError>((page, avatars))
     };
     let (page, avatars) = match tokio::time::timeout(state.api.store_timeout, lookup).await {

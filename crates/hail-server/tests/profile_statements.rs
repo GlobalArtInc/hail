@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hail_server::config::DiscoveryConfig;
 use hail_server::profile::{self, ProfileSettings};
+use hail_server::store::avatars::Sources;
 use hail_server::store::policies::PolicyScope;
 use profile_support::*;
 use serde_json::json;
@@ -33,7 +34,7 @@ async fn statements_for_profile(h: &Harness, user: Uuid) -> usize {
     let count = Arc::new(AtomicUsize::new(0));
     let subscriber = tracing_subscriber::registry().with(Statements(count.clone()));
     let _guard = tracing::subscriber::set_default(subscriber);
-    let inputs = profile::load(&h.pool, &h.scope, user)
+    let inputs = profile::load(&h.pool, &h.scope, user, Sources::Uploads)
         .await
         .unwrap()
         .unwrap();

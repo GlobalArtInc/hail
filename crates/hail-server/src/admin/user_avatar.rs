@@ -16,7 +16,7 @@ use super::problem::{Problem, RequestId};
 use super::request::{self, Rejection, reject};
 use super::users::detail;
 use crate::api::Admission;
-use crate::avatar::{self, AvatarError, AvatarFormat, response};
+use crate::avatar::{self, AvatarError, response};
 use crate::http::BODY_TIMEOUT;
 use crate::store::admin_users::LockedUser;
 use crate::store::avatars::{self, NewUpload};
@@ -59,17 +59,17 @@ async fn show_avatar(
     let failed = |error: StoreError| store_failed(&error, request_id);
     let missing = || reject(Problem::avatar_not_found(), request_id);
     if headers.contains_key(header::IF_NONE_MATCH) {
-        let found = avatars::version_for_user(pool, &context.scope, id)
+        let found = avatars::upload_tag_for_user(pool, &context.scope, id)
             .await
             .map_err(failed)?;
-        let Some(version) = found else {
+        let Some(tag) = found else {
             return Err(missing());
         };
-        if let Some(unchanged) = response::unchanged(&version, query, headers) {
+        if let Some(unchanged) = response::unchanged(&tag, query, headers) {
             return Ok(unchanged);
         }
     }
-    let found = avatars::for_user(pool, &context.scope, id)
+    let found = avatars::upload_for_user(pool, &context.scope, id)
         .await
         .map_err(failed)?;
     let Some(stored) = found else {
@@ -79,15 +79,6 @@ async fn show_avatar(
         tracing::error!(%request_id, "a stored avatar version cannot be sent as an ETag");
         reject(Problem::internal(), request_id)
     })
-}
-
-fn declared(headers: &HeaderMap) -> Option<AvatarFormat> {
-    let mut values = headers.get_all(header::CONTENT_TYPE).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    AvatarFormat::from_content_type(value.to_str().ok()?).ok()
 }
 
 fn refused(error: AvatarError, request_id: RequestId) -> Rejection {
@@ -170,7 +161,7 @@ async fn set_avatar(
     request: Request,
 ) -> Result<Response, Rejection> {
     let id = request::parse_id(id, request_id)?;
-    let Some(format) = declared(request.headers()) else {
+    let Some(format) = avatar::declared(request.headers()) else {
         return Err(reject(Problem::avatar_unsupported_format(), request_id));
     };
     if let Admission::Limit { retry_after_secs } =

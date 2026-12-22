@@ -68,7 +68,7 @@ pub fn revoke_admin_role() {}
         (status = 304, description = "If-None-Match names the current picture",
             headers(("ETag" = String), ("Cache-Control" = String))),
         (status = 404, body = Problem, content_type = "application/problem+json",
-            description = "not_found for a malformed id; avatar_not_found when the user has no picture")
+            description = "not_found for a malformed id; avatar_not_found when the user has no uploaded picture; Gravatar pictures are never served here")
     )
 )]
 pub fn get_avatar() {}

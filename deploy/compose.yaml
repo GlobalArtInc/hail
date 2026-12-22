@@ -51,6 +51,7 @@ services:
     environment:
       HAIL_SERVER_PUBLIC_URL: ${HAIL_PUBLIC_URL:?set HAIL_PUBLIC_URL to the public https URL of the server}
       HAIL_SERVER_TRUSTED_PROXIES: ${HAIL_TRUSTED_PROXIES:-}
+      HAIL_AVATARS_GRAVATAR: ${HAIL_GRAVATAR:-false}
       HAIL_DATABASE_URL_FILE: /run/secrets/database_url
       HAIL_SECRETS_KEK_FILE: /run/secrets/kek
       HAIL_LOG_FORMAT: json

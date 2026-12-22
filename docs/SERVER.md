@@ -279,7 +279,9 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   row (key share, through the policy row's foreign key) before the `policy` row; changing or
   reordering sign-in methods locks every `auth_method` row of the organisation in ID order. No sign-in path locks either table.
   Setting or clearing a picture locks the target `app_user` row `for no key update` first and only
-  then writes its `user_avatar` row.
+  then writes its `user_avatar` row. The Gravatar task stores an answer the same way, then writes
+  `profile_changed`; its claim before the fetch writes only the `user_avatar` row, an insert taking
+  the key-share lock of its foreign key on `app_user`.
 - **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
   row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
@@ -873,12 +875,14 @@ publisher's servers. Direct mode is no longer only "for forks".
   user change what the directory shows but write no such event (disabling writes only
   `session_revoked`); the admin API (S11b) is to write it.
 - **Pictures.** An entry carries `avatar`, an opaque token, when an administrator has set a picture
-  for the user; the profile's `user` carries the user's `id` and `avatar` the same way.
+  for the user, or, with Gravatar on (below), when the server holds the user's Gravatar picture; the
+  profile's `user` carries the user's `id` and `avatar` the same way. An uploaded picture always wins.
   `GET /api/v1/users/{id}/avatar?v={token}`, behind the same bearer token and `Hail-Client` checks,
   answers the 256 x 256 JPEG of an active user of the organisation with `ETag`,
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`.
-  `Cache-Control` is `private, max-age=31536000, immutable` when `v` is the current token and
-  `private, max-age=86400` otherwise; a matching `If-None-Match` gets 304. No picture, a disabled
+  `Cache-Control` is `private, max-age=31536000, immutable` when `v` is the current token of an
+  uploaded picture and `private, max-age=86400` otherwise, which includes every Gravatar picture; a
+  matching `If-None-Match` gets 304. No picture, a disabled
   user, a user of another organisation and a malformed id all get the same 404 `avatar_not_found`
   with the same headers: `Cache-Control: private, max-age=86400` when the URL has no `v` parameter and
   `private, max-age=60` when it has one. The route has its own limiter counter, apart from searches:
@@ -890,6 +894,58 @@ publisher's servers. Direct mode is no longer only "for forks".
   spends one, including those that end in 404, 413 or 422. A `PUT` is checked for its content type
   (415), then the limit (429), then the user (404), before its body is read. The 404 of all three
   routes is `no-store` like every other admin answer.
+- **Gravatar.** `[avatars] gravatar` (default false, `HAIL_AVATARS_GRAVATAR`, `true` or `false`, also
+  `1` or `0`) shows the Gravatar picture of users who have no uploaded picture. The server fetches it
+  and serves it through the route above; the apps never contact gravatar.com and do not read the
+  switch. Privacy, stated plainly: Gravatar (Automattic) then sees the server's IP address, the
+  `User-Agent` `hail-server/<version>` and the SHA-256 of each active user's trimmed, lower-cased
+  e-mail address: once a day per user while Gravatar answers, every 10 minutes while the fetches for
+  that user fail, and again after the user's address changes. Hashes of corporate addresses can be
+  reversed by guessing. Turning it on is the operator's data-sharing decision for the whole
+  installation, and the operator owns the egress: the server needs outbound HTTPS to `gravatar.com`,
+  and it honours `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` from its environment. Only `http://` and
+  `https://` proxy URLs work (no SOCKS). The certificate is checked against the system roots, which
+  `SSL_CERT_FILE` or `SSL_CERT_DIR` replace, so a proxy that inspects TLS needs its CA given there;
+  when no root certificate can be loaded, `serve` stops at startup with `cannot set up Gravatar`. Off
+  means no `g` tokens and no request to Gravatar.
+  - Request. `https://gravatar.com/avatar/{sha256}?s=256&d=404&r=g`; the host is fixed in the code and
+    no setting, request or answer can change it. Redirects are not followed, the request times out
+    after 3 s, at most 1 MiB is read, and the answer must carry a single `Content-Type` of
+    `image/png`, `image/jpeg` or `image/webp`. The bytes then go through the same pipeline as an
+    upload (sniffed against that type, decoded under the same limits, re-encoded as a 256 x 256 JPEG)
+    and are stored as the user's `gravatar` row with its token `g` + 16 hex of the e-mail hash. Only
+    ASCII letters are lower-cased; stored addresses are already lower case.
+  - Schedule. Every replica runs a background task, started with the server and stopped at shutdown,
+    that every 10 seconds takes up to 20 active users without an upload whose row is missing, was
+    checked more than 24 hours ago, failed more than 10 minutes ago, or belongs to an earlier e-mail
+    address; users without a row come first, then user id order, so failing users do not hold back
+    the ones never tried. At most 4 fetches run at once and at most 120 start per minute per
+    replica; a 429 pauses every fetch of the replica for its `Retry-After` in seconds (1 minute when it
+    is absent or not a number of seconds, at most 1 hour). Before each fetch the task claims the row
+    in the database, so no two replicas or passes fetch the same user together; a fetch cut short by a
+    restart counts as failed. The first pass after the switch is turned on works through the users in
+    the same order within these budgets, and a restart resumes from the table.
+  - Answers. Only a 404 says that the user has no picture: it removes a stored one and is remembered
+    for 24 hours. An answer that is not a usable picture (a 3xx, another 4xx, another type, too large,
+    refused by the pipeline) keeps a picture already stored for the same address, and its token, and
+    is checked again in 24 hours; a user with no such picture is remembered as "no picture" for 24
+    hours. Both are logged by user id and a fixed reason only. A timeout, a connection error, a 5xx
+    or a busy pipeline is retried after 10 minutes and also keeps a stored picture. A pass with
+    failures logs one warning with the counts and the kind of the first failure (`timed out`,
+    `connection failed` or `request failed` with the error chain, the status, or the pipeline error),
+    never the address, the URL or a hash. A picture older than 24 hours is still served until a fetch
+    replaces it.
+  - Tokens. Tokens, profiles and the picture route read only the database and never wait for
+    Gravatar. A user without a row has no token until the first fetch. A stored picture yields a token
+    only while it belongs to the current e-mail address, so an address change hides it at once and the
+    picture of the new address appears after its fetch. Each change the task makes to what a user's
+    token serves, a new or removed token or new bytes under the same token, writes `profile_changed`
+    in the same transaction as the row; new bytes keep the token and get a new `ETag`, and the same
+    bytes again write nothing. Turning the
+    switch off or on changes tokens without events; clients see it at their next profile revalidation.
+    Stored Gravatar rows stay in the table while the switch is off and are not served.
+  - Console. The admin user view and `GET /api/v1/admin/users/{id}/avatar` show uploaded pictures
+    only.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent
@@ -1038,6 +1094,11 @@ up in the embedded bundle only; `%`, `\`, empty and dot segments answer 404. Con
   at start while it is set. `serve` and `push test` refuse to start when the key file is missing or is
   not a PKCS#8 P-256 key; the error names the file, never its content. The server needs outbound HTTPS
   (HTTP/2) to `api.push.apple.com` and `api.sandbox.push.apple.com` on port 443.
+- **Gravatar.** `[avatars] gravatar` (default false, `HAIL_AVATARS_GRAVATAR`, `true` or `false`, also
+  `1` or `0`). On, the server fetches Gravatar pictures for users without an uploaded picture and
+  shares their e-mail hashes and its own IP address with Gravatar (§7, Pictures); it then needs
+  outbound HTTPS to `gravatar.com`, through the `http` or `https` proxy in `HTTPS_PROXY` when one is
+  set, and a CA bundle, or `serve` stops at startup.
 - **Audit retention.** `[audit] retention_days` (default 365, 30 to 3650, `HAIL_AUDIT_RETENTION_DAYS`).
   Every replica deletes older audit events once an hour. Stored idempotent admin responses live for
   24 hours; each idempotent creation deletes up to 100 expired ones before it stores its own. The

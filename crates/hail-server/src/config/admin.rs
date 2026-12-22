@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use serde::Deserialize;
 
-use super::{ConfigError, env_number, within};
+use super::{ConfigError, env_flag, env_number, within};
 
 const DEFAULT_SIP_CHECK_PER_MINUTE: u32 = 6;
 const SIP_CHECK_PER_MINUTE: RangeInclusive<u32> = 1..=60;
@@ -39,18 +39,6 @@ impl RawAdmin {
             sip_check_per_minute: top.sip_check_per_minute.or(self.sip_check_per_minute),
         }
     }
-}
-
-fn env_flag(env: &BTreeMap<String, String>, name: &str) -> Result<Option<bool>, ConfigError> {
-    env.get(name)
-        .map(|value| match value.trim() {
-            "true" | "1" => Ok(true),
-            "false" | "0" => Ok(false),
-            _ => Err(ConfigError::Invalid(format!(
-                "{name} must be true or false"
-            ))),
-        })
-        .transpose()
 }
 
 pub(super) fn from_env(env: &BTreeMap<String, String>) -> Result<RawAdmin, ConfigError> {
