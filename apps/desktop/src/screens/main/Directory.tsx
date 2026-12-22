@@ -2,19 +2,12 @@ import { useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useBackend, useSnapshot } from '../../backend/react';
 import type { DirectoryEntry, Party } from '../../backend/types';
-import {
-  Button,
-  EmptyState,
-  Highlight,
-  IconButton,
-  ListRow,
-  SearchField,
-  SkeletonList,
-} from '../../design';
+import { Button, EmptyState, SearchField, SkeletonList } from '../../design';
 import { useT } from '../../i18n/react';
 import { MainFrame } from '../../shell/MainFrame';
 import { DirectoryDetail } from '../lookup/DirectoryDetail';
 import { DirectoryProblemView } from '../lookup/DirectoryProblemView';
+import { DirectoryRow } from '../lookup/DirectoryRow';
 import {
   MAX_QUERY_CHARS,
   MIN_DIRECTORY_QUERY_CHARS,
@@ -29,14 +22,6 @@ import { useCallTarget } from './useCallTarget';
 function partyOf(entry: DirectoryEntry): Party | null {
   const extension = entry.extensions[0];
   return extension === undefined ? null : { name: entry.name, number: extension, extension };
-}
-
-function subtitleOf(entry: DirectoryEntry, ext: (value: string) => string): string {
-  const parts = [
-    entry.department,
-    entry.extensions[0] === undefined ? null : ext(entry.extensions[0]),
-  ];
-  return parts.filter((part): part is string => part !== null).join(' · ');
 }
 
 export function Directory() {
@@ -145,30 +130,19 @@ export function Directory() {
             {entries.map((entry) => {
               const party = partyOf(entry);
               return (
-                <ListRow
+                <DirectoryRow
                   key={entry.id}
-                  id={`dir-${entry.id}`}
+                  entry={entry}
+                  query={query}
                   selected={entry.id === selected?.id}
-                  avatar={entry.name}
-                  title={<Highlight text={entry.name} query={query} />}
-                  subtitle={subtitleOf(entry, (ext) => t('app.directory.ext', { ext }))}
+                  party={party}
+                  callable={target.callable()}
                   onSelect={() => {
                     setSelectedId(entry.id);
                   }}
-                  action={
-                    party === null ? undefined : (
-                      <IconButton
-                        icon="phone"
-                        size="sm"
-                        variant="success"
-                        disabled={!target.callable()}
-                        label={t('app.call_person', { name: entry.name })}
-                        onClick={() => {
-                          target.call(party);
-                        }}
-                      />
-                    )
-                  }
+                  onCall={(called) => {
+                    target.call(called);
+                  }}
                 />
               );
             })}
