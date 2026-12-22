@@ -388,7 +388,9 @@ Python probe that runs in the edge image (the port listener, the TCP `OPTIONS` o
 check from the PBX address run it in the network namespace of `edge-pbx`, the first PBX source block check in that of
 `edge-db`); it reads the line passwords from the same mounted CSV directory as SIPp. Each check prints `PASS` or
 `FAIL`; the first failure stops the run, prints the tail of the SIPp log and saves the container logs, with container
-timestamps, to `interop/.generated/edge-report` (`EDGE_REPORT_DIR`). `EDGE_WAIT_SECONDS` (default 420) is the start-up
+timestamps, to `interop/.generated/edge-report` (`EDGE_REPORT_DIR`). With `EDGE_KEEP_GOING=1` (set in CI) a failed check
+is printed and the run goes on, lists the failed checks at the end and exits 1; checks that rely on the state of an
+earlier one can fail with it. `EDGE_WAIT_SECONDS` (default 420) is the start-up
 wait and `EDGE_STEP_SECONDS` (default 30) the limit of one step. The run removes its containers together with their
 anonymous volumes.
 
@@ -483,4 +485,7 @@ not shipped (several are GPL).
   not measured natively.
 - Compose provider in CI: `podman compose` needs `docker-compose` or `podman-compose` installed. The
   interop workflow installs `podman-compose` 1.6.0 like the deploy smoke job; `run.sh up` has been run
-  with `docker-compose` v5 only. Published ports are bound to `127.0.0.1`.
+  with `docker-compose` v5 only. Published ports are bound to `127.0.0.1`. `compose.yaml` sets `x-podman: in_pod:
+  false`: `podman-compose` otherwise puts the services into one pod, and podman refuses a helper container started
+  with `--network container:<service container>` (the edge lab probes use it to send from the PBX address) when the
+  service container is in a pod and the helper is not. `docker-compose` ignores the key.

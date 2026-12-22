@@ -1,5 +1,8 @@
 name: hail-interop
 
+x-podman:
+  in_pod: false
+
 networks:
   lab:
     driver: bridge

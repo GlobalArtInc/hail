@@ -91,6 +91,8 @@ jobs:
             localhost/hail-edge:lab -c -f /etc/hail-edge/kamailio.cfg
       - name: Run the edge lab
         timeout-minutes: 45
+        env:
+          EDGE_KEEP_GOING: "1"
         run: scripts/edge-tests.sh
       - name: Upload the edge report
         if: always()

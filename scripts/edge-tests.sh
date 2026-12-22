@@ -49,6 +49,7 @@ db_ip=""
 edge_ip=""
 rpc_response=""
 logs_saved=0
+failed_steps=()
 
 read -r -d '' probe_py <<'PROBE' || true
 import datetime, hashlib, re, select, socket, ssl, sys, time, uuid
@@ -848,11 +849,12 @@ usage: edge-tests.sh [down]
 
   (none)  start Postgres, a PBX (Asterisk) and the edge in the interop lab, run the edge
           scenarios with SIPp and probes, print PASS or FAIL per check and remove everything
-          again; exits 1 at the first failure
+          again; exits 1 at the first failure, or after the last step with EDGE_KEEP_GOING=1
   down    remove what a run left behind
 
 EDGE_WAIT_SECONDS is the start-up wait (default 420), EDGE_STEP_SECONDS the wait of one
-step (default 30). Logs of a failed run go to interop/.generated/edge-report (EDGE_REPORT_DIR).
+step (default 30). EDGE_KEEP_GOING=1 runs every step and lists the failed ones at the end.
+Logs of a failed run go to interop/.generated/edge-report (EDGE_REPORT_DIR).
 USAGE
 }
 
@@ -1271,12 +1273,17 @@ print_reason() {
 step() {
     local title="$1" log="$2"
     shift 2
+    note "STEP $title"
     if "$@"; then
         printf 'PASS  %s\n' "$title"
         return 0
     fi
     printf 'FAIL  %s\n' "$title"
     print_reason "$report_dir/sipp/$log.log"
+    if [ "${EDGE_KEEP_GOING:-}" = 1 ]; then
+        failed_steps+=("$title")
+        return 0
+    fi
     exit 1
 }
 
@@ -2064,6 +2071,11 @@ cmd_run() {
     step "8 stop: uac.reg_refresh and uac.reg_unregister, the PBX drops the contact" none check_disable_upstream
     step "8 stop: uac.reg_remove, PBX INVITE gets 404 without a fork" removed-invite check_remove_upstream
     step "9 abuse: ${digest_attempts} REGISTERs each of a revoked and an unknown line do not block their source, ${digest_attempts} wrong passwords of a valid line do after ${digest_failures_block}, another source is answered" digest-block check_digest_block
+    if [ "${#failed_steps[@]}" -gt 0 ]; then
+        printf '\n%d step(s) failed:\n' "${#failed_steps[@]}"
+        printf 'FAILED  %s\n' "${failed_steps[@]}"
+        return 1
+    fi
 }
 
 save_logs() {
