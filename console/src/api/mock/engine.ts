@@ -231,7 +231,7 @@ export function activeDevices(data: MockData, userId: Id): number {
 }
 
 export function toUser(data: MockData, record: UserRecord): User {
-  return {
+  const user: User = {
     id: record.id,
     email: record.email,
     display_name: record.display_name,
@@ -249,6 +249,32 @@ export function toUser(data: MockData, record: UserRecord): User {
     password_changed_at: record.password_changed_at,
     failed_attempts: record.failed_attempts,
   };
+  if (record.avatar !== undefined) {
+    user.avatar = record.avatar;
+  }
+  return user;
+}
+
+export const AVATAR_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+
+export function avatarVersion(data: MockData): string {
+  data.counter += 1;
+  return `h${data.counter.toString(16).padStart(16, '0')}`;
+}
+
+const AVATAR_COLOURS: readonly string[] = [
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4sCgGAAREAd/BJ6ImAAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOIWdADAALkAYmyCUyGAAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPoqTgBAANgAc1Dt8GjAAAAAElFTkSuQmCC',
+];
+
+export function avatarImage(id: string, version: string): string {
+  let hash = 0;
+  for (const char of `${id}${version}`) {
+    hash = (hash * 31 + char.charCodeAt(0)) % AVATAR_COLOURS.length;
+  }
+  return `data:image/png;base64,${AVATAR_COLOURS[hash] ?? ''}`;
 }
 
 export function groupLines(data: MockData, group: GroupRecord): Group['lines'] {

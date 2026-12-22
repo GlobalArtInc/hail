@@ -54,6 +54,11 @@ describe('audit action labels', () => {
     expect(auditActionLabel(entry('password_reset'))).toBe('Reset password');
   });
 
+  it('show the picture actions the server audits', () => {
+    expect(auditActionLabel(entry('user.avatar_set'))).toBe('Set user picture');
+    expect(auditActionLabel(entry('user.avatar_cleared'))).toBe('Removed user picture');
+  });
+
   it('show an undocumented code as another event', () => {
     expect(auditActionLabel(entry('user.password_reset'))).toBe('Other event');
     expect(auditActionLabel(entry('toString'))).toBe('Other event');

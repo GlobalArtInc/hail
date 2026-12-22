@@ -21,6 +21,7 @@ import { messagesFor } from '../components/fieldErrors';
 import type { FieldMessages } from '../components/fieldErrors';
 import { Icon } from '../components/Icon';
 import { Breadcrumb, Card } from '../components/Panels';
+import { AvatarControl } from '../components/AvatarControl';
 import { Select } from '../components/Select';
 import { TextField } from '../components/TextField';
 import { useToast } from '../components/Toast';
@@ -35,6 +36,7 @@ import { platformLabel } from '../labels';
 import { UserStatusBadge } from '../components/UserStatusBadge';
 import { formatDateTime } from '../format';
 import { done, useAction } from '../hooks/useAction';
+import { useAvatarSrc } from '../hooks/useAvatarSrc';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useResource } from '../hooks/useResource';
 import { t } from '../i18n';
@@ -208,12 +210,20 @@ interface UserContentProps {
   reload: () => void;
 }
 
+interface PictureOverride {
+  base: string | undefined;
+  value: string | undefined;
+}
+
 function UserContent({ user, reload }: UserContentProps) {
   const api = useApi();
   const toast = useToast();
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [revoking, setRevoking] = useState<Device | null>(null);
   const [revealed, setRevealed] = useState<RevealedPassword | null>(null);
+  const [override, setOverride] = useState<PictureOverride | null>(null);
+  const picture = override !== null && override.base === user.avatar ? override.value : user.avatar;
+  const avatarSrc = useAvatarSrc();
   const groups = useResource('groups-all', () => api.listGroups({ limit: 100 }));
   const enable = useAction(api.enableUser.bind(api));
   const reorder = useAction(api.setUserAccountOrder.bind(api));
@@ -253,7 +263,7 @@ function UserContent({ user, reload }: UserContentProps) {
     <div className="stack">
       <div className="page-head">
         <div className="profile-head">
-          <Avatar name={user.display_name} size="lg" />
+          <Avatar name={user.display_name} size="lg" src={avatarSrc(user.id, picture)} />
           <div>
             <h1>{user.display_name}</h1>
             <div className="row row-wrap">
@@ -327,7 +337,15 @@ function UserContent({ user, reload }: UserContentProps) {
               </Button>
             }
           >
-            <div className="card-body">
+            <div className="card-body stack">
+              <AvatarControl
+                user={user}
+                picture={picture}
+                onChanged={(next) => {
+                  setOverride({ base: user.avatar, value: next });
+                  reload();
+                }}
+              />
               <dl className="dl">
                 <dt>{t('console.users.field.display_name')}</dt>
                 <dd>{user.display_name}</dd>
