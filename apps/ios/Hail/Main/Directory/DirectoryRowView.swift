@@ -14,7 +14,9 @@ struct DirectoryRowView: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 12) {
-                    PersonAvatar(name: entry.name, hasName: true, diameter: 40, fontSize: 15)
+                    PersonAvatar(
+                        name: entry.name, hasName: true, diameter: 40, fontSize: 15,
+                        userId: entry.id, token: entry.avatar)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(highlighted)
                             .hailFont(15)

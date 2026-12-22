@@ -21,6 +21,8 @@ struct ContactPerson: Equatable, Hashable {
     let email: String?
     let fromDirectory: Bool
     let preferredAccountId: String?
+    let userId: String?
+    let avatar: String?
 
     init(directory entry: WireDirectoryEntry) {
         name = entry.name
@@ -32,6 +34,8 @@ struct ContactPerson: Equatable, Hashable {
         email = Self.cleaned(entry.email)
         fromDirectory = true
         preferredAccountId = nil
+        userId = entry.id
+        avatar = entry.avatar
     }
 
     init(peer: PeerLabel, displayName: String?, accountId: String?) {
@@ -47,6 +51,8 @@ struct ContactPerson: Equatable, Hashable {
         email = nil
         fromDirectory = false
         preferredAccountId = accountId
+        userId = nil
+        avatar = nil
     }
 
     private static func cleaned(_ text: String?) -> String? {

@@ -437,6 +437,7 @@ struct ProfileAvatar: View {
         .foregroundStyle(Color(.accent))
         .frame(width: size, height: size)
         .background(Color(.accentSoft), in: Circle())
+        .avatarPicture(userId: user.id, token: user.avatar)
         .accessibilityHidden(true)
     }
 }

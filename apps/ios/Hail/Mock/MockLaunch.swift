@@ -34,7 +34,8 @@
                 backend: backend, coreLog: coreLog,
                 audioRoutes: CallMocks.routes(for: scenario) ?? MockAudioRoutes(),
                 diagnostics: MockDiagnostics(),
-                keyTones: { _ in SilentKeyTones() }
+                keyTones: { _ in SilentKeyTones() },
+                avatars: MockAvatars()
             ) { MockCallActions(store: $0) }
             if let name = MockArguments.value(of: tabFlag, in: arguments) {
                 if name == "settings" {

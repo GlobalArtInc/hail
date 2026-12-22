@@ -18,6 +18,7 @@
         case mainNoAccounts = "main-no-accounts"
         case mainNoName = "main-no-name"
         case mainNoIdentity = "main-no-identity"
+        case mainAvatars = "main-avatars"
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
         case mainConnecting = "main-connecting"
@@ -124,6 +125,9 @@
             case .mainNoIdentity:
                 state = MockState.signedIn(devMode: false)
                 state.user = WireUser(name: "", email: "")
+            case .mainAvatars:
+                state = MockState.signedIn(devMode: false)
+                state.user = MockState.avatarUser
             case .mainDev:
                 state = MockState.signedIn(devMode: true)
             case .mainEphemeral:
