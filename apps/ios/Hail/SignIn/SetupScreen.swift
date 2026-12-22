@@ -45,7 +45,8 @@ struct SetupScreen: View {
     }
 
     private var signedInText: String {
-        guard let name = state.user?.name, !name.isEmpty else {
+        let name = state.user.map(SettingsText.displayName(of:)) ?? ""
+        guard !name.isEmpty else {
             return L10n.string("ios.signin.setup.signed_in_anon")
         }
         return L10n.format("ios.signin.setup.signed_in", name)

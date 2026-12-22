@@ -16,6 +16,8 @@
         case setupLive = "setup-live"
         case main
         case mainNoAccounts = "main-no-accounts"
+        case mainNoName = "main-no-name"
+        case mainNoIdentity = "main-no-identity"
         case mainDev = "main-dev"
         case mainEphemeral = "main-ephemeral"
         case mainConnecting = "main-connecting"
@@ -116,6 +118,12 @@
                 state.signIn.address = "http://127.0.0.1:8080"
             case .main, .recents, .recentsPaged, .recentsEmpty, .directory:
                 state = MockState.signedIn(devMode: false)
+            case .mainNoName:
+                state = MockState.signedIn(devMode: false)
+                state.user = WireUser(name: "", email: MockState.user.email)
+            case .mainNoIdentity:
+                state = MockState.signedIn(devMode: false)
+                state.user = WireUser(name: "", email: "")
             case .mainDev:
                 state = MockState.signedIn(devMode: true)
             case .mainEphemeral:

@@ -5,12 +5,17 @@ struct CallFromSheet: View {
     let accounts: [WireAccount]
     let selectedId: String?
     let choose: (String) -> Void
-    let done: () -> Void
     @State private var contentHeight: CGFloat = 0
 
     private var showsPendingNote: Bool {
         accounts.contains { $0.status == .registering }
     }
+
+    private var detents: Set<PresentationDetent> {
+        contentHeight > 0 ? [.height(max(contentHeight, Self.minimumHeight)), .large] : [.medium]
+    }
+
+    private static let minimumHeight: CGFloat = 160
 
     var body: some View {
         ScrollView {
@@ -35,9 +40,6 @@ struct CallFromSheet: View {
                         .hailSecondary()
                         .padding(.top, 8)
                 }
-                Button(L10n.string("ios.keypad.from.done"), action: done)
-                    .buttonStyle(SecondaryButtonStyle())
-                    .padding(.top, 16)
             }
             .padding(.horizontal, 16)
             .padding(.top, 24)
@@ -45,12 +47,15 @@ struct CallFromSheet: View {
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
-                contentHeight = $0
+                let height = $0.rounded(.up)
+                if abs(height - contentHeight) > 1 {
+                    contentHeight = height
+                }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Color(.surface))
-        .presentationDetents(contentHeight > 0 ? [.height(contentHeight), .large] : [.medium])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(16)
         .presentationBackground(Color(.surface))
