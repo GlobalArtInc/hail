@@ -345,9 +345,20 @@
   background: var(--color-surface-2);
   color: var(--color-text);
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease);
 }
 .key:hover {
-  background: var(--color-pressed);
+  background-color: light-dark(
+    color-mix(in srgb, var(--color-text) 5%, var(--color-surface-2)),
+    color-mix(in srgb, var(--color-text) 6%, var(--color-surface-2))
+  );
+}
+.key:active {
+  background-color: light-dark(
+    color-mix(in srgb, var(--color-text) 9%, var(--color-surface-2)),
+    color-mix(in srgb, var(--color-text) 10%, var(--color-surface-2))
+  );
+  transition: none;
 }
 .key b {
   font-size: var(--text-title-1);
