@@ -33,6 +33,7 @@ mod sip_rules;
 mod sip_server_fields;
 mod sip_servers;
 mod user_actions;
+mod user_avatar;
 mod user_create;
 mod user_roles;
 mod user_update;
@@ -44,6 +45,7 @@ mod wire;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::handler::Handler;
 use axum::http::Method;
 use axum::middleware;
@@ -52,7 +54,8 @@ use hail_proto::admin::PasswordSettings;
 
 use tokio::sync::Semaphore;
 
-use crate::api::never_cached;
+use crate::api::{Limiter, never_cached};
+use crate::avatar::MAX_INPUT_BYTES;
 use crate::config::TrustedProxies;
 use crate::discovery::DiscoveryState;
 use crate::http::MAX_CONCURRENT_BODIES;
@@ -85,6 +88,7 @@ pub const USER_UNLOCK_PATH: &str = "/api/v1/admin/users/{id}/unlock";
 pub const USER_RESET_PASSWORD_PATH: &str = "/api/v1/admin/users/{id}/reset-password";
 pub const USER_ACCOUNT_ORDER_PATH: &str = "/api/v1/admin/users/{id}/account-order";
 pub const USER_ADMIN_ROLE_PATH: &str = "/api/v1/admin/users/{id}/roles/admin";
+pub const USER_AVATAR_PATH: &str = "/api/v1/admin/users/{id}/avatar";
 pub const GROUPS_PATH: &str = "/api/v1/admin/groups";
 pub const GROUP_PATH: &str = "/api/v1/admin/groups/{id}";
 pub const GROUP_MEMBERS_PATH: &str = "/api/v1/admin/groups/{id}/members";
@@ -176,6 +180,13 @@ impl AdminRoute {
     {
         AdminRoute::new(Method::DELETE, path, role, handler)
     }
+
+    fn body_limit(self, bytes: usize) -> AdminRoute {
+        AdminRoute {
+            permission: self.permission,
+            endpoint: self.endpoint.layer(DefaultBodyLimit::max(bytes)),
+        }
+    }
 }
 
 fn table() -> Vec<AdminRoute> {
@@ -198,6 +209,9 @@ fn table() -> Vec<AdminRoute> {
         AdminRoute::put(USER_ACCOUNT_ORDER_PATH, admin, account_order::set),
         AdminRoute::put(USER_ADMIN_ROLE_PATH, admin, user_roles::grant),
         AdminRoute::delete(USER_ADMIN_ROLE_PATH, admin, user_roles::revoke),
+        AdminRoute::get(USER_AVATAR_PATH, admin, user_avatar::show),
+        AdminRoute::put(USER_AVATAR_PATH, admin, user_avatar::upload).body_limit(MAX_INPUT_BYTES),
+        AdminRoute::delete(USER_AVATAR_PATH, admin, user_avatar::clear),
         AdminRoute::get(GROUPS_PATH, admin, groups::list),
         AdminRoute::post(GROUPS_PATH, admin, groups::create),
         AdminRoute::get(GROUP_PATH, admin, groups::show),
@@ -292,6 +306,7 @@ pub struct AdminState {
     server_address: Arc<str>,
     dev_mode: bool,
     password_defaults: PasswordSettings,
+    avatar_uploads: Arc<Limiter>,
 }
 
 impl AdminState {
@@ -335,6 +350,10 @@ impl Console {
                 &PasswordPolicy::default(),
                 &LockoutPolicy::default(),
             ),
+            avatar_uploads: Arc::new(Limiter::new(
+                user_avatar::UPLOADS_PER_MINUTE,
+                user_avatar::TRACKED_ADMINISTRATORS,
+            )),
         };
         Console { state }
     }

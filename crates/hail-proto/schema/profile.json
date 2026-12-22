@@ -449,11 +449,23 @@
     },
     "ProfileUser": {
       "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "display_name": {
           "type": "string"
         },
         "email": {
           "type": "string"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

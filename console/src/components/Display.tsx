@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { Button } from './Button';
@@ -58,7 +58,8 @@ export function Chip({ icon, children }: ChipProps) {
 
 export interface AvatarProps {
   name: string;
-  size?: 'md' | 'lg';
+  size?: 'md' | 'lg' | 'xl';
+  src?: string | undefined;
 }
 
 export function initials(name: string): string {
@@ -68,13 +69,25 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-export function Avatar({ name, size = 'md' }: AvatarProps) {
+export function Avatar({ name, size = 'md', src }: AvatarProps) {
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <span
-      className={size === 'lg' ? 'avatar avatar-lg' : 'avatar'}
+      className={size === 'md' ? 'avatar' : `avatar avatar-${size}`}
       aria-hidden="true"
       data-initials={initials(name)}
-    />
+    >
+      {src === undefined || failed === src ? null : (
+        <img
+          className="avatar-image"
+          src={src}
+          alt=""
+          onError={() => {
+            setFailed(src);
+          }}
+        />
+      )}
+    </span>
   );
 }
 

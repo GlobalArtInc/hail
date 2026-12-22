@@ -26,6 +26,7 @@ export interface UserRecord {
   failed_attempts: number;
   last_sign_in: Timestamp | null;
   admin: boolean;
+  avatar?: string;
   version: number;
 }
 

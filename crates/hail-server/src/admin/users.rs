@@ -22,7 +22,7 @@ use crate::signin::{FailureKey, SigninService};
 use crate::store::admin_users::{self, AdminUser, UserFilter};
 use crate::store::audit_query::{self, AuditFilter};
 use crate::store::users::UserStatus;
-use crate::store::{OrgScope, StoreError, admin_devices};
+use crate::store::{OrgScope, StoreError, admin_devices, avatars};
 
 pub(super) const EMAIL_KEY: &str = "app_user_org_email_key";
 const ACTIVITY: i64 = 3;
@@ -82,7 +82,8 @@ pub(super) async fn representation(
     .await?
     .remove(&id)
     .unwrap_or_default();
-    let view = views::user(&user, &groups, lockout);
+    let avatar = avatars::token(&mut *connection, scope, id).await?;
+    let view = views::user(&user, &groups, lockout, avatar);
     Ok(Some((user, view)))
 }
 
@@ -195,6 +196,9 @@ async fn list_users(
     let locks = lockouts(state, &mut connection, signin, &key, scope, &rows)
         .await
         .map_err(failed)?;
+    let mut avatars = avatars::tokens(&mut *connection, scope, &ids)
+        .await
+        .map_err(failed)?;
     let next_cursor = rows
         .last()
         .filter(|_| more)
@@ -207,6 +211,7 @@ async fn list_users(
                     user,
                     &groups,
                     locks.get(&user.id).copied().unwrap_or_default(),
+                    avatars.remove(&user.id),
                 )
             })
             .collect(),

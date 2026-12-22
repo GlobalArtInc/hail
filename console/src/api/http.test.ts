@@ -8,6 +8,7 @@ interface Recorded {
   method: string;
   headers: Headers;
   body: string | null;
+  image: Blob | null;
 }
 
 const SESSION: Session = {
@@ -50,6 +51,7 @@ function build(respond: (request: Recorded) => Response | Promise<Response>) {
       method: init?.method ?? 'GET',
       headers: new Headers(init?.headers),
       body: typeof init?.body === 'string' ? init.body : null,
+      image: init?.body instanceof Blob ? init.body : null,
     };
     calls.push(recorded);
     return Promise.resolve(respond(recorded));
@@ -232,6 +234,31 @@ describe('HttpAdminApi stale CSRF token', () => {
     expect(calls[3]?.body).toBe(calls[1]?.body);
   });
 
+  it('repeats a refused picture upload with the same image', async () => {
+    let sessions = 0;
+    let puts = 0;
+    const { api, calls } = build((request) => {
+      if (request.url.endsWith('/session')) {
+        sessions += 1;
+        return json(200, { ...SESSION, csrf_token: `csrf-${String(sessions)}` });
+      }
+      puts += 1;
+      return puts === 1 ? json(403, CSRF_PROBLEM) : json(200, { id: 'u1', avatar: 'h2' });
+    });
+    const image = new Blob(['jpeg'], { type: 'image/jpeg' });
+    await expect(api.uploadUserAvatar('u1', image)).resolves.toMatchObject({ avatar: 'h2' });
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /api/v1/admin/session',
+      'PUT /api/v1/admin/users/u1/avatar',
+      'GET /api/v1/admin/session',
+      'PUT /api/v1/admin/users/u1/avatar',
+    ]);
+    expect(calls[1]?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+    expect(calls[3]?.headers.get('X-CSRF-Token')).toBe('csrf-2');
+    expect(calls[1]?.image).toBe(image);
+    expect(calls[3]?.image).toBe(image);
+  });
+
   it('gives up after the second refusal', async () => {
     const { api, calls } = build((request) =>
       request.url.endsWith('/session') ? json(200, SESSION) : json(403, CSRF_PROBLEM),
@@ -338,5 +365,51 @@ describe('HttpAdminApi sign-in', () => {
       server_address: 'hail.example.com',
       server_version: null,
     });
+  });
+});
+
+describe('HttpAdminApi avatars', () => {
+  it('puts the raw image with its content type and the CSRF token and returns the user', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session')
+        ? json(200, SESSION)
+        : json(200, { id: 'u 1', avatar: 'h1' }),
+    );
+    const image = new Blob(['jpeg'], { type: 'image/jpeg' });
+    const received = await api.uploadUserAvatar('u 1', image);
+    expect(received.avatar).toBe('h1');
+    const put = calls[1];
+    expect(`${put?.method ?? ''} ${put?.url ?? ''}`).toBe('PUT /api/v1/admin/users/u%201/avatar');
+    expect(put?.headers.get('Content-Type')).toBe('image/jpeg');
+    expect(put?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+    expect(put?.headers.get('If-Match')).toBeNull();
+    expect(put?.image).toBe(image);
+    expect(put?.body).toBeNull();
+  });
+
+  it('deletes the picture with the CSRF token and builds the image address', async () => {
+    const { api, calls } = build((request) =>
+      request.url.endsWith('/session') ? json(200, SESSION) : json(200, { id: 'u1' }),
+    );
+    await api.deleteUserAvatar('u1');
+    expect(`${calls[1]?.method ?? ''} ${calls[1]?.url ?? ''}`).toBe(
+      'DELETE /api/v1/admin/users/u1/avatar',
+    );
+    expect(calls[1]?.headers.get('X-CSRF-Token')).toBe('csrf-1');
+    expect(api.userAvatarUrl('u1', 'h1/2')).toBe('/api/v1/admin/users/u1/avatar?v=h1%2F2');
+  });
+
+  it('turns the avatar problems into typed errors', async () => {
+    const { api } = build((request) =>
+      request.url.endsWith('/session')
+        ? json(200, SESSION)
+        : json(415, { type: 'about:blank', status: 415, code: 'avatar_unsupported_format' }),
+    );
+    const error = await api
+      .uploadUserAvatar('u1', new Blob(['x'], { type: 'image/gif' }))
+      .catch((caught: unknown) => caught);
+    expect(isApiError(error) ? `${String(error.status)} ${error.code}` : 'not an ApiError').toBe(
+      '415 avatar_unsupported_format',
+    );
   });
 });

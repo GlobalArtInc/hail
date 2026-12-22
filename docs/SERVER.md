@@ -278,6 +278,8 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `app_group` row first. Admin writes outside sign-in: saving a policy layer takes the group or user
   row (key share, through the policy row's foreign key) before the `policy` row; changing or
   reordering sign-in methods locks every `auth_method` row of the organisation in ID order. No sign-in path locks either table.
+  Setting or clearing a picture locks the target `app_user` row `for no key update` first and only
+  then writes its `user_avatar` row.
 - **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
   row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
@@ -870,6 +872,24 @@ publisher's servers. Direct mode is no longer only "for forks".
 - **Events.** `directory_changed` is not written yet. Creating the first administrator and disabling a
   user change what the directory shows but write no such event (disabling writes only
   `session_revoked`); the admin API (S11b) is to write it.
+- **Pictures.** An entry carries `avatar`, an opaque token, when an administrator has set a picture
+  for the user; the profile's `user` carries the user's `id` and `avatar` the same way.
+  `GET /api/v1/users/{id}/avatar?v={token}`, behind the same bearer token and `Hail-Client` checks,
+  answers the 256 x 256 JPEG of an active user of the organisation with `ETag`,
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`.
+  `Cache-Control` is `private, max-age=31536000, immutable` when `v` is the current token and
+  `private, max-age=86400` otherwise; a matching `If-None-Match` gets 304. No picture, a disabled
+  user, a user of another organisation and a malformed id all get the same 404 `avatar_not_found`
+  with the same headers: `Cache-Control: private, max-age=86400` when the URL has no `v` parameter and
+  `private, max-age=60` when it has one. The route has its own limiter counter, apart from searches:
+  600 requests per user per minute per replica, 429 `rate_limited` above that. Setting or clearing a
+  picture writes `profile_changed` for the user. The admin routes `GET`, `PUT` and
+  `DELETE /api/v1/admin/users/{id}/avatar` ([ADMIN-API.md §2.3](design/ADMIN-API.md#23-users)) have
+  no request limit on `GET` and `DELETE`. `PUT` takes a body of at most 2 MiB and counts against 30
+  uploads per administrator per minute per replica; every `PUT` that passes the content type check
+  spends one, including those that end in 404, 413 or 422. A `PUT` is checked for its content type
+  (415), then the limit (429), then the user (404), before its body is read. The 404 of all three
+  routes is `no-store` like every other admin answer.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent

@@ -13,7 +13,7 @@ use crate::config::DiscoveryConfig;
 use crate::store::assignments::{self, ProfileAccountRow};
 use crate::store::policies::{self, LayeredPolicy, PolicyScope};
 use crate::store::users::{self, UserStatus};
-use crate::store::{OrgScope, StoreError, organisations};
+use crate::store::{OrgScope, StoreError, avatars, organisations};
 
 use super::merge::{GroupLayer, MergedPolicy, OverrideAttempt, PolicyLayer, PolicyLayers, merge};
 
@@ -82,6 +82,7 @@ pub async fn load(
     let organisation = organisations::get(&mut *tx, scope).await?;
     let stored = policies::layers_for_user(&mut *tx, scope, user_id).await?;
     let accounts = assignments::profile_accounts_for_user(&mut *tx, scope, user_id).await?;
+    let avatar = avatars::token(&mut *tx, scope, user_id).await?;
     tx.commit().await?;
 
     Ok(Some(ProfileInputs {
@@ -89,6 +90,8 @@ pub async fn load(
         user: ProfileUser {
             display_name: user.display_name.unwrap_or_default(),
             email: user.email,
+            id: Some(user.id.to_string()),
+            avatar,
         },
         layers: layers_from(stored)?,
         accounts,

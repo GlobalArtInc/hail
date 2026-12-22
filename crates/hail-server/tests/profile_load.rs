@@ -331,14 +331,14 @@ async fn the_profile_carries_only_the_signed_in_users_name_and_email_and_its_eta
     let first = get(&h, &ada_access).await;
     assert_eq!(
         first.body["user"],
-        json!({"display_name": "Ada Lovelace", "email": "ada@own.test"})
+        json!({"display_name": "Ada Lovelace", "email": "ada@own.test", "id": ada.to_string()})
     );
     assert!(!first.raw().contains("bob@own.test"));
     assert!(!first.raw().contains("private"));
     let bob_first = get(&h, &bob_access).await;
     assert_eq!(
         bob_first.body["user"],
-        json!({"display_name": "", "email": "bob@own.test"})
+        json!({"display_name": "", "email": "bob@own.test", "id": bob.to_string()})
     );
     assert!(!bob_first.raw().contains("Ada"));
     assert_ne!(etag(&first), etag(&bob_first));

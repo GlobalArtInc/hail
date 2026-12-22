@@ -112,6 +112,7 @@ fn openapi_declares_bearer_auth_the_client_header_and_response_headers() {
         ("/api/v1/me/device", "put"),
         ("/api/v1/events", "get"),
         ("/api/v1/directory", "get"),
+        ("/api/v1/users/{id}/avatar", "get"),
     ] {
         let operation = &document["paths"][path][method];
         assert_eq!(operation["security"], json!([{ "bearer": [] }]), "{path}");

@@ -41,6 +41,7 @@ interface UserSeed {
   status?: 'disabled';
   locked?: boolean;
   pending?: boolean;
+  avatar?: string;
 }
 
 const USER_SEEDS: UserSeed[] = [
@@ -49,6 +50,7 @@ const USER_SEEDS: UserSeed[] = [
     name: 'Ana Ribeiro',
     email: 'ana.ribeiro@example.com',
     extension: '2001',
+    avatar: 'h00000000000000a1',
     last: '2026-12-02T09:41:00Z',
     changed: '2026-11-30T16:20:00Z',
   },
@@ -65,6 +67,7 @@ const USER_SEEDS: UserSeed[] = [
     name: 'Priya Nair',
     email: 'priya.nair@example.com',
     extension: '2002',
+    avatar: 'h00000000000000a2',
     last: '2026-12-01T17:55:00Z',
     changed: '2026-11-18T13:10:00Z',
   },
@@ -158,6 +161,7 @@ function users(): UserRecord[] {
     last_sign_in: seed.last,
     admin: seed.id === ADMIN_ID,
     version: 1,
+    ...(seed.avatar === undefined ? {} : { avatar: seed.avatar }),
   }));
 }
 

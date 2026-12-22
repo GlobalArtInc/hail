@@ -96,6 +96,10 @@ import {
   throwIfInvalid,
   tick,
   toUser,
+  AVATAR_MAX_BYTES,
+  AVATAR_TYPES,
+  avatarImage,
+  avatarVersion,
   userGroups,
   userRef,
 } from './engine';
@@ -783,6 +787,32 @@ export class MockAdminApi implements AdminApi {
       }
       return toUser(data, user);
     });
+  }
+
+  uploadUserAvatar(id: Id, image: Blob): Promise<UserDetail> {
+    return this.write((data) => {
+      const user = findUser(data, id);
+      if (!AVATAR_TYPES.includes(image.type)) {
+        throw problem(415, 'avatar_unsupported_format', { request_id: REQUEST_ID });
+      }
+      if (image.size > AVATAR_MAX_BYTES) {
+        throw problem(413, 'avatar_too_large', { request_id: REQUEST_ID });
+      }
+      user.avatar = avatarVersion(data);
+      return this.userDetail(data, id);
+    });
+  }
+
+  deleteUserAvatar(id: Id): Promise<UserDetail> {
+    return this.write((data) => {
+      const user = findUser(data, id);
+      delete user.avatar;
+      return this.userDetail(data, id);
+    });
+  }
+
+  userAvatarUrl(id: Id, version: string): string {
+    return avatarImage(id, version);
   }
 
   private groupSummary(data: MockData, group: GroupRecord): GroupSummary {

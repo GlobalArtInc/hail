@@ -34,6 +34,8 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   'assignment.created': 'console.audit.action.assignment_changed',
   'assignment.updated': 'console.audit.action.assignment_changed',
   'assignment.deleted': 'console.audit.action.assignment_changed',
+  'user.avatar_set': 'console.audit.action.avatar_set',
+  'user.avatar_cleared': 'console.audit.action.avatar_cleared',
   'method.updated': 'console.audit.action.method_changed',
   'auth_method_order.updated': 'console.audit.action.method_order',
   'policy.updated': 'console.audit.action.policy_updated',

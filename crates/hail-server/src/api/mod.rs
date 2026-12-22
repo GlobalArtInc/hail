@@ -1,3 +1,4 @@
+mod avatar;
 mod credentials;
 mod device;
 mod directory;
@@ -17,7 +18,9 @@ use crate::config::DiscoveryConfig;
 use crate::profile::ProfileSettings;
 use crate::tokens::TokenService;
 
+pub use avatar::{AVATAR_PATH, AvatarApi, AvatarSettings, router as avatar_router};
 pub use credentials::{CredentialsApi, CredentialsMetrics, STORE_TIMEOUT};
+pub(crate) use directory::{Admission, Limiter};
 pub use directory::{DIRECTORY_PATH, DirectoryApi, DirectorySettings, router as directory_router};
 
 pub const DEVICE_PATH: &str = "/api/v1/me/device";
@@ -101,6 +104,7 @@ where
         tokens.clone(),
         DirectoryApi::new(&DirectorySettings::default()),
     );
+    let avatars = avatar::router(tokens.clone(), AvatarApi::new(&AvatarSettings::default()));
     let delivery = Router::new()
         .route(
             CREDENTIALS_PATH,
@@ -116,5 +120,9 @@ where
             settings,
             api: credentials,
         });
-    device.merge(profile).merge(directory).merge(delivery)
+    device
+        .merge(profile)
+        .merge(directory)
+        .merge(avatars)
+        .merge(delivery)
 }
