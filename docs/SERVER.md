@@ -884,10 +884,12 @@ publisher's servers. Direct mode is no longer only "for forks".
   `private, max-age=60` when it has one. The route has its own limiter counter, apart from searches:
   600 requests per user per minute per replica, 429 `rate_limited` above that. Setting or clearing a
   picture writes `profile_changed` for the user. The admin routes `GET`, `PUT` and
-  `DELETE /api/v1/admin/users/{id}/avatar` ([ADMIN-API.md §2.3](design/ADMIN-API.md#23-users)) take
-  up to 30 uploads per administrator per minute per replica and a body of at most 2 MiB; an upload is
-  checked for its content type (415), then the limit (429), then the user (404), before its body is
-  read. Their 404 is `no-store` like every other admin answer.
+  `DELETE /api/v1/admin/users/{id}/avatar` ([ADMIN-API.md §2.3](design/ADMIN-API.md#23-users)) have
+  no request limit on `GET` and `DELETE`. `PUT` takes a body of at most 2 MiB and counts against 30
+  uploads per administrator per minute per replica; every `PUT` that passes the content type check
+  spends one, including those that end in 404, 413 or 422. A `PUT` is checked for its content type
+  (415), then the limit (429), then the user (404), before its body is read. The 404 of all three
+  routes is `no-store` like every other admin answer.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent

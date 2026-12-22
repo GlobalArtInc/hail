@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
+use std::cell::RefCell;
+use std::future::Future;
 use std::io::Cursor;
+use std::sync::OnceLock;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -8,6 +11,9 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use serde_json::Value;
 use tower::ServiceExt;
+use tracing::field::{Field, Visit};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 use uuid::Uuid;
 
 use crate::admin_crud_support::{ADMIN_BASE, Console};
@@ -129,4 +135,82 @@ pub fn assert_refused(raw: &Raw, status: StatusCode, code: &str) {
     assert_eq!(raw.status, status, "{}", raw.summary());
     assert_eq!(raw.json()["code"], code, "{}", raw.summary());
     assert_eq!(raw.header(header::CACHE_CONTROL), Some("no-store"));
+}
+
+#[derive(Default)]
+struct Statement {
+    summary: String,
+    full: String,
+}
+
+impl Statement {
+    fn text(self) -> String {
+        if self.full.is_empty() {
+            self.summary
+        } else {
+            self.full
+        }
+    }
+}
+
+impl Visit for Statement {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        match field.name() {
+            "summary" => self.summary = value.to_owned(),
+            "db.statement" => self.full = value.to_owned(),
+            _ => {}
+        }
+    }
+
+    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+}
+
+thread_local! {
+    static SEEN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+static INSTALLED: OnceLock<()> = OnceLock::new();
+
+struct Statements;
+
+impl<S: tracing::Subscriber> Layer<S> for Statements {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            let mut statement = Statement::default();
+            event.record(&mut statement);
+            SEEN.with(|seen| {
+                if let Some(seen) = seen.borrow_mut().as_mut() {
+                    seen.push(statement.text());
+                }
+            });
+        }
+    }
+}
+
+pub async fn statements_of<F: Future>(work: F) -> (F::Output, Vec<String>) {
+    INSTALLED.get_or_init(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Statements))
+            .expect("no other tracing subscriber is installed in this test binary");
+    });
+    SEEN.with(|seen| *seen.borrow_mut() = Some(Vec::new()));
+    let output = work.await;
+    let statements = SEEN.with(|seen| seen.borrow_mut().take()).unwrap();
+    (output, statements)
+}
+
+pub fn selects_picture_bytes(statements: &[String]) -> bool {
+    statements.iter().any(|sql| {
+        let sql = sql.to_lowercase();
+        sql.contains("user_avatar")
+            && sql
+                .split(" from ")
+                .next()
+                .is_some_and(|columns| columns.contains("image"))
+    })
+}
+
+pub fn reads_a_picture(statements: &[String]) -> bool {
+    statements
+        .iter()
+        .any(|sql| sql.to_lowercase().contains("user_avatar"))
 }

@@ -10,7 +10,7 @@ use std::time::Instant;
 use admin_crud_support::Crud;
 use avatar_support::{
     CURRENT, MISSING, MISSING_VERSION, Raw, STALE, admin_request, assert_missing, assert_picture,
-    assert_refused, client_path, png, raw,
+    assert_refused, client_path, png, raw, reads_a_picture, selects_picture_bytes, statements_of,
 };
 use axum::Router;
 use axum::body::Body;
@@ -202,4 +202,35 @@ async fn an_upload_while_every_processing_slot_is_taken_is_refused_as_busy() {
     let stored = raw(&crud.h.router, upload()).await;
     assert_eq!(stored.status, StatusCode::OK, "{}", stored.summary());
     crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn revalidating_with_a_matching_tag_does_not_read_the_picture_bytes() {
+    let h = Harness::new(4).await;
+    let ada = h.user("ada@own.test").await;
+    let bob = h.user("bob@own.test").await;
+    upload(&h, bob).await;
+    let access = h.sign_in(ada, None).await.access;
+    let path = client_path(bob, "");
+    for (tag, status) in [
+        (format!("\"{VERSION}\""), StatusCode::NOT_MODIFIED),
+        ("\"h00000000000000ff\"".to_owned(), StatusCode::OK),
+    ] {
+        let (reply, statements) = statements_of(fetch(
+            &h.router,
+            Some(&access),
+            &path,
+            &[("If-None-Match", &tag)],
+        ))
+        .await;
+        assert_eq!(reply.status, status, "{tag}");
+        assert!(reads_a_picture(&statements), "{tag}: {statements:?}");
+        assert_eq!(
+            selects_picture_bytes(&statements),
+            status == StatusCode::OK,
+            "{tag}: {statements:?}"
+        );
+    }
+    h.finish().await;
 }

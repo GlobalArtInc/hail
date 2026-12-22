@@ -13,7 +13,8 @@ use std::time::Duration;
 use admin_crud_support::{Console, Crud, admin_user, assert_problem, etag, sign_in};
 use avatar_support::{
     CURRENT, MISSING_VERSION, Raw, STALE, admin_request, assert_admin_missing, assert_missing,
-    assert_picture, assert_refused, client_path, coloured_png, png, raw,
+    assert_picture, assert_refused, client_path, coloured_png, png, raw, reads_a_picture,
+    selects_picture_bytes, statements_of,
 };
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
@@ -638,5 +639,145 @@ async fn uploads_queued_behind_a_lock_on_the_user_write_once() {
     assert_eq!(token_of(&first), token_of(&second));
     assert_eq!(crud.audit_count("user.avatar_set").await, 1);
     assert_eq!(profile_events(&crud, bob).await, events + 1);
+    crud.finish().await;
+}
+
+async fn picture_row_is_free(crud: &Crud, user: Uuid) -> bool {
+    let free: Option<Uuid> = sqlx::query_scalar(
+        "select user_id from user_avatar where org_id = $1 and user_id = $2 \
+         and source = 'upload' for update skip locked",
+    )
+    .bind(crud.h.scope.org_id())
+    .bind(user)
+    .fetch_optional(&crud.h.pool)
+    .await
+    .unwrap();
+    free.is_some()
+}
+
+async fn lock_user(crud: &Crud, user: Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut holder = crud.h.pool.begin().await.unwrap();
+    sqlx::query("select id from app_user where org_id = $1 and id = $2 for no key update")
+        .bind(crud.h.scope.org_id())
+        .bind(user)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    holder
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn clearing_queued_behind_a_lock_on_the_user_waits_before_it_touches_the_picture() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    put(&crud, bob, Some("image/png"), png(64, 64)).await;
+    let events = profile_events(&crud, bob).await;
+    let holder = lock_user(&crud, bob).await;
+    let path = format!("/users/{bob}/avatar");
+    let release = async {
+        crud.wait_for_lock_waiters(1).await;
+        let free = picture_row_is_free(&crud, bob).await;
+        holder.commit().await.unwrap();
+        free
+    };
+    let (cleared, free) = tokio::join!(
+        admin_call(&crud, &crud.console, Method::DELETE, &path),
+        release
+    );
+    assert!(
+        free,
+        "the request touched the picture before it locked the user"
+    );
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.summary());
+    assert!(cleared.json().get("avatar").is_none());
+    assert_eq!(crud.audit_count("user.avatar_cleared").await, 1);
+    assert_eq!(profile_events(&crud, bob).await, events + 1);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_replacing_upload_queued_behind_a_lock_on_the_user_waits_before_it_touches_the_picture() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let first = token_of(&put(&crud, bob, Some("image/png"), png(64, 64)).await);
+    let holder = lock_user(&crud, bob).await;
+    let replacement = coloured_png(64, 64, [10, 200, 90]);
+    let release = async {
+        crud.wait_for_lock_waiters(1).await;
+        let free = picture_row_is_free(&crud, bob).await;
+        holder.commit().await.unwrap();
+        free
+    };
+    let (stored, free) = tokio::join!(put(&crud, bob, Some("image/png"), replacement), release);
+    assert!(
+        free,
+        "the request touched the picture before it locked the user"
+    );
+    assert_ne!(token_of(&stored), first);
+    assert_eq!(crud.audit_count("user.avatar_set").await, 2);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_audit_names_the_user_by_display_name_or_else_by_email() {
+    let crud = Crud::new().await;
+    let carol = crud.h.user("carol@own.test", Some(PASSWORD), false).await;
+    let dave = crud.h.user("dave@own.test", Some(PASSWORD), false).await;
+    name(&crud, dave, "Dave Diver").await;
+    put(&crud, carol, Some("image/png"), png(64, 64)).await;
+    put(&crud, dave, Some("image/png"), png(64, 64)).await;
+    let set = audit_rows(&crud, "user.avatar_set").await;
+    let named: Vec<(&str, &Value)> = set
+        .iter()
+        .map(|(target, details)| (target.as_deref().unwrap(), &details["params"]["user"]))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (format!("user:{carol}").as_str(), &json!("carol@own.test")),
+            (format!("user:{dave}").as_str(), &json!("Dave Diver")),
+        ]
+    );
+    let cleared = admin_call(
+        &crud,
+        &crud.console,
+        Method::DELETE,
+        &format!("/users/{dave}/avatar"),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.summary());
+    let rows = audit_rows(&crud, "user.avatar_cleared").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1["params"], json!({"user": "Dave Diver"}));
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_admin_revalidation_with_a_matching_tag_does_not_read_the_picture_bytes() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let token = token_of(&put(&crud, bob, Some("image/png"), png(64, 64)).await);
+    let path = format!("/users/{bob}/avatar");
+    for (tag, status) in [
+        (format!("\"{token}\""), StatusCode::NOT_MODIFIED),
+        ("\"h00000000000000ff\"".to_owned(), StatusCode::OK),
+    ] {
+        let mut request = admin_request(&crud.console, Method::GET, &path, None, Body::empty());
+        request
+            .headers_mut()
+            .insert(header::IF_NONE_MATCH, tag.parse().unwrap());
+        let (reply, statements) = statements_of(raw(&crud.h.router, request)).await;
+        assert_eq!(reply.status, status, "{tag}");
+        assert!(reads_a_picture(&statements), "{tag}: {statements:?}");
+        assert_eq!(
+            selects_picture_bytes(&statements),
+            status == StatusCode::OK,
+            "{tag}: {statements:?}"
+        );
+    }
     crud.finish().await;
 }
