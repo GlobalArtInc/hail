@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
-<scenario name="INVITE from a PBX address for an account the edge must not fork">
+<scenario name="INVITE from a PBX address for an account the edge must not fork, branch, tag and Call-ID unique per run">
   <send retrans="500">
     <![CDATA[
       INVITE sip:[service]@[domain] SIP/2.0
-      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch];rport
-      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag68[call_number]
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run];rport
+      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag68[call_number]-[run]
       To: <sip:[service]@[domain]>
-      Call-ID: [call_id]
+      Call-ID: [call_id]-[run]
       CSeq: 1 INVITE
       Contact: <sip:pbx@[local_ip]:[local_port];transport=[transport]>
       Max-Forwards: 70
@@ -26,10 +26,10 @@
   <send>
     <![CDATA[
       ACK sip:[service]@[domain] SIP/2.0
-      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
-      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag68[call_number]
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run]
+      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag68[call_number]-[run]
       To: <sip:[service]@[domain]>[peer_tag_param]
-      Call-ID: [call_id]
+      Call-ID: [call_id]-[run]
       CSeq: 1 ACK
       Max-Forwards: 70
       Content-Length: 0

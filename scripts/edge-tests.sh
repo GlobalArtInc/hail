@@ -30,6 +30,8 @@ export PODMAN_COMPOSE_WARNING_LOGS=false
 owned_file="$state_dir/owned-edge"
 secrets_dir="$state_dir/edge-secrets"
 sipp_secrets="$secrets_dir/sipp"
+step_trace="$secrets_dir/step-trace"
+PS4='+ ${FUNCNAME[0]:-main}:${LINENO}: '
 export HAIL_EDGE_LAB_SECRETS="$secrets_dir"
 
 org_id="0e1d0000-0000-4000-8000-000000000001"
@@ -1570,7 +1572,7 @@ upstream_sql() {
 }
 
 print_reason() {
-    local file="$1"
+    local file="$1" from="$2"
     if [ -f "$file" ]; then
         if grep -q '^--- SIPp exit code' "$file"; then
             sed -n '/^--- SIPp exit code/,$p' "$file" | tail -n 40 >&2
@@ -1579,20 +1581,78 @@ print_reason() {
         fi
     fi
     if [ -s "$report_dir/steps.log" ]; then
-        tail -n 20 "$report_dir/steps.log" >&2
+        tail -n +"$((from + 1))" "$report_dir/steps.log" | tail -n 60 >&2
     fi
 }
 
+without_secrets() {
+    local patterns="$secrets_dir/.reason-patterns" file kept status=0
+    (
+        umask 077
+        : >"$patterns"
+        for file in "$secrets_dir"/value-*; do
+            tr -d '\r\n' <"$file" >>"$patterns"
+            printf '\n' >>"$patterns"
+        done
+    )
+    if grep -q -x '' "$patterns"; then
+        rm -f "$patterns"
+        echo "  (not shown: a generated secret is empty)"
+        return 0
+    fi
+    kept="$(grep -v -F -f "$patterns")" || status=$?
+    rm -f "$patterns"
+    if [ "$status" -gt 1 ]; then
+        echo "  (not shown: grep failed with status $status)"
+        return 0
+    fi
+    if [ -n "$kept" ]; then
+        printf '%s\n' "$kept"
+    fi
+}
+
+run_check() {
+    local status=0
+    exec 9>"$step_trace"
+    BASH_XTRACEFD=9
+    set -x
+    "$@" || status=$?
+    set +x
+    unset BASH_XTRACEFD
+    return "$status"
+}
+
+failure_reason() {
+    local status="$1" lines last func line code
+    lines="$(awk '/^\++ [A-Za-z_][A-Za-z0-9_]*:[0-9]+: / && !/^\++ (run_check|step):/ { print substr($0, 1, 300) }' "$step_trace" | tail -n 12)"
+    rm -f "$step_trace"
+    last="$(printf '%s\n' "$lines" | tail -n 1)"
+    func="$(printf '%s\n' "$last" | sed -n -E 's/^\++ ([A-Za-z_][A-Za-z0-9_]*):([0-9]+): .*/\1/p')"
+    line="$(printf '%s\n' "$last" | sed -n -E 's/^\++ ([A-Za-z_][A-Za-z0-9_]*):([0-9]+): .*/\2/p')"
+    if [ -z "$func" ] || [ -z "$line" ]; then
+        note "reason: the check returned $status, its trace names no command"
+        return 0
+    fi
+    code="$(sed -n "${line}p" "${BASH_SOURCE[0]}" | sed -E 's/^[[:space:]]+//' | cut -c 1-300)"
+    note "reason: the check returned $status after scripts/edge-tests.sh:$line in $func: $code"
+    note "last commands of the check, with their values (a line holding a generated secret is left out):"
+    note "$(printf '%s\n' "$lines" | without_secrets | sed 's/^/  /')"
+}
+
 step() {
-    local title="$1" log="$2"
+    local title="$1" log="$2" status=0 from
     shift 2
     note "STEP $title"
-    if "$@"; then
+    from="$(wc -l <"$report_dir/steps.log")"
+    run_check "$@" || status=$?
+    if [ "$status" = 0 ]; then
+        rm -f "$step_trace"
         printf 'PASS  %s\n' "$title"
         return 0
     fi
     printf 'FAIL  %s\n' "$title"
-    print_reason "$report_dir/sipp/$log.log"
+    failure_reason "$status"
+    print_reason "$report_dir/sipp/$log.log" "$from"
     if [ "${EDGE_KEEP_GOING:-}" = 1 ]; then
         failed_steps+=("$title")
         return 0
@@ -1668,15 +1728,19 @@ check_contact_rules() {
     [ "$(log_count "$edge" 'its To or From domain is not the edge domain')" -ge "$((domain + 2))" ]
 }
 
+edge_error_lines_after() {
+    edge_error_lines | tail -n +"$(($1 + 1))"
+}
+
 check_contact_shapes() {
-    local before after
+    local before new
     before="$(edge_error_count)"
     run_probe contact-shapes contact-shapes "$edge_domain" /edge-secrets/line-a.csv || return 1
     sleep 1
-    after="$(edge_error_count)"
-    if [ "$after" != "$before" ]; then
-        note "new ERROR lines in the edge log during the Contact shapes:"
-        note "$(edge_error_lines | tail -n 10)"
+    new="$(edge_error_lines_after "$before")"
+    if [ -n "$new" ]; then
+        note "ERROR lines the edge logged during the Contact shapes, after the $before it had logged before them:"
+        note "$(printf '%s\n' "$new" | head -n 20)"
         return 1
     fi
 }
@@ -1980,9 +2044,26 @@ check_alias_bye() {
     fi
     note "BYE request URI: $victim"
     run_sipp_as_pbx alias-bye -sf /scenarios/edge-pbx-alias-bye.xml -key domain "$edge_domain" -key victim "$victim" \
-        -s "$account_id" || status=1
+        -key run "$RANDOM$RANDOM" -s "$account_id" || status=1
     wait_line alias-line || status=1
     [ "$status" = 0 ]
+}
+
+check_pbx_bye() {
+    local form="$1" name="bye-$1" before status=0
+    wait_no_dialogs || return 1
+    before="$(log_count "$edge" "$(registered_marker a)")"
+    start_line "$name" line-a edge-line-answer.xml || return 1
+    if ! wait_log "$edge" "$(registered_marker a)" "$before"; then
+        wait_line "$name" || note "the SIPp line $name failed too"
+        return 1
+    fi
+    run_sipp_as_pbx "caller-$name" -sf "/scenarios/edge-pbx-bye-$form.xml" -key domain "$edge_domain" \
+        -key run "$RANDOM$RANDOM" -s "$account_id" || status=1
+    wait_line "$name" || status=1
+    [ "$status" = 0 ] || return 1
+    note "the PBX side's BYE ($form) ended the call at the PBX side and at the line, waiting for the dialog counters"
+    wait_no_dialogs
 }
 
 check_stray_replies() {
@@ -2201,7 +2282,7 @@ check_indexes() {
 }
 
 pbx_direct_invite() {
-    run_sipp_as_pbx "$1" -sf /scenarios/edge-pbx-direct.xml -key domain "$edge_domain" -s "$account_id"
+    run_sipp_as_pbx "$1" -sf /scenarios/edge-pbx-direct.xml -key domain "$edge_domain" -key run "$RANDOM$RANDOM" -s "$account_id"
 }
 
 set_credential_mode() {
@@ -2718,6 +2799,14 @@ cmd_run() {
     step "3 inbound: the line's 180 and 200 carry a Record-Route of its own, the PBX gets only the edge's route set and its ACK and BYE reach the line" caller-line-rr \
         check_inbound edge-line-answer-rr.xml edge-pbx-call.xml line-rr
     step "3 inbound: a BYE whose request URI and alias name another TLS connection reaches the dialog's own line, the other connection gets nothing" alias-line check_alias_bye
+    step "3 inbound: the PBX side's BYE without a Route header reaches the line, then the edge counts no active or early dialog" caller-bye-no-route \
+        check_pbx_bye no-route
+    step "3 inbound: the PBX side's BYE whose only Route names a third-party host reaches the line, then the edge counts no active or early dialog" caller-bye-foreign-route \
+        check_pbx_bye foreign-route
+    step "3 inbound: the PBX side's BYE with the edge's route set in reversed order reaches the line, then the edge counts no active or early dialog" caller-bye-reversed-route \
+        check_pbx_bye reversed-route
+    step "3 inbound: the PBX side's BYE whose edge Route entries carry a changed did parameter reaches the line, then the edge counts no active or early dialog" caller-bye-changed-did \
+        check_pbx_bye changed-did
     step "3 inbound: the line's 180 and 200 with a NUL or a bare CR (second Contact with an alias, P-Asserted-Identity) are dropped, the PBX gets 480 and the line no ACK" raw-invite check_raw_replies
     step "3 inbound: the line registered and closed its TLS connection, the edge skips the contact of the closed connection and answers 480 without a branch" caller-unavailable check_inbound_unavailable
     step "3 inbound: line a's device revoked while it holds a registration, the PBX's call rings only line e, line a's own INVITE gets 407" fork-revoked check_fork_revoked

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<scenario name="PBX call that the line answers, the PBX's BYE carries no Route header, branch, tag and Call-ID unique per run">
+  <send retrans="500">
+    <![CDATA[
+      INVITE sip:[service]@[domain] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run];rport
+      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag70[call_number]-[run]
+      To: <sip:[service]@[domain]>
+      Call-ID: [call_id]-[run]
+      CSeq: 1 INVITE
+      Contact: <sip:pbx@[local_ip]:[local_port];transport=[transport]>
+      Max-Forwards: 70
+      User-Agent: SIPp-Hail-Edge
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="100" optional="true"/>
+  <recv response="180" optional="true"/>
+  <recv response="200" rrs="true"/>
+
+  <send>
+    <![CDATA[
+      ACK [next_url] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run]
+      [routes]
+      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag70[call_number]-[run]
+      To: <sip:[service]@[domain]>[peer_tag_param]
+      Call-ID: [call_id]-[run]
+      CSeq: 1 ACK
+      Max-Forwards: 70
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <pause milliseconds="500"/>
+
+  <send retrans="500">
+    <![CDATA[
+      BYE [next_url] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run];rport
+      From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag70[call_number]-[run]
+      To: <sip:[service]@[domain]>[peer_tag_param]
+      Call-ID: [call_id]-[run]
+      CSeq: 2 BYE
+      Max-Forwards: 70
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200"/>
+</scenario>

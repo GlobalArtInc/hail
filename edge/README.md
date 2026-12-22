@@ -388,8 +388,11 @@ From a device (any source outside the PBX set):
 - Calls per account: at most 8 calls of one account go through the edge at once, inbound and outbound
   together (a `dialog` profile keyed by the account); the next one gets 486 Busy Here and the edge logs it. A
   call holds its slot until its `BYE` or its final reply passes the edge, from either side, whatever the PBX
-  does to the edge's `Record-Route`. Because `Replaces` and `Join` are removed, a phone cannot take over or join a
-  call with an INVITE; transfer works with REFER.
+  does to the edge's `Record-Route`. A `BYE` frees the slot when the edge accepts it, before the relay to the
+  other side has succeeded: a line's `BYE` that never reaches the PBX has freed it all the same. A `BYE` in an
+  early dialog (before the 2xx) frees nothing; the slot goes only with the final answer to the INVITE. Because
+  `Replaces` and `Join` are removed, a phone cannot take over or join a call with an INVITE; transfer works with
+  REFER.
 - Other methods outside a dialog get 405; `OPTIONS` to the edge itself gets 200.
 
 From the PBX (a source in the set):
@@ -418,8 +421,12 @@ hours at most). The edge keeps both hops of the call in the dialog and takes nei
 
 An in-dialog request (it has a To tag) must belong to one of these dialogs: the dialog is found by Call-ID and
 both tags. A `Route` is not required; the edge removes its own entries when it recognises them (`loose_route`),
-and a PBX that rewrites the edge's `Record-Route` to an address of its own (Asterisk `rewrite_contact=yes`) or
-drops it is still tracked: its `ACK`, re-`INVITE` and `BYE` change the dialog like those of the line. A request
+and a PBX that rewrites the edge's `Record-Route` entry or drops it is still tracked: its `ACK`, re-`INVITE` and
+`BYE` change the dialog like those of the line. Asterisk with `rewrite_contact=yes` replaces the host and port
+of the entry next to it with the source address of the edge's packets, `sip:<edge IP>:5060`, keeping its
+parameters, so the route set of the call names the edge by its raw address instead of `HAIL_EDGE_PUBLIC_ADDR`.
+`rr`'s socket mismatch warning is off (`enable_socket_mismatch_warning` 0) because such requests carry the edge's
+raw address in `Route` while it advertises its name, and the next hop comes from the dialog anyway. A request
 changes the dialog (its state, timer, contacts and the slot of the call cap) only after every check of its
 side has passed, so a refused request leaves the dialog as it was. Outside every dialog of the edge a request
 gets 481 and is not relayed; an `ACK` there is dropped, unless it is the `ACK` of a negative final reply, which
