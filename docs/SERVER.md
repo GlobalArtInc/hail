@@ -278,6 +278,8 @@ NFKC, trimming and lower-casing; passwords after NFKC.
   `app_group` row first. Admin writes outside sign-in: saving a policy layer takes the group or user
   row (key share, through the policy row's foreign key) before the `policy` row; changing or
   reordering sign-in methods locks every `auth_method` row of the organisation in ID order. No sign-in path locks either table.
+  Setting or clearing a picture locks the target `app_user` row `for no key update` first and only
+  then writes its `user_avatar` row.
 - **Lock order, SIP administration.** The admin routes for SIP servers, accounts and assignments take
   row locks in this order: `sip_server` (`for update` to change or delete a server, `for share` to
   create an account or move one to the server), `sip_account` (`for update`), `assignment`. Inserting
@@ -878,9 +880,14 @@ publisher's servers. Direct mode is no longer only "for forks".
   `Cache-Control` is `private, max-age=31536000, immutable` when `v` is the current token and
   `private, max-age=86400` otherwise; a matching `If-None-Match` gets 304. No picture, a disabled
   user, a user of another organisation and a malformed id all get the same 404 `avatar_not_found`
-  with `Cache-Control: private, max-age=86400`. 600 requests per user per minute per replica, counted
-  like searches; 429 `rate_limited` above that. Setting or clearing a picture writes `profile_changed`
-  for the user.
+  with the same headers: `Cache-Control: private, max-age=86400` when the URL has no `v` parameter and
+  `private, max-age=60` when it has one. The route has its own limiter counter, apart from searches:
+  600 requests per user per minute per replica, 429 `rate_limited` above that. Setting or clearing a
+  picture writes `profile_changed` for the user. The admin routes `GET`, `PUT` and
+  `DELETE /api/v1/admin/users/{id}/avatar` ([ADMIN-API.md §2.3](design/ADMIN-API.md#23-users)) take
+  up to 30 uploads per administrator per minute per replica and a body of at most 2 MiB; an upload is
+  checked for its content type (415), then the limit (429), then the user (404), before its body is
+  read. Their 404 is `no-store` like every other admin answer.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent

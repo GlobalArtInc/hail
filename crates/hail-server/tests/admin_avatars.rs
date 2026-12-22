@@ -5,45 +5,33 @@ mod isolation_support;
 mod signin_support;
 mod tokens_support;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
-use admin_crud_support::{ADMIN_BASE, Console, Crud, admin_user, sign_in};
+use admin_crud_support::{Console, Crud, admin_user, assert_problem, etag, sign_in};
 use avatar_support::{
-    CURRENT, Raw, assert_missing, assert_picture, assert_refused, client_path, png, raw,
+    CURRENT, MISSING_VERSION, Raw, STALE, admin_request, assert_admin_missing, assert_missing,
+    assert_picture, assert_refused, client_path, coloured_png, png, raw,
 };
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use futures_util::StreamExt;
 use futures_util::stream;
-use hail_server::api::{DIRECTORY_PATH, PROFILE_PATH};
+use hail_server::api::{CredentialsApi, DIRECTORY_PATH, PROFILE_PATH};
 use hail_server::avatar::MAX_INPUT_BYTES;
+use hail_server::config::CredentialsConfig;
+use hail_server::http::{self, MAX_CONCURRENT_BODIES};
+use hail_server::oauth::OAuthState;
 use hail_server::store::admin_roles::{self, AdminRole};
+use hail_server::store::users::{self, UserStatus};
 use image::{GenericImageView, ImageFormat};
 use isolation_support::{fingerprint, foreign_organisation};
 use serde_json::{Value, json};
 use signin_support::PASSWORD;
-use tokens_support::{DESKTOP_CLIENT, ISSUER};
+use tokens_support::{DESKTOP_CLIENT, app_state, limits};
 use uuid::Uuid;
-
-fn admin_request(
-    console: &Console,
-    method: Method,
-    path: &str,
-    content_type: Option<&str>,
-    body: Body,
-) -> Request<Body> {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(format!("{ADMIN_BASE}{path}"))
-        .header(header::COOKIE, &console.cookie)
-        .header(header::ORIGIN, ISSUER)
-        .header("sec-fetch-site", "same-origin")
-        .header("x-csrf-token", &console.csrf);
-    if let Some(content_type) = content_type {
-        builder = builder.header(header::CONTENT_TYPE, content_type);
-    }
-    builder.body(body).unwrap()
-}
 
 async fn put_as(
     crud: &Crud,
@@ -104,6 +92,16 @@ fn directory_avatar(page: &Raw) -> Value {
     entries[0].get("avatar").cloned().unwrap_or(Value::Null)
 }
 
+async fn name(crud: &Crud, user: Uuid, display_name: &str) {
+    sqlx::query("update app_user set display_name = $1 where org_id = $2 and id = $3")
+        .bind(display_name)
+        .bind(crud.h.scope.org_id())
+        .bind(user)
+        .execute(&crud.h.pool)
+        .await
+        .unwrap();
+}
+
 fn truncated(image: Vec<u8>) -> Vec<u8> {
     image[..image.len() / 2].to_vec()
 }
@@ -113,6 +111,7 @@ fn truncated(image: Vec<u8>) -> Vec<u8> {
 async fn an_uploaded_picture_reaches_the_admin_view_the_directory_and_the_profile() {
     let crud = Crud::new().await;
     let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    name(&crud, bob, "Bob Builder").await;
     let access = crud.h.sign_in("bob@own.test", PASSWORD).await.access;
     let before = app(&crud, &access, PROFILE_PATH).await;
     assert_eq!(before.json()["user"]["id"], json!(bob.to_string()));
@@ -174,7 +173,7 @@ async fn an_uploaded_picture_reaches_the_admin_view_the_directory_and_the_profil
     assert_eq!(target.as_deref(), Some(format!("user:{bob}").as_str()));
     assert_eq!(
         details["params"],
-        json!({"user": bob.to_string(), "version": token, "bytes": shown.body.len().to_string()})
+        json!({"user": "Bob Builder", "version": token, "bytes": shown.body.len().to_string()})
     );
     assert!(details.to_string().len() < 1024, "{details}");
 
@@ -206,12 +205,15 @@ async fn clearing_a_picture_removes_its_token_everywhere_and_can_be_repeated() {
         assert_eq!(profile_events(&crud, bob).await, events + 1);
     }
     let (_, details) = &audit_rows(&crud, "user.avatar_cleared").await[0];
-    assert_eq!(details["params"], json!({"user": bob.to_string()}));
+    assert_eq!(details["params"], json!({"user": "bob@own.test"}));
 
     let query = format!("?v={token}");
     let admin_path = format!("{path}{query}");
-    assert_missing(&admin_call(&crud, &crud.console, Method::GET, &admin_path).await);
-    assert_missing(&app(&crud, &access, &client_path(bob, &query)).await);
+    assert_admin_missing(&admin_call(&crud, &crud.console, Method::GET, &admin_path).await);
+    assert_missing(
+        &app(&crud, &access, &client_path(bob, &query)).await,
+        MISSING_VERSION,
+    );
     let page = app(&crud, &access, &format!("{DIRECTORY_PATH}?q=bob")).await;
     assert_eq!(directory_avatar(&page), Value::Null);
     let profile = app(&crud, &access, PROFILE_PATH).await;
@@ -334,7 +336,7 @@ async fn only_administrators_change_pictures_and_only_in_their_organisation() {
     let reply = admin_call(&crud, &crud.console, Method::DELETE, &stranger).await;
     assert_refused(&reply, StatusCode::NOT_FOUND, "not_found");
     let reply = admin_call(&crud, &crud.console, Method::GET, &stranger).await;
-    assert_missing(&reply);
+    assert_admin_missing(&reply);
     assert_eq!(fingerprint(&crud.h.pool, foreign.org).await, untouched);
     crud.finish().await;
 }
@@ -352,9 +354,289 @@ async fn uploads_are_limited_per_administrator() {
     let limited = put(&crud, bob, Some("image/png"), garbage.clone()).await;
     assert_refused(&limited, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     assert!(limited.header(header::RETRY_AFTER).is_some());
+    let undeclared = put(&crud, bob, Some("image/gif"), garbage.clone()).await;
+    assert_refused(
+        &undeclared,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "avatar_unsupported_format",
+    );
+    let unknown = put(&crud, Uuid::now_v7(), Some("image/png"), garbage.clone()).await;
+    assert_refused(&unknown, StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     let dave = admin_user(&crud.h, "dave@own.test").await;
     let other = sign_in(&crud.h, dave).await;
     let reply = put_as(&crud, &other, bob, Some("image/png"), garbage).await;
     assert_refused(&reply, StatusCode::UNPROCESSABLE_ENTITY, "avatar_invalid");
+    crud.finish().await;
+}
+
+fn token_of(reply: &Raw) -> String {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.summary());
+    reply.json()["avatar"].as_str().unwrap().to_owned()
+}
+
+fn watched(polled: &Arc<AtomicBool>) -> Body {
+    let polled = polled.clone();
+    Body::from_stream(stream::poll_fn(move |_| {
+        polled.store(true, Ordering::SeqCst);
+        Poll::<Option<Result<Bytes, std::io::Error>>>::Ready(None)
+    }))
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn the_user_etag_moves_with_each_change_of_picture_and_only_then() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let detail = format!("/users/{bob}");
+    let path = format!("/users/{bob}/avatar");
+    let initial = etag(&crud.get(&detail).await);
+    let events = profile_events(&crud, bob).await;
+
+    let nothing = admin_call(&crud, &crud.console, Method::DELETE, &path).await;
+    assert_eq!(nothing.status, StatusCode::OK, "{}", nothing.summary());
+    assert_eq!(nothing.header(header::ETAG), Some(initial.as_str()));
+    assert_eq!(etag(&crud.get(&detail).await), initial);
+    assert_eq!(crud.audit_count("user.avatar_cleared").await, 0);
+    assert_eq!(profile_events(&crud, bob).await, events);
+
+    let stored = put(&crud, bob, Some("image/png"), png(64, 64)).await;
+    let uploaded = etag(&crud.get(&detail).await);
+    assert_ne!(uploaded, initial);
+    assert_eq!(stored.header(header::ETAG), Some(uploaded.as_str()));
+    let change = json!({"display_name": "Robert", "must_change_password": false});
+    let stale = crud
+        .call(
+            Method::PATCH,
+            &detail,
+            Some(change),
+            &[("if-match", &initial)],
+        )
+        .await;
+    assert_problem(
+        &stale,
+        StatusCode::PRECONDITION_FAILED,
+        "precondition_failed",
+    );
+
+    let again = put(&crud, bob, Some("image/png"), png(64, 64)).await;
+    assert_eq!(again.header(header::ETAG), Some(uploaded.as_str()));
+    assert_eq!(etag(&crud.get(&detail).await), uploaded);
+    assert_eq!(crud.audit_count("user.avatar_set").await, 1);
+    assert_eq!(profile_events(&crud, bob).await, events + 1);
+
+    let cleared = admin_call(&crud, &crud.console, Method::DELETE, &path).await;
+    let emptied = etag(&crud.get(&detail).await);
+    assert_ne!(emptied, uploaded);
+    assert_eq!(cleared.header(header::ETAG), Some(emptied.as_str()));
+    let repeated = admin_call(&crud, &crud.console, Method::DELETE, &path).await;
+    assert_eq!(repeated.header(header::ETAG), Some(emptied.as_str()));
+    assert_eq!(etag(&crud.get(&detail).await), emptied);
+    assert_eq!(crud.audit_count("user.avatar_cleared").await, 1);
+    assert_eq!(profile_events(&crud, bob).await, events + 2);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_different_picture_replaces_the_stored_one() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let first = token_of(
+        &put(
+            &crud,
+            bob,
+            Some("image/png"),
+            coloured_png(64, 64, [200, 60, 30]),
+        )
+        .await,
+    );
+    let blue = [20, 90, 220];
+    let second = token_of(&put(&crud, bob, Some("image/png"), coloured_png(80, 80, blue)).await);
+    assert_ne!(first, second);
+
+    let path = format!("/users/{bob}/avatar?v={second}");
+    let shown = admin_call(&crud, &crud.console, Method::GET, &path).await;
+    assert_picture(&shown, CURRENT, &second);
+    let decoded = image::load_from_memory_with_format(&shown.body, ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8();
+    let centre = decoded.get_pixel(128, 128).0;
+    for (got, wanted) in centre.iter().zip(blue) {
+        assert!(got.abs_diff(wanted) <= 8, "{centre:?}");
+    }
+
+    let audit = audit_rows(&crud, "user.avatar_set").await;
+    let versions: Vec<&Value> = audit
+        .iter()
+        .map(|(_, details)| &details["params"]["version"])
+        .collect();
+    assert_eq!(versions, [&json!(first), &json!(second)]);
+    let updated_by: Option<Uuid> =
+        sqlx::query_scalar("select updated_by from user_avatar where org_id = $1 and user_id = $2")
+            .bind(crud.h.scope.org_id())
+            .bind(bob)
+            .fetch_one(&crud.h.pool)
+            .await
+            .unwrap();
+    assert_eq!(updated_by, Some(crud.admin));
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn a_picture_of_exactly_the_size_limit_is_accepted() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let mut exact = png(64, 64);
+    exact.resize(MAX_INPUT_BYTES, 0);
+    let stored = put(&crud, bob, Some("image/png"), exact).await;
+    assert_eq!(stored.status, StatusCode::OK, "{}", stored.summary());
+    assert!(stored.json()["avatar"].is_string());
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn administrators_still_see_the_picture_of_a_disabled_user() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let access = crud.h.sign_in("ada@own.test", PASSWORD).await.access;
+    let token = token_of(&put(&crud, bob, Some("image/png"), png(64, 64)).await);
+    users::set_status(&crud.h.pool, &crud.h.scope, bob, UserStatus::Disabled)
+        .await
+        .unwrap();
+    let query = format!("?v={token}");
+    let path = format!("/users/{bob}/avatar{query}");
+    let shown = admin_call(&crud, &crud.console, Method::GET, &path).await;
+    assert_picture(&shown, CURRENT, &token);
+    assert_missing(
+        &app(&crud, &access, &client_path(bob, &query)).await,
+        MISSING_VERSION,
+    );
+
+    let tag = format!("\"{token}\"");
+    for (query, cache) in [(query.as_str(), CURRENT), ("", STALE)] {
+        let path = format!("/users/{bob}/avatar{query}");
+        let mut request = admin_request(&crud.console, Method::GET, &path, None, Body::empty());
+        request
+            .headers_mut()
+            .insert(header::IF_NONE_MATCH, tag.parse().unwrap());
+        let held = raw(&crud.h.router, request).await;
+        assert_eq!(held.status, StatusCode::NOT_MODIFIED, "{query}");
+        assert!(held.body.is_empty());
+        assert_eq!(held.header(header::CACHE_CONTROL), Some(cache), "{query}");
+        assert_eq!(held.header(header::ETAG), Some(tag.as_str()));
+        assert_eq!(held.header(header::X_CONTENT_TYPE_OPTIONS), Some("nosniff"));
+        assert_eq!(
+            held.header(header::CONTENT_SECURITY_POLICY),
+            Some("default-src 'none'")
+        );
+        assert_eq!(held.header(header::PRAGMA), None);
+    }
+    let path = format!("/users/{}/avatar{query}", crud.admin);
+    let mut request = admin_request(&crud.console, Method::GET, &path, None, Body::empty());
+    request
+        .headers_mut()
+        .insert(header::IF_NONE_MATCH, tag.parse().unwrap());
+    assert_admin_missing(&raw(&crud.h.router, request).await);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_upload_for_a_user_outside_the_organisation_is_refused_before_its_body_is_read() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let foreign = foreign_organisation(&crud.h.pool).await;
+    for target in [Uuid::now_v7(), foreign.user] {
+        let polled = Arc::new(AtomicBool::new(false));
+        let path = format!("/users/{target}/avatar");
+        let request = admin_request(
+            &crud.console,
+            Method::PUT,
+            &path,
+            Some("image/png"),
+            watched(&polled),
+        );
+        let reply = raw(&crud.h.router, request).await;
+        assert_refused(&reply, StatusCode::NOT_FOUND, "not_found");
+        assert!(!polled.load(Ordering::SeqCst), "{target}");
+    }
+    let polled = Arc::new(AtomicBool::new(false));
+    let path = format!("/users/{bob}/avatar");
+    let request = admin_request(
+        &crud.console,
+        Method::PUT,
+        &path,
+        Some("image/png"),
+        watched(&polled),
+    );
+    let reply = raw(&crud.h.router, request).await;
+    assert_refused(
+        &reply,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "avatar_unsupported_format",
+    );
+    assert!(polled.load(Ordering::SeqCst));
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn an_upload_while_every_body_reader_is_busy_changes_nothing() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let oauth = OAuthState::new(crud.h.tokens.clone(), limits(10_000, 100_000))
+        .with_signin(crud.h.signin.clone(), 10_000);
+    let readers = oauth.body_readers();
+    let router = http::app_router_with(
+        app_state(crud.h.pool.clone()),
+        oauth,
+        CredentialsApi::new(&CredentialsConfig::default()),
+        true,
+    );
+    let path = format!("/users/{bob}/avatar");
+    let upload =
+        |body: Body| admin_request(&crud.console, Method::PUT, &path, Some("image/png"), body);
+    let held = readers
+        .try_acquire_many(u32::try_from(MAX_CONCURRENT_BODIES).unwrap())
+        .unwrap();
+    let busy = raw(&router, upload(Body::from(png(64, 64)))).await;
+    assert_refused(
+        &busy,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "service_unavailable",
+    );
+    assert_eq!(busy.header(header::RETRY_AFTER), Some("5"));
+    drop(held);
+    assert_eq!(crud.audit_count("user.avatar_set").await, 0);
+    crud.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs postgres: run scripts/test-db.sh run-tests"]
+async fn uploads_queued_behind_a_lock_on_the_user_write_once() {
+    let crud = Crud::new().await;
+    let bob = crud.h.user("bob@own.test", Some(PASSWORD), false).await;
+    let events = profile_events(&crud, bob).await;
+    let mut holder = crud.h.pool.begin().await.unwrap();
+    sqlx::query("select id from app_user where org_id = $1 and id = $2 for no key update")
+        .bind(crud.h.scope.org_id())
+        .bind(bob)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let release = async {
+        crud.wait_for_lock_waiters(2).await;
+        holder.commit().await.unwrap();
+    };
+    let (first, second, ()) = tokio::join!(
+        put(&crud, bob, Some("image/png"), png(64, 64)),
+        put(&crud, bob, Some("image/png"), png(64, 64)),
+        release,
+    );
+    assert_eq!(token_of(&first), token_of(&second));
+    assert_eq!(crud.audit_count("user.avatar_set").await, 1);
+    assert_eq!(profile_events(&crud, bob).await, events + 1);
     crud.finish().await;
 }

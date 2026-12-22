@@ -7,13 +7,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, middleware};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::directory::{Admission, Limiter};
 use crate::auth::{self, AuthContext, problem};
 use crate::avatar::response;
 use crate::http::OwnCacheControl;
-use crate::store::{StoreError, avatars};
+use crate::store::{OrgScope, StoreError, avatars};
 use crate::tokens::TokenService;
 
 pub const AVATAR_PATH: &str = "/api/v1/users/{id}/avatar";
@@ -103,12 +104,15 @@ fn limited(retry_after_secs: u64) -> Response {
     response
 }
 
-fn not_found() -> Response {
-    response::missing(problem(
-        StatusCode::NOT_FOUND,
-        "avatar_not_found",
-        "The user has no picture",
-    ))
+fn not_found(query: Option<&str>) -> Response {
+    response::missing(
+        problem(
+            StatusCode::NOT_FOUND,
+            "avatar_not_found",
+            "The user has no picture",
+        ),
+        query,
+    )
 }
 
 fn store_failure(error: &StoreError) -> Response {
@@ -127,6 +131,32 @@ fn user_id(path: Result<Path<String>, PathRejection>) -> Option<Uuid> {
     Uuid::try_parse(&text).ok()
 }
 
+async fn find(
+    pool: &PgPool,
+    scope: &OrgScope,
+    user_id: Uuid,
+    query: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<Option<Response>, StoreError> {
+    if headers.contains_key(header::IF_NONE_MATCH) {
+        let Some(version) = avatars::version_for_active_user(pool, scope, user_id).await? else {
+            return Ok(None);
+        };
+        if let Some(unchanged) = response::unchanged(&version, query, headers) {
+            return Ok(Some(unchanged));
+        }
+    }
+    let Some(avatar) = avatars::for_active_user(pool, scope, user_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        response::image(avatar, query, headers).unwrap_or_else(|| {
+            tracing::error!("a stored avatar version cannot be sent as an ETag");
+            internal()
+        }),
+    ))
+}
+
 async fn show(
     State(state): State<AvatarState>,
     context: AuthContext,
@@ -138,25 +168,26 @@ async fn show(
     if let Admission::Limit { retry_after_secs } = admission {
         return limited(retry_after_secs);
     }
+    let query = query.as_deref();
     let Some(user_id) = user_id(id) else {
-        return not_found();
+        return not_found(query);
     };
-    let lookup = avatars::for_active_user(state.tokens.pool(), context.scope(), user_id);
-    let found = match tokio::time::timeout(state.api.store_timeout, lookup).await {
-        Ok(Ok(found)) => found,
-        Ok(Err(error)) => return store_failure(&error),
+    let lookup = find(
+        state.tokens.pool(),
+        context.scope(),
+        user_id,
+        query,
+        &headers,
+    );
+    match tokio::time::timeout(state.api.store_timeout, lookup).await {
+        Ok(Ok(Some(answer))) => answer,
+        Ok(Ok(None)) => not_found(query),
+        Ok(Err(error)) => store_failure(&error),
         Err(_) => {
             tracing::error!("avatar lookup timed out");
-            return auth::unavailable();
+            auth::unavailable()
         }
-    };
-    let Some(avatar) = found else {
-        return not_found();
-    };
-    response::image(avatar, query.as_deref(), &headers).unwrap_or_else(|| {
-        tracing::error!("a stored avatar version cannot be sent as an ETag");
-        internal()
-    })
+    }
 }
 
 #[cfg(test)]

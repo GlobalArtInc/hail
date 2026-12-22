@@ -532,14 +532,16 @@ no secret, push handle or HPKE key.
   Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `auth.password_changed`,
   `credentials.delivered`, `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`,
   `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `user.role_granted`,
-  `user.role_revoked`, `password_reset`, `account_order.updated`, `group.created`, `group.updated`,
-  `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`, `sip_server.updated`,
-  `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`, `assignment.created`,
-  `assignment.updated`, `assignment.deleted`, `method.updated`, `auth_method_order.updated`,
-  `policy.updated`.
+  `user.role_revoked`, `user.avatar_set`, `user.avatar_cleared`, `password_reset`,
+  `account_order.updated`, `group.created`, `group.updated`, `group.deleted`, `group.member_added`,
+  `group.member_removed`, `sip_server.created`, `sip_server.updated`, `sip_server.deleted`,
+  `account.created`, `account.updated`, `account.deleted`, `assignment.created`, `assignment.updated`,
+  `assignment.deleted`, `method.updated`, `auth_method_order.updated`, `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
-  `user`, `value`).
+  `user`, `value`). `user.avatar_set` carries `user` (the display name, or the e-mail when there is
+  none), `version` (the new picture token) and `bytes` (the size of the stored JPEG);
+  `user.avatar_cleared` carries `user`.
 - The cursor is the pair `(time, id)`, so new events do not shift pages already read. Retention is a server
   setting; export is a stage 3 item (decision 12).
 - Entries cannot be edited or deleted through this API.

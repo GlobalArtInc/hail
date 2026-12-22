@@ -18,8 +18,9 @@ use super::users::detail;
 use crate::api::Admission;
 use crate::avatar::{self, AvatarError, AvatarFormat, response};
 use crate::http::BODY_TIMEOUT;
+use crate::store::admin_users::LockedUser;
 use crate::store::avatars::{self, NewUpload};
-use crate::store::{OrgScope, StoreError, admin_user_changes, admin_users, events};
+use crate::store::{OrgScope, StoreError, admin_groups, admin_user_changes, admin_users, events};
 
 pub const UPLOADS_PER_MINUTE: u32 = 30;
 pub const TRACKED_ADMINISTRATORS: usize = 10_000;
@@ -54,13 +55,25 @@ async fn show_avatar(
     headers: &HeaderMap,
 ) -> Result<Response, Rejection> {
     let id = request::parse_id(id, request_id)?;
-    let found = avatars::for_user(state.tokens.pool(), &context.scope, id)
+    let pool = state.tokens.pool();
+    let failed = |error: StoreError| store_failed(&error, request_id);
+    let missing = || reject(Problem::avatar_not_found(), request_id);
+    if headers.contains_key(header::IF_NONE_MATCH) {
+        let found = avatars::version_for_user(pool, &context.scope, id)
+            .await
+            .map_err(failed)?;
+        let Some(version) = found else {
+            return Err(missing());
+        };
+        if let Some(unchanged) = response::unchanged(&version, query, headers) {
+            return Ok(unchanged);
+        }
+    }
+    let found = avatars::for_user(pool, &context.scope, id)
         .await
-        .map_err(|error| store_failed(&error, request_id))?;
+        .map_err(failed)?;
     let Some(stored) = found else {
-        return Ok(response::missing(
-            Problem::avatar_not_found().respond(request_id),
-        ));
+        return Err(missing());
     };
     response::image(stored, query, headers).ok_or_else(|| {
         tracing::error!(%request_id, "a stored avatar version cannot be sent as an ETag");
@@ -83,7 +96,14 @@ fn refused(error: AvatarError, request_id: RequestId) -> Rejection {
         AvatarError::TooLarge => Problem::avatar_too_large(),
         AvatarError::DimensionsOutOfRange => Problem::avatar_dimensions(),
         AvatarError::Invalid => Problem::avatar_invalid(),
-        AvatarError::Busy | AvatarError::Timeout => Problem::avatar_busy(),
+        AvatarError::Busy => {
+            tracing::warn!(%request_id, "no picture processing slot became free in time");
+            Problem::avatar_busy()
+        }
+        AvatarError::Timeout => {
+            tracing::error!(%request_id, "an uploaded picture took longer than the processing deadline");
+            Problem::avatar_busy()
+        }
         AvatarError::Failed => {
             tracing::error!(%request_id, %error, "an uploaded picture could not be processed");
             Problem::internal()
@@ -114,6 +134,10 @@ async fn read_image(
             request_id,
         )),
     }
+}
+
+fn named(user: LockedUser) -> String {
+    user.display_name.unwrap_or(user.email)
 }
 
 async fn changed(
@@ -154,6 +178,14 @@ async fn set_avatar(
     {
         return Err(reject(Problem::rate_limited(retry_after_secs), request_id));
     }
+    let scope = &context.scope;
+    let failed = |error: StoreError| store_failed(&error, request_id);
+    if !admin_groups::user_exists(state.tokens.pool(), scope, id)
+        .await
+        .map_err(failed)?
+    {
+        return Err(reject(Problem::not_found(), request_id));
+    }
     let signin = signin_of(state, request_id)?;
     let (parts, body) = request.into_parts();
     let actor = actor(state, context, &parts);
@@ -162,22 +194,19 @@ async fn set_avatar(
         .await
         .map_err(|error| refused(error, request_id))?;
     let version = avatar::upload_version(&image);
-    let scope = &context.scope;
     let key = failure_key(signin, scope, request_id).await?;
-    let failed = |error: StoreError| store_failed(&error, request_id);
     let mut tx = state
         .tokens
         .pool()
         .begin()
         .await
         .map_err(|error| failed(error.into()))?;
-    if admin_users::lock_no_key_update(&mut tx, scope, id)
+    let Some(target) = admin_users::lock_no_key_update(&mut tx, scope, id)
         .await
         .map_err(failed)?
-        .is_none()
-    {
+    else {
         return Err(reject(Problem::not_found(), request_id));
-    }
+    };
     let current = avatars::upload_version(&mut tx, scope, id)
         .await
         .map_err(failed)?;
@@ -191,7 +220,7 @@ async fn set_avatar(
             .await
             .map_err(failed)?;
         let change = Change::new(audit_log::USER_AVATAR_SET, audit_log::user_target(id))
-            .param("user", id.to_string())
+            .param("user", named(target))
             .param("version", version.clone())
             .param("bytes", image.size().to_string());
         changed(&mut tx, scope, &actor, id, change)
@@ -244,19 +273,18 @@ async fn clear_avatar(
         .begin()
         .await
         .map_err(|error| failed(error.into()))?;
-    if admin_users::lock_no_key_update(&mut tx, scope, id)
+    let Some(target) = admin_users::lock_no_key_update(&mut tx, scope, id)
         .await
         .map_err(failed)?
-        .is_none()
-    {
+    else {
         return Err(reject(Problem::not_found(), request_id));
-    }
+    };
     if avatars::clear_upload(&mut tx, scope, id)
         .await
         .map_err(failed)?
     {
         let change = Change::new(audit_log::USER_AVATAR_CLEARED, audit_log::user_target(id))
-            .param("user", id.to_string());
+            .param("user", named(target));
         changed(&mut tx, scope, &actor, id, change)
             .await
             .map_err(failed)?;
@@ -275,4 +303,118 @@ async fn clear_avatar(
         Some(&etag),
         request_id,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use axum::body::to_bytes;
+    use serde_json::Value;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn logged(error: AvatarError, request_id: RequestId) -> String {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || drop(refused(error, request_id)));
+        let text = captured.0.lock().unwrap().clone();
+        String::from_utf8(text).unwrap()
+    }
+
+    #[test]
+    fn a_busy_pool_and_a_missed_deadline_are_logged_apart() {
+        let request_id = RequestId::new();
+        let busy = logged(AvatarError::Busy, request_id);
+        let late = logged(AvatarError::Timeout, request_id);
+        for line in [&busy, &late] {
+            assert!(line.contains(&request_id.to_string()), "{line}");
+        }
+        assert!(busy.contains("slot"), "{busy}");
+        assert!(late.contains("deadline"), "{late}");
+        assert_ne!(busy, late);
+    }
+
+    #[tokio::test]
+    async fn every_processing_error_answers_its_contracted_problem() {
+        let cases = [
+            (
+                AvatarError::UnsupportedFormat,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "avatar_unsupported_format",
+                None,
+            ),
+            (
+                AvatarError::TooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "avatar_too_large",
+                None,
+            ),
+            (
+                AvatarError::DimensionsOutOfRange,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "avatar_dimensions",
+                None,
+            ),
+            (
+                AvatarError::Invalid,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "avatar_invalid",
+                None,
+            ),
+            (
+                AvatarError::Busy,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "avatar_busy",
+                Some("2"),
+            ),
+            (
+                AvatarError::Timeout,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "avatar_busy",
+                Some("2"),
+            ),
+            (
+                AvatarError::Failed,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                None,
+            ),
+        ];
+        for (error, status, code, retry_after) in cases {
+            let response = *refused(error, RequestId::new());
+            assert_eq!(response.status(), status, "{error:?}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::RETRY_AFTER)
+                    .map(|value| value.to_str().unwrap()),
+                retry_after,
+                "{error:?}"
+            );
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["code"], code, "{error:?}");
+        }
+    }
 }

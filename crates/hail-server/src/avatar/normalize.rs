@@ -136,6 +136,11 @@ impl fmt::Debug for Normalized {
     }
 }
 
+#[doc(hidden)]
+pub fn processing_slots() -> &'static Semaphore {
+    &SLOTS
+}
+
 pub async fn normalize(bytes: Vec<u8>, declared: AvatarFormat) -> Result<Normalized, AvatarError> {
     normalize_with(bytes, declared, &SLOTS, QUEUE_WAIT, DEADLINE).await
 }

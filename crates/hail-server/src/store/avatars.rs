@@ -68,6 +68,38 @@ pub async fn token<'c>(
     Ok(found.remove(&user_id))
 }
 
+pub async fn version_for_active_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Option<String>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "select a.version from user_avatar a \
+         join app_user u on u.org_id = a.org_id and u.id = a.user_id \
+         where a.org_id = $1 and a.user_id = $2 and a.source = 'upload' \
+         and a.image is not null and u.status = 'active'",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?)
+}
+
+pub async fn version_for_user<'c>(
+    db: impl PgExecutor<'c>,
+    scope: &OrgScope,
+    user_id: Uuid,
+) -> Result<Option<String>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "select version from user_avatar \
+         where org_id = $1 and user_id = $2 and source = 'upload' and image is not null",
+    )
+    .bind(scope.org_id())
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?)
+}
+
 pub async fn for_active_user<'c>(
     db: impl PgExecutor<'c>,
     scope: &OrgScope,
