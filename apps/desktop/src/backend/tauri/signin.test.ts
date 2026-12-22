@@ -254,6 +254,7 @@ describe('TauriBackend sign-in state', () => {
       'registering',
       'registering',
       'registering',
+      'registering',
     ]);
   });
 

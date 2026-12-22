@@ -42,6 +42,7 @@ export function manualAccount(
     authUser: manual.authUser,
     kind: 'personal',
     status: 'registered',
+    registrationFailure: null,
     serverLabel: manual.domain,
     transport: manual.transport,
     encryption: manual.encryption,

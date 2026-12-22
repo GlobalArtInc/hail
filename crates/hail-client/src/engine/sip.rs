@@ -3,13 +3,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hail_sip::{
     AccountConfig, AccountId, AudioDevice, AudioRole, EngineConfig, EngineError, EngineEvent,
-    EventStream, RegistrationFailure, RegistrationState, SipEngine, StopReason,
+    EventStream, RegistrationState, SipEngine, StopReason,
 };
 
+use super::registration;
 use super::sip_calls::{self, CallIds};
 use super::{
-    CallFuture, CallOp, EngineAccount, EngineSignal, EngineView, LineRegistration, PortFuture,
-    RegistrationFault, SignalFuture, SipEvents, SipPort, StartedEngine, StopFuture,
+    CallFuture, CallOp, EngineAccount, EngineSignal, EngineView, FaultKind, LineRegistration,
+    PortFuture, RegistrationFault, SignalFuture, SipEvents, SipPort, StartedEngine, StopFuture,
 };
 
 #[derive(Default)]
@@ -92,15 +93,14 @@ fn registration(state: &RegistrationState) -> LineRegistration {
         RegistrationState::Registering => LineRegistration::Registering,
         RegistrationState::Registered => LineRegistration::Registered,
         RegistrationState::Unregistered => LineRegistration::Unregistered,
-        RegistrationState::Failed { reason, .. } => LineRegistration::Failed(match reason {
-            RegistrationFailure::AuthRejected => RegistrationFault::Rejected,
-            RegistrationFailure::TlsVerification => RegistrationFault::Tls,
-            RegistrationFailure::Timeout | RegistrationFailure::Network => {
-                RegistrationFault::Network
-            }
-            _ => RegistrationFault::Other,
+        RegistrationState::Failed { reason, detail, .. } => {
+            LineRegistration::Failed(registration::fault(reason, detail))
+        }
+        _ => LineRegistration::Failed(RegistrationFault {
+            kind: FaultKind::Other,
+            status: None,
+            text: None,
         }),
-        _ => LineRegistration::Failed(RegistrationFault::Other),
     }
 }
 

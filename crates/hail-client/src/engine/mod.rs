@@ -2,6 +2,7 @@ mod audio;
 mod calls;
 mod lines;
 mod mapping;
+mod registration;
 mod sip;
 mod sip_calls;
 
@@ -25,14 +26,25 @@ pub type SignalFuture<'a> = Pin<Box<dyn Future<Output = Option<EngineSignal>> + 
 pub struct EngineAccount(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RegistrationFault {
-    Rejected,
+pub enum FaultKind {
+    Credentials,
+    Forbidden,
+    Limit,
+    NotFound,
     Tls,
     Network,
+    Server,
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistrationFault {
+    pub kind: FaultKind,
+    pub status: Option<u16>,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineRegistration {
     Registering,
     Registered,

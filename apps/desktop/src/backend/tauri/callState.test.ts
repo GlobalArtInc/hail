@@ -68,6 +68,7 @@ function base(): AppSnapshot {
         authUser: null,
         kind: 'provisioned',
         status: 'registered',
+        registrationFailure: null,
         serverLabel: 'pbx.example.org',
         transport: 'tls',
         encryption: 'required',

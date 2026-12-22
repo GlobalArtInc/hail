@@ -50,7 +50,7 @@ describe('dialer', () => {
   it('shows the registration failure with a retry that clears it', async () => {
     const user = userEvent.setup();
     const backend = renderApp('failed', '#/keypad');
-    expect(screen.getByText("Sales line can't register")).toBeInTheDocument();
+    expect(screen.getByText("Can't register Sales line")).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(backend.getSnapshot().accounts.every((account) => account.status === 'registered')).toBe(
       true,

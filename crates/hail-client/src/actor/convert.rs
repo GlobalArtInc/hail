@@ -7,10 +7,11 @@ use hail_core::audio::{AudioSnapshot, DeviceChoice, ListedDevice, RoleState};
 use hail_core::provisioning::LineState;
 use hail_core::secrets::Backend;
 
-use crate::engine::{LineInfo, LineRegistration, RegistrationFault};
+use crate::engine::{FaultKind, LineInfo, LineRegistration, RegistrationFault};
 use crate::wire::{
     AccountKind, AccountStatusWire, AccountWire, AudioWire, DEFAULT_ROLE, DeviceWire,
-    ManualDetailsWire, ManualPolicyWire, RoleWire, SecretBackendWire, SecretStoreWire,
+    ManualDetailsWire, ManualPolicyWire, RegistrationFailureWire, RegistrationReasonWire, RoleWire,
+    SecretBackendWire, SecretStoreWire,
 };
 
 pub(super) const MANUAL_KEY_PREFIX: &str = "manual:";
@@ -68,6 +69,8 @@ fn account(entry: &AccountEntry, lines: &BTreeMap<String, LineInfo>) -> Option<A
         AccountOrigin::Manual => details.and_then(|details| details.auth_user.clone()),
         AccountOrigin::Provisioned => info.and_then(|info| info.auth_user.clone()),
     };
+    let registration = info.and_then(|info| info.registration.as_ref());
+    let status = status(&entry.status, registration);
     Some(AccountWire {
         id,
         kind,
@@ -75,9 +78,44 @@ fn account(entry: &AccountEntry, lines: &BTreeMap<String, LineInfo>) -> Option<A
         address,
         auth_user,
         locked: entry.locked,
-        status: status(&entry.status, info.and_then(|info| info.registration)),
+        status,
+        registration_failure: registration_failure(&entry.status, status, registration),
         manual: details.map(manual_details),
     })
+}
+
+fn registration_failure(
+    account: &AccountStatus,
+    status: AccountStatusWire,
+    registration: Option<&LineRegistration>,
+) -> Option<RegistrationFailureWire> {
+    if status != AccountStatusWire::Failed {
+        return None;
+    }
+    let (AccountStatus::Line(LineState::Active), Some(LineRegistration::Failed(fault))) =
+        (account, registration)
+    else {
+        return None;
+    };
+    let reason = reason(fault)?;
+    Some(RegistrationFailureWire {
+        reason,
+        status: fault.status,
+        text: fault.text.clone(),
+    })
+}
+
+fn reason(fault: &RegistrationFault) -> Option<RegistrationReasonWire> {
+    match fault.kind {
+        FaultKind::Credentials => Some(RegistrationReasonWire::Credentials),
+        FaultKind::Forbidden => Some(RegistrationReasonWire::Forbidden),
+        FaultKind::Limit => Some(RegistrationReasonWire::Limit),
+        FaultKind::NotFound => Some(RegistrationReasonWire::NotFound),
+        FaultKind::Tls => Some(RegistrationReasonWire::Tls),
+        FaultKind::Server => Some(RegistrationReasonWire::Server),
+        FaultKind::Other => Some(RegistrationReasonWire::Other),
+        FaultKind::Network => None,
+    }
 }
 
 fn manual_aor(details: &ManualDetails) -> String {
@@ -102,7 +140,7 @@ fn manual_details(details: &ManualDetails) -> ManualDetailsWire {
 
 pub(crate) fn status(
     status: &AccountStatus,
-    registration: Option<LineRegistration>,
+    registration: Option<&LineRegistration>,
 ) -> AccountStatusWire {
     match status {
         AccountStatus::DisabledByPolicy => AccountStatusWire::OffByPolicy,
@@ -113,7 +151,7 @@ pub(crate) fn status(
             Some(LineRegistration::Registering | LineRegistration::Unregistered) | None => {
                 AccountStatusWire::Registering
             }
-            Some(LineRegistration::Failed(RegistrationFault::Network)) => {
+            Some(LineRegistration::Failed(fault)) if fault.kind == FaultKind::Network => {
                 AccountStatusWire::WaitingNetwork
             }
             Some(LineRegistration::Failed(_)) => AccountStatusWire::Failed,
@@ -165,6 +203,71 @@ mod tests {
 
     use super::*;
 
+    fn failed(kind: FaultKind, status: Option<u16>, text: Option<&str>) -> LineRegistration {
+        LineRegistration::Failed(RegistrationFault {
+            kind,
+            status,
+            text: text.map(str::to_owned),
+        })
+    }
+
+    fn failure_of(
+        account: AccountStatus,
+        registration: Option<LineRegistration>,
+    ) -> (AccountStatusWire, Option<RegistrationFailureWire>) {
+        let wire = status(&account, registration.as_ref());
+        (
+            wire,
+            registration_failure(&account, wire, registration.as_ref()),
+        )
+    }
+
+    #[test]
+    fn a_refused_registration_carries_its_reason_and_reply() {
+        let active = AccountStatus::Line(LineState::Active);
+        let (wire, failure) = failure_of(
+            active.clone(),
+            Some(failed(
+                FaultKind::Forbidden,
+                Some(403),
+                Some("403 Forbidden"),
+            )),
+        );
+        assert_eq!(wire, AccountStatusWire::Failed);
+        assert_eq!(
+            failure,
+            Some(RegistrationFailureWire {
+                reason: RegistrationReasonWire::Forbidden,
+                status: Some(403),
+                text: Some("403 Forbidden".to_owned()),
+            })
+        );
+        let (_, tls) = failure_of(active, Some(failed(FaultKind::Tls, None, None)));
+        assert_eq!(
+            tls.map(|failure| failure.reason),
+            Some(RegistrationReasonWire::Tls)
+        );
+    }
+
+    #[test]
+    fn no_reason_travels_unless_the_sip_registration_failed() {
+        let active = AccountStatus::Line(LineState::Active);
+        let (wire, failure) =
+            failure_of(active.clone(), Some(failed(FaultKind::Network, None, None)));
+        assert_eq!((wire, failure), (AccountStatusWire::WaitingNetwork, None));
+        let (wire, failure) = failure_of(active, Some(LineRegistration::Registered));
+        assert_eq!((wire, failure), (AccountStatusWire::Registered, None));
+        let (wire, failure) = failure_of(
+            AccountStatus::Line(LineState::NoCredentials),
+            Some(failed(
+                FaultKind::Forbidden,
+                Some(403),
+                Some("403 Forbidden"),
+            )),
+        );
+        assert_eq!((wire, failure), (AccountStatusWire::Failed, None));
+    }
+
     #[test]
     fn line_states_and_registrations_map_to_one_status() {
         use AccountStatusWire as Wire;
@@ -178,12 +281,16 @@ mod tests {
             (active.clone(), None, Wire::Registering),
             (
                 active.clone(),
-                Some(LineRegistration::Failed(RegistrationFault::Network)),
+                Some(failed(FaultKind::Network, None, None)),
                 Wire::WaitingNetwork,
             ),
             (
                 active.clone(),
-                Some(LineRegistration::Failed(RegistrationFault::Rejected)),
+                Some(failed(
+                    FaultKind::Credentials,
+                    Some(401),
+                    Some("401 Unauthorized"),
+                )),
                 Wire::Failed,
             ),
             (
@@ -193,7 +300,7 @@ mod tests {
             ),
             (
                 active,
-                Some(LineRegistration::Failed(RegistrationFault::Other)),
+                Some(failed(FaultKind::Other, None, None)),
                 Wire::Failed,
             ),
             (
@@ -219,7 +326,11 @@ mod tests {
             (AccountStatus::DisabledByPolicy, None, Wire::OffByPolicy),
         ];
         for (status_in, registration, expected) in cases {
-            assert_eq!(status(&status_in, registration), expected, "{status_in:?}");
+            assert_eq!(
+                status(&status_in, registration.as_ref()),
+                expected,
+                "{status_in:?}"
+            );
         }
     }
 

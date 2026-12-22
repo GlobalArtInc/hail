@@ -6,7 +6,7 @@ import { useLocale, useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
 import type { RouteName } from '../router/route';
 import { useStagedSections } from './stage';
-import { ACCOUNT_STATUS_KEYS, dotFor } from './status';
+import { dotFor, failureLabelKey } from './status';
 
 interface SidebarProps {
   readonly route: RouteName;
@@ -131,7 +131,7 @@ export function Sidebar({ route }: SidebarProps) {
           <a key={account.id} href={hrefFor('settings-accounts')}>
             <StatusDot tone={dotFor(account)} />
             <span>{account.label}</span>
-            <small>{t(ACCOUNT_STATUS_KEYS[account.status])}</small>
+            <small>{t(failureLabelKey(account))}</small>
           </a>
         ))}
       </div>

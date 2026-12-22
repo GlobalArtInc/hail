@@ -51,7 +51,12 @@ struct FixtureTests {
         #expect(state.session.kind == .signedIn)
         #expect(state.session.server?.devMode == true)
         #expect(state.secretStore.backend == .loginKeychain)
-        #expect(state.accounts.map(\.status) == [.registered, .waitingNetwork, .offByPolicy])
+        #expect(
+            state.accounts.map(\.status)
+                == [.registered, .waitingNetwork, .offByPolicy, .failed])
+        #expect(
+            state.accounts.last?.registrationFailure
+                == WireRegistrationFailure(reason: .forbidden, status: 403, text: "403 Forbidden"))
         #expect(state.manualPolicy == .allowDomains)
         #expect(state.lastCallFailure?.status == 404)
         #expect(state.history == WireHistory(rev: 3, seenUntilMs: 1_765_000_000_000))

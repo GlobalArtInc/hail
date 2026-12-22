@@ -221,7 +221,8 @@ struct KeypadTab: View {
         case .accountRegistering(let label):
             L10n.format("ios.keypad.account_pending", label)
         case .accountUnavailable:
-            L10n.string("ios.keypad.account_unavailable")
+            account?.registrationFailure.map { L10n.string(RegistrationFailureText.labelKey($0)) }
+                ?? L10n.string("ios.keypad.account_unavailable")
         default:
             nil
         }

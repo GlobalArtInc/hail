@@ -1,4 +1,10 @@
-import type { AppSnapshot, CallFailure, CallSignalling, DevScenario } from '../types';
+import type {
+  AppSnapshot,
+  CallFailure,
+  CallSignalling,
+  DevScenario,
+  RegistrationFailure,
+} from '../types';
 import {
   CONTACTS,
   DEFAULT_ACCOUNTS,
@@ -53,6 +59,18 @@ function withAccountStatus(
   };
 }
 
+function withRegistrationFailure(
+  base: AppSnapshot,
+  registrationFailure: RegistrationFailure,
+): AppSnapshot {
+  return {
+    ...base,
+    accounts: base.accounts.map((entry) =>
+      entry.id === SALES_LINE_ID ? { ...entry, status: 'failed', registrationFailure } : entry,
+    ),
+  };
+}
+
 const builders: Readonly<Record<string, ScenarioBuilder>> = {
   ready: (base) => base,
   offline: (base) => ({
@@ -65,7 +83,20 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     ...withAccountStatus(base, SALES_QUEUE_ID, 'needs-update'),
     update: { ...UPDATE, status: 'available', availableVersion: '1.2.0', requiredVersion: '1.2.0' },
   }),
-  failed: (base) => withAccountStatus(base, SALES_LINE_ID, 'failed'),
+  failed: (base) =>
+    withRegistrationFailure(base, { reason: 'forbidden', status: 403, text: '403 Forbidden' }),
+  'failed-limit': (base) =>
+    withRegistrationFailure(base, {
+      reason: 'limit',
+      status: 403,
+      text: '403 Maximum Registrations Exceeded',
+    }),
+  'failed-credentials': (base) =>
+    withRegistrationFailure(base, {
+      reason: 'credentials',
+      status: 401,
+      text: '401 Unauthorized',
+    }),
   revoked: (base) => ({ ...base, revoked: true }),
   'no-accounts': (base) => ({ ...base, accounts: [] }),
   'personal-only': (base) => ({
@@ -195,6 +226,8 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'unreachable', group: 'app' },
   { id: 'update', group: 'app' },
   { id: 'failed', group: 'app' },
+  { id: 'failed-limit', group: 'app' },
+  { id: 'failed-credentials', group: 'app' },
   { id: 'revoked', group: 'app' },
   { id: 'no-accounts', group: 'app' },
   { id: 'personal-only', group: 'app' },

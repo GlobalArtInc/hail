@@ -77,6 +77,8 @@ signIn: { step: "address"|"resolving"|"methods"|"challenge"|"browser"|"provision
           retryAfterSecs?: number }      // only while a step waits for the server's Retry-After
 accounts: [{ id, kind: "provisioned"|"manual", label, address, authUser: string|null, locked: boolean,
              status: "registered"|"registering"|"failed"|"waiting_network"|"off_by_policy",
+             registrationFailure: { reason: "credentials"|"forbidden"|"limit"|"not_found"|"tls"|"server"|"other",
+                                    status: number|null, text: string|null }|null,   // see "Implementation notes (REGFAIL)"
              manual: ManualDetails|null }]       // no password, ever
 manualPolicy: "allow"|"deny"|"allow_domains"|"view_only"   // view_only: listed and registered, no add or edit
 calls: [{ id, line, accountId, direction, peer, displayName: string|null, phase, media, remoteHold,
@@ -483,6 +485,37 @@ Implementation notes (CALLFAIL):
   `seq` after a close, a route change or a repeated snapshot. The provider keeps no copy after a webview
   reload, so a failure still in the core's memory shows once more then. The incoming window has no provider and
   shows nothing. Mock scenarios `callfail-404`, `-484`, `-403`, `-503`, `-busy`, `-no-answer`, `-network`.
+
+Implementation notes (REGFAIL):
+
+- `registrationFailure` tells the UI why a line did not register, so it can show the real cause and a hint for it
+  instead of one fixed text. The field is always serialised: an object only while `status` is `failed` because
+  the PBX or the transport refused the SIP REGISTER, `null` in every other case (`registered`, `registering`,
+  `waiting_network`, `off_by_policy`, and the failures decided on the line itself: needs an update, no
+  credentials, refused by the server profile, failed to build).
+- The client engine keeps the reply of the failed REGISTER (`RegistrationState::Failed { reason, detail }`)
+  and `engine/registration.rs` (`fault`) turns it into a `RegistrationFault { kind, status, text }`. A status is
+  the first three characters of the detail when they are digits followed by a space or the end, in 100 to 699.
+- With a status: a phrase containing `maximum`, `max `, `max-`, `limit`, `exceed` or `too many` (any case) and a
+  status of 400 or more is `limit`; otherwise 401 and 407 are `credentials`, 403 is `forbidden`, 404 and 604
+  are `not_found`, 408 is a network failure, 500 to 599 are `server`, anything else is `other`. Without a status:
+  a TLS verification failure is `tls`, a network error or a timeout is a network failure, the rest is `other`.
+  A network failure is not sent: the account stays `waiting_network` and the engine retries it.
+- 403 is ambiguous. A PBX answers a bare `403 Forbidden` both to a wrong password and, after a successful
+  authentication, to a registration over the per-extension contact limit (Asterisk `max_contacts`). The client
+  cannot tell them apart, so a bare 403 is its own reason `forbidden` and the UI names both causes. A reply that
+  says the limit in words is `limit`.
+- `text` is cleaned before it leaves the engine, so it never carries a host, an address or an identifier. With a
+  status it is `NNN` followed by the reply phrase: the phrase is split on whitespace, tokens containing any of
+  `@ . : / = ; < > [ ]` are dropped, in the others only ASCII letters, digits and `- ' ( ) ,` stay, the result
+  is cut to 64 characters. Without a status it is the detail itself only when it is a strerror text of the form
+  `Connection refused [111]` (a letter, up to 48 letters, spaces, commas, apostrophes or dashes, then a space and
+  an errno of one to four digits in brackets); anything else is `null`.
+- The field is additive. An older client ignores it. A newer client reads a missing field as `null` and an
+  unknown `reason` as `other`.
+- TS: `wire.ts` parses it strictly into `Account.registrationFailure` (`{ reason, status, text }` or `null`).
+  The banner shows a hint per reason and the line `Server reply: {text}`; the account lists and the sidebar show
+  a short label per reason; the diagnostics card lists every failed account with its reply.
 
 Implementation notes (D3-bridge):
 

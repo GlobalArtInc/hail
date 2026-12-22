@@ -603,7 +603,7 @@ are Hail's own. Phases are expressed as ROADMAP stages.
 | Force outbound proxy on all requests | `force_outbound_proxy` | Stage 3 | |
 | Dial plan (free text with a syntax of its own) | `dial_plan` | Stage 3 | Ordered rules: pattern, replacement, action. Use cases: outside-line prefix, emergency numbers, short extensions. Syntax is decided in the dial-plan slice |
 | Restrict port ranges for SIP, RTP audio, RTP video | `port_ranges` | Stage 3 | For firewalled sites |
-| Service needs a different username per registration | `unique_user_per_registration` | Stage 3 | One extension on several devices against a PBX that rejects a second registration |
+| Service needs a different username per registration | `unique_user_per_registration` | Stage 3 | A service that issues a separate SIP username (and optionally password) for each device; needs a per-device credential pool. A PBX that limits registrations per extension is fixed on the PBX (max contacts), not by this field. |
 | DTMF delivery (RFC 2833 by default) | `dtmf`: rfc2833, info, inband | Stage 1 | |
 | P-Asserted-Identity header | `pai` | Stage 3 | |
 | Show SIP domains in the UI | policy `show_sip_domains` | Stage 3 | |

@@ -104,6 +104,7 @@ describe('TauriBackend', () => {
       ['provisioned', 'registered'],
       ['personal', 'waiting-network'],
       ['personal', 'off-by-policy'],
+      ['provisioned', 'failed'],
     ]);
     expect(snapshot.accounts[0]?.serverLabel).toBe('hail.example.org');
     expect(snapshot.settings.personalAccountsAllowed).toBe(true);
@@ -133,7 +134,7 @@ describe('TauriBackend', () => {
     expect(backend.getSnapshot().signIn.step).toBe('challenge-error');
     expect(backend.getSnapshot().signIn.domain).toBe('hail.example.org');
     channel(0).onmessage({ ...fixture('slice-accounts'), rev: 13, value: [] });
-    expect(backend.getSnapshot().accounts).toHaveLength(3);
+    expect(backend.getSnapshot().accounts).toHaveLength(4);
     expect(subscriptions()).toBe(1);
   });
 

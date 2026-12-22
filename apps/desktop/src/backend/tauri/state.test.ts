@@ -39,6 +39,20 @@ describe('settings state from the wire', () => {
     expect(hidden?.manual).toBeNull();
   });
 
+  it('carries the registration failure of a failed account and none of the others', () => {
+    const accounts = signedIn().accounts;
+    expect(accounts[3]?.registrationFailure).toEqual({
+      reason: 'forbidden',
+      status: 403,
+      text: '403 Forbidden',
+    });
+    expect(accounts.slice(0, 3).map((account) => account.registrationFailure)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
   it('tells the view only manual policy from deny', () => {
     const message = parseStreamMessage(
       JSON.parse(readFileSync(join(FIXTURES, 'snapshot-signed-in.json'), 'utf8')),
@@ -103,7 +117,7 @@ describe('session and provisioning from the wire', () => {
 
   it('counts the provisioned accounts for the setup screen', () => {
     const { signIn } = signedIn();
-    expect(signIn.acceptedAccounts).toBe(1);
+    expect(signIn.acceptedAccounts).toBe(2);
     expect(signIn.provisioningDone).toBe(2);
     expect(signedIn().signIn.displayName).toBeNull();
   });

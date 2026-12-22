@@ -128,7 +128,28 @@ pub struct AccountWire {
     pub auth_user: Option<String>,
     pub locked: bool,
     pub status: AccountStatusWire,
+    pub registration_failure: Option<RegistrationFailureWire>,
     pub manual: Option<ManualDetailsWire>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistrationReasonWire {
+    Credentials,
+    Forbidden,
+    Limit,
+    NotFound,
+    Tls,
+    Server,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistrationFailureWire {
+    pub reason: RegistrationReasonWire,
+    pub status: Option<u16>,
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

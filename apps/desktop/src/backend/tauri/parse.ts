@@ -7,7 +7,7 @@ export function fail(): never {
   throw new WireError('unexpected value in a stream message');
 }
 
-function isFields(value: unknown): value is Fields {
+export function isFields(value: unknown): value is Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

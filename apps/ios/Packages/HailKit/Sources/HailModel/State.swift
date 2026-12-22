@@ -82,6 +82,18 @@ public struct WireManualDetails: Codable, Hashable, Sendable {
     }
 }
 
+public struct WireRegistrationFailure: Codable, Hashable, Sendable {
+    public var reason: WireRegistrationReason
+    public var status: Int?
+    public var text: String?
+
+    public init(reason: WireRegistrationReason, status: Int?, text: String?) {
+        self.reason = reason
+        self.status = status
+        self.text = text
+    }
+}
+
 public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var kind: WireAccountKind
@@ -90,6 +102,7 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
     public var authUser: String?
     public var locked: Bool
     public var status: WireAccountStatus
+    public var registrationFailure: WireRegistrationFailure?
     public var manual: WireManualDetails?
 
     public init(
@@ -100,7 +113,8 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
         authUser: String?,
         locked: Bool,
         status: WireAccountStatus,
-        manual: WireManualDetails?
+        manual: WireManualDetails?,
+        registrationFailure: WireRegistrationFailure? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -109,6 +123,7 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
         self.authUser = authUser
         self.locked = locked
         self.status = status
+        self.registrationFailure = registrationFailure
         self.manual = manual
     }
 }

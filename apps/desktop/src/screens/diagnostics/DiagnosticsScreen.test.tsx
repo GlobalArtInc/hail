@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 import { MockBackend } from '../../backend/mock/MockBackend';
-import { MARCUS, SALES_LINE_ID, baseSnapshot, makeCall } from '../../backend/mock/fixtures';
+import {
+  MARCUS,
+  SALES_LINE,
+  SALES_LINE_ID,
+  baseSnapshot,
+  makeCall,
+} from '../../backend/mock/fixtures';
 import type {
   AppSnapshot,
   DiagnosticsExport,
@@ -183,6 +189,39 @@ describe('summary of what the core reports', () => {
       /^Registration failed$/,
     );
     expect(screen.queryByText('Not reported')).not.toBeInTheDocument();
+  });
+
+  it('lists a failed account once with the reply of the server', () => {
+    const failed = {
+      ...SALES_LINE,
+      status: 'failed' as const,
+      registrationFailure: {
+        reason: 'forbidden' as const,
+        status: 403,
+        text: '403 Forbidden',
+      },
+    };
+    open(
+      stageOne(
+        { accounts: [failed] },
+        {
+          registrations: [
+            {
+              accountId: SALES_LINE_ID,
+              label: 'Sales line',
+              renewsInMinutes: 0,
+              registered: false,
+            },
+            { accountId: 'b', label: 'Lab line', renewsInMinutes: 9, registered: true },
+          ],
+        },
+      ),
+    );
+    expect(screen.getAllByText('Sales line')).toHaveLength(1);
+    expect(screen.getByText('Sales line').nextElementSibling).toHaveTextContent(
+      /^Refused by the PBX \(403 Forbidden\)$/,
+    );
+    expect(screen.getByText('Lab line')).toBeInTheDocument();
   });
 });
 
