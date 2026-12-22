@@ -35,6 +35,13 @@ The second command is the configuration check (`kamailio -c`); it needs the sett
 environment, like a real start. The build arguments `HAIL_EDGE_VERSION`, `HAIL_EDGE_REVISION` and
 `HAIL_EDGE_CREATED` fill the `org.opencontainers.image.version`, `revision` and `created` labels.
 
+CI. The workflow `build-image` builds and pushes the image as `docker.io/globalartltd/hail-edge` (tags
+`<timestamp>-<short sha>` and `latest`, `linux/amd64`) next to `hail-server`, on the same triggers. Its
+`org.opencontainers.image.licenses` label is `GPL-2.0-or-later AND MIT`, the value of the `Containerfile`. The job `edge`
+of the workflow `interop` builds the image as `localhost/hail-edge:lab`, runs the configuration check above with the lab
+values of the settings, then runs `scripts/edge-tests.sh`, and uploads `interop/.generated/edge-report` as the artifact
+`edge-report`.
+
 Licence. Kamailio is GPL-2.0-or-later. It runs unmodified, as its own process in its own container, and is
 not linked with any Hail code; Hail talks to it over SIP, HTTP and the database. The configuration files and
 the `Containerfile` are MIT like the rest of the repository; the MIT text is in the image at

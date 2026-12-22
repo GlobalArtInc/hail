@@ -343,6 +343,8 @@ silicon) stopped at the paused-database check, so the checks after it, and every
 anywhere. Their first run is the CI job of the next slice; until then treat a failure as a finding about the lab or
 the edge, not as noise.
 
+The lab runs in the CI job `edge` of the workflow `interop`, which uploads the report as the artifact `edge-report`; a green run of that job is the acceptance of the edge slice.
+
 The script applies every server migration to `edge-db` with `psql`, runs `deploy/edge-role.sql`, sets a generated
 password for `hail_edge` through stdin, and seeds the rows the way the server will: an organisation, two users (the
 second one only a member of a group), the group, a SIP server and the account `1002` in `edge` mode under the domain

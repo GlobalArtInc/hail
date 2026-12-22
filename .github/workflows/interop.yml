@@ -62,3 +62,42 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
+
+  edge:
+    name: edge (kamailio lab)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the compose provider
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet podman-compose==1.6.0
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "PODMAN_COMPOSE_PROVIDER=$RUNNER_TEMP/tools/bin/podman-compose" >> "$GITHUB_ENV"
+      - name: Build the edge image
+        run: podman build --platform linux/amd64 --file edge/Containerfile --tag localhost/hail-edge:lab .
+      - name: Check the edge configuration
+        run: |
+          podman run --rm --platform linux/amd64 \
+            --env HAIL_EDGE_DOMAIN=edge.lab \
+            --env HAIL_EDGE_PUBLIC_ADDR=edge.lab \
+            --env HAIL_EDGE_LISTEN_IP=0.0.0.0 \
+            --env HAIL_EDGE_DB_URL=postgres://hail_edge@edge-db.lab:5432/hail \
+            --env HAIL_EDGE_PBX_SOURCES=192.0.2.1/32,198.51.100.1/32 \
+            --env HAIL_EDGE_RPC_LISTEN=127.0.0.1:5080 \
+            localhost/hail-edge:lab -c -f /etc/hail-edge/kamailio.cfg
+      - name: Run the edge lab
+        timeout-minutes: 45
+        run: scripts/edge-tests.sh
+      - name: Upload the edge report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: edge-report
+          path: interop/.generated/edge-report
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
