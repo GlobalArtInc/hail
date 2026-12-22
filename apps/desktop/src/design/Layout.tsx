@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
@@ -10,6 +10,12 @@ export type SheetRole = 'dialog' | 'alertdialog';
 interface AvatarProps {
   readonly name: string | null;
   readonly size?: AvatarSize | undefined;
+  readonly src?: string | null | undefined;
+}
+
+interface AvatarImageProps {
+  readonly src: string;
+  readonly size: AvatarSize;
 }
 
 interface SidebarItemProps {
@@ -36,6 +42,7 @@ interface ListRowProps {
   readonly id?: string | undefined;
   readonly selected?: boolean | undefined;
   readonly avatar: string | null;
+  readonly avatarSrc?: string | null | undefined;
   readonly title: ReactNode;
   readonly subtitle: ReactNode;
   readonly hint?: string | undefined;
@@ -89,6 +96,8 @@ const AVATAR_CLASS: Readonly<Record<AvatarSize, string>> = {
   xl: 'avatar avatar-xl',
 };
 
+const DECORATIVE_ALT = '';
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -131,10 +140,35 @@ export function initialsOf(name: string | null): string {
   return letters.length === 0 ? '#' : letters.join('');
 }
 
-export function Avatar({ name, size = 'md' }: AvatarProps) {
+function AvatarImage({ src, size }: AvatarImageProps) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  if (failed) {
+    return null;
+  }
+  return (
+    <img
+      className={loaded ? 'avatar-img avatar-img-loaded' : 'avatar-img'}
+      src={src}
+      alt={DECORATIVE_ALT}
+      draggable={false}
+      loading={size === 'md' ? 'lazy' : 'eager'}
+      decoding="async"
+      onLoad={() => {
+        setLoaded(true);
+      }}
+      onError={() => {
+        setFailed(true);
+      }}
+    />
+  );
+}
+
+export function Avatar({ name, size = 'md', src = null }: AvatarProps) {
   return (
     <span className={AVATAR_CLASS[size]} aria-hidden="true">
       {initialsOf(name)}
+      {src === null ? null : <AvatarImage key={src} src={src} size={size} />}
     </span>
   );
 }
@@ -166,6 +200,7 @@ export function ListRow({
   id,
   selected,
   avatar,
+  avatarSrc,
   title,
   subtitle,
   hint,
@@ -190,7 +225,7 @@ export function ListRow({
         onClick={onSelect}
         onKeyDown={handleKey}
       >
-        <Avatar name={avatar} />
+        <Avatar name={avatar} src={avatarSrc ?? null} />
         <div title={hint}>
           <strong>{title}</strong>
           <span>{subtitle}</span>

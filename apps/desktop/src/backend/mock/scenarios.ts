@@ -25,6 +25,7 @@ import {
   makeCall,
   makeIncoming,
 } from './fixtures';
+import { MOCK_AVATAR_OWN_ID, MOCK_AVATAR_TOKEN, withMockAvatarIds } from './avatar';
 import { callLong, incomingLong, longText } from './longText';
 
 export type ScenarioBuilder = (base: AppSnapshot) => AppSnapshot;
@@ -196,7 +197,12 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     ...base,
     contacts: base.contacts.map((entry) => ({ ...entry, favourite: false })),
   }),
-  full: (base) => ({ ...base, contacts: CONTACTS, accounts: DEFAULT_ACCOUNTS }),
+  full: (base) => ({
+    ...base,
+    contacts: withMockAvatarIds(CONTACTS),
+    accounts: DEFAULT_ACCOUNTS,
+    user: base.user && { ...base.user, id: MOCK_AVATAR_OWN_ID, avatar: MOCK_AVATAR_TOKEN },
+  }),
   'long-text': longText,
   'call-long': callLong,
   'incoming-long': incomingLong,

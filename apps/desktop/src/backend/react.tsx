@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { AppSnapshot, BackendActions, DevControls, HailBackend } from './types';
 
@@ -41,4 +41,12 @@ export function useActions(): BackendActions {
 
 export function useDevControls(): DevControls | null {
   return useBackend().dev;
+}
+
+export function useAvatarUrl(userId: string | null, token: string | null): string | null {
+  const backend = useBackend();
+  return useMemo(
+    () => (userId === null || token === null ? null : backend.avatarUrl(userId, token)),
+    [backend, userId, token],
+  );
 }

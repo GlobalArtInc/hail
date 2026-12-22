@@ -1,3 +1,4 @@
+import { useAvatarUrl } from '../../backend/react';
 import { Avatar, IconButton } from '../../design';
 import type { DirectoryEntry, Party } from '../../backend/types';
 import { useT } from '../../i18n/react';
@@ -12,9 +13,10 @@ interface DirectoryDetailProps {
 export function DirectoryDetail({ entry, callable, onCall }: DirectoryDetailProps) {
   const t = useT();
   const host = sourceHost(entry.source);
+  const avatarUrl = useAvatarUrl(entry.id, entry.avatar);
   return (
     <aside className="dir-detail" aria-label={t('app.directory.details')}>
-      <Avatar name={entry.name} size="xl" />
+      <Avatar name={entry.name} size="xl" src={avatarUrl} />
       <h2>{entry.name}</h2>
       <p className="muted">{entry.department ?? ''}</p>
       <ul className="dir-numbers">

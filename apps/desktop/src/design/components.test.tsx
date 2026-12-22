@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/react';
 import {
+  Avatar,
   Banner,
   Button,
   Checkbox,
@@ -184,5 +185,81 @@ describe('counter and inert background', () => {
     rerender(<Host open={false} />);
     expect(document.querySelector('main')).not.toHaveAttribute('inert');
     expect(document.querySelector('aside')).not.toHaveAttribute('inert');
+  });
+});
+
+describe('avatar', () => {
+  const PICTURE = 'data:image/png;base64,AAAA';
+  const OTHER = 'data:image/png;base64,BBBB';
+
+  function picture(container: HTMLElement): HTMLImageElement {
+    const element = container.querySelector('img');
+    if (element === null) {
+      throw new Error('no picture');
+    }
+    return element;
+  }
+
+  function circle(container: HTMLElement): HTMLElement {
+    const element = container.querySelector<HTMLElement>('.avatar');
+    if (element === null) {
+      throw new Error('no avatar');
+    }
+    return element;
+  }
+
+  it('draws only the initials without a source', () => {
+    const { container } = wrap(<Avatar name="Ana Ribeiro" />);
+    expect(circle(container)).toHaveTextContent('AR');
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('layers an empty-alt picture over the initials inside the hidden circle', () => {
+    const { container } = wrap(<Avatar name="Ana Ribeiro" src={PICTURE} />);
+    const element = circle(container);
+    const image = element.querySelector('img');
+    expect(element).toHaveAttribute('aria-hidden', 'true');
+    expect(element).toHaveTextContent('AR');
+    expect(image).toHaveAttribute('src', PICTURE);
+    expect(image).toHaveAttribute('alt', '');
+    expect(image).toHaveAttribute('draggable', 'false');
+    expect(image).toHaveAttribute('decoding', 'async');
+  });
+
+  it('shows the picture only once it has loaded', () => {
+    const { container } = wrap(<Avatar name="Ana Ribeiro" src={PICTURE} />);
+    const image = picture(container);
+    expect(image).not.toHaveClass('avatar-img-loaded');
+    fireEvent.load(image);
+    expect(image).toHaveClass('avatar-img-loaded');
+  });
+
+  it('drops the picture and keeps the initials when it fails to load', () => {
+    const { container } = wrap(<Avatar name="Ana Ribeiro" src={PICTURE} />);
+    fireEvent.error(picture(container));
+    expect(container.querySelector('img')).toBeNull();
+    expect(circle(container)).toHaveTextContent('AR');
+  });
+
+  it('tries again when the source changes after a failure', () => {
+    const { container, rerender } = wrap(<Avatar name="Ana Ribeiro" src={PICTURE} />);
+    fireEvent.error(picture(container));
+    expect(container.querySelector('img')).toBeNull();
+    rerender(
+      <I18nProvider preference="en">
+        <Avatar name="Ana Ribeiro" src={OTHER} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector('img')).toHaveAttribute('src', OTHER);
+  });
+
+  it('removes the picture when the source goes away', () => {
+    const { container, rerender } = wrap(<Avatar name="Ana Ribeiro" src={PICTURE} />);
+    rerender(
+      <I18nProvider preference="en">
+        <Avatar name="Ana Ribeiro" src={null} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector('img')).toBeNull();
   });
 });

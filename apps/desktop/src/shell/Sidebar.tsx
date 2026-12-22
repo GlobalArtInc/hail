@@ -1,4 +1,4 @@
-import { useSnapshot } from '../backend/react';
+import { useAvatarUrl, useSnapshot } from '../backend/react';
 import type { UserProfile } from '../backend/types';
 import { Avatar, Counter, Icon, IconButton, SidebarItem, StatusDot } from '../design';
 import { formatDuration } from '../i18n';
@@ -44,6 +44,7 @@ export function Sidebar({ route }: SidebarProps) {
   const focused = snapshot.calls.find((call) => call.id === snapshot.focusedCallId);
   const onCall = snapshot.calls.length > 0 && route !== 'call';
   const identity = identityOf(snapshot.user);
+  const avatarUrl = useAvatarUrl(snapshot.user?.id ?? null, snapshot.user?.avatar ?? null);
   return (
     <nav className="side" aria-label={t('app.sidebar.label')}>
       <div className="side-top" data-tauri-drag-region />
@@ -138,7 +139,7 @@ export function Sidebar({ route }: SidebarProps) {
       <div className="side-user">
         {identity === null ? null : (
           <>
-            {identity.avatar === null ? null : <Avatar name={identity.avatar} />}
+            {identity.avatar === null ? null : <Avatar name={identity.avatar} src={avatarUrl} />}
             <div>
               {identity.title === null ? null : (
                 <strong title={identity.title}>{identity.title}</strong>

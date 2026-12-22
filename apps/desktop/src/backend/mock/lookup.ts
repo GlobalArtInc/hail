@@ -1,3 +1,4 @@
+import { mockAvatarTokenOf } from './avatar';
 import { matchesQuery } from '../party';
 import type {
   Contact,
@@ -54,7 +55,7 @@ function directoryEntry(contact: Contact): DirectoryEntry {
     ...contact,
     extensions: contact.extension === null ? [] : [contact.extension],
     source: MOCK_SOURCE,
-    avatar: null,
+    avatar: mockAvatarTokenOf(contact.id),
   };
 }
 
