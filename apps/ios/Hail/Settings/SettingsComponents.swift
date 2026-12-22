@@ -419,3 +419,24 @@ struct ConfirmationSheet: View {
         .sheetContent()
     }
 }
+
+struct ProfileAvatar: View {
+    let user: WireUser
+    var size: CGFloat = 44
+
+    var body: some View {
+        let initials = SettingsText.avatarInitials(of: user)
+        ZStack {
+            if initials.isEmpty {
+                IconView(.user, size: size / 2)
+            } else {
+                Text(initials)
+                    .hailFont(17, weight: .semibold, lineHeight: nil)
+            }
+        }
+        .foregroundStyle(Color(.accent))
+        .frame(width: size, height: size)
+        .background(Color(.accentSoft), in: Circle())
+        .accessibilityHidden(true)
+    }
+}

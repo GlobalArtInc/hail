@@ -32,7 +32,9 @@ struct MainTabBar: View {
         HStack(spacing: 0) {
             ForEach(MainTab.allCases, id: \.self) { tab in
                 Button {
-                    selection = tab
+                    withTransaction(Transaction(animation: nil)) {
+                        selection = tab
+                    }
                 } label: {
                     item(tab)
                 }
@@ -62,7 +64,9 @@ struct MainTabBar: View {
                 .minimumScaleFactor(0.8)
         }
         .foregroundStyle(selected ? Color(.accent) : Color(.text2))
-        .frame(maxWidth: .infinity, minHeight: 50)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
     }
 }

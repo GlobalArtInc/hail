@@ -96,16 +96,16 @@ struct SettingsView: View {
     @ViewBuilder
     private var profile: some View {
         if isSignedIn, let user = state.user {
-            HStack(spacing: 12) {
-                Text(SettingsText.initials(user.name))
-                    .hailFont(17, weight: .semibold, lineHeight: nil)
-                    .foregroundStyle(Color(.accent))
-                    .frame(width: 44, height: 44)
-                    .background(Color(.accentSoft), in: Circle())
-                    .accessibilityHidden(true)
+            let title = SettingsText.displayName(of: user)
+            HStack(alignment: .center, spacing: 12) {
+                ProfileAvatar(user: user)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(user.name)
-                        .hailFont(17, weight: .semibold)
+                    if !title.isEmpty {
+                        Text(title)
+                            .hailFont(17, weight: .semibold)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     MonospacedText(
                         text: L10n.format("ios.settings.signed_in_to", host),
                         segments: [host]

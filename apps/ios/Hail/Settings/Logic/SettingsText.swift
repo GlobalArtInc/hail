@@ -7,6 +7,24 @@ enum SettingsText {
         return String(letters).uppercased()
     }
 
+    static func displayName(of user: WireUser) -> String {
+        let name = user.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty {
+            return name
+        }
+        return user.email.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func avatarInitials(of user: WireUser) -> String {
+        let fromName = initials(user.name)
+        if !fromName.isEmpty {
+            return fromName
+        }
+        let localPart = user.email.split(separator: "@", omittingEmptySubsequences: false).first
+        let letter = localPart?.first { $0.isLetter || $0.isNumber }
+        return letter.map { String($0).uppercased() } ?? ""
+    }
+
     static func chunks(_ text: String, limit: Int = 4000) -> [String] {
         var result: [String] = []
         var current: [Substring] = []

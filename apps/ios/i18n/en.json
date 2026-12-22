@@ -243,7 +243,6 @@
   "ios.keypad.call": "Call",
   "ios.keypad.call_from": "Call from",
   "ios.keypad.delete": "Delete last digit",
-  "ios.keypad.from.done": "Done",
   "ios.keypad.from.failed": "Not registered",
   "ios.keypad.from.hint": "Used for calls from the keypad, the directory and favourites. A call back from Recents uses the account of that call.",
   "ios.keypad.from.pending_note": "You can choose an account that is still registering; calls start once it is ready.",

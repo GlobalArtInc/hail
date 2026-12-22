@@ -110,6 +110,24 @@ struct SettingsTextTests {
         #expect(SettingsText.initials("a b c") == "AB")
     }
 
+    @Test func profileUsesTheNameWhenPresent() {
+        let user = WireUser(name: "  Ana Ribeiro ", email: "ana@example.com")
+        #expect(SettingsText.displayName(of: user) == "Ana Ribeiro")
+        #expect(SettingsText.avatarInitials(of: user) == "AR")
+    }
+
+    @Test func profileFallsBackToTheEmailWhenTheNameIsEmpty() {
+        let user = WireUser(name: "  ", email: "ana.ribeiro@example.com")
+        #expect(SettingsText.displayName(of: user) == "ana.ribeiro@example.com")
+        #expect(SettingsText.avatarInitials(of: user) == "A")
+    }
+
+    @Test func profileIsEmptyWhenNameAndEmailAreEmpty() {
+        let user = WireUser(name: "", email: "")
+        #expect(SettingsText.displayName(of: user).isEmpty)
+        #expect(SettingsText.avatarInitials(of: user).isEmpty)
+    }
+
     @Test func chunksKeepEveryLineAndStayWithinTheLimit() {
         let text = (1...50).map { "line \($0)" }.joined(separator: "\n")
         let chunks = SettingsText.chunks(text, limit: 40)
