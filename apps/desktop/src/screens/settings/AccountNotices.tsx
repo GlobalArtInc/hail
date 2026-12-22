@@ -2,6 +2,7 @@ import { useActions } from '../../backend/react';
 import type { Account } from '../../backend/types';
 import { Banner, Button } from '../../design';
 import { useT } from '../../i18n/react';
+import { RegistrationFailureText } from '../../shell/RegistrationFailureText';
 
 interface RegistrationNoticeProps {
   readonly account: Account;
@@ -30,7 +31,7 @@ export function RegistrationNotice({ account }: RegistrationNoticeProps) {
         </Button>
       }
     >
-      {t('app.settings.accounts.failed.body')}
+      <RegistrationFailureText failure={account.registrationFailure} />
     </Banner>
   );
 }

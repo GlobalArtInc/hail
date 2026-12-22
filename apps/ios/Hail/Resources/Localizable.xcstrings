@@ -386,6 +386,94 @@
         }
       }
     },
+    "ios.accounts.failure.credentials" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX didn't accept the username or password. Check them in the account settings or ask your administrator."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.forbidden" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX refused this registration. Either the password is wrong, or the extension already has as many devices registered as the PBX allows. If this line works on another device or app, ask your administrator to allow several registrations for the extension. A registration from before a network change also counts until it expires, so it can clear by itself in a few minutes."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.limit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX has reached its limit of devices for this extension. Sign out on another device or ask your administrator to allow more registrations for the extension."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.not_found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX doesn't know this extension. Check the username and domain."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.other" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX didn't register this line."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.reply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server reply: %1$@"
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX had a problem and couldn't register this line. Try again later."
+          }
+        }
+      }
+    },
+    "ios.accounts.failure.tls" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PBX certificate isn't trusted, so the secure connection failed. Ask your administrator."
+          }
+        }
+      }
+    },
     "ios.accounts.form.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3456,6 +3544,83 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete last digit"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.credentials" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wrong username or password"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.forbidden" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refused by the PBX"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.limit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device limit reached"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.not_found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown extension"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.other" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registration failed"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PBX error"
+          }
+        }
+      }
+    },
+    "ios.keypad.failure.tls" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate not trusted"
           }
         }
       }

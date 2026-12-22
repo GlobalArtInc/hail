@@ -58,6 +58,15 @@ export interface UserProfile {
   readonly organisation: string;
 }
 
+export type RegistrationFailureReason =
+  'credentials' | 'forbidden' | 'limit' | 'not-found' | 'tls' | 'server' | 'other';
+
+export interface RegistrationFailure {
+  readonly reason: RegistrationFailureReason;
+  readonly status: number | null;
+  readonly text: string | null;
+}
+
 export interface Account {
   readonly id: string;
   readonly label: string;
@@ -65,6 +74,7 @@ export interface Account {
   readonly authUser: string | null;
   readonly kind: AccountKind;
   readonly status: AccountStatus;
+  readonly registrationFailure: RegistrationFailure | null;
   readonly serverLabel: string;
   readonly transport: TransportKind;
   readonly encryption: EncryptionMode;

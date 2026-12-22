@@ -2,9 +2,11 @@ mod support;
 
 use hail_client::ErrorCode;
 use hail_client::engine::{
-    CallOp, EngineAccount, EngineSignal, LineRegistration, RegistrationFault,
+    CallOp, EngineAccount, EngineSignal, FaultKind, LineRegistration, RegistrationFault,
 };
-use hail_client::wire::{AccountStatusWire, CallDirectionWire, CallMediaWire, CallPhaseWire};
+use hail_client::wire::{
+    AccountStatusWire, CallDirectionWire, CallMediaWire, CallPhaseWire, RegistrationReasonWire,
+};
 use hail_core::call_model::{EndReason, EngineCall, EngineCallState, EngineInput};
 use hail_core::history::HistoryKind;
 use hail_sip::EngineError;
@@ -120,7 +122,11 @@ async fn a_target_or_account_that_fails_validation_never_reaches_the_engine() {
     assert_eq!(unknown, Err(ErrorCode::NotFound));
     phone.rig.port.signal(EngineSignal::Registration {
         account: EngineAccount(phone.line.get()),
-        state: LineRegistration::Failed(RegistrationFault::Rejected),
+        state: LineRegistration::Failed(RegistrationFault {
+            kind: FaultKind::Forbidden,
+            status: Some(403),
+            text: Some("403 Forbidden".to_owned()),
+        }),
     });
     phone
         .wait(|state| state.accounts[0].status == AccountStatusWire::Failed)
@@ -134,6 +140,34 @@ async fn a_target_or_account_that_fails_validation_never_reaches_the_engine() {
     assert_eq!(unregistered, Err(ErrorCode::Unavailable));
     assert!(phone.ops().is_empty(), "{:?}", phone.ops());
     assert!(phone.current().await.calls.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_registration_reaches_the_state_with_the_server_reply() {
+    let mut phone = Phone::start().await;
+    assert!(
+        phone.current().await.accounts[0]
+            .registration_failure
+            .is_none()
+    );
+    phone.rig.port.signal(EngineSignal::Registration {
+        account: EngineAccount(phone.line.get()),
+        state: LineRegistration::Failed(RegistrationFault {
+            kind: FaultKind::Forbidden,
+            status: Some(403),
+            text: Some("403 Forbidden".to_owned()),
+        }),
+    });
+    phone
+        .wait(|state| state.accounts[0].status == AccountStatusWire::Failed)
+        .await;
+    let failure = phone.current().await.accounts[0]
+        .registration_failure
+        .clone()
+        .unwrap();
+    assert_eq!(failure.reason, RegistrationReasonWire::Forbidden);
+    assert_eq!(failure.status, Some(403));
+    assert_eq!(failure.text.as_deref(), Some("403 Forbidden"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

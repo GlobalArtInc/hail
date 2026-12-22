@@ -106,6 +106,34 @@ public enum WireAccountStatus: WireEnum {
     }
 }
 
+public enum WireRegistrationReason: WireEnum {
+    case credentials
+    case forbidden
+    case limit
+    case notFound
+    case tls
+    case server
+    case other
+    case unknown(String)
+
+    public static let known: [String: WireRegistrationReason] = [
+        "credentials": .credentials,
+        "forbidden": .forbidden,
+        "limit": .limit,
+        "not_found": .notFound,
+        "tls": .tls,
+        "server": .server,
+        "other": .other,
+    ]
+
+    public var unknownValue: String? {
+        if case .unknown(let value) = self {
+            return value
+        }
+        return nil
+    }
+}
+
 public enum WireTransport: WireEnum {
     case auto
     case udp

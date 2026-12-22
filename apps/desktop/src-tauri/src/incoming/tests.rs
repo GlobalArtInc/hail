@@ -136,6 +136,7 @@ fn with_calls(calls: Vec<CallWire>) -> WireState {
             auth_user: None,
             locked: true,
             status: AccountStatusWire::Registered,
+            registration_failure: None,
             manual: None,
         }],
         manual_policy: ManualPolicyWire::Allow,

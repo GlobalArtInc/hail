@@ -38,6 +38,20 @@ describe('provisioned accounts', () => {
     expect(document.body.textContent).not.toMatch(RAW_KEY);
   });
 
+  it('name the reason of a failed registration in the list', () => {
+    show({
+      accounts: [
+        {
+          ...SALES_LINE,
+          status: 'failed',
+          registrationFailure: { reason: 'limit', status: 403, text: '403 Maximum Registrations' },
+        },
+      ],
+    });
+    expect(screen.getAllByText('Device limit reached').length).toBeGreaterThan(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('Server reply: 403 Maximum Registrations');
+  });
+
   it('show a failed registration with a retry that asks the core to retry', async () => {
     const user = userEvent.setup();
     const backend = show({ accounts: [{ ...SALES_LINE, status: 'failed' }] });

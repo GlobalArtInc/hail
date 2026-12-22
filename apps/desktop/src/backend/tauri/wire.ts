@@ -17,6 +17,8 @@ import type {
   WireHistory,
   WireManualDetails,
   WireManualPolicy,
+  WireRegistrationFailure,
+  WireRegistrationReason,
   WireMethod,
   WireMethodKind,
   WireRole,
@@ -34,7 +36,7 @@ import type {
   WireUser,
 } from './contract';
 import { MAX_RETRY_AFTER_SECS } from './contract';
-import { count, fail, fields, flag, guarded, list, nullable, oneOf, text } from './parse';
+import { count, fail, fields, flag, guarded, isFields, list, nullable, oneOf, text } from './parse';
 import type { Parse } from './parse';
 import { callId, calls, lastCallFailure } from './wireCalls';
 import { diagnostics } from './wireDiagnostics';
@@ -88,6 +90,15 @@ const accountStatus = oneOf<WireAccountStatus>([
   'waiting_network',
   'off_by_policy',
 ]);
+const REGISTRATION_REASONS: readonly WireRegistrationReason[] = [
+  'credentials',
+  'forbidden',
+  'limit',
+  'not_found',
+  'tls',
+  'server',
+  'other',
+];
 const transport = oneOf<WireTransport>(['auto', 'udp', 'tcp', 'tls']);
 const srtp = oneOf<WireSrtp>(['off', 'optional', 'required']);
 const manualPolicy = oneOf<WireManualPolicy>(['allow', 'deny', 'allow_domains', 'view_only']);
@@ -192,6 +203,30 @@ function manualDetails(value: unknown): WireManualDetails {
   };
 }
 
+function optionalText(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function optionalStatus(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
+}
+
+function registrationReason(value: unknown): WireRegistrationReason {
+  return REGISTRATION_REASONS.find((reason) => reason === value) ?? 'other';
+}
+
+function registrationFailure(value: unknown): WireRegistrationFailure | null {
+  if (!isFields(value)) {
+    return null;
+  }
+  const source = value;
+  return {
+    reason: registrationReason(source.reason),
+    status: optionalStatus(source.status),
+    text: optionalText(source.text),
+  };
+}
+
 function account(value: unknown): WireAccount {
   const source = fields(value);
   return {
@@ -202,6 +237,7 @@ function account(value: unknown): WireAccount {
     authUser: nullable(text)(source.authUser),
     locked: flag(source.locked),
     status: accountStatus(source.status),
+    registrationFailure: registrationFailure(source.registrationFailure),
     manual: nullable(manualDetails)(source.manual),
   };
 }

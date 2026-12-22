@@ -50,6 +50,7 @@ function account(
     authUser: null,
     kind: 'provisioned',
     status: 'registered',
+    registrationFailure: null,
     serverLabel: 'Main PBX · pbx.example.com',
     transport: 'tls',
     encryption: 'required',

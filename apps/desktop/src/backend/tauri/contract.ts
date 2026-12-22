@@ -185,6 +185,15 @@ export interface WireManualDetails {
   readonly srtp: WireSrtp;
 }
 
+export type WireRegistrationReason =
+  'credentials' | 'forbidden' | 'limit' | 'not_found' | 'tls' | 'server' | 'other';
+
+export interface WireRegistrationFailure {
+  readonly reason: WireRegistrationReason;
+  readonly status: number | null;
+  readonly text: string | null;
+}
+
 export interface WireAccount {
   readonly id: string;
   readonly kind: WireAccountKind;
@@ -193,6 +202,7 @@ export interface WireAccount {
   readonly authUser: string | null;
   readonly locked: boolean;
   readonly status: WireAccountStatus;
+  readonly registrationFailure?: WireRegistrationFailure | null;
   readonly manual: WireManualDetails | null;
 }
 

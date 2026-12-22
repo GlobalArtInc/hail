@@ -11,6 +11,7 @@ function account(id: string, status: AccountStatus): Account {
     authUser: null,
     kind: 'provisioned',
     status,
+    registrationFailure: null,
     serverLabel: 'corp.example',
     transport: 'tls',
     encryption: 'required',

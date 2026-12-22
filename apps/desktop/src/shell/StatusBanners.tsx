@@ -5,6 +5,7 @@ import { ErrorBanner } from './ErrorBanner';
 import { SecretStoreBanner } from './SecretStoreBanner';
 import { useT } from '../i18n/react';
 import { hrefFor, useNavigate } from '../router/route';
+import { RegistrationFailureText } from './RegistrationFailureText';
 
 export function StatusBanners() {
   const t = useT();
@@ -59,7 +60,7 @@ export function StatusBanners() {
             <Banner
               tone="danger"
               icon="circle-alert"
-              title={t('app.reg_failed.title')}
+              title={t('app.reg_failed.title', { account: failed.label })}
               actions={
                 <>
                   <a className="btn btn-sm" href={hrefFor('diagnostics')}>
@@ -76,7 +77,7 @@ export function StatusBanners() {
                 </>
               }
             >
-              {t('app.reg_failed.body')}
+              <RegistrationFailureText failure={failed.registrationFailure} />
             </Banner>
           </div>
         )}

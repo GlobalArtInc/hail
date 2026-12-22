@@ -33,6 +33,13 @@ enum KeypadLaunch {
                 state.accounts = state.accounts.map {
                     $0.with(status: .registering, ifID: "acc-personal")
                 }
+            case "failed":
+                state.accounts = state.accounts.map {
+                    $0.with(
+                        status: .failed,
+                        failure: WireRegistrationFailure(
+                            reason: .forbidden, status: 403, text: "403 Forbidden"))
+                }
             case "offline":
                 state.accounts = state.accounts.map { $0.with(status: .waitingNetwork) }
             case "unreachable":
@@ -51,12 +58,16 @@ enum KeypadLaunch {
     }
 
     extension WireAccount {
-        fileprivate func with(status: WireAccountStatus, ifID id: String? = nil) -> WireAccount {
+        fileprivate func with(
+            status: WireAccountStatus, failure: WireRegistrationFailure? = nil,
+            ifID id: String? = nil
+        ) -> WireAccount {
             guard id == nil || id == self.id else {
                 return self
             }
             var copy = self
             copy.status = status
+            copy.registrationFailure = failure
             return copy
         }
     }

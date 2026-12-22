@@ -487,7 +487,9 @@ export class MockBackend implements HailBackend {
       retryRegistration: () => {
         this.commit({
           accounts: this.snapshot.accounts.map((account) =>
-            account.status === 'failed' ? { ...account, status: 'registered' } : account,
+            account.status === 'failed'
+              ? { ...account, status: 'registered', registrationFailure: null }
+              : account,
           ),
         });
       },
