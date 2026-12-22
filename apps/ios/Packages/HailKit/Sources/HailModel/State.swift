@@ -45,12 +45,16 @@ public struct WireSession: Codable, Hashable, Sendable {
 }
 
 public struct WireUser: Codable, Hashable, Sendable {
+    public var id: String?
     public var name: String
     public var email: String
+    public var avatar: String?
 
-    public init(name: String, email: String) {
+    public init(id: String? = nil, name: String, email: String, avatar: String? = nil) {
+        self.id = id
         self.name = name
         self.email = email
+        self.avatar = avatar
     }
 }
 

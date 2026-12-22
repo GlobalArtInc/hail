@@ -56,6 +56,8 @@ export interface UserProfile {
   readonly email: string;
   readonly server: string;
   readonly organisation: string;
+  readonly id: string | null;
+  readonly avatar: string | null;
 }
 
 export type RegistrationFailureReason =
@@ -143,6 +145,7 @@ export interface DirectoryQuery {
 export interface DirectoryEntry extends Contact {
   readonly extensions: readonly string[];
   readonly source: string | null;
+  readonly avatar: string | null;
 }
 
 export interface DirectoryPageResult {
@@ -505,6 +508,7 @@ export interface HailBackend {
   historyPage(query: HistoryPageQuery): Promise<HistoryPageResult>;
   deleteHistoryEntry(id: string): Promise<void>;
   searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult>;
+  avatarUrl(userId: string, token: string): string | null;
   subscribe(listener: SnapshotListener): Unsubscribe;
   start(): Promise<void>;
   stop(): Promise<void>;

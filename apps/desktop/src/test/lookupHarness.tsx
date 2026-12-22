@@ -59,7 +59,7 @@ export function person(
     personal: false,
     favourite: false,
   };
-  return { ...base, extensions: ['2001'], source: 'hail.example.org', ...overrides };
+  return { ...base, extensions: ['2001'], source: 'hail.example.org', avatar: null, ...overrides };
 }
 
 export function found(

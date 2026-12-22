@@ -45,6 +45,7 @@ use std::time::Duration;
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, Clock, SecretStore};
+use hail_core::avatar::Avatars;
 use hail_core::call_model::{EngineInput, Input as CallInput};
 use hail_core::directory::Directory;
 use hail_core::network::NetworkChanges;
@@ -153,6 +154,7 @@ pub(crate) struct Parts {
     pub(crate) network: NetworkChanges,
     pub(crate) initial_phase: LifecyclePhase,
     pub(crate) direct_push_issuers: Vec<String>,
+    pub(crate) avatars: Avatars,
 }
 
 pub(crate) struct Actor {
@@ -193,6 +195,7 @@ pub(crate) struct Actor {
     session_epoch: u64,
     device: push::DeviceSync,
     direct_push_issuers: Vec<String>,
+    avatars: Avatars,
 }
 
 impl Actor {
@@ -236,6 +239,7 @@ impl Actor {
             session_epoch: 0,
             device: push::DeviceSync::default(),
             direct_push_issuers: parts.direct_push_issuers,
+            avatars: parts.avatars,
         }
     }
 

@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod acl_tests;
 mod app_menu;
+mod avatar;
 mod bridge;
 #[cfg(test)]
 mod call_feed_tests;
@@ -52,8 +53,16 @@ fn manage_state<R: Runtime>(app: &App<R>) {
             None
         }
     };
+    let cache_dir = match handle.path().app_cache_dir() {
+        Ok(dir) => Some(dir),
+        Err(error) => {
+            report("app cache directory", &error);
+            None
+        }
+    };
     let panel = Arc::new(AppPanel::new(handle.clone()));
-    app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, Launcher::system(), panel)));
+    let launcher = Launcher::system().with_cache_dir(cache_dir);
+    app.manage::<SharedBridge>(Arc::new(Bridge::new(data_dir, launcher, panel)));
     app.manage::<SharedExporter>(Arc::new(Exporter::new(Arc::new(DialogPicker::new(
         handle.clone(),
     )))));
@@ -131,6 +140,7 @@ pub fn run() {
         .menu(app_menu::build)
         .on_menu_event(app_menu::on_menu_event)
         .invoke_handler(invoke_handler())
+        .register_asynchronous_uri_scheme_protocol(avatar::SCHEME, avatar::serve)
         .on_window_event(lifecycle::on_window_event)
         .setup(setup)
         .build(context());

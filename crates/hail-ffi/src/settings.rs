@@ -34,6 +34,8 @@ pub struct CoreSettings {
     pub start_in_background: bool,
     #[uniffi(default = [])]
     pub direct_push_issuers: Vec<String>,
+    #[uniffi(default = None)]
+    pub cache_dir: Option<String>,
 }
 
 fn usable_path(text: &str) -> Option<&Path> {
@@ -117,10 +119,19 @@ pub(crate) fn client_config(settings: &CoreSettings) -> Result<ClientConfig, &'s
     if !usable_version(&settings.app_version) {
         return Err("the app version is not 1 to 32 letters, digits, dots, dashes or pluses");
     }
+    let cache_dir = match settings.cache_dir.as_deref() {
+        None => None,
+        Some(text) => Some(
+            usable_path(text)
+                .ok_or("the cache directory is not an absolute path")?
+                .to_path_buf(),
+        ),
+    };
     let tls_trust = tls_trust(&settings.sip_ca_files)?;
     let direct_push_issuers = push_issuers(&settings.direct_push_issuers)?;
     let auth = auth_config(&settings.app_version, settings.allow_loopback_http);
     let mut config = ClientConfig::new(data_dir, auth);
+    config.cache_dir = cache_dir;
     config.initial_phase = if settings.start_in_background {
         LifecyclePhase::Background
     } else {
@@ -148,6 +159,7 @@ mod tests {
             allow_loopback_http: false,
             start_in_background: false,
             direct_push_issuers: Vec::new(),
+            cache_dir: None,
         }
     }
 
@@ -208,6 +220,20 @@ mod tests {
             let mut bad = settings();
             bad.app_version = version.to_owned();
             assert!(client_config(&bad).is_err(), "{version:?}");
+        }
+    }
+
+    #[test]
+    fn the_picture_cache_lives_only_in_an_absolute_cache_directory() {
+        assert_eq!(client_config(&settings()).unwrap().cache_dir, None);
+        let mut cached = settings();
+        let dir = std::env::temp_dir().join("Caches");
+        cached.cache_dir = Some(dir.to_string_lossy().into_owned());
+        assert_eq!(client_config(&cached).unwrap().cache_dir, Some(dir));
+        for bad in ["Caches", "", "/tmp/a\nb"] {
+            let mut refused = settings();
+            refused.cache_dir = Some(bad.to_owned());
+            assert!(client_config(&refused).is_err(), "{bad:?}");
         }
     }
 

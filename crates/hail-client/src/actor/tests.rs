@@ -8,6 +8,7 @@ use hail_core::auth::{
     AuthClient, AuthConfig, AuthDeps, CallbackPages, MemorySecretStore, RedirectMode, SecretStore,
     SystemClock, Transport,
 };
+use hail_core::avatar::{AvatarLimits, Avatars};
 use hail_core::network::{NetworkChanges, NetworkState, NetworkWatch, WatchSettings};
 use hail_core::provisioning::{ProvisioningConfig, TokioTimer};
 use hail_core::secrets::Backend;
@@ -126,6 +127,12 @@ impl Harness {
             .unwrap(),
             initial_phase: LifecyclePhase::Foreground,
             direct_push_issuers: Vec::new(),
+            avatars: Avatars::new(
+                core.runtime_handle().clone(),
+                Arc::new(SystemClock),
+                None,
+                AvatarLimits::default(),
+            ),
         });
         Harness {
             actor,

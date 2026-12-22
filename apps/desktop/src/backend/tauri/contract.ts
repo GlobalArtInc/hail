@@ -109,6 +109,8 @@ export interface WireSession {
 export interface WireUser {
   readonly name: string;
   readonly email: string;
+  readonly id: string | null;
+  readonly avatar: string | null;
 }
 
 export type WireSignInStep =
@@ -302,6 +304,7 @@ export interface WireDirectoryEntry {
   readonly extensions: readonly string[];
   readonly email: string | null;
   readonly department: string | null;
+  readonly avatar: string | null;
   readonly source: string;
 }
 

@@ -104,6 +104,7 @@ pub struct DirectoryEntry {
     pub extensions: Vec<String>,
     pub email: Option<String>,
     pub department: Option<String>,
+    pub avatar: Option<String>,
     pub source: String,
 }
 

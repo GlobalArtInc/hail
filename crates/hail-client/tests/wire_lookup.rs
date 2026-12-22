@@ -40,14 +40,26 @@ fn history_page() -> HistoryPageWire {
 fn directory_results() -> Vec<DirectorySearchWire> {
     vec![
         DirectorySearchWire::Ok {
-            entries: vec![DirectoryEntryWire {
-                id: "u1".to_owned(),
-                name: "Ann Lee".to_owned(),
-                extensions: vec!["201".to_owned()],
-                email: Some("ann@example.org".to_owned()),
-                department: None,
-                source: "https://hail.example.org".to_owned(),
-            }],
+            entries: vec![
+                DirectoryEntryWire {
+                    id: "u1".to_owned(),
+                    name: "Ann Lee".to_owned(),
+                    extensions: vec!["201".to_owned()],
+                    email: Some("ann@example.org".to_owned()),
+                    department: None,
+                    avatar: Some("h0123456789abcdef".to_owned()),
+                    source: "https://hail.example.org".to_owned(),
+                },
+                DirectoryEntryWire {
+                    id: "u2".to_owned(),
+                    name: "Bo Chen".to_owned(),
+                    extensions: Vec::new(),
+                    email: None,
+                    department: Some("Support".to_owned()),
+                    avatar: None,
+                    source: "https://hail.example.org".to_owned(),
+                },
+            ],
             next_cursor: Some("opaque-2".to_owned()),
         },
         DirectorySearchWire::RateLimited {
@@ -84,7 +96,14 @@ fn history_pages_and_directory_results_match_the_pinned_fixtures() {
 #[test]
 fn debug_output_names_no_number_name_or_cursor() {
     let printed = format!("{:?} {:?}", history_page(), directory_results());
-    for private in ["201", "Ann", "4930", "ann@", "opaque-2"] {
+    for private in [
+        "201",
+        "Ann",
+        "4930",
+        "ann@",
+        "opaque-2",
+        "h0123456789abcdef",
+    ] {
         assert!(!printed.contains(private), "{private} in {printed}");
     }
 }

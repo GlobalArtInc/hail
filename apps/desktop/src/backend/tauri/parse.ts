@@ -39,6 +39,10 @@ export function nullable<T>(parse: Parse<T>): Parse<T | null> {
   return (value) => (value === null ? null : parse(value));
 }
 
+export function optional<T>(parse: Parse<T>): Parse<T | null> {
+  return (value) => (value === undefined || value === null ? null : parse(value));
+}
+
 export function list<T>(parse: Parse<T>): Parse<readonly T[]> {
   return (value) => (isList(value) ? value.map((item) => parse(item)) : fail());
 }

@@ -51,6 +51,7 @@ public struct WireDirectoryEntry: Codable, Hashable, Sendable, Identifiable {
     public var extensions: [String]
     public var email: String?
     public var department: String?
+    public var avatar: String?
     public var source: String
 
     public init(
@@ -59,6 +60,7 @@ public struct WireDirectoryEntry: Codable, Hashable, Sendable, Identifiable {
         extensions: [String],
         email: String?,
         department: String?,
+        avatar: String? = nil,
         source: String
     ) {
         self.id = id
@@ -66,6 +68,7 @@ public struct WireDirectoryEntry: Codable, Hashable, Sendable, Identifiable {
         self.extensions = extensions
         self.email = email
         self.department = department
+        self.avatar = avatar
         self.source = source
     }
 }

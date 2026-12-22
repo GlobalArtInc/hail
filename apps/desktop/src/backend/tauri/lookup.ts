@@ -14,7 +14,7 @@ import type {
   WireHistoryKind,
   WireHistoryPage,
 } from './contract';
-import { count, fields, flag, guarded, list, nullable, oneOf, text } from './wire';
+import { count, fields, flag, guarded, list, nullable, oneOf, optional, text } from './wire';
 
 const historyKind = oneOf<WireHistoryKind>(['outgoing', 'answered', 'missed', 'rejected']);
 const waitStatus = oneOf<WireDirectoryWaitStatus>(['rate_limited', 'unavailable']);
@@ -56,6 +56,7 @@ function directoryEntry(value: unknown): WireDirectoryEntry {
     extensions: list(text)(source.extensions),
     email: nullable(text)(source.email),
     department: nullable(text)(source.department),
+    avatar: optional(text)(source.avatar),
     source: text(source.source),
   };
 }
@@ -133,6 +134,7 @@ function toDirectoryEntry(entry: WireDirectoryEntry): DirectoryEntry {
     personal: false,
     favourite: false,
     extensions: entry.extensions,
+    avatar: entry.avatar,
     source: entry.source,
   };
 }

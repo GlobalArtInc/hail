@@ -77,6 +77,10 @@ export class FakeBackend implements HailBackend {
     return Promise.resolve({ status: 'superseded' });
   }
 
+  avatarUrl(): string | null {
+    return null;
+  }
+
   private spy(name: string): Mock {
     const known = this.calls.get(name);
     if (known !== undefined) {

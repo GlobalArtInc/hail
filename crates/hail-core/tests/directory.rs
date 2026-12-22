@@ -60,6 +60,43 @@ async fn a_search_finds_the_entry_and_sends_a_bearer_token_and_the_client_header
 }
 
 #[tokio::test]
+async fn an_entry_keeps_a_valid_picture_token_and_loses_any_other() {
+    let mut people = Vec::new();
+    for (id, avatar) in [
+        ("u1", Some("h0123456789abcdef")),
+        ("u2", None),
+        ("u3", Some("h0123456789ABCDEF")),
+        ("u4", Some("h0123456789abcdef/../x")),
+    ] {
+        let mut entry = person(id, &format!("Pictured {id}"), &[]);
+        if let Some(token) = avatar {
+            entry["avatar"] = serde_json::Value::from(token);
+        }
+        people.push(entry);
+    }
+    let lab = Lab::start(people).await;
+    let page = lab
+        .directory
+        .search(DirectoryQuery::new("pictured"))
+        .await
+        .unwrap();
+    let avatars: Vec<_> = page
+        .entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.avatar.as_deref()))
+        .collect();
+    assert_eq!(
+        avatars,
+        [
+            ("u1", Some("h0123456789abcdef")),
+            ("u2", None),
+            ("u3", None),
+            ("u4", None)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn pages_follow_the_server_cursor_until_it_ends() {
     let lab = Lab::start(staff()).await;
     let mut names = Vec::new();

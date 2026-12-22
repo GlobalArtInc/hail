@@ -7,7 +7,7 @@ import { FakeBackend, signInSnapshot } from '../test/fakeBackend';
 const LONG_EMAIL = 'a.very.long.mailbox.name.for.a.person@department.subdomain.corp.example';
 
 function user(name: string, email: string): UserProfile {
-  return { name, email, server: 'hail.corp.example', organisation: 'Corp' };
+  return { name, email, server: 'hail.corp.example', organisation: 'Corp', id: null, avatar: null };
 }
 
 function side(profile: UserProfile): HTMLElement {

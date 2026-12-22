@@ -28,7 +28,14 @@ describe('revoked text', () => {
         {
           session: 'signed-in',
           revoked: true,
-          user: { name: '', email: '', server: 'hail.corp.example', organisation: 'Corp' },
+          user: {
+            name: '',
+            email: '',
+            server: 'hail.corp.example',
+            organisation: 'Corp',
+            id: null,
+            avatar: null,
+          },
         },
       ),
     );

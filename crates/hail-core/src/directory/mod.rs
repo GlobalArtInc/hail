@@ -217,6 +217,7 @@ impl Inner {
                     extensions: entry.extensions,
                     email: entry.email,
                     department: entry.department,
+                    avatar: entry.avatar.filter(|token| crate::avatar::is_token(token)),
                     source: source.to_owned(),
                 })
                 .collect(),

@@ -74,6 +74,7 @@ export function stubBackend(
     historyPage: () => Promise.resolve({ entries: [], nextCursor: null }),
     deleteHistoryEntry: () => Promise.resolve(),
     searchDirectory: () => Promise.resolve({ status: 'superseded' }),
+    avatarUrl: () => null,
     calls: (name) => spies.get(name)?.mock.calls ?? [],
   };
 }

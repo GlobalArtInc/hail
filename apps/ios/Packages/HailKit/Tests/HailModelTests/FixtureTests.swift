@@ -19,10 +19,19 @@ struct FixtureTests {
                 extensions: ["201"],
                 email: "ann@example.org",
                 department: nil,
+                avatar: "h0123456789abcdef",
+                source: "https://hail.example.org")
+            let bo = WireDirectoryEntry(
+                id: "u2",
+                name: "Bo Chen",
+                extensions: [],
+                email: nil,
+                department: "Support",
+                avatar: nil,
                 source: "https://hail.example.org")
             #expect(
                 results == [
-                    .page(WireDirectoryPage(entries: [ann], nextCursor: "opaque-2")),
+                    .page(WireDirectoryPage(entries: [ann, bo], nextCursor: "opaque-2")),
                     .rateLimited(retryAfterSecs: 7),
                     .unavailable(retryAfterSecs: nil),
                     .superseded,

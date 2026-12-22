@@ -86,6 +86,7 @@ class FakeBackend implements HailBackend {
     Promise.resolve({ entries: [], nextCursor: null });
   deleteHistoryEntry = (): Promise<void> => Promise.resolve();
   searchDirectory = (): Promise<DirectorySearchResult> => Promise.resolve({ status: 'superseded' });
+  avatarUrl = (): string | null => null;
 
   set(patch: Partial<AppSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };

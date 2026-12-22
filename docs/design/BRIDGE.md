@@ -65,7 +65,9 @@ secretStore: { backend: "data_protection_keychain"|"secret_service"|"login_keych
                reason: string|null }             // banner for ephemeral and login_keychain
 session: { kind: "none"|"signed_in"|"personal_only", revoked: boolean,
            server: { domain, name, devMode }|null, reachable: boolean }
-user: { name: string, email: string }|null   // the signed-in user from the profile; null until the first profile and after sign-out
+user: { name: string, email: string, id: string|null, avatar: string|null }|null
+                                  // the signed-in user from the profile; null until the first profile and after sign-out;
+                                  // avatar is the opaque picture token, null when there is none
 signIn: { step: "address"|"resolving"|"methods"|"challenge"|"browser"|"provisioning"|"failed",
           address: string, domain: string|null, organisation: string|null,
           methods: [{ id, label, kind: "challenge"|"browser"|"unsupported" }],
@@ -363,6 +365,9 @@ Implementation notes (D5-bridge):
   `retryAfterSecs` is whole seconds rounded up, `null` when the server named no wait. A refused query or
   cursor is `invalid_argument`, an ended session `not_signed_in`, other failures `failed`. The search text and
   cursors are not in `Debug` output or logs.
+- A directory entry is `{ id, name, extensions, email, department, avatar, source }`. `avatar` is
+  the opaque picture token of the entry, `null` when the entry has none; older cores leave it out, and the
+  webview reads a missing `avatar` as `null`.
 - Bridge limits: history `search` and directory `text` at most 64 characters, history `cursor` 1 to 64 bytes,
   directory `cursor` 1 to 1024 bytes, `limit` an integer from 1 to 50 or null.
 - `TauriBackend` loads the first history page on every snapshot and new `history.rev`, keeps `newMissedCount`
@@ -748,6 +753,56 @@ Implementation notes (CORE-2, `push_wake` and `push_register`):
 
 Not in stage 1 core, so no command yet (UI hides the control, no stub): noise reduction, auto gain, test tone,
 level meter, per-account ring preference, favourites, updates. They come with D4, D5 and D8.
+
+### Avatars
+
+- The webview never sees a bearer token or a server URL for a picture. It holds the opaque token from `user`
+  or a directory entry and asks `HailBackend.avatarUrl(userId, token)` for an image source; the result is
+  `null` unless the id is a lowercase hyphenated UUID and the token matches `^[hg][0-9a-f]{16}$`. The Tauri
+  backend answers `avatar://localhost/<userId>/<token>` (`http://avatar.localhost/...` on Windows); the mock
+  backend answers a `data:` picture.
+- Rust serves the scheme with `register_asynchronous_uri_scheme_protocol` to the main window only. It accepts
+  a `GET` on host `localhost` or `avatar.localhost`, no port, no query and exactly the two segments
+  `/<userId>/<token>`, both checked with the core's rules; anything else, a stopped core or a missing picture
+  is `404` with an empty body, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. A picture is
+  `200 image/jpeg` with `Cache-Control: private, no-store` and `nosniff`: the core keeps its own memory and
+  disk cache, and the webview must not keep a picture the core has wiped at sign-out. No request header is
+  reflected. The CSP `img-src` (release and dev) lists `avatar:` and `http://avatar.localhost`.
+- The core fetch: `Client::avatar(userId, token)` (and `HailCore.avatar` in `hail-ffi`) returns the JPEG bytes
+  or nothing. Without a valid token or id there is no request and no cache read. The URL is built only from
+  the session's server origin as `/api/v1/users/<id>/avatar?v=<token>`; the bearer goes only to that origin,
+  redirects are not followed, an answer other than `image/jpeg` with JPEG bytes of at most 256 KB is dropped
+  and remembered as absent for 60 s, a `404` is absent for the server's `max-age`, `max-age` is honoured and a
+  stale picture is revalidated with `If-None-Match`, and one request runs per `(userId, token)`; a caller
+  that stops waiting does not stop the request for the others.
+- Failures: a `5xx`, a transport error or a timeout keeps the stale picture of the same
+  token, if there is one, for 60 s without another request; a picture of another token is never given in its
+  place. A `401` refreshes the access token and asks once more with the new one; a second `401` counts as a
+  failure (nothing for 60 s, no further retry). `429` pauses every picture request for `Retry-After` in whole
+  seconds, 10 s when the header is absent or not a number (an HTTP date included), 300 s at most. An ETag that
+  is longer than 128 bytes or holds anything but visible ASCII is ignored: the picture is kept without it
+  and no `If-None-Match` is sent. `Cache-Control: no-store` gives the picture once and keeps it nowhere.
+- Cache: 256 pictures in memory, and with a cache directory up to 20 MB on disk in `<cache>/avatars`, least
+  recently used first out. The directory is `ClientConfig.cache_dir` (desktop: the app cache directory); on
+  iOS it is `CoreSettings.cacheDir` in `hail-ffi`, an optional absolute path (a relative one is refused at
+  start; the app passes its `Caches` directory). Without a cache directory pictures stay in memory only. A
+  file is named by the hex SHA-256 of `origin|userId` and holds the origin hash, the token, the ETag, the
+  store time, the max-age and the picture or an absent marker, closed by a SHA-256 digest. It is written to a
+  temp file and renamed; a corrupt, foreign or unknown file is deleted. A directory removed while the app runs
+  is made again by the next write. Sign-out, revocation and a stored session that is gone wipe memory and
+  disk; the session-less state is reported only after the wipe. A new session drops the memory and drops the
+  answers still in flight; on its first picture request the core deletes every file of another origin.
+  Tokens and picture bytes are never logged.
+- A wipe that cannot remove every file is remembered until a later wipe completes. Until then every disk read
+  or write first tries to delete every file in `<cache>/avatars`, whatever its origin, and the core keeps
+  pictures in memory only while that fails. The mark lives in the process: after a restart the next session's
+  first scan deletes the files of other origins, while files of the same origin are read again.
+- Links: `<cache>/avatars` must be a plain directory, checked with `lstat` before every scan, read, write and
+  wipe; a symlink or any other kind of file there means memory only, and a wipe neither lists nor deletes
+  through it. Cache files are opened with `O_NOFOLLOW` on Unix (on Windows a symlink check precedes the
+  open), so a file swapped for a symlink is treated as corrupt and removed, never followed. The directory
+  check and the later `chmod 0700`, listing and deletes are separate system calls, so a process with write
+  access to the cache parent can still race them; such a process runs as the same user.
 
 ## 6. Window rights
 
