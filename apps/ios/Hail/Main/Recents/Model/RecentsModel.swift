@@ -41,9 +41,6 @@ final class RecentsModel {
         let mine = generation
         moreFailed = false
         refreshFailed = false
-        if entries.isEmpty {
-            phase = .loading
-        }
         do {
             let page = try await lookup.historyPage(cursor: nil)
             guard mine == generation else {
@@ -65,6 +62,11 @@ final class RecentsModel {
                 refreshFailed = true
             }
         }
+    }
+
+    func retry() async {
+        phase = .loading
+        await reload()
     }
 
     func loadMore() async {

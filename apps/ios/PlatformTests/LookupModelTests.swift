@@ -3,15 +3,37 @@ import HailModel
 import Testing
 
 @MainActor
+final class HistoryGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waiting() async {
+        while continuation == nil {
+            await Task.yield()
+        }
+    }
+
+    func open() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+@MainActor
 final class FakeLookup: LookupService {
     var pages: [String: WireHistoryPage] = [:]
     var deleteFailure: CoreFailure?
     var historyFailure: CoreFailure?
+    var beforeHistory: () async -> Void = {}
     var search: (String, String?) async throws(CoreFailure) -> WireDirectoryResult = { _, _ in
         .superseded
     }
 
     func historyPage(cursor: String?) async throws(CoreFailure) -> WireHistoryPage {
+        await beforeHistory()
         if let historyFailure {
             throw historyFailure
         }
@@ -307,6 +329,39 @@ struct RecentsModelTests {
         let model = RecentsModel(lookup: lookup)
         await model.reload()
         #expect(model.phase == .failed)
+    }
+
+    @Test func reloadAfterAFailureKeepsTheFailureUntilTheAnswer() async {
+        let lookup = FakeLookup()
+        lookup.historyFailure = .code(.failed)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        #expect(model.phase == .failed)
+        lookup.historyFailure = nil
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let gate = HistoryGate()
+        lookup.beforeHistory = { await gate.wait() }
+        let pending = Task { await model.reload() }
+        await gate.waiting()
+        #expect(model.phase == .failed)
+        gate.open()
+        await pending.value
+        #expect(model.phase == .loaded)
+    }
+
+    @Test func reloadWithLoadedEntriesDoesNotTouchThePhase() async {
+        let lookup = FakeLookup()
+        lookup.pages[""] = WireHistoryPage(entries: [entry("1")], nextCursor: nil)
+        let model = RecentsModel(lookup: lookup)
+        await model.reload()
+        let gate = HistoryGate()
+        lookup.beforeHistory = { await gate.wait() }
+        let pending = Task { await model.reload() }
+        await gate.waiting()
+        #expect(model.phase == .loaded)
+        gate.open()
+        await pending.value
+        #expect(model.phase == .loaded)
     }
 
     @Test func deleteIgnoresAGoneEntryButReportsOtherFailures() async {

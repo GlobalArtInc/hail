@@ -3,13 +3,15 @@ import SwiftUI
 
 struct DirectoryTab: View {
     let context: MainContext
+    let active: Bool
     @State private var model: DirectoryModel
     @State private var contact: ContactPerson?
     @State private var placer = CallPlacer()
     @FocusState private var focused: Bool
 
-    init(context: MainContext) {
+    init(context: MainContext, active: Bool) {
         self.context = context
+        self.active = active
         _model = State(
             initialValue: DirectoryModel(
                 lookup: context.lookup, initialText: DirectoryLaunch.initialText))
@@ -25,11 +27,17 @@ struct DirectoryTab: View {
             LargeTitle(text: L10n.string("ios.tab.directory"))
             searchField
             content
+                .keyboardAvoiding()
         }
         .background(Color(.surface))
         .task {
             if !model.text.isEmpty && model.phase == .idle {
                 model.textChanged()
+            }
+        }
+        .onChange(of: active) {
+            if !active {
+                focused = false
             }
         }
         .onChange(of: model.entries) {

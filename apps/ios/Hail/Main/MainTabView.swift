@@ -42,23 +42,21 @@ struct MainTabView: View {
     private var tabs: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TabView(selection: $selection) {
-                    KeypadTab(context: context)
-                        .toolbar(.hidden, for: .tabBar)
-                        .tag(MainTab.keypad)
-                    FavouritesTab(context: context)
-                        .toolbar(.hidden, for: .tabBar)
-                        .tag(MainTab.favourites)
-                    RecentsTab(context: context)
-                        .toolbar(.hidden, for: .tabBar)
-                        .tag(MainTab.recents)
-                    DirectoryTab(context: context)
-                        .toolbar(.hidden, for: .tabBar)
-                        .tag(MainTab.directory)
+                ZStack {
+                    KeypadTab(context: context, active: selection == .keypad)
+                        .tabPage(active: selection == .keypad)
+                    FavouritesTab(context: context, active: selection == .favourites)
+                        .tabPage(active: selection == .favourites)
+                    RecentsTab(context: context, active: selection == .recents)
+                        .tabPage(active: selection == .recents)
+                    DirectoryTab(context: context, active: selection == .directory)
+                        .tabPage(active: selection == .directory)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction(value: selection) { $0.animation = nil }
                 MainTabBar(selection: $selection)
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showsSettings) {
                 SettingsView(state: state, signOut: signOut)

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct KeypadTab: View {
     let context: MainContext
+    let active: Bool
     @Environment(MicrophonePermissionModel.self) private var microphone
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
@@ -14,12 +15,13 @@ struct KeypadTab: View {
     @State private var showsCallFrom = false
     @State private var loader: KeypadSuggestionLoader
 
-    init(context: MainContext) {
+    init(context: MainContext, active: Bool) {
         self.context = context
+        self.active = active
         var input = KeypadInput()
         input.replace(with: KeypadLaunch.digits)
         _input = State(initialValue: input)
-        _showsCallFrom = State(initialValue: KeypadLaunch.opensCallFrom)
+        _showsCallFrom = State(initialValue: KeypadLaunch.opensCallFrom && active)
         _loader = State(initialValue: KeypadSuggestionLoader(store: context.store))
     }
 

@@ -3,13 +3,14 @@ import SwiftUI
 
 struct RecentsTab: View {
     let context: MainContext
+    let active: Bool
     @State private var model: RecentsModel
     @State private var contact: ContactPerson?
-    @State private var shown = false
     @State private var placer = CallPlacer()
 
-    init(context: MainContext) {
+    init(context: MainContext, active: Bool) {
         self.context = context
+        self.active = active
         _model = State(
             initialValue: RecentsModel(
                 lookup: context.lookup, filter: RecentsLaunch.initialFilter))
@@ -29,19 +30,18 @@ struct RecentsTab: View {
             content
         }
         .background(Color(.surface))
-        .task {
-            shown = true
-            await model.reload()
-            await model.markSeen()
-        }
-        .onDisappear { shown = false }
+        .task { await model.reload() }
         .onChange(of: context.state.history.rev) {
-            guard shown else {
-                return
-            }
             Task {
                 await model.reload()
-                await model.markSeen()
+                if active {
+                    await model.markSeen()
+                }
+            }
+        }
+        .onChange(of: active, initial: true) {
+            if active {
+                Task { await model.markSeen() }
             }
         }
         .navigationDestination(item: $contact) { person in
@@ -73,7 +73,7 @@ struct RecentsTab: View {
                 message: L10n.string("ios.recents.error.body"),
                 actionTitle: L10n.string("ios.recents.retry")
             ) {
-                Task { await model.reload() }
+                Task { await model.retry() }
             }
         case .loaded:
             if sections.isEmpty && !model.hasMore {

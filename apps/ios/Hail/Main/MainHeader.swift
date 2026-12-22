@@ -9,7 +9,8 @@ struct StatusPill: View {
             IconView(icon, size: 16)
             Text(text)
                 .hailFont(14, weight: .semibold)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .foregroundStyle(foreground)
         .padding(.leading, 8)
@@ -87,7 +88,8 @@ struct MainHeader: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
-        .frame(minHeight: 44)
+        .frame(height: 44)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
