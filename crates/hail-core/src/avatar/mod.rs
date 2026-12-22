@@ -112,11 +112,12 @@ struct Landing {
     inner: Arc<Inner>,
     key: FlightKey,
     id: u64,
+    epoch: u64,
+    outcome: watch::Sender<Option<Found>>,
 }
 
-impl Drop for Landing {
-    fn drop(&mut self) {
-        let mut state = self.inner.state();
+impl Landing {
+    fn leave(&self, state: &mut State) {
         if state
             .flights
             .get(&self.key)
@@ -124,6 +125,21 @@ impl Drop for Landing {
         {
             state.flights.remove(&self.key);
         }
+    }
+
+    fn land(self, found: Found) {
+        let found = {
+            let mut state = self.inner.state();
+            self.leave(&mut state);
+            found.filter(|_| state.epoch == self.epoch)
+        };
+        self.outcome.send_replace(Some(found));
+    }
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        self.leave(&mut self.inner.state());
     }
 }
 
@@ -246,11 +262,11 @@ impl Inner {
                 inner: Arc::clone(&inner),
                 key,
                 id,
+                epoch,
+                outcome: sender,
             };
             let found = inner.resolve(&bound, epoch, &landing.key).await;
-            let found = found.filter(|_| inner.state().epoch == epoch);
-            sender.send_replace(Some(found));
-            drop(landing);
+            landing.land(found);
         });
         Start::Wait(receiver)
     }
@@ -426,5 +442,137 @@ impl Inner {
         if written.is_err() {
             tracing::warn!("an avatar cache write stopped before it finished");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::sync::TryLockError;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use super::*;
+    use crate::auth::ManualClock;
+
+    struct Witness {
+        inner: Arc<Inner>,
+        key: FlightKey,
+        seen: Mutex<Vec<Option<bool>>>,
+    }
+
+    impl Wake for Witness {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            let flying = match self.inner.state.try_lock() {
+                Ok(state) => Some(state.flights.contains_key(&self.key)),
+                Err(TryLockError::Poisoned(_) | TryLockError::WouldBlock) => None,
+            };
+            self.seen.lock().unwrap().push(flying);
+        }
+    }
+
+    struct Flying {
+        _runtime: tokio::runtime::Runtime,
+        landing: Landing,
+        outcome: watch::Receiver<Option<Found>>,
+        witness: Arc<Witness>,
+    }
+
+    fn flying() -> Flying {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let avatars = Avatars::new(
+            runtime.handle().clone(),
+            Arc::new(ManualClock::new()),
+            None,
+            AvatarLimits::default(),
+        );
+        let inner = avatars.inner;
+        let key = FlightKey {
+            user_id: "0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e".to_owned(),
+            token: "h0123456789abcdef".to_owned(),
+        };
+        let (sender, outcome) = watch::channel(None);
+        inner.state().flights.insert(
+            key.clone(),
+            Flight {
+                id: 1,
+                outcome: outcome.clone(),
+            },
+        );
+        let witness = Arc::new(Witness {
+            inner: Arc::clone(&inner),
+            key: key.clone(),
+            seen: Mutex::new(Vec::new()),
+        });
+        let landing = Landing {
+            inner,
+            key,
+            id: 1,
+            epoch: 0,
+            outcome: sender,
+        };
+        Flying {
+            _runtime: runtime,
+            landing,
+            outcome,
+            witness,
+        }
+    }
+
+    struct Released {
+        woke: Poll<bool>,
+        seen: Vec<Option<bool>>,
+        outcome: Option<Found>,
+    }
+
+    fn released(flight: Flying, end: impl FnOnce(Landing)) -> Released {
+        let Flying {
+            _runtime,
+            landing,
+            mut outcome,
+            witness,
+        } = flight;
+        let waker = Waker::from(Arc::clone(&witness));
+        let mut context = Context::from_waker(&waker);
+        let woke = {
+            let mut changed = pin!(outcome.changed());
+            assert!(changed.as_mut().poll(&mut context).is_pending());
+            end(landing);
+            changed
+                .as_mut()
+                .poll(&mut context)
+                .map(|result| result.is_ok())
+        };
+        assert!(witness.inner.state().flights.is_empty());
+        let seen = witness.seen.lock().unwrap().clone();
+        let outcome = outcome.borrow().clone();
+        Released {
+            woke,
+            seen,
+            outcome,
+        }
+    }
+
+    #[test]
+    fn a_flight_leaves_the_map_before_its_waiters_can_see_the_answer() {
+        let picture: Arc<[u8]> = Arc::from(&[0xFF, 0xD8, 0xFF, 0xE0][..]);
+        let given = Some(Arc::clone(&picture));
+        let released = released(flying(), move |landing| landing.land(given));
+        assert_eq!(released.woke, Poll::Ready(true));
+        assert_eq!(released.seen, [Some(false)]);
+        assert_eq!(released.outcome, Some(Some(picture)));
+    }
+
+    #[test]
+    fn a_flight_dropped_without_an_answer_leaves_the_map_before_its_waiters_are_released() {
+        let released = released(flying(), drop);
+        assert_eq!(released.woke, Poll::Ready(false));
+        assert_eq!(released.seen, [Some(false)]);
+        assert_eq!(released.outcome, None);
     }
 }
