@@ -866,6 +866,11 @@ from part 1 above in these points; part 1 stays the target for wake-up (E-2).
   account and one per further contact, so 15 devices that hold two contacts each. Lines and contacts past
   that are not called, and the edge logs a warning. A 6xx from one line, 603 Decline included, ends the call
   for every line, as RFC 3261 section 16.7 requires of a forking proxy.
+- **Dialogs.** In-dialog requests are tied to their dialog by Call-ID and both tags, not by the `Route` a PBX
+  sends back, so a PBX that rewrites or drops the edge's `Record-Route` still ends its calls and frees their
+  slot of the call cap. On UDP and TCP 5060 a request from outside the PBX set is refused before any
+  transaction or dialog is looked at. The original From of a line's call stays in the edge's dialog memory
+  instead of a `Record-Route` parameter the PBX could decode.
 - **Single instance.** One edge per organisation. Contacts and dialogs live in memory; a restart drops
   them and the phones register again. The two-instance edge HA once planned in section 10 is withdrawn.
 - **RPC with a bearer token.** The server reaches the edge's JSON-RPC over HTTP on a private listener

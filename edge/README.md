@@ -317,14 +317,18 @@ script checks read text only up to a NUL, and Kamailio ends a header line only a
 as pjsip also ends it at a lone CR, so either byte could hide a header from the edge that the PBX then reads;
 no later check has to deal with them. Then come the `maxfwd` check (483) and the `sanity` checks: a request
 that fails them gets 400 (`sanity` replies nothing itself, `noreply` 1, and does not stop the script,
-`autodrop` 0, so the edge logs and answers). A CANCEL that matches no transaction gets 481 when it comes over
-TLS; from the PBX over UDP it is dropped, because a CANCEL can overtake its INVITE there and the PBX resends
-it. SIP that arrives on the RPC listener is dropped. A reply that belongs to no transaction of the edge is
-dropped, so the edge never forwards a reply to the address in a second `Via`.
+`autodrop` 0, so the edge logs and answers). After these checks every request over UDP or TCP 5060 from
+outside the PBX set gets 403 Forbidden, and an `ACK` is dropped, before the edge looks at a transaction or a
+dialog; the edge logs each refusal as `refusing <method> over <transport> from <address>, not a PBX source`,
+an in-dialog one (it has a To tag) as `refusing in-dialog <method> ...`. A CANCEL that matches no transaction
+gets 481 when it comes over TLS; from the PBX over UDP it is dropped, because a CANCEL can overtake its INVITE
+there and the PBX resends it; from outside the PBX set over UDP or TCP it gets that 403 too, whether it matches
+a transaction or not. SIP that arrives on the RPC listener is dropped. A reply that belongs to no transaction of
+the edge is dropped, so the edge never forwards a reply to the address in a second `Via`.
 
 From a device (any source outside the PBX set):
 
-- Only TLS. Anything else gets 403.
+- Only TLS. Anything else gets 403 from the check above, before any digest, transaction or dialog.
 - Credentials: more than one credentials header in total (`Authorization` and `Proxy-Authorization`
   together) gets 400, a digest user name with an `@` gets 403, both before the database is read.
 - Failed digests: a wrong password (`auth_check` result -2) and a valid digest of another line than the
@@ -368,17 +372,23 @@ From a device (any source outside the PBX set):
 - `INVITE`: digest against `edge.subscriber` (407 without valid credentials). The request URI must be in
   `HAIL_EDGE_DOMAIN` or in the account's domain, anything else gets 403. The edge rewrites the request URI to
   `sip:<number>@<account domain>`, the From header to `<sip:<username>@<account domain>>` without a display
-  name (restored in replies and later requests by `uac` `restore_mode` auto), removes `P-Asserted-Identity`,
+  name, removes `P-Asserted-Identity`,
   `P-Preferred-Identity`, `Remote-Party-ID`, `Diversion`, `History-Info`, `Referred-By`,
   `P-Called-Party-ID`, `Identity`, `P-Charging-Vector`, `Replaces`, `Join`, `Target-Dialog`, the line's own
   `Authorization` and `Proxy-Authorization`, any preloaded `Route` and any `Record-Route` the line added,
   sends the call to
-  `auth_proxy` and answers the PBX's 401 or 407 once with `uac_auth` from the account's `auth_ha1`. When
+  `auth_proxy` and answers the PBX's 401 or 407 once with `uac_auth` from the account's `auth_ha1`. The
+  original From stays in the edge's dialog memory (`uac` `restore_mode` auto with `restore_dlg` 1), not in a
+  `vsf` parameter of the `Record-Route`, which the PBX could decode: it comes back in the replies to the line
+  and in the PBX's in-dialog requests (their To), and the line's in-dialog requests carry the account's From
+  without display name (see "Dialogs"). When
   the PBX challenges again, or the challenge cannot be answered, the line gets 502 Bad Gateway: the PBX's
   realm and challenge never reach a device, and the edge counts and logs the failure. The same holds for a
   401 or 407 the PBX answers to an in-dialog request of a line. `Privacy` is passed on.
 - Calls per account: at most 8 calls of one account go through the edge at once, inbound and outbound
-  together (a `dialog` profile keyed by the account); the next one gets 486 Busy Here and the edge logs it. Because `Replaces` and `Join` are removed, a phone cannot take over or join a
+  together (a `dialog` profile keyed by the account); the next one gets 486 Busy Here and the edge logs it. A
+  call holds its slot until its `BYE` or its final reply passes the edge, from either side, whatever the PBX
+  does to the edge's `Record-Route`. Because `Replaces` and `Join` are removed, a phone cannot take over or join a
   call with an INVITE; transfer works with REFER.
 - Other methods outside a dialog get 405; `OPTIONS` to the edge itself gets 200.
 
@@ -406,11 +416,14 @@ hours at most). The edge keeps both hops of the call in the dialog and takes nei
   PBX). It moves to the connection of every later in-dialog request and 2xx the line sends, so a phone that
   reconnects during a call keeps it.
 
-An in-dialog request (it has a To tag) must carry a `Route` header and belong to one of these dialogs (Call-ID
-and both tags). Without a `Route` header that `loose_route` can use it gets 404 Not Here; with one, but outside
-every dialog of the edge, it gets 481. Neither is relayed. An `ACK` gets no answer in either case: without a
-`Route` it is relayed only when it matches a transaction of the edge, outside every dialog it is dropped. The `Route` need not name the edge:
-the dialog decides, and the next hop is always the one the dialog stores. One from the PBX goes to the line hop over
+An in-dialog request (it has a To tag) must belong to one of these dialogs: the dialog is found by Call-ID and
+both tags. A `Route` is not required; the edge removes its own entries when it recognises them (`loose_route`),
+and a PBX that rewrites the edge's `Record-Route` to an address of its own (Asterisk `rewrite_contact=yes`) or
+drops it is still tracked: its `ACK`, re-`INVITE` and `BYE` change the dialog like those of the line. A request
+changes the dialog (its state, timer, contacts and the slot of the call cap) only after every check of its
+side has passed, so a refused request leaves the dialog as it was. Outside every dialog of the edge a request
+gets 481 and is not relayed; an `ACK` there is dropped, unless it is the `ACK` of a negative final reply, which
+`tm` absorbs. The next hop is always the one the dialog stores. One from the PBX goes to the line hop over
 the existing connection, whatever its request URI says (an `alias` parameter in it means nothing to the edge);
 before the line hop exists it gets 403. One from a device must come over TLS and be `ACK`, `BYE`, `INFO`,
 `UPDATE`, `PRACK`, `REFER`, `NOTIFY` or a re-`INVITE` (anything else, `MESSAGE` included, gets 403); it always
@@ -427,10 +440,15 @@ order; from a line's other replies it removes them. A line therefore cannot add 
 PBX's route set, and the PBX's later requests always come back through the edge. Should that set be missing,
 the reply goes on without `Record-Route` and with the edge itself as Contact, and the edge logs an error.
 
-The From header of in-dialog requests from a line is passed on as the line wrote it, apart from the URI the
-`uac` module restores: the dialog is bound to it by its tags, and the edge does not rewrite it. An `ACK` for a
-negative final reply is matched to its transaction and relayed once. Media and SDP are not touched: RTP flows
-between the phone and the PBX.
+In the in-dialog requests of a line's own call the edge writes the account's From URI and drops the display
+name (`uac` through the dialog module's callbacks); in a call from the PBX it passes the From on as the line
+wrote it. A request of the line that these callbacks do not see keeps the From the line wrote: one that reaches
+a dialog the edge has already ended (a `BYE` that crosses the PBX's `BYE`, anything sent after the call ended),
+a `BYE` in an early dialog, and a request other than `ACK` and `BYE` between the 2xx and its `ACK`. The dialog
+is bound by its tags, not by the From, and a line that writes its own `vsf` parameter into a `Route` can still
+change the URI `uac` writes, so the PBX must not rely on the From of in-dialog requests. An `ACK` for a negative
+final reply is absorbed by the edge's `tm`, which acknowledges that reply hop by hop itself. Media and SDP are
+not touched: RTP flows between the phone and the PBX.
 
 RPC: HTTP is answered only on the RPC listener; on the SIP listeners over TCP and TLS the first HTTP request
 gets 403 and the edge closes the connection (without a log line above debug level), and over UDP it gets no
@@ -568,8 +586,9 @@ into the container when it starts, and the server needs the new value at the sam
 - In-dialog requests from a phone are bound to their dialog by Call-ID and both tags only, not to the line
   or its connection. A line that was a party to a call keeps control of it after it is revoked or deleted,
   until the call or the dialog (6 hours) ends, and any TLS client that learned the three values could end or
-  change the call and would get the PBX's later requests of it, because the line hop moves to the connection
-  of every in-dialog request. The values are random; only the two parties and the edge-to-PBX leg see them.
+  change the call over TLS and would get the PBX's later requests of it, because the line hop moves to the
+  connection of every in-dialog request; on UDP and TCP 5060 only the PBX set reaches a dialog. The values are
+  random; only the two parties and the edge-to-PBX leg see them.
 - A call from the PBX has no line hop before a line answers with a 2xx, so the PBX's requests in the early
   dialog (`PRACK` for a reliable provisional reply, `UPDATE`) get 403.
 - Headers that the edge does not remove reach the PBX as the phone wrote them, among them `Privacy`,

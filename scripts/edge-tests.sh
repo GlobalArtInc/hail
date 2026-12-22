@@ -949,7 +949,8 @@ def plain_device(host):
     for transport in ("udp", "tcp"):
         for method, ruri, to in (("REGISTER", "sip:%s" % host, "sip:probe@%s" % host),
                                  ("INVITE", "sip:9198@%s" % host, "sip:9198@%s" % host),
-                                 ("OPTIONS", "sip:%s" % host, "sip:%s" % host)):
+                                 ("OPTIONS", "sip:%s" % host, "sip:%s" % host),
+                                 ("CANCEL", "sip:9198@%s" % host, "sip:9198@%s" % host)):
             def build(kind, ip, port):
                 return ("%s %s SIP/2.0\nVia: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\nMax-Forwards: 70\n"
                         "From: <sip:probe@%s>;tag=%s\nTo: <%s>\nCall-ID: %s\nCSeq: 1 %s\n"
@@ -2431,6 +2432,11 @@ pbx_saw_only() {
         note "headers of the line reached the PBX: $bad"
         return 1
     fi
+    bad="$(printf '%s\n' "$heads" | grep -i -E ';[[:space:]]*vs[ft][[:space:]]*=' || true)"
+    if [ -n "$bad" ]; then
+        note "a request at the PBX carries the original From or To of the line in a vsf or vst parameter: $(printf '%s\n' "$bad" | sed -E 's/(;[[:space:]]*[Vv][Ss][FfTt][[:space:]]*=)[^;>, ]*/\1.../g' | tr '\n' ' ')"
+        return 1
+    fi
 }
 
 probe_call_id() {
@@ -2485,17 +2491,19 @@ check_no_dialogs() {
 
 check_plain_device() {
     local pattern before after
-    pattern='edge: refusing (REGISTER|INVITE|OPTIONS) over (udp|tcp) from [0-9.]+, not a PBX source'
+    pattern='edge: refusing (REGISTER|INVITE|OPTIONS|CANCEL) over (udp|tcp) from [0-9.]+, not a PBX source'
     before="$(log_count "$edge" "$pattern")"
     run_probe plain-device plain-device "$edge_domain" || return 1
     sleep 1
     after="$(log_count "$edge" "$pattern")"
     note "edge log lines refusing a device request over udp or tcp: $before -> $after"
-    [ "$after" = "$((before + 6))" ]
+    [ "$after" = "$((before + 8))" ]
 }
 
 check_plain_in_dialog() {
-    local name=plain-dialog call first="" second="" third="" summary status=0
+    local name=plain-dialog call first="" second="" third="" summary status=0 pattern refused refused_after
+    pattern='edge: refusing in-dialog (INVITE|BYE) over (udp|tcp) from [0-9.]+, not a PBX source'
+    refused="$(log_count "$edge" "$pattern")"
     start_probe "$name" "$network" plain-in-dialog "$edge_domain" /edge-secrets/line-a.csv 9198 "$step_seconds" || return 1
     if ! wait_ready "$name" "call up"; then
         stop_line "$name"
@@ -2509,10 +2517,13 @@ check_plain_in_dialog() {
     podman kill --signal USR1 "hail-edge-sipp-$$-$name" >/dev/null 2>&1 || status=1
     wait_line "$name" || status=1
     third="$(dialog_counts)" || status=1
+    refused_after="$(log_count "$edge" "$pattern")"
     summary="$(pbx_received summary "$call")"
     note "active and early dialogs: '$first' with the call up, '$second' after the forged requests, '$third' after the line's BYE"
+    note "edge log lines refusing an in-dialog request over udp or tcp: $refused -> $refused_after"
     note "requests with Call-ID $call at the PBX: $(printf '%s\n' "$summary" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
     [ "$status" = 0 ] && [ -n "$call" ] || return 1
+    [ "$refused_after" = "$((refused + 4))" ] || return 1
     first="${first%% *}"
     second="${second%% *}"
     third="${third%% *}"
@@ -2721,6 +2732,7 @@ cmd_run() {
     step "4 outbound: in-dialog INFO towards PBX-host port 9999 (udp, tcp) goes to the dialog's PBX hop, nothing reaches 9999, a NUL Contact gets 400" in-dialog check_in_dialog_hop
     step "4 outbound: the line cancels a ringing call, the PBX gets the CANCEL and the line 487" outbound-cancel check_outbound_cancel
     step "4 outbound: the PBX refuses the edge's digest, its REGISTER retry waits reg_retry_interval, a line's call gets 502 and never the PBX's challenge; registered again with the right HA1" upstream-refused check_upstream_refused
+    step "4 outbound: once the outbound calls have ended the edge counts no active or early dialog, none of them keeps a slot of the call cap" none check_no_dialogs
     step "5 refuse: INVITE from outside the PBX set, 403" pbx-spoof \
         check_forbidden pbx-spoof "$edge_domain" "$account_id"
     step "5 refuse: plain-transport INVITE from a non-PBX source towards the PBX, 403" relay-udp \
@@ -2729,7 +2741,7 @@ cmd_run() {
     step "5 refuse: line calling a foreign domain, 403 by the domain rule, nothing relayed" foreign-domain check_foreign_domain
     step "5 refuse: in-dialog requests outside a dialog of the edge, 481, nothing relayed" forged check_forged_in_dialog
     step "5 refuse: stray 200, 180 and 486 over UDP and TLS are not relayed to their second Via" stray-reply check_stray_replies
-    step "5 refuse: REGISTER, INVITE and OPTIONS over UDP and TCP 5060 from a non-PBX source are device requests and get 403" plain-device check_plain_device
+    step "5 refuse: REGISTER, INVITE, OPTIONS and CANCEL over UDP and TCP 5060 from a non-PBX source are device requests and get 403" plain-device check_plain_device
     step "5 refuse: re-INVITE and BYE with a live dialog's Route and tags over UDP and TCP 5060 from a non-PBX source get 403, the dialog stays active and the PBX gets only the line's BYE over TLS" plain-dialog check_plain_in_dialog
     step "6 database: hail_edge reads only the views, not base tables, and cannot create tables" none check_role
     step "6 database: the view lookups use the expression indexes" none check_indexes
