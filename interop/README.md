@@ -385,10 +385,10 @@ A phone line is a SIPp process that registers (`edge-register.xml`), stays up an
 out-of-call scenario (`-oocsf edge-line-answer.xml`, `edge-line-answer-rr.xml`, `edge-line-hangup.xml`,
 `edge-line-hold.xml` or `edge-line-cancelled.xml`). The INVITEs of check 8, of the NUL, bare CR, `alias` and PBX BYE checks in 3
 and of the fork, 13-line and account checks (`edge-pbx-direct.xml`, `edge-pbx-alias-bye.xml`, `edge-pbx-bye-*.xml` and
-`edge-pbx-busy.xml`, which add the run suffix to the branch, the From tag and the Call-ID) come from a SIPp that shares
+`edge-pbx-busy.xml`, which add the run suffix to the branch and the From tag) come from a SIPp that shares
 the network namespace of `edge-pbx`, so they have the PBX's source address. Without the suffix two such runs within
 32 seconds send the same branch from the same address and port, and the edge's `tm` takes the second INVITE for a
-retransmission of the first and answers it with the first call's last reply. The callers
+retransmission of the first and answers it with the first call's last reply. SIPp matches a response to its call by the Call-ID it generated, so the Call-ID must stay as `[call_id]`. The callers
 at the PBX use the `edge-pbx-call*.xml` scenarios, which add a per-run suffix (`-key run`) to every Via branch: each
 SIPp container runs as the same process id, so plain `[branch]` values repeat from run to run, and Asterisk matches a
 BYE to a 32-second-old transaction of an earlier caller by its branch alone. The checks that SIPp cannot express (digest

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
-<scenario name="PBX call whose BYE request URI names another TLS connection of the edge, alias parameter included, branch, tag and Call-ID unique per run">
+<scenario name="PBX call whose BYE request URI names another TLS connection of the edge, alias parameter included, branch and tag unique per run">
   <send retrans="500">
     <![CDATA[
       INVITE sip:[service]@[domain] SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run];rport
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag69[call_number]-[run]
       To: <sip:[service]@[domain]>
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 1 INVITE
       Contact: <sip:pbx@[local_ip]:[local_port];transport=[transport]>
       Max-Forwards: 70
@@ -27,7 +27,7 @@
       [routes]
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag69[call_number]-[run]
       To: <sip:[service]@[domain]>[peer_tag_param]
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 1 ACK
       Max-Forwards: 70
       Content-Length: 0
@@ -44,7 +44,7 @@
       [routes]
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag69[call_number]-[run]
       To: <sip:[service]@[domain]>[peer_tag_param]
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 2 BYE
       Max-Forwards: 70
       Content-Length: 0

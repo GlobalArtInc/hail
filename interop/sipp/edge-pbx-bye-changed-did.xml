@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
-<scenario name="PBX call that the line answers, the PBX's BYE carries the edge's route set with a changed did parameter, branch, tag and Call-ID unique per run">
+<scenario name="PBX call that the line answers, the PBX's BYE carries the edge's route set with a changed did parameter, branch and tag unique per run">
   <send retrans="500">
     <![CDATA[
       INVITE sip:[service]@[domain] SIP/2.0
       Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]-[run];rport
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag73[call_number]-[run]
       To: <sip:[service]@[domain]>
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 1 INVITE
       Contact: <sip:pbx@[local_ip]:[local_port];transport=[transport]>
       Max-Forwards: 70
@@ -32,7 +32,7 @@
       [routes]
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag73[call_number]-[run]
       To: <sip:[service]@[domain]>[peer_tag_param]
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 1 ACK
       Max-Forwards: 70
       Content-Length: 0
@@ -49,7 +49,7 @@
       Route: <[$rr_second_head][$rr_second_did]1[$rr_second_tail]>, <[$rr_first_head][$rr_first_did]1[$rr_first_tail]>
       From: <sip:pbx@[local_ip]>;tag=[pid]SIPpTag73[call_number]-[run]
       To: <sip:[service]@[domain]>[peer_tag_param]
-      Call-ID: [call_id]-[run]
+      Call-ID: [call_id]
       CSeq: 2 BYE
       Max-Forwards: 70
       Content-Length: 0
