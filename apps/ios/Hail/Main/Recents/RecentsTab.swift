@@ -7,6 +7,7 @@ struct RecentsTab: View {
     @State private var model: RecentsModel
     @State private var contact: ContactPerson?
     @State private var placer = CallPlacer()
+    @Environment(\.scenePhase) private var scenePhase
 
     init(context: MainContext, active: Bool) {
         self.context = context
@@ -17,7 +18,7 @@ struct RecentsTab: View {
     }
 
     private var visible: Bool {
-        active && !context.settingsShown && contact == nil
+        active && scenePhase == .active && !context.settingsShown && contact == nil
     }
 
     private var sections: [HistorySection] {
@@ -104,7 +105,7 @@ struct RecentsTab: View {
 
     private func list(_ sections: [HistorySection]) -> some View {
         let lastId = sections.last?.rows.last?.id
-        let visible = sections.reduce(0) { $0 + $1.rows.count }
+        let rowCount = sections.reduce(0) { $0 + $1.rows.count }
         return List {
             ForEach(items(sections)) { item in
                 switch item {
@@ -126,7 +127,7 @@ struct RecentsTab: View {
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .task(id: FillKey(filter: model.filter, count: model.entries.count, more: model.hasMore)) {
-            if model.needsFilling(visibleRows: visible) {
+            if model.needsFilling(visibleRows: rowCount) {
                 await model.loadMore()
             }
         }

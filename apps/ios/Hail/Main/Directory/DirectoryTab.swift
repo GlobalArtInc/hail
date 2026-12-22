@@ -43,8 +43,20 @@ struct DirectoryTab: View {
                 focused = false
             }
         }
+        .onChange(of: context.settingsShown) {
+            if context.settingsShown {
+                focused = false
+            }
+        }
+        .onChange(of: contact) {
+            if contact != nil {
+                focused = false
+            }
+        }
         .onChange(of: model.entries) {
-            if DirectoryLaunch.opensFirstResult, contact == nil, let first = model.entries.first {
+            if active, DirectoryLaunch.opensFirstResult, contact == nil,
+                let first = model.entries.first
+            {
                 contact = ContactPerson(directory: first)
             }
         }

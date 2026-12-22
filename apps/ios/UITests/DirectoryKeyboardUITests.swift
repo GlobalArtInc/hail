@@ -136,4 +136,31 @@ final class DirectoryKeyboardUITests: XCTestCase {
         expectShown(app.buttons["5"], "the keypad did not show after the keyboard left")
         XCTAssertTrue(app.buttons["Keypad"].firstMatch.isSelected)
     }
+
+    @MainActor
+    func testKeyboardStaysDownAfterReturningFromSettings() throws {
+        let app = launch()
+        try raiseKeyboard(app, typing: "Priya")
+        app.buttons["Settings"].firstMatch.tap()
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "settings did not open")
+        expectKeyboardGone(app, "the keyboard stayed up over settings")
+        back.tap()
+        expectShown(app.textFields[Self.placeholder], "the directory did not return")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard came back after settings")
+    }
+
+    @MainActor
+    func testOpeningAResultWithTheKeyboardUpShowsTheContact() throws {
+        let app = launch()
+        try raiseKeyboard(app, typing: "Priya")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Priya Nair'"))
+            .firstMatch
+        expectShown(row, "the result did not appear")
+        row.tap()
+        XCTAssertTrue(
+            app.buttons["Back to Directory"].waitForExistence(timeout: 10),
+            "the contact detail did not open")
+    }
 }

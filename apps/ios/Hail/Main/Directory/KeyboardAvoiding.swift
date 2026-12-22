@@ -4,6 +4,7 @@ import UIKit
 private struct KeyboardAvoiding: ViewModifier {
     @State private var keyboardTop: CGFloat?
     @State private var duration: Double = 0.25
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func overlap(in proxy: GeometryProxy) -> CGFloat {
         guard let keyboardTop else {
@@ -17,7 +18,7 @@ private struct KeyboardAvoiding: ViewModifier {
             let overlap = overlap(in: proxy)
             content
                 .frame(width: proxy.size.width, height: max(0, proxy.size.height - overlap))
-                .animation(.easeOut(duration: duration), value: overlap)
+                .animation(reduceMotion ? nil : .easeOut(duration: duration), value: overlap)
         }
         .onReceive(
             NotificationCenter.default.publisher(

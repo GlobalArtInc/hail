@@ -10,7 +10,7 @@ struct StatusPill: View {
             Text(text)
                 .hailFont(14, weight: .semibold)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .truncationMode(.tail)
         }
         .foregroundStyle(foreground)
         .padding(.leading, 8)
