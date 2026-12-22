@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod audio;
 pub mod auth;
+pub mod avatar;
 pub mod call_model;
 mod core;
 pub mod diagnostics;

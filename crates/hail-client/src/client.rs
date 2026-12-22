@@ -4,6 +4,7 @@ use std::time::Duration;
 use hail_core::accounts::ManualAccounts;
 use hail_core::audio::AudioDevices;
 use hail_core::auth::{AuthClient, AuthDeps};
+use hail_core::avatar::{AvatarLimits, Avatars};
 use hail_core::diagnostics::Diagnostics;
 use hail_core::network::NetworkChanges;
 use hail_core::provisioning::TokioTimer;
@@ -39,6 +40,7 @@ struct Stopper {
 pub struct Client {
     inbox: mpsc::Sender<Input>,
     health: watch::Receiver<Health>,
+    avatars: Avatars,
     stopper: Mutex<Option<Stopper>>,
 }
 
@@ -84,6 +86,7 @@ impl Client {
     pub async fn start(config: ClientConfig, deps: ClientDeps) -> Result<Client, StartError> {
         let ClientConfig {
             data_dir,
+            cache_dir,
             secret_store,
             auth,
             engine,
@@ -139,6 +142,12 @@ impl Client {
                 }
             };
         let audio = start_audio(&core, &deps.audio, &port);
+        let avatars = Avatars::new(
+            core.runtime_handle().clone(),
+            Arc::clone(&deps.clock),
+            cache_dir.as_deref(),
+            AvatarLimits::default(),
+        );
         let (health_sender, health) = watch::channel(if engine_failed {
             Health::Degraded
         } else {
@@ -162,6 +171,7 @@ impl Client {
             network,
             initial_phase,
             direct_push_issuers,
+            avatars: avatars.clone(),
         });
         let (inbox, receiver) = mpsc::channel(INBOX);
         let runtime = core.runtime_handle().clone();
@@ -170,6 +180,7 @@ impl Client {
         Ok(Client {
             inbox,
             health,
+            avatars,
             stopper: Mutex::new(Some(Stopper {
                 supervisor,
                 port,
@@ -184,6 +195,13 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(|stopper| stopper.core.diagnostics())
+    }
+
+    pub async fn avatar(&self, user_id: &str, token: &str) -> Option<Vec<u8>> {
+        self.avatars
+            .get(user_id, token)
+            .await
+            .map(|bytes| bytes.to_vec())
     }
 
     pub fn health(&self) -> watch::Receiver<Health> {

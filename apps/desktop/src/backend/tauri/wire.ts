@@ -34,7 +34,7 @@ import type {
   WireUser,
 } from './contract';
 import { MAX_RETRY_AFTER_SECS } from './contract';
-import { count, fail, fields, flag, guarded, list, nullable, oneOf, text } from './parse';
+import { count, fail, fields, flag, guarded, list, nullable, oneOf, optional, text } from './parse';
 import type { Parse } from './parse';
 import { callId, calls, lastCallFailure } from './wireCalls';
 import { diagnostics } from './wireDiagnostics';
@@ -123,7 +123,12 @@ function user(value: unknown): WireUser | null {
   }
   return nullable((entry: unknown): WireUser => {
     const source = fields(entry);
-    return { name: text(source.name), email: text(source.email) };
+    return {
+      name: text(source.name),
+      email: text(source.email),
+      id: optional(text)(source.id),
+      avatar: optional(text)(source.avatar),
+    };
   })(value);
 }
 
@@ -316,5 +321,5 @@ export function parseIncomingMessage(value: unknown): IncomingMessage | null {
   return guarded(incoming, value);
 }
 
-export { count, fields, flag, guarded, list, nullable, oneOf, text };
+export { count, fields, flag, guarded, list, nullable, oneOf, optional, text };
 export type { Parse };

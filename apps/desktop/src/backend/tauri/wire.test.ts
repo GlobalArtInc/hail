@@ -232,6 +232,8 @@ describe('user', () => {
     expect(snapshot?.type === 'snapshot' && snapshot.state.user).toEqual({
       name: 'Alice Example',
       email: 'alice@example.org',
+      id: '0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e',
+      avatar: 'h0123456789abcdef',
     });
     const first = parseStreamMessage(fixture('snapshot-first-run'));
     expect(first?.type === 'snapshot' && first.state.user).toBeNull();
@@ -239,9 +241,27 @@ describe('user', () => {
     expect(slice?.type === 'slice' && slice.patch.user).toEqual({
       name: 'Alice Example',
       email: 'alice@example.org',
+      id: '0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e',
+      avatar: 'h0123456789abcdef',
     });
     const cleared = parseStreamMessage(fixture('slice-user-cleared'));
     expect(cleared).toMatchObject({ type: 'slice', patch: { user: null } });
+  });
+
+  it('reads a user from a core without picture fields as having no id and no picture', () => {
+    for (const absent of [{}, { id: null, avatar: null }]) {
+      const parsed = parseStreamMessage(
+        edited('slice-user', (slice) => {
+          slice.value = { name: 'Alice Example', email: 'alice@example.org', ...absent };
+        }),
+      );
+      expect(parsed?.type === 'slice' && parsed.patch.user, JSON.stringify(absent)).toEqual({
+        name: 'Alice Example',
+        email: 'alice@example.org',
+        id: null,
+        avatar: null,
+      });
+    }
   });
 
   it('takes a missing user as unknown and refuses a user of the wrong shape', () => {
@@ -251,7 +271,14 @@ describe('user', () => {
       }),
     );
     expect(without?.type === 'snapshot' && without.state.user).toBeNull();
-    for (const value of [{ name: 'Alice' }, { name: 1, email: 'a@b.c' }, 'alice', []]) {
+    for (const value of [
+      { name: 'Alice' },
+      { name: 1, email: 'a@b.c' },
+      { name: 'Alice', email: 'a@b.c', avatar: 7 },
+      { name: 'Alice', email: 'a@b.c', id: ['u1'] },
+      'alice',
+      [],
+    ]) {
       const parsed = parseStreamMessage(
         edited('snapshot-first-run', (snapshot) => {
           part(snapshot, 'state').user = value;

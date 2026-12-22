@@ -26,6 +26,8 @@ pub const LINE_AUTH_USER: &str = "auth-line-1";
 pub const LINE_PASSWORD: &str = "line-pass-5150";
 pub const EDGE_ID: &str = "edge-1";
 pub const EDGE_AUTH_USER: &str = "line-7f3a";
+pub const USER_ID: &str = "0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e";
+pub const AVATAR: &str = "h0123456789abcdef";
 
 struct Fake {
     advertised: String,
@@ -260,7 +262,12 @@ pub fn profile_with(manual_accounts: &str) -> Value {
     json!({
         "schema_version": 1,
         "organisation": { "name": "Fake Org" },
-        "user": { "display_name": "Alice Example", "email": "alice@example.org" },
+        "user": {
+            "display_name": "Alice Example",
+            "email": "alice@example.org",
+            "id": USER_ID,
+            "avatar": AVATAR
+        },
         "policy": { "offline_grace_days": 7, "manual_accounts": manual_accounts },
         "accounts": [{
             "id": LINE_ID,

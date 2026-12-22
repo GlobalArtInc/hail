@@ -54,6 +54,7 @@ function backendWithError(code: BackendErrorCode, detail: string | null = null):
     historyPage: (query) => real.historyPage(query),
     deleteHistoryEntry: (id) => real.deleteHistoryEntry(id),
     searchDirectory: (query) => real.searchDirectory(query),
+    avatarUrl: () => null,
     subscribe: () => () => undefined,
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),

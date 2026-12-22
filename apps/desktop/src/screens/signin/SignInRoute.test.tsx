@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../../App';
 import { FakeBackend, signInSnapshot } from '../../test/fakeBackend';
 
-const SERVER = { name: '', email: '', server: 'hail.corp.example', organisation: 'Corp' };
+const SERVER = {
+  name: '',
+  email: '',
+  server: 'hail.corp.example',
+  organisation: 'Corp',
+  id: null,
+  avatar: null,
+};
 
 describe('sign-in route on the real core', () => {
   it('shows provisioning after sign-in on the default route and then the main window', () => {

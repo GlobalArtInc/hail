@@ -54,6 +54,7 @@ function directoryEntry(contact: Contact): DirectoryEntry {
     ...contact,
     extensions: contact.extension === null ? [] : [contact.extension],
     source: MOCK_SOURCE,
+    avatar: null,
   };
 }
 

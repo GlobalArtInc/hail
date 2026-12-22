@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use hail_core::Core;
@@ -86,6 +87,12 @@ async fn locally(core: &Core, secrets: Arc<dyn SecretStore>, issuer: &Issuer) ->
     }
 }
 
+pub(super) async fn wiped(pictures: impl Future<Output = bool>) {
+    if !pictures.await {
+        tracing::warn!("some cached pictures of the session could not be removed");
+    }
+}
+
 impl Actor {
     pub(super) fn sign_out(&mut self, reply: Reply) {
         let session = std::mem::replace(&mut self.session, SessionState::SigningOut(None));
@@ -105,8 +112,10 @@ impl Actor {
             SessionState::Unrestored => {
                 let core = Arc::clone(&self.core);
                 let secrets = Arc::clone(&self.secrets);
+                let pictures = self.avatars.wipe();
                 self.queue(Some(reply), async move {
                     let ended = session::end_stored(core, secrets).await;
+                    wiped(pictures).await;
                     Work::SignedOut {
                         kept: ended.is_err(),
                         outcome: ended.map(|()| Value::Null).map_err(|()| ErrorCode::Failed),
@@ -124,10 +133,12 @@ impl Actor {
                 let provisioning = self.provisioning.take();
                 let core = Arc::clone(&self.core);
                 let secrets = Arc::clone(&self.secrets);
-                self.queue(
-                    Some(reply),
-                    end_signed_in(provisioning, core, secrets, issuer),
-                );
+                let pictures = self.avatars.wipe();
+                self.queue(Some(reply), async move {
+                    let ended = end_signed_in(provisioning, core, secrets, issuer).await;
+                    wiped(pictures).await;
+                    ended
+                });
                 self.refresh();
             }
         }
@@ -206,9 +217,11 @@ impl Actor {
         self.provisioning = None;
         let settings = self.core.settings();
         let history = self.core.history();
+        let pictures = self.avatars.wipe();
         self.queue(None, async move {
             session::forget(&settings).await;
             purge_after_wipe(&history, &issuer).await;
+            wiped(pictures).await;
             Work::Ended
         });
     }

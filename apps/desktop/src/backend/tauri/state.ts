@@ -192,6 +192,8 @@ function profile(server: WireServer, user: WireUser | null): UserProfile {
   return {
     name: user?.name ?? '',
     email: user?.email ?? '',
+    id: user?.id ?? null,
+    avatar: user?.avatar ?? null,
     server: server.domain,
     organisation: server.name,
   };

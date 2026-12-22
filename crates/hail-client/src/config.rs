@@ -22,6 +22,7 @@ pub type OpenAudio = Arc<dyn Fn() -> Result<Arc<dyn AudioBackend>, AudioError> +
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub data_dir: PathBuf,
+    pub cache_dir: Option<PathBuf>,
     pub secret_store: SecretStoreChoice,
     pub auth: AuthConfig,
     pub engine: EngineConfig,
@@ -36,6 +37,7 @@ impl ClientConfig {
     pub fn new(data_dir: impl Into<PathBuf>, auth: AuthConfig) -> ClientConfig {
         ClientConfig {
             data_dir: data_dir.into(),
+            cache_dir: None,
             secret_store: SecretStoreChoice::Auto,
             auth,
             engine: EngineConfig::default(),

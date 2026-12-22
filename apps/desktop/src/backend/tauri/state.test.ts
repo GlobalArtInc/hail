@@ -81,6 +81,8 @@ describe('session and provisioning from the wire', () => {
       email: 'alice@example.org',
       server: 'hail.example.org',
       organisation: 'Example Org',
+      id: '0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e',
+      avatar: 'h0123456789abcdef',
     });
   });
 
@@ -98,6 +100,8 @@ describe('session and provisioning from the wire', () => {
       email: '',
       server: 'hail.example.org',
       organisation: 'Example Org',
+      id: null,
+      avatar: null,
     });
   });
 

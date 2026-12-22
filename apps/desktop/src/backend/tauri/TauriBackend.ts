@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
@@ -13,6 +13,7 @@ import type {
   SnapshotListener,
   Unsubscribe,
 } from '../types';
+import { AVATAR_SCHEME, avatarSource } from '../avatar';
 import { emptySnapshot } from '../snapshot';
 import { CallCommands } from './calls';
 import { CallMirror } from './callState';
@@ -223,6 +224,10 @@ export class TauriBackend implements HailBackend {
 
   searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult> {
     return this.queries.searchDirectory(query);
+  }
+
+  avatarUrl(userId: string, token: string): string | null {
+    return avatarSource(convertFileSrc('', AVATAR_SCHEME), userId, token);
   }
 
   private run(work: Promise<void>): void {

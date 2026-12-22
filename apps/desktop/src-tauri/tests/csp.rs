@@ -43,7 +43,10 @@ fn check_policy(name: &str, policy: &str, extra_connect: &[&str]) {
     exact("default-src", &["'self'"]);
     exact("script-src", &["'self'"]);
     exact("style-src", &["'self'"]);
-    exact("img-src", &["'self'", "data:"]);
+    exact(
+        "img-src",
+        &["'self'", "data:", "avatar:", "http://avatar.localhost"],
+    );
     exact("font-src", &["'self'"]);
     exact("object-src", &["'none'"]);
     exact("base-uri", &["'none'"]);

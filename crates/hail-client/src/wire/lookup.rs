@@ -114,6 +114,7 @@ pub struct DirectoryEntryWire {
     pub extensions: Vec<String>,
     pub email: Option<String>,
     pub department: Option<String>,
+    pub avatar: Option<String>,
     pub source: String,
 }
 
@@ -133,6 +134,7 @@ impl From<DirectoryEntry> for DirectoryEntryWire {
             extensions: entry.extensions,
             email: entry.email,
             department: entry.department,
+            avatar: entry.avatar,
             source: entry.source,
         }
     }

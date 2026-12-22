@@ -122,6 +122,8 @@ pub fn sample_state() -> WireState {
         user: Some(UserWire {
             name: text("Alice Example"),
             email: text("alice@example.org"),
+            id: Some(text("0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e")),
+            avatar: Some(text("h0123456789abcdef")),
         }),
         accounts: accounts(),
         manual_policy: ManualPolicyWire::AllowDomains,

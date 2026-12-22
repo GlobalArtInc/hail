@@ -88,6 +88,20 @@ describe('history and directory wire', () => {
     ]);
   });
 
+  it('reads a directory entry from a core without the picture field as having no picture', () => {
+    const [ok] = fixture('directory-results') as Json[];
+    const entries = (ok?.entries ?? []) as Json[];
+    const older = entries.map((entry) => {
+      const copy = { ...entry };
+      delete copy.avatar;
+      return copy;
+    });
+    const parsed = parseDirectoryResult({ ...ok, entries: older });
+    const avatars = parsed?.status === 'ok' ? parsed.entries.map((entry) => entry.avatar) : [];
+    expect(avatars).toEqual([null, null]);
+    expect(parseDirectoryResult({ ...ok, entries: [{ ...entries[0], avatar: 5 }] })).toBeNull();
+  });
+
   it('refuses pages and results of the wrong shape', () => {
     const page = fixture('history-page') as Json;
     expect(parseHistoryPage({ ...page, entries: [{ id: 1 }] })).toBeNull();
@@ -225,6 +239,22 @@ describe('TauriBackend history and directory', () => {
           favourite: false,
           extensions: ['201'],
           source: 'https://hail.example.org',
+          avatar: 'h0123456789abcdef',
+        },
+        {
+          id: 'u2',
+          name: 'Bo Chen',
+          extension: null,
+          mobile: null,
+          email: null,
+          department: 'Support',
+          title: null,
+          shared: true,
+          personal: false,
+          favourite: false,
+          extensions: [],
+          source: 'https://hail.example.org',
+          avatar: null,
         },
       ],
     });

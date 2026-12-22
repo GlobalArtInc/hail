@@ -87,6 +87,8 @@ pub struct SessionWire {
 pub struct UserWire {
     pub name: String,
     pub email: String,
+    pub id: Option<String>,
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -60,6 +60,7 @@ impl fmt::Display for LaunchError {
 pub struct Launcher {
     deps: ClientDeps,
     choice: StoreChoice,
+    cache_dir: Option<PathBuf>,
 }
 
 pub fn auth_config() -> AuthConfig {
@@ -93,12 +94,22 @@ impl Launcher {
     }
 
     pub fn new(deps: ClientDeps, choice: StoreChoice) -> Launcher {
-        Launcher { deps, choice }
+        Launcher {
+            deps,
+            choice,
+            cache_dir: None,
+        }
+    }
+
+    pub fn with_cache_dir(mut self, cache_dir: Option<PathBuf>) -> Launcher {
+        self.cache_dir = cache_dir;
+        self
     }
 
     pub async fn launch(&self, data_dir: PathBuf) -> Result<Client, LaunchError> {
         let secret_store = (self.choice)().map_err(LaunchError::SecretStore)?;
         let mut config = ClientConfig::new(data_dir, auth_config());
+        config.cache_dir = self.cache_dir.clone();
         config.secret_store = secret_store;
         config.engine.user_agent = user_agent();
         Client::start(config, self.deps.clone())

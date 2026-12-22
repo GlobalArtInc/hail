@@ -1,3 +1,4 @@
+import Foundation
 import HailCoreFFI
 import HailModel
 import Testing
@@ -27,6 +28,8 @@ final class FakeCore: HailCoreProtocol {
     func exportDiagnostics(directory: String) async throws -> String {
         throw CoreError.Code(code: "unavailable")
     }
+
+    func avatar(userId: String, token: String) async throws -> Data? { nil }
 }
 
 final class FakeLauncher: Sendable {
