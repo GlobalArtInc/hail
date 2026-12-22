@@ -32,6 +32,7 @@ One limit to know: the server connects to PostgreSQL as the `hail` user, which `
 - A Linux host with Podman and, for compose, a compose provider: `podman-compose` 1.6.0 and `docker-compose` 5.5 (through the Podman socket) were both used with Podman 6.1.4 on arm64, rootless. The compose file works only with rootless Podman, run by an ordinary user who owns the secret files; on a host where Podman runs as root, use Quadlet (section 9). Quadlet needs Podman 5 or newer (`Notify=healthy`) and systemd. CI uses the Ubuntu runner's Podman, `podman-compose` 1.6.0 and x86_64.
 - A DNS name and a TLS-terminating reverse proxy in front of the server (section 6). The server speaks plain HTTP on its API port.
 - `openssl`, and `jq` and `curl` for the smoke test.
+- At least 512 MiB of memory for the server container: processing an uploaded picture peaks at about 190 MiB for the largest allowed image, and the server processes one picture at a time.
 
 ## 3. The image
 

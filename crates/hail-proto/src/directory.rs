@@ -51,6 +51,8 @@ pub struct DirectoryEntry {
     pub department: Option<String>,
     #[serde(default)]
     pub extensions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]

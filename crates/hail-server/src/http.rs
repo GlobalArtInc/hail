@@ -46,6 +46,9 @@ pub const MAX_CONCURRENT_BODIES: usize = 64;
 pub struct PeerAddr(pub SocketAddr);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnCacheControl;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyError {
     Busy,
     Timeout,

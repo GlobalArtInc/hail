@@ -12,6 +12,7 @@ use super::csrf;
 use super::problem::{Problem, RequestId};
 use super::{ADMIN_PREFIX, AdminState, SESSION_PATH};
 use crate::api::never_cached;
+use crate::http::OwnCacheControl;
 use crate::store::admin_roles::AdminRole;
 use crate::store::{OrgScope, StoreError, console_sessions};
 use crate::tokens::console_secret_hash;
@@ -111,7 +112,11 @@ pub async fn require(State(state): State<AdminState>, request: Request, next: Ne
         .extensions()
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    never_cached(guarded(&state, path, request, next).await).await
+    let response = guarded(&state, path, request, next).await;
+    if response.extensions().get::<OwnCacheControl>().is_some() {
+        return response;
+    }
+    never_cached(response).await
 }
 
 async fn guarded(

@@ -190,7 +190,12 @@ pub fn role(role: AdminRole) -> admin::AdminRole {
     }
 }
 
-pub fn user(user: &AdminUser, groups: &[Membership], lockout: Lockout) -> admin::User {
+pub fn user(
+    user: &AdminUser,
+    groups: &[Membership],
+    lockout: Lockout,
+    avatar: Option<String>,
+) -> admin::User {
     admin::User {
         id: user.id.to_string(),
         email: user.email.clone(),
@@ -218,6 +223,7 @@ pub fn user(user: &AdminUser, groups: &[Membership], lockout: Lockout) -> admin:
         created_at: timestamp(user.created_at),
         password_changed_at: user.password_changed_at.map(timestamp),
         failed_attempts: lockout.failed_attempts,
+        avatar,
     }
 }
 

@@ -1,16 +1,17 @@
 mod common;
 
+use hail_proto::admin::User;
 use hail_proto::auth::{
     AuthorizeQuery, ChallengeRequest, ChallengeResponse, FormBody, OAuthError, RevokeRequest,
     TokenRequest, TokenResponse,
 };
 use hail_proto::credentials::CredentialsResponse;
 use hail_proto::device::{Device, DeviceUpdate};
-use hail_proto::directory::{DirectoryPage, DirectoryQuery};
+use hail_proto::directory::{DirectoryEntry, DirectoryPage, DirectoryQuery};
 use hail_proto::discovery::DiscoveryDocument;
 use hail_proto::events::{EventEnvelope, EventsQuery};
 use hail_proto::problem::Problem;
-use hail_proto::profile::Profile;
+use hail_proto::profile::{Profile, ProfileUser};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -134,4 +135,48 @@ fn challenge_request_form_keeps_inputs_flat() {
     assert_eq!(request.inputs.len(), 2);
     assert_eq!(request.inputs["username"].expose(), "alice");
     assert_eq!(request.inputs["password"].expose(), "correct horse");
+}
+
+fn avatar_is_optional<T: Serialize + DeserializeOwned>(old: Value, fields: &[&str]) {
+    let parsed: T = serde_json::from_value(old.clone()).expect("old JSON parses");
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), old);
+    let mut current = old;
+    for field in fields {
+        current[*field] = json!(format!("{field}-1"));
+    }
+    let parsed: T = serde_json::from_value(current.clone()).expect("new JSON parses");
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), current);
+}
+
+#[test]
+fn avatar_tokens_are_optional_and_omitted_when_absent() {
+    avatar_is_optional::<DirectoryEntry>(
+        json!({"id": "u1", "name": "Ada", "extensions": []}),
+        &["avatar"],
+    );
+    avatar_is_optional::<ProfileUser>(
+        json!({"display_name": "Ada", "email": "ada@example.com"}),
+        &["id", "avatar"],
+    );
+    avatar_is_optional::<User>(
+        json!({
+            "id": "u1",
+            "email": "ada@example.com",
+            "display_name": "Ada",
+            "status": "active",
+            "roles": [],
+            "locked_until": null,
+            "must_change_password": false,
+            "groups": [],
+            "account_count": 0,
+            "device_count": 0,
+            "last_sign_in": null,
+            "etag": "\"user-1-1\"",
+            "attributes": {},
+            "created_at": "2026-12-22T10:00:00Z",
+            "password_changed_at": null,
+            "failed_attempts": 0
+        }),
+        &["avatar"],
+    );
 }

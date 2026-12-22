@@ -38,6 +38,8 @@ pub struct User {
     pub created_at: Timestamp,
     pub password_changed_at: Option<Timestamp>,
     pub failed_attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]

@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub(super) const WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Admission {
+pub(crate) enum Admission {
     Allow,
     Limit { retry_after_secs: u64 },
 }
@@ -45,13 +45,13 @@ impl Windows {
 }
 
 #[derive(Debug)]
-pub(super) struct Limiter {
+pub(crate) struct Limiter {
     per_user: u32,
     windows: Mutex<Windows>,
 }
 
 impl Limiter {
-    pub(super) fn new(per_user: u32, capacity: usize) -> Limiter {
+    pub(crate) fn new(per_user: u32, capacity: usize) -> Limiter {
         Limiter {
             per_user: per_user.max(1),
             windows: Mutex::new(Windows {
@@ -62,7 +62,7 @@ impl Limiter {
         }
     }
 
-    pub(super) fn admit(&self, user_id: Uuid, now: Instant) -> Admission {
+    pub(crate) fn admit(&self, user_id: Uuid, now: Instant) -> Admission {
         let mut guard = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         let windows = &mut *guard;
         windows.expire(now);

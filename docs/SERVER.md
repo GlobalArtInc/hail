@@ -870,6 +870,17 @@ publisher's servers. Direct mode is no longer only "for forks".
 - **Events.** `directory_changed` is not written yet. Creating the first administrator and disabling a
   user change what the directory shows but write no such event (disabling writes only
   `session_revoked`); the admin API (S11b) is to write it.
+- **Pictures.** An entry carries `avatar`, an opaque token, when an administrator has set a picture
+  for the user; the profile's `user` carries the user's `id` and `avatar` the same way.
+  `GET /api/v1/users/{id}/avatar?v={token}`, behind the same bearer token and `Hail-Client` checks,
+  answers the 256 x 256 JPEG of an active user of the organisation with `ETag`,
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`.
+  `Cache-Control` is `private, max-age=31536000, immutable` when `v` is the current token and
+  `private, max-age=86400` otherwise; a matching `If-None-Match` gets 304. No picture, a disabled
+  user, a user of another organisation and a malformed id all get the same 404 `avatar_not_found`
+  with `Cache-Control: private, max-age=86400`. 600 requests per user per minute per replica, counted
+  like searches; 429 `rate_limited` above that. Setting or clearing a picture writes `profile_changed`
+  for the user.
 - Stage 3: LDAP/AD sync and CardDAV import as `DirectorySource`s run by the server; clients never hold
   directory credentials. Photos served by the server.
 - Personal contacts (OS address book, Google, Microsoft Graph) are read by the client with user consent
