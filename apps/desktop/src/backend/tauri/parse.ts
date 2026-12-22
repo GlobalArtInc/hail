@@ -7,7 +7,7 @@ export function fail(): never {
   throw new WireError('unexpected value in a stream message');
 }
 
-function isFields(value: unknown): value is Fields {
+export function isFields(value: unknown): value is Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -37,6 +37,10 @@ export function real(value: unknown): number {
 
 export function nullable<T>(parse: Parse<T>): Parse<T | null> {
   return (value) => (value === null ? null : parse(value));
+}
+
+export function optional<T>(parse: Parse<T>): Parse<T | null> {
+  return (value) => (value === undefined || value === null ? null : parse(value));
 }
 
 export function list<T>(parse: Parse<T>): Parse<readonly T[]> {

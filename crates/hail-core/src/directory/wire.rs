@@ -17,4 +17,6 @@ pub(crate) struct WireEntry {
     pub(crate) email: Option<String>,
     #[serde(default)]
     pub(crate) department: Option<String>,
+    #[serde(default)]
+    pub(crate) avatar: Option<String>,
 }

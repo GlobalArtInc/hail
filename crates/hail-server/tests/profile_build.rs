@@ -42,6 +42,8 @@ fn user() -> ProfileUser {
     ProfileUser {
         display_name: "Ada Lovelace".to_owned(),
         email: "ada@own.test".to_owned(),
+        id: None,
+        avatar: None,
     }
 }
 

@@ -4,13 +4,20 @@ struct PersonAvatar: View {
     let name: String
     let hasName: Bool
     let fontSize: CGFloat
+    let userId: String?
+    let token: String?
     private let baseSide: CGFloat
     @ScaledMetric private var side: CGFloat
 
-    init(name: String, hasName: Bool, diameter: CGFloat, fontSize: CGFloat) {
+    init(
+        name: String, hasName: Bool, diameter: CGFloat, fontSize: CGFloat,
+        userId: String? = nil, token: String? = nil
+    ) {
         self.name = name
         self.hasName = hasName
         self.fontSize = fontSize
+        self.userId = userId
+        self.token = token
         baseSide = diameter
         _side = ScaledMetric(wrappedValue: diameter, relativeTo: .body)
     }
@@ -28,6 +35,7 @@ struct PersonAvatar: View {
         .foregroundStyle(Color(.accent))
         .frame(width: min(side, baseSide * 1.6), height: min(side, baseSide * 1.6))
         .background(Color(.accentSoft), in: Circle())
+        .avatarPicture(userId: userId, token: token)
         .accessibilityHidden(true)
     }
 }

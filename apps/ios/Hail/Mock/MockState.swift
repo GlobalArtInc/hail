@@ -5,6 +5,9 @@
         static let domain = "hail.example.com"
         static let organisation = "Example Corp"
         static let user = WireUser(name: "Ana Ribeiro", email: "ana.ribeiro@example.com")
+        static let avatarUser = WireUser(
+            id: "u-ana", name: "Ana Ribeiro", email: "ana.ribeiro@example.com",
+            avatar: "h0a1b2c3d4e5f6071")
 
         static func base() -> WireState {
             WireState(

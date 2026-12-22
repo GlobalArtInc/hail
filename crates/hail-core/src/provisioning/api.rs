@@ -303,6 +303,8 @@ mod tests {
             location: None,
             retry_after: None,
             etag: None,
+            content_type: None,
+            cache_control: None,
             body: zeroize::Zeroizing::new(
                 json!({ "type": "about:blank", "status": status, "code": code })
                     .to_string()

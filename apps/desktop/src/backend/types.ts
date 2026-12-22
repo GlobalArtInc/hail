@@ -56,6 +56,17 @@ export interface UserProfile {
   readonly email: string;
   readonly server: string;
   readonly organisation: string;
+  readonly id: string | null;
+  readonly avatar: string | null;
+}
+
+export type RegistrationFailureReason =
+  'credentials' | 'forbidden' | 'limit' | 'not-found' | 'tls' | 'server' | 'other';
+
+export interface RegistrationFailure {
+  readonly reason: RegistrationFailureReason;
+  readonly status: number | null;
+  readonly text: string | null;
 }
 
 export interface Account {
@@ -65,6 +76,7 @@ export interface Account {
   readonly authUser: string | null;
   readonly kind: AccountKind;
   readonly status: AccountStatus;
+  readonly registrationFailure: RegistrationFailure | null;
   readonly serverLabel: string;
   readonly transport: TransportKind;
   readonly encryption: EncryptionMode;
@@ -133,6 +145,7 @@ export interface DirectoryQuery {
 export interface DirectoryEntry extends Contact {
   readonly extensions: readonly string[];
   readonly source: string | null;
+  readonly avatar: string | null;
 }
 
 export interface DirectoryPageResult {
@@ -495,6 +508,7 @@ export interface HailBackend {
   historyPage(query: HistoryPageQuery): Promise<HistoryPageResult>;
   deleteHistoryEntry(id: string): Promise<void>;
   searchDirectory(query: DirectoryQuery): Promise<DirectorySearchResult>;
+  avatarUrl(userId: string, token: string): string | null;
   subscribe(listener: SnapshotListener): Unsubscribe;
   start(): Promise<void>;
   stop(): Promise<void>;

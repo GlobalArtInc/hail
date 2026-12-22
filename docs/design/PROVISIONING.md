@@ -148,8 +148,10 @@ network (re-INVITE, ICE restart) is stage 2, roadmap I7.
   the PBX keeps the old one until it expires. The PBX must accept several contacts per line or
   replace the old contact when the line registers from a new address (Asterisk PJSIP: `max_contacts`
   above 1 and `remove_existing=yes`). Without that a REGISTER after a network change is refused,
-  the line shows a credentials failure, and recovery over UDP can take several minutes until the old
-  contact expires and a later attempt of the SIP stack succeeds.
+  the line shows the PBX's refusal (a bare 403 reads "Refused by the PBX" and its hint names a wrong
+  password and the device limit; a reply that names the limit reads "Device limit reached"), and
+  recovery over UDP can take several minutes until the old contact expires and a later attempt of the
+  SIP stack succeeds.
 
 ## Revocation and sign-out
 

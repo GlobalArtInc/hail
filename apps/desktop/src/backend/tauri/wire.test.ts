@@ -31,7 +31,7 @@ describe('stream message parser', () => {
       reason: 'missing_entitlement',
     });
     const signedIn = parseStreamMessage(fixture('snapshot-signed-in'));
-    expect(signedIn?.type === 'snapshot' && signedIn.state.accounts.length).toBe(3);
+    expect(signedIn?.type === 'snapshot' && signedIn.state.accounts.length).toBe(4);
     const accounts = parseStreamMessage(fixture('slice-accounts'));
     expect(accounts).toMatchObject({ type: 'slice', rev: 13 });
     expect(accounts?.type === 'slice' && accounts.patch.accounts?.[1]?.manual?.port).toBe(5061);
@@ -95,6 +95,54 @@ describe('stream message parser', () => {
       part(part(snapshot, 'state'), 'audio').level = 3;
     });
     expect(parseStreamMessage(message)).toMatchObject({ type: 'snapshot', rev: 12 });
+  });
+
+  it('reads the registration failure of an account and tolerates a missing or odd one', () => {
+    const failureOf = (edit: (account: Json) => void) => {
+      const parsed = parseStreamMessage(
+        edited('slice-accounts', (slice) => {
+          edit((slice.value as Json[])[3] ?? {});
+        }),
+      );
+      return parsed?.type === 'slice' ? parsed.patch.accounts?.[3]?.registrationFailure : undefined;
+    };
+    expect(failureOf(() => undefined)).toEqual({
+      reason: 'forbidden',
+      status: 403,
+      text: '403 Forbidden',
+    });
+    expect(
+      failureOf((account) => {
+        delete account.registrationFailure;
+      }),
+    ).toBeNull();
+    expect(
+      failureOf((account) => {
+        account.registrationFailure = { reason: 'teapot', status: 418, text: 'I am a teapot' };
+      }),
+    ).toEqual({ reason: 'other', status: 418, text: 'I am a teapot' });
+    expect(
+      failureOf((account) => {
+        account.registrationFailure = { reason: 'limit', status: '403', text: 7 };
+      }),
+    ).toEqual({ reason: 'limit', status: null, text: null });
+    for (const malformed of ['403 Forbidden', 403, [1, 2], true]) {
+      expect(
+        failureOf((account) => {
+          account.registrationFailure = malformed;
+        }),
+      ).toBeNull();
+    }
+    expect(
+      failureOf((account) => {
+        account.registrationFailure = null;
+      }),
+    ).toBeNull();
+    expect(
+      failureOf((account) => {
+        account.registrationFailure = { reason: 'limit', status: 403, text: '403 Forbidden' };
+      }),
+    ).toEqual({ reason: 'limit', status: 403, text: '403 Forbidden' });
   });
 
   it('refuses a message that lacks a required field or has a wrong value', () => {
@@ -232,6 +280,8 @@ describe('user', () => {
     expect(snapshot?.type === 'snapshot' && snapshot.state.user).toEqual({
       name: 'Alice Example',
       email: 'alice@example.org',
+      id: '0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e',
+      avatar: 'h0123456789abcdef',
     });
     const first = parseStreamMessage(fixture('snapshot-first-run'));
     expect(first?.type === 'snapshot' && first.state.user).toBeNull();
@@ -239,9 +289,27 @@ describe('user', () => {
     expect(slice?.type === 'slice' && slice.patch.user).toEqual({
       name: 'Alice Example',
       email: 'alice@example.org',
+      id: '0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e',
+      avatar: 'h0123456789abcdef',
     });
     const cleared = parseStreamMessage(fixture('slice-user-cleared'));
     expect(cleared).toMatchObject({ type: 'slice', patch: { user: null } });
+  });
+
+  it('reads a user from a core without picture fields as having no id and no picture', () => {
+    for (const absent of [{}, { id: null, avatar: null }]) {
+      const parsed = parseStreamMessage(
+        edited('slice-user', (slice) => {
+          slice.value = { name: 'Alice Example', email: 'alice@example.org', ...absent };
+        }),
+      );
+      expect(parsed?.type === 'slice' && parsed.patch.user, JSON.stringify(absent)).toEqual({
+        name: 'Alice Example',
+        email: 'alice@example.org',
+        id: null,
+        avatar: null,
+      });
+    }
   });
 
   it('takes a missing user as unknown and refuses a user of the wrong shape', () => {
@@ -251,7 +319,14 @@ describe('user', () => {
       }),
     );
     expect(without?.type === 'snapshot' && without.state.user).toBeNull();
-    for (const value of [{ name: 'Alice' }, { name: 1, email: 'a@b.c' }, 'alice', []]) {
+    for (const value of [
+      { name: 'Alice' },
+      { name: 1, email: 'a@b.c' },
+      { name: 'Alice', email: 'a@b.c', avatar: 7 },
+      { name: 'Alice', email: 'a@b.c', id: ['u1'] },
+      'alice',
+      [],
+    ]) {
       const parsed = parseStreamMessage(
         edited('snapshot-first-run', (snapshot) => {
           part(snapshot, 'state').user = value;

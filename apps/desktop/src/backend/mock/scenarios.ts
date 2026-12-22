@@ -1,4 +1,10 @@
-import type { AppSnapshot, CallFailure, CallSignalling, DevScenario } from '../types';
+import type {
+  AppSnapshot,
+  CallFailure,
+  CallSignalling,
+  DevScenario,
+  RegistrationFailure,
+} from '../types';
 import {
   CONTACTS,
   DEFAULT_ACCOUNTS,
@@ -19,6 +25,7 @@ import {
   makeCall,
   makeIncoming,
 } from './fixtures';
+import { MOCK_AVATAR_OWN_ID, MOCK_AVATAR_TOKEN, withMockAvatarIds } from './avatar';
 import { callLong, incomingLong, longText } from './longText';
 
 export type ScenarioBuilder = (base: AppSnapshot) => AppSnapshot;
@@ -53,6 +60,18 @@ function withAccountStatus(
   };
 }
 
+function withRegistrationFailure(
+  base: AppSnapshot,
+  registrationFailure: RegistrationFailure,
+): AppSnapshot {
+  return {
+    ...base,
+    accounts: base.accounts.map((entry) =>
+      entry.id === SALES_LINE_ID ? { ...entry, status: 'failed', registrationFailure } : entry,
+    ),
+  };
+}
+
 const builders: Readonly<Record<string, ScenarioBuilder>> = {
   ready: (base) => base,
   offline: (base) => ({
@@ -65,7 +84,20 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     ...withAccountStatus(base, SALES_QUEUE_ID, 'needs-update'),
     update: { ...UPDATE, status: 'available', availableVersion: '1.2.0', requiredVersion: '1.2.0' },
   }),
-  failed: (base) => withAccountStatus(base, SALES_LINE_ID, 'failed'),
+  failed: (base) =>
+    withRegistrationFailure(base, { reason: 'forbidden', status: 403, text: '403 Forbidden' }),
+  'failed-limit': (base) =>
+    withRegistrationFailure(base, {
+      reason: 'limit',
+      status: 403,
+      text: '403 Maximum Registrations Exceeded',
+    }),
+  'failed-credentials': (base) =>
+    withRegistrationFailure(base, {
+      reason: 'credentials',
+      status: 401,
+      text: '401 Unauthorized',
+    }),
   revoked: (base) => ({ ...base, revoked: true }),
   'no-accounts': (base) => ({ ...base, accounts: [] }),
   'personal-only': (base) => ({
@@ -165,7 +197,12 @@ const builders: Readonly<Record<string, ScenarioBuilder>> = {
     ...base,
     contacts: base.contacts.map((entry) => ({ ...entry, favourite: false })),
   }),
-  full: (base) => ({ ...base, contacts: CONTACTS, accounts: DEFAULT_ACCOUNTS }),
+  full: (base) => ({
+    ...base,
+    contacts: withMockAvatarIds(CONTACTS),
+    accounts: DEFAULT_ACCOUNTS,
+    user: base.user && { ...base.user, id: MOCK_AVATAR_OWN_ID, avatar: MOCK_AVATAR_TOKEN },
+  }),
   'long-text': longText,
   'call-long': callLong,
   'incoming-long': incomingLong,
@@ -195,6 +232,8 @@ export const SCENARIOS: readonly DevScenario[] = [
   { id: 'unreachable', group: 'app' },
   { id: 'update', group: 'app' },
   { id: 'failed', group: 'app' },
+  { id: 'failed-limit', group: 'app' },
+  { id: 'failed-credentials', group: 'app' },
   { id: 'revoked', group: 'app' },
   { id: 'no-accounts', group: 'app' },
   { id: 'personal-only', group: 'app' },

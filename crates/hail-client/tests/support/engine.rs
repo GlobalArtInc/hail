@@ -73,7 +73,7 @@ impl FakePort {
             .flat_map(|account| {
                 states.iter().map(move |state| EngineSignal::Registration {
                     account,
-                    state: *state,
+                    state: state.clone(),
                 })
             })
             .collect()
@@ -232,7 +232,7 @@ impl SipPort for FakePort {
         for state in states {
             self.signal(EngineSignal::Registration {
                 account,
-                state: *state,
+                state: state.clone(),
             });
         }
         Box::pin(async { Ok(()) })

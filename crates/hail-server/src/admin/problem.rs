@@ -10,6 +10,7 @@ use crate::store::StoreError;
 use crate::tokens::TokenError;
 
 const RETRY_AFTER_SECONDS: u64 = 5;
+const AVATAR_RETRY_AFTER_SECONDS: u64 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestId(Uuid);
@@ -212,6 +213,57 @@ impl<'a> Problem<'a> {
             "not_found",
             "The resource does not exist",
         )
+    }
+
+    pub fn avatar_not_found() -> Problem<'a> {
+        Problem::new(
+            StatusCode::NOT_FOUND,
+            "avatar_not_found",
+            "The user has no picture",
+        )
+    }
+
+    pub fn avatar_too_large() -> Problem<'a> {
+        Problem::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "avatar_too_large",
+            "The picture is larger than 2 MiB",
+        )
+    }
+
+    pub fn avatar_unsupported_format() -> Problem<'a> {
+        Problem::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "avatar_unsupported_format",
+            "The picture must be a PNG, JPEG or WebP file sent with its own content type",
+        )
+    }
+
+    pub fn avatar_dimensions() -> Problem<'a> {
+        Problem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "avatar_dimensions",
+            "Each side of the picture must be 16 to 4096 pixels, and it must have at most 16 megapixels",
+        )
+    }
+
+    pub fn avatar_invalid() -> Problem<'a> {
+        Problem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "avatar_invalid",
+            "The picture cannot be decoded",
+        )
+    }
+
+    pub fn avatar_busy() -> Problem<'a> {
+        Problem {
+            retry_after: Some(AVATAR_RETRY_AFTER_SECONDS),
+            ..Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "avatar_busy",
+                "The server is busy processing pictures; nothing was changed",
+            )
+        }
     }
 
     pub fn sign_in_failed() -> Problem<'a> {

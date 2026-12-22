@@ -12,7 +12,7 @@ pub const FOREIGN_SIGNIN_HASH: [u8; 32] = [13; 32];
 pub const FOREIGN_FAILURE_KEY: [u8; 32] = [14; 32];
 pub const FOREIGN_NETWORK_KEY: [u8; 32] = [15; 32];
 
-pub const OWNED_TABLES: [&str; 26] = [
+pub const OWNED_TABLES: [&str; 27] = [
     "admin_idempotency",
     "app_user",
     "app_group",
@@ -39,6 +39,7 @@ pub const OWNED_TABLES: [&str; 26] = [
     "known_network",
     "event_stream",
     "event",
+    "user_avatar",
 ];
 
 pub struct Foreign {
@@ -204,6 +205,11 @@ pub async fn foreign_organisation(pool: &PgPool) -> Foreign {
              expires_at) values ($1, $2, $2, decode(repeat('10', 32), 'hex'), \
              now() - interval '2 days', now() - interval '1 day')",
             vec![f.org, f.session],
+        ),
+        (
+            "insert into user_avatar (org_id, user_id, source, image, version) \
+             values ($1, $2, 'upload', decode('ffd8ffd9', 'hex'), 'h0000000000000009')",
+            vec![f.org, f.user],
         ),
     ];
     for (sql, ids) in statements {

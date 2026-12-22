@@ -17,6 +17,7 @@ import type {
   SnapshotListener,
   Unsubscribe,
 } from '../types';
+import { mockAvatarUrl } from './avatar';
 import { dialable } from './dial';
 import { mockDirectoryPage, mockHistoryPage } from './lookup';
 import { deriveDiagnostics } from './diagnostics';
@@ -109,6 +110,10 @@ export class MockBackend implements HailBackend {
     } catch {
       return Promise.reject(new Error('invalid_argument'));
     }
+  }
+
+  avatarUrl(userId: string, token: string): string | null {
+    return mockAvatarUrl(userId, token);
   }
 
   subscribe(listener: SnapshotListener): Unsubscribe {
@@ -487,7 +492,9 @@ export class MockBackend implements HailBackend {
       retryRegistration: () => {
         this.commit({
           accounts: this.snapshot.accounts.map((account) =>
-            account.status === 'failed' ? { ...account, status: 'registered' } : account,
+            account.status === 'failed'
+              ? { ...account, status: 'registered', registrationFailure: null }
+              : account,
           ),
         });
       },

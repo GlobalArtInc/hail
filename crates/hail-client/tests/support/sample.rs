@@ -2,10 +2,10 @@ use hail_client::wire::{
     AccountKind, AccountStatusWire, AccountWire, AudioWire, CallDirectionWire,
     CallFailureReasonWire, CallFailureWire, CallMediaWire, CallPhaseWire, CallWire, ChallengeWire,
     ChoiceOptionWire, CoreStatus, CoreWire, DeviceWire, DiagnosticsWire, FieldKind, FieldWire,
-    HistoryWire, ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire, RoleWire,
-    SecretBackendWire, SecretStoreWire, ServerWire, SessionKind, SessionWire, SignInFailure,
-    SignInStep, SignInWire, StepErrorWire, TransferKindWire, TransferRequestWire, TransferWire,
-    UserWire, WireState,
+    HistoryWire, ManualDetailsWire, ManualPolicyWire, MethodKind, MethodWire,
+    RegistrationFailureWire, RegistrationReasonWire, RoleWire, SecretBackendWire, SecretStoreWire,
+    ServerWire, SessionKind, SessionWire, SignInFailure, SignInStep, SignInWire, StepErrorWire,
+    TransferKindWire, TransferRequestWire, TransferWire, UserWire, WireState,
 };
 use hail_proto::profile::{Srtp, Transport};
 
@@ -70,6 +70,7 @@ pub fn accounts() -> Vec<AccountWire> {
             auth_user: Some(text("alice")),
             locked: true,
             status: AccountStatusWire::Registered,
+            registration_failure: None,
             manual: None,
         },
         AccountWire {
@@ -80,6 +81,7 @@ pub fn accounts() -> Vec<AccountWire> {
             auth_user: None,
             locked: false,
             status: AccountStatusWire::WaitingNetwork,
+            registration_failure: None,
             manual: Some(ManualDetailsWire {
                 display_name: Some(text("Alice")),
                 username: text("alice"),
@@ -98,6 +100,22 @@ pub fn accounts() -> Vec<AccountWire> {
             auth_user: None,
             locked: false,
             status: AccountStatusWire::OffByPolicy,
+            registration_failure: None,
+            manual: None,
+        },
+        AccountWire {
+            id: text("line-2"),
+            kind: AccountKind::Provisioned,
+            label: text("Sales"),
+            address: text("sip:bob@pbx.example.org"),
+            auth_user: Some(text("bob")),
+            locked: true,
+            status: AccountStatusWire::Failed,
+            registration_failure: Some(RegistrationFailureWire {
+                reason: RegistrationReasonWire::Forbidden,
+                status: Some(403),
+                text: Some(text("403 Forbidden")),
+            }),
             manual: None,
         },
     ]
@@ -122,6 +140,8 @@ pub fn sample_state() -> WireState {
         user: Some(UserWire {
             name: text("Alice Example"),
             email: text("alice@example.org"),
+            id: Some(text("0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e")),
+            avatar: Some(text("h0123456789abcdef")),
         }),
         accounts: accounts(),
         manual_policy: ManualPolicyWire::AllowDomains,

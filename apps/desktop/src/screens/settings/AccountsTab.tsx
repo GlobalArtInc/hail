@@ -14,7 +14,7 @@ import {
 } from '../../design';
 import { useT } from '../../i18n/react';
 import { hrefFor, useNavigate } from '../../router/route';
-import { ACCOUNT_STATUS_KEYS, dotFor } from '../../shell/status';
+import { dotFor, failureLabelKey } from '../../shell/status';
 import { AddAccountSheet } from './AddAccountSheet';
 import { ManagedAccountDetail } from './ManagedAccountDetail';
 import { ManualAccountEditor } from './ManualAccountEditor';
@@ -62,7 +62,7 @@ function AccountListItem({ account, current, onSelect }: AccountListItemProps) {
       <StatusDot tone={dotFor(account)} />
       <strong>{account.label}</strong>
       {account.kind === 'provisioned' ? <Icon name="lock" /> : null}
-      <small>{t(ACCOUNT_STATUS_KEYS[account.status])}</small>
+      <small>{t(failureLabelKey(account))}</small>
     </a>
   );
 }

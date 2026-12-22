@@ -105,6 +105,8 @@ mod tests {
             location: None,
             retry_after,
             etag: None,
+            content_type: None,
+            cache_control: None,
             body: Zeroizing::new(Vec::new()),
         })
     }

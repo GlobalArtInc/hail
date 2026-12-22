@@ -68,7 +68,9 @@ struct ContactDetailView: View {
 
     private var hero: some View {
         VStack(spacing: 0) {
-            PersonAvatar(name: person.name, hasName: person.hasName, diameter: 88, fontSize: 28)
+            PersonAvatar(
+                name: person.name, hasName: person.hasName, diameter: 88, fontSize: 28,
+                userId: person.userId, token: person.avatar)
             Text(person.name)
                 .hailTitle()
                 .multilineTextAlignment(.center)

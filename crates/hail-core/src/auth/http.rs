@@ -7,7 +7,8 @@ use hail_proto::Secret;
 use hail_proto::auth::OAuthError;
 use hail_proto::client::{ClientInfo, HEADER_NAME};
 use reqwest::header::{
-    ACCEPT, AUTHORIZATION, CONTENT_TYPE, ETAG, HeaderValue, IF_NONE_MATCH, LOCATION, RETRY_AFTER,
+    ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, HeaderMap, HeaderValue,
+    IF_NONE_MATCH, LOCATION, RETRY_AFTER,
 };
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder, StatusCode};
@@ -30,6 +31,7 @@ pub(crate) const TCP_KEEPALIVE_RETRIES: u32 = 3;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
+const JPEG: &str = "image/jpeg";
 const BEARER: &str = "Bearer ";
 
 pub(crate) struct Http {
@@ -46,7 +48,16 @@ pub(crate) struct Reply {
     pub(crate) location: Option<String>,
     pub(crate) retry_after: Option<Duration>,
     pub(crate) etag: Option<String>,
+    pub(crate) content_type: Option<String>,
+    pub(crate) cache_control: Option<String>,
     pub(crate) body: Zeroizing<Vec<u8>>,
+}
+
+fn text_header(headers: &HeaderMap, name: reqwest::header::HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
 }
 
 pub(crate) fn bearer(token: &Secret) -> Result<HeaderValue, AuthError> {
@@ -270,6 +281,28 @@ impl Http {
         self.send(request, endpoint, limit).await
     }
 
+    pub(crate) async fn get_image(
+        &self,
+        url: &Url,
+        endpoint: &'static str,
+        token: &Secret,
+        if_none_match: Option<&str>,
+        limit: usize,
+    ) -> Result<Reply, AuthError> {
+        self.check(url)?;
+        let mut request = self
+            .client()
+            .get(url.clone())
+            .header(ACCEPT, JPEG)
+            .header(AUTHORIZATION, bearer(token)?)
+            .header(HEADER_NAME, self.hail_client.clone());
+        if let Some(tag) = if_none_match {
+            let tag = HeaderValue::from_str(tag).map_err(|_| AuthError::Unencodable)?;
+            request = request.header(IF_NONE_MATCH, tag);
+        }
+        self.send(request, endpoint, limit).await
+    }
+
     pub(crate) async fn post_api(
         &self,
         url: &Url,
@@ -347,19 +380,15 @@ impl Http {
             return Err(too_large);
         }
         let headers = response.headers();
-        let location = headers
-            .get(LOCATION)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let location = text_header(headers, LOCATION);
         let retry_after = headers
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok())
             .map(Duration::from_secs);
-        let etag = headers
-            .get(ETAG)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let etag = text_header(headers, ETAG);
+        let content_type = text_header(headers, CONTENT_TYPE);
+        let cache_control = text_header(headers, CACHE_CONTROL);
         let status = response.status();
         let mut body = Zeroizing::new(Vec::with_capacity(limit.min(MAX_RESPONSE_BYTES)));
         while let Some(chunk) = response.chunk().await.map_err(transport)? {
@@ -378,6 +407,8 @@ impl Http {
             location,
             retry_after,
             etag,
+            content_type,
+            cache_control,
             body,
         })
     }

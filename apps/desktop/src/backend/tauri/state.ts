@@ -10,6 +10,8 @@ import type {
   SecretStoreKind,
   SecretStoreState,
   PersonalAccountDetails,
+  RegistrationFailure,
+  RegistrationFailureReason,
   SessionKind,
   SignInFailure,
   SignInState,
@@ -24,6 +26,8 @@ import type {
   WireAccountStatus,
   WireFieldKind,
   WireManualDetails,
+  WireRegistrationFailure,
+  WireRegistrationReason,
   WireRole,
   WireSecretStore,
   WireServer,
@@ -54,6 +58,16 @@ const ACCOUNT_STATUSES: Readonly<Record<WireAccountStatus, AccountStatus>> = {
   failed: 'failed',
   waiting_network: 'waiting-network',
   off_by_policy: 'off-by-policy',
+};
+
+const REGISTRATION_REASONS: Readonly<Record<WireRegistrationReason, RegistrationFailureReason>> = {
+  credentials: 'credentials',
+  forbidden: 'forbidden',
+  limit: 'limit',
+  not_found: 'not-found',
+  tls: 'tls',
+  server: 'server',
+  other: 'other',
 };
 
 const FAILURES: Readonly<Record<WireSignInFailure, SignInFailure>> = {
@@ -112,6 +126,15 @@ function details(wire: WireManualDetails): PersonalAccountDetails {
   };
 }
 
+function registrationFailure(
+  wire: WireRegistrationFailure | null | undefined,
+): RegistrationFailure | null {
+  if (wire === null || wire === undefined) {
+    return null;
+  }
+  return { reason: REGISTRATION_REASONS[wire.reason], status: wire.status, text: wire.text };
+}
+
 function account(wire: WireAccount, server: WireServer | null): Account {
   const manual = wire.manual === null ? null : details(wire.manual);
   return {
@@ -121,6 +144,8 @@ function account(wire: WireAccount, server: WireServer | null): Account {
     authUser: wire.authUser,
     kind: ACCOUNT_KINDS[wire.kind],
     status: ACCOUNT_STATUSES[wire.status],
+    registrationFailure:
+      wire.status === 'failed' ? registrationFailure(wire.registrationFailure) : null,
     serverLabel: wire.manual?.domain ?? server?.domain ?? '',
     transport: manual?.transport ?? 'tls',
     encryption: manual?.encryption ?? 'required',
@@ -192,6 +217,8 @@ function profile(server: WireServer, user: WireUser | null): UserProfile {
   return {
     name: user?.name ?? '',
     email: user?.email ?? '',
+    id: user?.id ?? null,
+    avatar: user?.avatar ?? null,
     server: server.domain,
     organisation: server.name,
   };

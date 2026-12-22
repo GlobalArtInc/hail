@@ -3,7 +3,7 @@ import type { Account } from '../../backend/types';
 import { Badge, Icon, Select, StatusDot, Switch } from '../../design';
 import { formatClock } from '../../i18n';
 import { useLocale, useT } from '../../i18n/react';
-import { ACCOUNT_STATUS_KEYS, dotFor } from '../../shell/status';
+import { dotFor, failureLabelKey } from '../../shell/status';
 import { RegistrationNotice } from './AccountNotices';
 import { useUnreleasedControls } from './capabilities';
 
@@ -73,7 +73,7 @@ export function ManagedAccountDetail({ account }: ManagedAccountDetailProps) {
               ? t('app.settings.accounts.registered_since', {
                   time: formatClock(account.registeredSinceMs, locale),
                 })
-              : t(ACCOUNT_STATUS_KEYS[account.status])}
+              : t(failureLabelKey(account))}
           </span>
         </span>
         {unreleased ? (

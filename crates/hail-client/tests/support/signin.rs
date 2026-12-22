@@ -20,7 +20,7 @@ use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::watch;
 use url::{Url, form_urlencoded};
 
-use super::server::{REFRESH_TOKEN, credentials, profile_with};
+use super::server::{AVATAR, REFRESH_TOKEN, USER_ID, credentials, profile_with};
 use super::{request, until};
 
 pub const PASSWORD: &str = "challenge-pass-3141";
@@ -28,6 +28,7 @@ pub const OTP: &str = "otp-value-776655";
 pub const CODE: &str = "code-5a7e";
 pub const ACCESS_TOKEN: &str = "access-token-2718";
 pub const AUTH_SESSION: &str = "auth-session-1618";
+pub const AVATAR_BYTES: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
 
 pub type Form = BTreeMap<String, String>;
 
@@ -43,6 +44,8 @@ pub struct Fake {
     pub exchanged: AtomicUsize,
     pub manual_accounts: Mutex<&'static str>,
     only: Mutex<Option<Vec<String>>>,
+    pub pictures: AtomicUsize,
+    pub avatar: Mutex<String>,
 }
 
 pub struct SigninServer {
@@ -230,7 +233,32 @@ async fn guarded_profile(State(fake): State<Arc<Fake>>) -> Response {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let manual_accounts = *fake.manual_accounts.lock().unwrap();
-    axum::Json(profile_with(manual_accounts)).into_response()
+    let mut profile = profile_with(manual_accounts);
+    profile["user"]["avatar"] = json!(*fake.avatar.lock().unwrap());
+    axum::Json(profile).into_response()
+}
+
+async fn picture(State(fake): State<Arc<Fake>>, Path(id): Path<String>) -> Response {
+    fake.pictures.fetch_add(1, Ordering::SeqCst);
+    if fake.revoked.load(Ordering::SeqCst) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if id != USER_ID {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg".to_owned()),
+            (header::ETAG, format!("\"{AVATAR}\"")),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_owned(),
+            ),
+        ],
+        AVATAR_BYTES,
+    )
+        .into_response()
 }
 
 async fn guarded_credentials(State(fake): State<Arc<Fake>>, id: Path<String>) -> Response {
@@ -257,6 +285,8 @@ impl SigninServer {
             exchanged: AtomicUsize::new(0),
             manual_accounts: Mutex::new("allow"),
             only: Mutex::new(None),
+            pictures: AtomicUsize::new(0),
+            avatar: Mutex::new(AVATAR.to_owned()),
         });
         let app = Router::new()
             .route("/.well-known/hail", get(document))
@@ -268,6 +298,7 @@ impl SigninServer {
                 "/api/v1/me/accounts/{id}/credentials",
                 post(guarded_credentials),
             )
+            .route("/api/v1/users/{id}/avatar", get(picture))
             .with_state(Arc::clone(&fake));
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();

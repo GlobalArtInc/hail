@@ -124,6 +124,11 @@ impl Bridge {
         outcome
     }
 
+    pub async fn avatar(&self, user_id: &str, token: &str) -> Option<Vec<u8>> {
+        let (client, _) = self.running().ok()?;
+        client.avatar(user_id, token).await
+    }
+
     pub fn ready(&self) -> Result<(), ErrorCode> {
         self.running().map(|_| ())
     }

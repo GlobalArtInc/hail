@@ -235,6 +235,18 @@ impl HailCore {
         self.browser_result(Request::SigninBrowserFailed).await
     }
 
+    pub async fn avatar(
+        &self,
+        user_id: String,
+        token: String,
+    ) -> Result<Option<Vec<u8>>, CoreError> {
+        let (client, handle) = self.running()?;
+        handle
+            .spawn(async move { client.avatar(&user_id, &token).await })
+            .await
+            .map_err(|error| joined(&error))
+    }
+
     pub async fn subscribe(&self, listener: Arc<dyn StateListener>) -> Result<(), CoreError> {
         let (finished, done) = oneshot::channel();
         let (client, handle) = self.register(done)?;
@@ -417,6 +429,21 @@ mod tests {
             refused("a".repeat(MAX_CALLBACK_BYTES)),
             Some(CoreError::from(ErrorCode::Stopping))
         );
+    }
+
+    #[test]
+    fn a_picture_asked_of_a_stopped_core_is_a_stopping_error() {
+        let core = HailCore {
+            live: Mutex::new(None),
+            finished: watch::channel(Stop::Clean).1,
+            app_version: String::new(),
+        };
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let asked = runtime.block_on(core.avatar(
+            "0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e".to_owned(),
+            "h0123456789abcdef".to_owned(),
+        ));
+        assert_eq!(asked, Err(CoreError::from(ErrorCode::Stopping)));
     }
 
     #[test]

@@ -1,4 +1,10 @@
-import type { Account, AccountStatus, AppSnapshot } from '../backend/types';
+import type {
+  Account,
+  AccountStatus,
+  AppSnapshot,
+  RegistrationFailure,
+  RegistrationFailureReason,
+} from '../backend/types';
 import type { DotTone } from '../design';
 import type { TranslationKey } from '../i18n';
 
@@ -14,6 +20,37 @@ export const ACCOUNT_STATUS_KEYS: Readonly<Record<AccountStatus, TranslationKey>
   paused: 'app.account.paused',
   'off-by-policy': 'app.account.off_by_policy',
 };
+
+const FAILURE_LABEL_KEYS: Readonly<Record<RegistrationFailureReason, TranslationKey>> = {
+  credentials: 'app.account.failed_reason.credentials',
+  forbidden: 'app.account.failed_reason.forbidden',
+  limit: 'app.account.failed_reason.limit',
+  'not-found': 'app.account.failed_reason.not_found',
+  tls: 'app.account.failed_reason.tls',
+  server: 'app.account.failed_reason.server',
+  other: 'app.account.failed_reason.other',
+};
+
+const FAILURE_BODY_KEYS: Readonly<Record<RegistrationFailureReason, TranslationKey>> = {
+  credentials: 'app.reg_failed.body.credentials',
+  forbidden: 'app.reg_failed.body.forbidden',
+  limit: 'app.reg_failed.body.limit',
+  'not-found': 'app.reg_failed.body.not_found',
+  tls: 'app.reg_failed.body.tls',
+  server: 'app.reg_failed.body.server',
+  other: 'app.reg_failed.body.other',
+};
+
+export function failureLabelKey(account: Account): TranslationKey {
+  if (account.status === 'failed' && account.registrationFailure !== null) {
+    return FAILURE_LABEL_KEYS[account.registrationFailure.reason];
+  }
+  return ACCOUNT_STATUS_KEYS[account.status];
+}
+
+export function failureBodyKey(failure: RegistrationFailure | null): TranslationKey {
+  return FAILURE_BODY_KEYS[failure?.reason ?? 'other'];
+}
 
 const ACCOUNT_DOT: Readonly<Record<AccountStatus, DotTone>> = {
   registered: 'success',

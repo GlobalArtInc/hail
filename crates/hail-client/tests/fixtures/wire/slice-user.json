@@ -3,7 +3,9 @@
   "slice": "user",
   "type": "slice",
   "value": {
+    "avatar": "h0123456789abcdef",
     "email": "alice@example.org",
+    "id": "0190f3a2-7c4e-7b8a-9d1e-2f3a4b5c6d7e",
     "name": "Alice Example"
   }
 }

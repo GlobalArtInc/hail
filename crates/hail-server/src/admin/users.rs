@@ -21,6 +21,7 @@ use crate::passwords;
 use crate::signin::{FailureKey, SigninService};
 use crate::store::admin_users::{self, AdminUser, UserFilter};
 use crate::store::audit_query::{self, AuditFilter};
+use crate::store::avatars::{self, Sources};
 use crate::store::users::UserStatus;
 use crate::store::{OrgScope, StoreError, admin_devices};
 
@@ -82,7 +83,8 @@ pub(super) async fn representation(
     .await?
     .remove(&id)
     .unwrap_or_default();
-    let view = views::user(&user, &groups, lockout);
+    let avatar = avatars::token(&mut *connection, scope, id, Sources::Uploads).await?;
+    let view = views::user(&user, &groups, lockout, avatar);
     Ok(Some((user, view)))
 }
 
@@ -195,6 +197,9 @@ async fn list_users(
     let locks = lockouts(state, &mut connection, signin, &key, scope, &rows)
         .await
         .map_err(failed)?;
+    let mut avatars = avatars::tokens(&mut *connection, scope, &ids, Sources::Uploads)
+        .await
+        .map_err(failed)?;
     let next_cursor = rows
         .last()
         .filter(|_| more)
@@ -207,6 +212,7 @@ async fn list_users(
                     user,
                     &groups,
                     locks.get(&user.id).copied().unwrap_or_default(),
+                    avatars.remove(&user.id),
                 )
             })
             .collect(),

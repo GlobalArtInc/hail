@@ -9,14 +9,19 @@ struct KeyButton: View {
     let onTap: () -> Void
     let onAlternate: () -> Void
     @Environment(\.keyTones) private var keyTones
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isPressed = false
     @State private var pressing = false
+    @State private var highlighted = false
     @State private var holdTask: Task<Void, Never>?
     @State private var alternateFired = false
 
     var body: some View {
         face
             .gesture(press)
+            .sensoryFeedback(.impact(weight: .light), trigger: pressing) { old, new in
+                !old && new
+            }
             .onChange(of: isPressed) {
                 if !isPressed && pressing {
                     endPress()
@@ -42,7 +47,11 @@ struct KeyButton: View {
                     playTone()
                     beginPress()
                 }
-                if !bounds.contains(value.location) {
+                let inside = bounds.contains(value.location)
+                if highlighted != inside {
+                    highlighted = inside
+                }
+                if !inside {
                     holdTask?.cancel()
                     holdTask = nil
                 }
@@ -62,6 +71,7 @@ struct KeyButton: View {
 
     private func endPress() {
         pressing = false
+        highlighted = false
         alternateFired = false
         holdTask?.cancel()
         holdTask = nil
@@ -90,6 +100,10 @@ struct KeyButton: View {
         }
     }
 
+    private var fill: KeyPressFill {
+        KeyPressFill(isHighlighted: highlighted, reduceMotion: reduceMotion)
+    }
+
     private var face: some View {
         VStack(spacing: 0) {
             Text(key.digit)
@@ -101,6 +115,14 @@ struct KeyButton: View {
                 .frame(minHeight: 16)
         }
         .frame(width: side, height: side)
+        .background {
+            Circle()
+                .fill(Color(.pressed))
+                .opacity(fill.opacity)
+                .animation(
+                    fill.fadeDuration > 0 ? .easeOut(duration: fill.fadeDuration) : nil,
+                    value: fill)
+        }
         .background(Color(.surface2), in: Circle())
         .contentShape(Circle())
     }

@@ -1,3 +1,4 @@
+mod avatar;
 mod credentials;
 mod device;
 mod directory;
@@ -15,9 +16,12 @@ use tokio::sync::Semaphore;
 use crate::auth;
 use crate::config::DiscoveryConfig;
 use crate::profile::ProfileSettings;
+use crate::store::avatars::Sources;
 use crate::tokens::TokenService;
 
+pub use avatar::{AVATAR_PATH, AvatarApi, AvatarSettings, router as avatar_router};
 pub use credentials::{CredentialsApi, CredentialsMetrics, STORE_TIMEOUT};
+pub(crate) use directory::{Admission, Limiter};
 pub use directory::{DIRECTORY_PATH, DirectoryApi, DirectorySettings, router as directory_router};
 
 pub const DEVICE_PATH: &str = "/api/v1/me/device";
@@ -97,9 +101,20 @@ where
         ))
         .layer(middleware::map_response(no_store_on_failure))
         .with_state(state);
+    let sources = Sources::for_apps(discovery.gravatar);
     let directory = directory::router(
         tokens.clone(),
-        DirectoryApi::new(&DirectorySettings::default()),
+        DirectoryApi::new(&DirectorySettings {
+            sources,
+            ..DirectorySettings::default()
+        }),
+    );
+    let avatars = avatar::router(
+        tokens.clone(),
+        AvatarApi::new(&AvatarSettings {
+            sources,
+            ..AvatarSettings::default()
+        }),
     );
     let delivery = Router::new()
         .route(
@@ -116,5 +131,9 @@ where
             settings,
             api: credentials,
         });
-    device.merge(profile).merge(directory).merge(delivery)
+    device
+        .merge(profile)
+        .merge(directory)
+        .merge(avatars)
+        .merge(delivery)
 }

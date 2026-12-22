@@ -2,9 +2,11 @@ use std::future::Future;
 use std::sync::Arc;
 
 use hail_core::auth::{Server, Session};
+use hail_core::avatar::is_token;
 use hail_core::provisioning::{AccountEngine, Provisioning, ProvisioningError, ProvisioningStatus};
 use serde_json::Value;
 
+use super::session_end::wiped;
 use super::{Actor, Binding, Reply, SessionState, Work};
 use crate::error::ErrorCode;
 use crate::session::{self, Restored, Stored};
@@ -38,9 +40,14 @@ impl Actor {
 
     fn restoring(&mut self, restore: impl Future<Output = Restored> + Send + 'static) {
         self.session = SessionState::Restoring;
-        let handle = self
-            .work
-            .spawn(async move { Work::Restored(restore.await) });
+        let avatars = self.avatars.clone();
+        let handle = self.work.spawn(async move {
+            let restored = restore.await;
+            if matches!(restored, Restored::NoSession) {
+                wiped(avatars.wipe()).await;
+            }
+            Work::Restored(restored)
+        });
         self.restore = Some(handle.id());
     }
 
@@ -113,6 +120,7 @@ impl Actor {
         server: &Server,
     ) -> Result<(), ProvisioningError> {
         self.open_directory(&session);
+        let pictures = session.clone();
         let engine: Arc<dyn AccountEngine> = self.lines.clone();
         let provisioning = Arc::new(Provisioning::start(
             &self.core,
@@ -128,6 +136,7 @@ impl Actor {
             }
         });
         self.provisioning = Some(provisioning);
+        self.avatars.bind(pictures);
         self.session_epoch += 1;
         self.session = SessionState::SignedIn {
             server: ServerWire {
@@ -148,6 +157,8 @@ impl Actor {
         Some(UserWire {
             name: user.display_name,
             email: user.email,
+            id: user.id,
+            avatar: user.avatar.filter(|token| is_token(token)),
         })
     }
 

@@ -51,6 +51,10 @@ struct AccountDetailView: View {
                     ValueRow(label: L10n.string("ios.accounts.status")) {
                         StatusBadge(status: account.status)
                     }
+                    if account.status == .failed, let failure = account.registrationFailure {
+                        SettingsDivider()
+                        failureNote(failure)
+                    }
                     if let connection {
                         SettingsDivider()
                         ValueRow(
@@ -75,6 +79,23 @@ struct AccountDetailView: View {
         .background(Color(.bg).ignoresSafeArea())
         .navigationTitle(account.label)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func failureNote(_ failure: WireRegistrationFailure) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.string(RegistrationFailureText.bodyKey(failure)))
+                .hailSecondary()
+                .fixedSize(horizontal: false, vertical: true)
+            if let reply = failure.text {
+                Text(L10n.format("ios.accounts.failure.reply", reply))
+                    .font(.system(size: 14, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private var managedChip: some View {

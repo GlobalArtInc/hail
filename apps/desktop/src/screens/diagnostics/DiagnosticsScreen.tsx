@@ -60,6 +60,7 @@ export function DiagnosticsScreen() {
         )}
         <NetworkCards
           diagnostics={diagnostics}
+          accounts={snapshot.accounts}
           version={snapshot.update.currentVersion}
           coreVersion={snapshot.update.coreVersion}
         />

@@ -45,12 +45,16 @@ public struct WireSession: Codable, Hashable, Sendable {
 }
 
 public struct WireUser: Codable, Hashable, Sendable {
+    public var id: String?
     public var name: String
     public var email: String
+    public var avatar: String?
 
-    public init(name: String, email: String) {
+    public init(id: String? = nil, name: String, email: String, avatar: String? = nil) {
+        self.id = id
         self.name = name
         self.email = email
+        self.avatar = avatar
     }
 }
 
@@ -82,6 +86,18 @@ public struct WireManualDetails: Codable, Hashable, Sendable {
     }
 }
 
+public struct WireRegistrationFailure: Codable, Hashable, Sendable {
+    public var reason: WireRegistrationReason
+    public var status: Int?
+    public var text: String?
+
+    public init(reason: WireRegistrationReason, status: Int?, text: String?) {
+        self.reason = reason
+        self.status = status
+        self.text = text
+    }
+}
+
 public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var kind: WireAccountKind
@@ -90,6 +106,7 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
     public var authUser: String?
     public var locked: Bool
     public var status: WireAccountStatus
+    public var registrationFailure: WireRegistrationFailure?
     public var manual: WireManualDetails?
 
     public init(
@@ -100,7 +117,8 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
         authUser: String?,
         locked: Bool,
         status: WireAccountStatus,
-        manual: WireManualDetails?
+        manual: WireManualDetails?,
+        registrationFailure: WireRegistrationFailure? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -109,6 +127,7 @@ public struct WireAccount: Codable, Hashable, Sendable, Identifiable {
         self.authUser = authUser
         self.locked = locked
         self.status = status
+        self.registrationFailure = registrationFailure
         self.manual = manual
     }
 }

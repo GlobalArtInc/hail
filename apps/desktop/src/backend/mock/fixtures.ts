@@ -30,6 +30,8 @@ export const MOCK_USER: UserProfile = {
   email: 'ana.ribeiro@example.com',
   server: MOCK_SERVER,
   organisation: MOCK_ORGANISATION,
+  id: null,
+  avatar: null,
 };
 
 export const SALES_LINE_ID = 'acc-sales-line';
@@ -50,6 +52,7 @@ function account(
     authUser: null,
     kind: 'provisioned',
     status: 'registered',
+    registrationFailure: null,
     serverLabel: 'Main PBX · pbx.example.com',
     transport: 'tls',
     encryption: 'required',

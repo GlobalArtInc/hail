@@ -40,6 +40,7 @@ export function createPersonal(
     authUser: draft.authUser,
     kind: 'personal',
     status: 'registered',
+    registrationFailure: null,
     serverLabel: draft.domain.trim(),
     transport: draft.transport,
     encryption: draft.encryption,

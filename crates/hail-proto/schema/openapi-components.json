@@ -1447,6 +1447,12 @@
     },
     "DirectoryEntry": {
       "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "department": {
           "type": [
             "string",
@@ -2895,11 +2901,23 @@
     },
     "ProfileUser": {
       "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "display_name": {
           "type": "string"
         },
         "email": {
           "type": "string"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4033,6 +4051,12 @@
         },
         "attributes": {
           "$ref": "#/components/schemas/UserAttributes"
+        },
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "created_at": {
           "$ref": "#/components/schemas/Timestamp"

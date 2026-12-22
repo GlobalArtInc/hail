@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::config::DiscoveryConfig;
 use crate::store::assignments::{self, ProfileAccountRow};
+use crate::store::avatars::{self, Sources};
 use crate::store::policies::{self, LayeredPolicy, PolicyScope};
 use crate::store::users::{self, UserStatus};
 use crate::store::{OrgScope, StoreError, organisations};
@@ -30,6 +31,7 @@ pub struct ProfileSettings {
     pub voicemail_enabled: bool,
     pub edge_uri: Option<String>,
     pub push_enabled: bool,
+    pub avatars: Sources,
 }
 
 impl ProfileSettings {
@@ -48,6 +50,7 @@ impl ProfileSettings {
             voicemail_enabled: true,
             edge_uri: None,
             push_enabled: config.direct_push,
+            avatars: Sources::for_apps(config.gravatar),
         }
     }
 }
@@ -71,6 +74,7 @@ pub async fn load(
     pool: &PgPool,
     scope: &OrgScope,
     user_id: Uuid,
+    sources: Sources,
 ) -> Result<Option<ProfileInputs>, StoreError> {
     let mut tx = pool.begin_with(SNAPSHOT).await?;
     let Some(user) = users::find_by_id(&mut *tx, scope, user_id)
@@ -82,6 +86,7 @@ pub async fn load(
     let organisation = organisations::get(&mut *tx, scope).await?;
     let stored = policies::layers_for_user(&mut *tx, scope, user_id).await?;
     let accounts = assignments::profile_accounts_for_user(&mut *tx, scope, user_id).await?;
+    let avatar = avatars::token(&mut *tx, scope, user_id, sources).await?;
     tx.commit().await?;
 
     Ok(Some(ProfileInputs {
@@ -89,6 +94,8 @@ pub async fn load(
         user: ProfileUser {
             display_name: user.display_name.unwrap_or_default(),
             email: user.email,
+            id: Some(user.id.to_string()),
+            avatar,
         },
         layers: layers_from(stored)?,
         accounts,

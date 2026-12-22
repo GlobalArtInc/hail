@@ -120,9 +120,14 @@ Status and `code` table:
 | 409 | `last_admin` | Disabling the last active administrator or removing their role `admin` |
 | 409 | `idempotency_conflict` | `Idempotency-Key` reused with a different body |
 | 412 | `precondition_failed` | `If-Match` does not match the current ETag |
+| 413 | `avatar_too_large` | Picture body above 2 MiB |
+| 415 | `avatar_unsupported_format` | Picture is not PNG, JPEG or WebP (checked by content) |
+| 422 | `avatar_dimensions` | A side outside 16 to 4096 px, or more than 16 MP |
+| 422 | `avatar_invalid` | The picture cannot be decoded |
 | 422 | `validation_failed` | Body or query fails validation; `errors` lists the fields |
 | 428 | `precondition_required` | `If-Match` missing where required |
 | 429 | `rate_limited` | Too many requests; sign-in, `reset-password` and SIP server checks have limits of their own |
+| 503 | `avatar_busy` | The server is already processing pictures; carries `Retry-After: 2` |
 | 503 | `service_unavailable` | Database or a dependency is unavailable; nothing was changed |
 | 500 | `internal_error` | Anything else; nothing was changed |
 
@@ -239,6 +244,9 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
 | `PUT /users/{id}/account-order` | `UserAccountOrderRequest` + `If-Match` (user) | `UserDetail` | `404`, `409 conflict`, `412`, `422`, `428` |
 | `PUT /users/{id}/roles/admin` | | `User` | `404` |
 | `DELETE /users/{id}/roles/admin` | | `User` | `404`, `409 cannot_revoke_self`, `409 last_admin` |
+| `GET /users/{id}/avatar` | | `image/jpeg` | `404` |
+| `PUT /users/{id}/avatar` | raw `image/png`, `image/jpeg` or `image/webp` | `UserDetail` | `404`, `413 avatar_too_large`, `415 avatar_unsupported_format`, `422 avatar_dimensions`, `422 avatar_invalid`, `429`, `503 avatar_busy` |
+| `DELETE /users/{id}/avatar` | | `UserDetail` | `404` |
 
 - `status` filter: `active` means not disabled and not locked, `disabled`, `locked` (active and locked
   out now). A user is shown as password-change-pending when `must_change_password` is true.
@@ -280,6 +288,13 @@ checklist are done. `failed_sign_ins` covers the last 24 hours.
   administrators remove each other's role at the same time. Audited as `user.role_granted` and
   `user.role_revoked`; the latter also carries `details.ended_console_sessions`, the number of console
   sessions it ended. `PATCH /users/{id}` never changes roles (decision 22).
+- `avatar` on `User` is an opaque version token, absent when the user has no uploaded picture; a
+  Gravatar picture (SERVER §7) never appears in the console. The console builds
+  `/api/v1/admin/users/{id}/avatar?v={token}` itself and draws initials when the token is absent or the image
+  fails to load. `PUT` and `DELETE` take no `If-Match` and no `Idempotency-Key`, and `DELETE` without a
+  picture is `200`. The console scales the chosen file to at most 1024 px on the longer side and sends a JPEG
+  (quality 0.9) from a canvas, because the server rejects sides above 4096 px or more than 16 MP; a file the
+  browser cannot decode is refused before any request.
 - `group_ids` in `POST /users` may name local groups only; a group from another source is `409 conflict`
   and nothing is created (§2.4). An unknown group is `422` on `group_ids.<index>`.
 - Users are not deleted in stage 1, only disabled (decision 10).
@@ -518,14 +533,16 @@ no secret, push handle or HPKE key.
   Codes used in stage 1: `auth.sign_in`, `auth.sign_in_failed`, `auth.token_reuse`, `auth.password_changed`,
   `credentials.delivered`, `device.revoked`, `server.started`, `dev_mode_enabled`, `user.created`,
   `user.updated`, `user.disabled`, `user.enabled`, `user.unlocked`, `user.role_granted`,
-  `user.role_revoked`, `password_reset`, `account_order.updated`, `group.created`, `group.updated`,
-  `group.deleted`, `group.member_added`, `group.member_removed`, `sip_server.created`, `sip_server.updated`,
-  `sip_server.deleted`, `account.created`, `account.updated`, `account.deleted`, `assignment.created`,
-  `assignment.updated`, `assignment.deleted`, `method.updated`, `auth_method_order.updated`,
-  `policy.updated`.
+  `user.role_revoked`, `user.avatar_set`, `user.avatar_cleared`, `password_reset`,
+  `account_order.updated`, `group.created`, `group.updated`, `group.deleted`, `group.member_added`,
+  `group.member_removed`, `sip_server.created`, `sip_server.updated`, `sip_server.deleted`,
+  `account.created`, `account.updated`, `account.deleted`, `assignment.created`, `assignment.updated`,
+  `assignment.deleted`, `method.updated`, `auth_method_order.updated`, `policy.updated`.
 - `details.diff` lists changed fields with `before` and `after`; secret fields appear as the string
   `changed`. `details.params` carries strings the console puts into the action text (`device`, `account`,
-  `user`, `value`).
+  `user`, `value`). `user.avatar_set` carries `user` (the display name, or the e-mail when there is
+  none), `version` (the new picture token) and `bytes` (the size of the stored JPEG);
+  `user.avatar_cleared` carries `user`.
 - The cursor is the pair `(time, id)`, so new events do not shift pages already read. Retention is a server
   setting; export is a stage 3 item (decision 12).
 - Entries cannot be edited or deleted through this API.
@@ -576,6 +593,11 @@ export type KnownErrorCode =
   | 'cannot_disable_self'
   | 'cannot_revoke_self'
   | 'idempotency_conflict'
+  | 'avatar_too_large'
+  | 'avatar_unsupported_format'
+  | 'avatar_dimensions'
+  | 'avatar_invalid'
+  | 'avatar_busy'
   | 'rate_limited'
   | 'service_unavailable'
   | 'internal_error';
@@ -664,6 +686,7 @@ export interface UserSummary {
   account_count: number;
   device_count: number;
   last_sign_in: Timestamp | null;
+  avatar?: string;
   etag: Etag;
 }
 

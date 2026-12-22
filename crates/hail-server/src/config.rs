@@ -1,5 +1,6 @@
 mod admin;
 mod audit;
+mod avatars;
 mod push;
 mod signin;
 
@@ -22,6 +23,7 @@ use zeroize::Zeroizing;
 
 pub use admin::AdminConfig;
 pub use audit::AuditConfig;
+pub use avatars::AvatarsConfig;
 pub use push::{DirectPush, PushConfig};
 pub use signin::SigninConfig;
 
@@ -111,6 +113,7 @@ const KNOWN_ENV: &[&str] = &[
     "HAIL_PUSH_TEAM_ID",
     "HAIL_PUSH_TOPIC",
     "HAIL_PUSH_BASE_URL",
+    "HAIL_AVATARS_GRAVATAR",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -185,6 +188,7 @@ pub struct Config {
     pub audit: AuditConfig,
     pub admin: AdminConfig,
     pub push: PushConfig,
+    pub avatars: AvatarsConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,6 +338,7 @@ pub struct DiscoveryConfig {
     pub min_client_version: String,
     pub logo: Option<String>,
     pub direct_push: bool,
+    pub gravatar: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -363,6 +368,7 @@ struct RawConfig {
     audit: audit::RawAudit,
     admin: admin::RawAdmin,
     push: push::RawPush,
+    avatars: avatars::RawAvatars,
 }
 
 #[derive(Deserialize, Default)]
@@ -554,6 +560,7 @@ impl RawConfig {
             audit: self.audit.overlay(top.audit),
             admin: self.admin.overlay(top.admin),
             push: self.push.overlay(top.push),
+            avatars: self.avatars.overlay(top.avatars),
         }
     }
 
@@ -616,6 +623,18 @@ fn env_number<T: FromStr>(
                 .trim()
                 .parse::<T>()
                 .map_err(|_| ConfigError::Invalid(format!("{name} must be a non-negative integer")))
+        })
+        .transpose()
+}
+
+fn env_flag(env: &BTreeMap<String, String>, name: &str) -> Result<Option<bool>, ConfigError> {
+    env.get(name)
+        .map(|value| match value.trim() {
+            "true" | "1" => Ok(true),
+            "false" | "0" => Ok(false),
+            _ => Err(ConfigError::Invalid(format!(
+                "{name} must be true or false"
+            ))),
         })
         .transpose()
 }
@@ -701,6 +720,7 @@ fn env_layer(env: &BTreeMap<String, String>) -> Result<RawConfig, ConfigError> {
         audit: audit::from_env(env)?,
         admin: admin::from_env(env)?,
         push: push::from_env(env),
+        avatars: avatars::from_env(env)?,
     };
     layer.check_secret_exclusive("environment (HAIL_DATABASE_URL and HAIL_DATABASE_URL_FILE)")?;
     layer.check_kek_exclusive("environment (HAIL_SECRETS_KEK and HAIL_SECRETS_KEK_FILE)")?;
@@ -1064,6 +1084,7 @@ impl DiscoveryConfig {
             min_client_version: DEFAULT_MIN_CLIENT_VERSION.to_owned(),
             logo: None,
             direct_push: false,
+            gravatar: false,
         }
     }
 }
@@ -1082,6 +1103,7 @@ impl Config {
             min_client_version: self.discovery.min_client_version.clone(),
             logo: self.discovery.logo.clone(),
             direct_push: self.push.is_direct(),
+            gravatar: self.avatars.gravatar,
         })
     }
 
@@ -1174,6 +1196,7 @@ impl Config {
         let audit = audit::parse(&raw.audit)?;
         let admin = admin::parse(&raw.admin)?;
         let push = push::parse(&raw.push)?;
+        let avatars = avatars::parse(&raw.avatars);
         let trusted_proxies = parse_trusted_proxies(raw.server.trusted_proxies.as_deref())?;
 
         Ok(Config {
@@ -1199,6 +1222,7 @@ impl Config {
             audit,
             admin,
             push,
+            avatars,
         })
     }
 }

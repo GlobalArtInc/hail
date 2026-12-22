@@ -8,6 +8,16 @@
         "extensions": ["201"],
         "email": "ann@example.org",
         "department": null,
+        "avatar": "h0123456789abcdef",
+        "source": "https://hail.example.org"
+      },
+      {
+        "id": "u2",
+        "name": "Bo Chen",
+        "extensions": [],
+        "email": null,
+        "department": "Support",
+        "avatar": null,
         "source": "https://hail.example.org"
       }
     ],

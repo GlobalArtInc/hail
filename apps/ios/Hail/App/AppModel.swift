@@ -11,6 +11,7 @@ final class AppModel {
     let audioRoutes: any AudioRouteControlling
     let diagnostics: any DiagnosticsExporting
     let keyTones: any KeyTones
+    let avatars: any AvatarProviding
     let signIn: SignInModel
     let coreLog: CoreLog
     private(set) var setup = SetupGate()
@@ -23,6 +24,7 @@ final class AppModel {
         audioRoutes: any AudioRouteControlling = UnavailableAudioRoutes(),
         diagnostics: any DiagnosticsExporting = UnavailableDiagnostics(),
         keyTones: (Store) -> any KeyTones = { _ in SilentKeyTones() },
+        avatars: any AvatarProviding = NoAvatars(),
         callActions: (Store) -> any CallActions
     ) {
         self.coreLog = coreLog
@@ -33,6 +35,7 @@ final class AppModel {
         self.audioRoutes = audioRoutes
         self.diagnostics = diagnostics
         self.keyTones = keyTones(store)
+        self.avatars = avatars
         self.signIn = SignInModel(store: store)
     }
 
@@ -55,7 +58,8 @@ final class AppModel {
             diagnostics: DiagnosticsShare(archiver: backend),
             keyTones: { store in
                 KeyTonePlayer { KeyToneContext(calls: store.state?.calls ?? []) }
-            }
+            },
+            avatars: CoreAvatars(source: backend)
         ) {
             CallKitCallActions(store: $0, audioRoutes: audioRoutes)
         }
@@ -74,6 +78,9 @@ final class AppModel {
             return
         }
         signIn.rememberScheme(of: state.signIn)
+        if state.session.kind == .noSession {
+            Task { await avatars.reset() }
+        }
         let wasActive = setup.isActive
         setup.observe(state)
         if setup.isActive && !wasActive {

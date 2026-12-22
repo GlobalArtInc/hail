@@ -251,3 +251,41 @@ pub fn events() {}
     )
 )]
 pub fn directory() {}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/users/{id}/avatar",
+    params(
+        ("id" = String, Path, description = "The user id, as in the directory entry or the profile user"),
+        ("v" = Option<String>, Query, description = "The avatar token from the directory entry or the profile user"),
+        ("If-None-Match" = Option<String>, Header, description = "The ETag of a picture already held"),
+        ("Hail-Client" = Option<String>, Header, description = "RFC 9651 dictionary with app, version, core, platform and caps; required for the app client IDs")
+    ),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "A 256 x 256 JPEG of an active user of the organisation: the picture uploaded in the console, or, when the server has Gravatar on and the user has no uploaded picture, the user's Gravatar picture as stored by the server",
+            content(("image/jpeg")),
+            headers(
+                ("ETag" = String, description = "In quotes: the avatar token for an uploaded picture; for a Gravatar picture the token, a dot and a digest of the stored bytes, so it changes when the picture does while the token stays"),
+                ("Cache-Control" = String, description = "private, max-age=31536000, immutable when v is the current token of an uploaded picture, otherwise private, max-age=86400, which includes every Gravatar picture"),
+                ("X-Content-Type-Options" = String, description = "nosniff"),
+                ("Content-Security-Policy" = String, description = "default-src 'none'")
+            )),
+        (status = 304, description = "If-None-Match names the current picture",
+            headers(("ETag" = String), ("Cache-Control" = String))),
+        (status = 401, body = Problem, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer error=\"invalid_token\""))),
+        (status = 404, body = Problem, content_type = "application/problem+json",
+            description = "avatar_not_found: no picture, a malformed id, or a user who is disabled or not in the organisation",
+            headers(("Cache-Control" = String, description = "private, max-age=86400"))),
+        (status = 429, body = Problem, content_type = "application/problem+json",
+            description = "rate_limited: more than 600 pictures a minute for the user on this replica",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry"))),
+        (status = 500, body = Problem, content_type = "application/problem+json",
+            description = "internal: the server failed to process the request"),
+        (status = 503, body = Problem, content_type = "application/problem+json",
+            description = "unavailable: the store is temporarily unavailable",
+            headers(("Retry-After" = String, description = "Seconds after which the client may retry")))
+    )
+)]
+pub fn avatar() {}

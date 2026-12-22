@@ -42,6 +42,7 @@ export function manualAccount(
     authUser: manual.authUser,
     kind: 'personal',
     status: 'registered',
+    registrationFailure: null,
     serverLabel: manual.domain,
     transport: manual.transport,
     encryption: manual.encryption,
@@ -73,6 +74,7 @@ export function stubBackend(
     historyPage: () => Promise.resolve({ entries: [], nextCursor: null }),
     deleteHistoryEntry: () => Promise.resolve(),
     searchDirectory: () => Promise.resolve({ status: 'superseded' }),
+    avatarUrl: () => null,
     calls: (name) => spies.get(name)?.mock.calls ?? [],
   };
 }

@@ -10,6 +10,8 @@ const SERVER_ONLY: UserProfile = {
   email: '',
   server: 'hail.corp.example',
   organisation: 'Corp',
+  id: null,
+  avatar: null,
 };
 
 function renderSettings(user: UserProfile | null): FakeBackend {

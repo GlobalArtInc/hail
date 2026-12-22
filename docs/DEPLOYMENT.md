@@ -32,6 +32,7 @@ One limit to know: the server connects to PostgreSQL as the `hail` user, which `
 - A Linux host with Podman and, for compose, a compose provider: `podman-compose` 1.6.0 and `docker-compose` 5.5 (through the Podman socket) were both used with Podman 6.1.4 on arm64, rootless. The compose file works only with rootless Podman, run by an ordinary user who owns the secret files; on a host where Podman runs as root, use Quadlet (section 9). Quadlet needs Podman 5 or newer (`Notify=healthy`) and systemd. CI uses the Ubuntu runner's Podman, `podman-compose` 1.6.0 and x86_64.
 - A DNS name and a TLS-terminating reverse proxy in front of the server (section 6). The server speaks plain HTTP on its API port.
 - `openssl`, and `jq` and `curl` for the smoke test.
+- At least 512 MiB of memory for the server container: processing an uploaded picture peaks at about 190 MiB for the largest allowed image, and the server processes one picture at a time.
 
 ## 3. The image
 
@@ -67,7 +68,7 @@ cd deploy
 cp env.example .env
 ```
 
-Edit `.env`: set `HAIL_IMAGE`, `HAIL_PUBLIC_URL` (the public `https` URL clients will use; the server refuses an `http` URL except for localhost), `HAIL_ADMIN_EMAIL` and, if a proxy is in front, `HAIL_TRUSTED_PROXIES` (section 6). `.env` is ignored by git.
+Edit `.env`: set `HAIL_IMAGE`, `HAIL_PUBLIC_URL` (the public `https` URL clients will use; the server refuses an `http` URL except for localhost), `HAIL_ADMIN_EMAIL` and, if a proxy is in front, `HAIL_TRUSTED_PROXIES` (section 6). Leave `HAIL_GRAVATAR=false` unless you have decided to share e-mail hashes with Gravatar (section 13). `.env` is ignored by git.
 
 Create the secrets. The directory is created with mode 0700 and every file with 0400; running the script again only fills in files that are missing.
 
@@ -294,3 +295,21 @@ HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE=false
 `sip_check_per_minute` (1 to 60, default 6) is how many checks one administrator may start in any minute; an organisation runs at most two at once. By default the check refuses every loopback, private, link-local and other non-public address, including the cloud metadata address `169.254.169.254`, and reports it as blocked without sending anything.
 
 Warning. `HAIL_ADMIN_SIP_CHECK_ALLOW_PRIVATE=true` switches that guard off: any administrator can then make the server send SIP requests to `127.0.0.1`, the metadata service and every private network the server can reach. Turn it on only for a lab installation whose PBX has a private address, never on a server in a cloud or on a shared network; the server logs a warning at every start while it is on.
+
+## 13. Gravatar pictures
+
+Users without a picture uploaded in the console can show their Gravatar picture instead (SERVER §7, Pictures). It is off by default and is one setting: `gravatar` in `[avatars]` of the configuration file, or `HAIL_AVATARS_GRAVATAR` in the server's environment. With compose, set it in `.env`; `compose.yaml` passes it to the server as `HAIL_AVATARS_GRAVATAR`:
+
+```
+HAIL_GRAVATAR=true
+```
+
+With Quadlet, set `HAIL_AVATARS_GRAVATAR=true` in `~/.config/hail/server.env`, which `hail-server.container` reads with `EnvironmentFile=`. Then recreate the server: `podman compose up --detach server` with compose, `systemctl --user restart hail-server.service` with Quadlet.
+
+The server fetches the pictures itself and serves them to the apps; the apps never contact Gravatar and need no change. Turning it on is a data-sharing decision for the whole installation. Gravatar (Automattic) sees the server's IP address, the `User-Agent` `hail-server/<version>` and the SHA-256 hash of each active user's e-mail address: once a day per user while Gravatar answers, every 10 minutes while the fetches for that user fail, and again after the user's address changes. Hashes of corporate addresses can be reversed by guessing. Decide it for your organisation before you turn it on.
+
+The server then needs outbound HTTPS to `gravatar.com` on port 443 and working DNS. In the compose file the server sits on the `edge` network, which has a route out. The certificate is checked against the image's CA bundle; if no CA certificate can be loaded, `serve` stops at startup with `cannot set up Gravatar`. The address is fixed in the server: no setting, request or answer from Gravatar can make the server fetch from another host, and redirects are not followed.
+
+If outbound traffic must go through a proxy, give the server `HTTPS_PROXY`, and `NO_PROXY` for hosts that must bypass it. Neither `compose.yaml` nor the Quadlet unit sets them: add them as lines to `server.env` under Quadlet, or under `environment:` of the `server` service with compose. They apply to every outbound HTTPS request of the server, push notifications included. Only `http://` and `https://` proxy URLs work; with a `socks5://` URL every fetch fails. A password in the proxy URL ends up in the container's environment, so prefer a proxy that admits the server by its address. A proxy that inspects TLS needs its CA certificate in the server: mount a PEM file into the container and point `SSL_CERT_FILE` (or `SSL_CERT_DIR`) at it. Either one replaces the image's bundle for every connection the server checks against the system roots, so the file must hold every CA those connections need.
+
+Each replica fetches at most 120 pictures a minute, four at a time, and pauses when Gravatar answers 429, so the first run after the switch is turned on takes about a minute per 120 users. A pass with failed fetches logs one warning with the counts and the kind of the first failure (for example `timed out` or `connection failed`, never an address or hash); failed users are retried after 10 minutes. While Gravatar is unreachable, users keep the picture already stored and the others show their initials. With the switch off again no Gravatar picture is shown; stored pictures stay in the database until the users are deleted.

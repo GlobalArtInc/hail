@@ -7,6 +7,8 @@ export const SCENARIO_KEYS: Readonly<Record<string, DevKey>> = {
   unreachable: 'devtools.scenario.unreachable',
   update: 'devtools.scenario.update',
   failed: 'devtools.scenario.failed',
+  'failed-limit': 'devtools.scenario.failed-limit',
+  'failed-credentials': 'devtools.scenario.failed-credentials',
   revoked: 'devtools.scenario.revoked',
   'no-accounts': 'devtools.scenario.no-accounts',
   'personal-only': 'devtools.scenario.personal-only',

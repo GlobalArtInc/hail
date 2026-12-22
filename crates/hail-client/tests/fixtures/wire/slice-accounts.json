@@ -11,6 +11,7 @@
       "label": "Office",
       "locked": true,
       "manual": null,
+      "registrationFailure": null,
       "status": "registered"
     },
     {
@@ -29,6 +30,7 @@
         "transport": "tls",
         "username": "alice"
       },
+      "registrationFailure": null,
       "status": "waiting_network"
     },
     {
@@ -39,7 +41,23 @@
       "label": "",
       "locked": false,
       "manual": null,
+      "registrationFailure": null,
       "status": "off_by_policy"
+    },
+    {
+      "address": "sip:bob@pbx.example.org",
+      "authUser": "bob",
+      "id": "line-2",
+      "kind": "provisioned",
+      "label": "Sales",
+      "locked": true,
+      "manual": null,
+      "registrationFailure": {
+        "reason": "forbidden",
+        "status": 403,
+        "text": "403 Forbidden"
+      },
+      "status": "failed"
     }
   ]
 }

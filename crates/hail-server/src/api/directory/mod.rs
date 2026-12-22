@@ -1,6 +1,7 @@
 mod limiter;
 mod request;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,12 +11,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
 use hail_proto::directory::{DirectoryEntry, DirectoryPage};
+use uuid::Uuid;
 
 use crate::auth::{self, AuthContext, problem};
 use crate::store::StoreError;
+use crate::store::avatars::{self, Sources};
 use crate::store::directory::{self, Page};
 use crate::tokens::TokenService;
-use limiter::{Admission, Limiter};
+pub(crate) use limiter::{Admission, Limiter};
 
 pub const DIRECTORY_PATH: &str = "/api/v1/directory";
 const JSON: &str = "application/json";
@@ -25,6 +28,7 @@ pub struct DirectorySettings {
     pub per_user_per_minute: u32,
     pub tracked_users: usize,
     pub store_timeout: Duration,
+    pub sources: Sources,
 }
 
 impl Default for DirectorySettings {
@@ -33,6 +37,7 @@ impl Default for DirectorySettings {
             per_user_per_minute: 120,
             tracked_users: 10_000,
             store_timeout: Duration::from_secs(5),
+            sources: Sources::Uploads,
         }
     }
 }
@@ -41,6 +46,7 @@ impl Default for DirectorySettings {
 pub struct DirectoryApi {
     limiter: Arc<Limiter>,
     store_timeout: Duration,
+    sources: Sources,
 }
 
 impl DirectoryApi {
@@ -51,6 +57,7 @@ impl DirectoryApi {
                 settings.tracked_users,
             )),
             store_timeout: settings.store_timeout,
+            sources: settings.sources,
         }
     }
 }
@@ -116,19 +123,25 @@ async fn search(
         Ok(search) => search,
         Err(invalid) => return invalid.response(),
     };
-    let lookup = directory::search(state.tokens.pool(), context.scope(), &search);
-    let page = match tokio::time::timeout(state.api.store_timeout, lookup).await {
-        Ok(Ok(page)) => page,
+    let lookup = async {
+        let pool = state.tokens.pool();
+        let page = directory::search(pool, context.scope(), &search).await?;
+        let ids: Vec<Uuid> = page.entries.iter().map(|entry| entry.id).collect();
+        let avatars = avatars::tokens(pool, context.scope(), &ids, state.api.sources).await?;
+        Ok::<_, StoreError>((page, avatars))
+    };
+    let (page, avatars) = match tokio::time::timeout(state.api.store_timeout, lookup).await {
+        Ok(Ok(found)) => found,
         Ok(Err(error)) => return store_failure(&error),
         Err(_) => {
             tracing::error!("directory search timed out");
             return auth::unavailable();
         }
     };
-    respond(page)
+    respond(page, avatars)
 }
 
-fn respond(page: Page) -> Response {
+fn respond(page: Page, mut avatars: HashMap<Uuid, String>) -> Response {
     let next_cursor = match page.next.as_ref().map(request::encode) {
         None => None,
         Some(Some(cursor)) => Some(cursor),
@@ -147,6 +160,7 @@ fn respond(page: Page) -> Response {
                 email: Some(entry.email),
                 department: entry.department,
                 extensions: entry.extensions,
+                avatar: avatars.remove(&entry.id),
             })
             .collect(),
         next_cursor,

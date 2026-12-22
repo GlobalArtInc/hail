@@ -56,6 +56,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface RequestOptions {
   query?: object;
   body?: unknown;
+  image?: Blob;
   etag?: Etag;
   idempotencyKey?: IdempotencyKey;
 }
@@ -183,6 +184,9 @@ export class HttpAdminApi implements AdminApi {
     if (options.body !== undefined) {
       headers.set('Content-Type', 'application/json');
     }
+    if (options.image !== undefined) {
+      headers.set('Content-Type', options.image.type);
+    }
     if (MUTATING.includes(method)) {
       if (this.csrfToken === null) {
         await this.getSession();
@@ -201,6 +205,9 @@ export class HttpAdminApi implements AdminApi {
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (options.body !== undefined) {
       init.body = JSON.stringify(options.body);
+    }
+    if (options.image !== undefined) {
+      init.body = options.image;
     }
     try {
       return await this.fetcher(`${this.basePath}${path}${queryString(options.query)}`, init);
@@ -395,6 +402,18 @@ export class HttpAdminApi implements AdminApi {
 
   revokeAdminRole(id: Id): Promise<User> {
     return this.request('DELETE', `/users/${segment(id)}/roles/admin`);
+  }
+
+  uploadUserAvatar(id: Id, image: Blob): Promise<UserDetail> {
+    return this.request('PUT', `/users/${segment(id)}/avatar`, { image });
+  }
+
+  deleteUserAvatar(id: Id): Promise<UserDetail> {
+    return this.request('DELETE', `/users/${segment(id)}/avatar`);
+  }
+
+  userAvatarUrl(id: Id, version: string): string {
+    return `${this.basePath}/users/${segment(id)}/avatar?v=${encodeURIComponent(version)}`;
   }
 
   listGroups(query: GroupListQuery): Promise<Page<GroupSummary>> {

@@ -1,9 +1,11 @@
 import { Fragment } from 'react';
-import type { DiagnosticsState } from '../../backend/types';
+import type { Account, DiagnosticsState } from '../../backend/types';
 import { useT } from '../../i18n/react';
+import { failureLabelKey } from '../../shell/status';
 
 interface NetworkCardsProps {
   readonly diagnostics: DiagnosticsState;
+  readonly accounts: readonly Account[];
   readonly version: string;
   readonly coreVersion: string;
 }
@@ -21,8 +23,13 @@ function Value({ value }: ValueProps) {
   );
 }
 
-export function NetworkCards({ diagnostics, version, coreVersion }: NetworkCardsProps) {
+export function NetworkCards({ diagnostics, accounts, version, coreVersion }: NetworkCardsProps) {
   const t = useT();
+  const failed = accounts.filter((account) => account.status === 'failed');
+  const failedIds = new Set(failed.map((account) => account.id));
+  const reported = diagnostics.registrations.filter(
+    (registration) => !failedIds.has(registration.accountId),
+  );
   return (
     <>
       {version === '' && coreVersion === '' ? null : (
@@ -46,11 +53,11 @@ export function NetworkCards({ diagnostics, version, coreVersion }: NetworkCards
       )}
       <section className="card card-pad stack stack-small">
         <h3 className="section-title">{t('app.diag.registrations')}</h3>
-        {diagnostics.registrations.length === 0 ? (
+        {reported.length === 0 && failed.length === 0 ? (
           <p className="muted">{t('app.diag.not_reported')}</p>
         ) : (
           <dl className="dl">
-            {diagnostics.registrations.map((registration) => (
+            {reported.map((registration) => (
               <Fragment key={registration.accountId}>
                 <dt>{registration.label}</dt>
                 <dd>
@@ -60,6 +67,17 @@ export function NetworkCards({ diagnostics, version, coreVersion }: NetworkCards
                         minutes: registration.renewsInMinutes,
                       })
                     : t('app.account.failed')}
+                </dd>
+              </Fragment>
+            ))}
+            {failed.map((account) => (
+              <Fragment key={`failed:${account.id}`}>
+                <dt>{account.label}</dt>
+                <dd>
+                  {t(failureLabelKey(account))}
+                  {account.registrationFailure?.text == null
+                    ? ''
+                    : ` (${account.registrationFailure.text})`}
                 </dd>
               </Fragment>
             ))}

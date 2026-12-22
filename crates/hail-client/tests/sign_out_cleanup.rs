@@ -16,6 +16,7 @@ use hail_proto::Secret;
 use hail_proto::discovery::Issuer;
 use serde_json::Value;
 
+use support::server::{AVATAR, USER_ID};
 use support::signin::{SigninServer, bare, code_reply, credentials_step, sign_in};
 use support::{Rig, TempDir, quiet, settled, until};
 
@@ -353,6 +354,8 @@ async fn the_user_of_the_profile_is_in_the_state_while_signed_in_and_gone_after_
         Some(UserWire {
             name: "Alice Example".to_owned(),
             email: "alice@example.org".to_owned(),
+            id: Some(USER_ID.to_owned()),
+            avatar: Some(AVATAR.to_owned()),
         })
     );
 

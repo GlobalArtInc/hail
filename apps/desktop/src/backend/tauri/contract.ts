@@ -109,6 +109,8 @@ export interface WireSession {
 export interface WireUser {
   readonly name: string;
   readonly email: string;
+  readonly id: string | null;
+  readonly avatar: string | null;
 }
 
 export type WireSignInStep =
@@ -185,6 +187,15 @@ export interface WireManualDetails {
   readonly srtp: WireSrtp;
 }
 
+export type WireRegistrationReason =
+  'credentials' | 'forbidden' | 'limit' | 'not_found' | 'tls' | 'server' | 'other';
+
+export interface WireRegistrationFailure {
+  readonly reason: WireRegistrationReason;
+  readonly status: number | null;
+  readonly text: string | null;
+}
+
 export interface WireAccount {
   readonly id: string;
   readonly kind: WireAccountKind;
@@ -193,6 +204,7 @@ export interface WireAccount {
   readonly authUser: string | null;
   readonly locked: boolean;
   readonly status: WireAccountStatus;
+  readonly registrationFailure?: WireRegistrationFailure | null;
   readonly manual: WireManualDetails | null;
 }
 
@@ -292,6 +304,7 @@ export interface WireDirectoryEntry {
   readonly extensions: readonly string[];
   readonly email: string | null;
   readonly department: string | null;
+  readonly avatar: string | null;
   readonly source: string;
 }
 

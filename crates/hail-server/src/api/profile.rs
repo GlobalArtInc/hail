@@ -50,8 +50,13 @@ pub async fn show(
     context: AuthContext,
     headers: HeaderMap,
 ) -> Response {
-    let inputs = match profile::load(state.tokens.pool(), context.scope(), context.user_id()).await
-    {
+    let loaded = profile::load(
+        state.tokens.pool(),
+        context.scope(),
+        context.user_id(),
+        state.settings.avatars,
+    );
+    let inputs = match loaded.await {
         Ok(Some(inputs)) => inputs,
         Ok(None) => return auth::invalid_token(),
         Err(error) => return store_failure(&error),

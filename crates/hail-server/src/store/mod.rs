@@ -10,6 +10,7 @@ pub mod audit;
 pub mod audit_query;
 pub mod auth_methods;
 pub mod authorization_codes;
+pub mod avatars;
 pub mod console_sessions;
 pub mod devices;
 pub mod directory;

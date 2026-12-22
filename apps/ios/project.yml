@@ -97,7 +97,10 @@ targets:
       - path: Hail/Calls/CallModel.swift
       - path: Hail/Platform/DTMFTone.swift
       - path: Hail/App/KeyTones.swift
+      - path: Hail/Main/Keypad/KeyPressFill.swift
       - path: Hail/Platform/SilentKeyTones.swift
+      - path: Hail/App/AvatarProviding.swift
+      - path: Hail/Platform/CoreAvatars.swift
     dependencies:
       - package: HailKit
         product: HailModel
