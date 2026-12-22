@@ -862,7 +862,7 @@ from part 1 above in these points; part 1 stays the target for wake-up (E-2).
   challenge after the one it answered with the HA1, or one it cannot answer at all) gets 502 Bad Gateway, so
   the PBX's realm and challenge never reach a device; the same holds for a PBX challenge of a line's
   in-dialog request. A digest check that cannot read the database gets 503 with `Retry-After: 30`.
-- **Forking.** A PBX call has at most 31 branches (`max_branches`, Kamailio's maximum): one per line of the
+- **Forking.** A PBX call has at most 30 branches (`max_branches`, Kamailio's maximum): one per line of the
   account and one per further contact, so 15 devices that hold two contacts each. Lines and contacts past
   that are not called, and the edge logs a warning. A 6xx from one line, 603 Decline included, ends the call
   for every line, as RFC 3261 section 16.7 requires of a forking proxy.

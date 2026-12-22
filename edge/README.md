@@ -389,9 +389,9 @@ From the PBX (a source in the set):
   registered, in parallel; when one line answers, the others get `CANCEL`. No line or no registered line:
   480 at once. Branches only reuse the line's existing TLS connection (`set_forward_no_connect`); a branch
   that cannot be sent ends as 480, and when no branch at all can be sent the edge answers 480 itself
-  (`t_set_disable_internal_reply`, so `tm` does not send its own 477). A call has at most 31 branches
-  (`max_branches` 31, the highest value Kamailio accepts): one per line of the account and one more for every
-  further contact of a registered line. When the lines do not fit, or the lines and contacts fill all 31, the
+  (`t_set_disable_internal_reply`, so `tm` does not send its own 477). A call has at most 30 branches
+  (`max_branches` 30, the highest value Kamailio accepts): one per line of the account and one more for every
+  further contact of a registered line. When the lines do not fit, or the lines and contacts fill all 30, the
   edge logs a warning with the account id and goes on with the branches it has (see "Known limits").
 - `OPTIONS` gets 200, other methods 405.
 
@@ -552,14 +552,14 @@ into the container when it starts, and the server needs the new value at the sam
   and the views look only at the device, its user, the assignment and the account. Revoking the device (in
   the console, or by signing the user out everywhere, which revokes every device of the user) is the way to
   cut a line off. The server slice SRV-E3 will tie line credentials to the device lifecycle.
-- A call from the PBX has at most 31 branches (`max_branches` 31, the highest value Kamailio accepts, against
+- A call from the PBX has at most 30 branches (`max_branches` 30, the highest value Kamailio accepts, against
   its default of 12): one per line of the account, registered or not, plus one for every further contact of
-  a registered line. So 31 lines with one contact each fit, but only 15 lines that hold two contacts each.
-  Lines past the 31st in `line_user` order are not called at all, even when earlier lines are not
+  a registered line. So 30 lines with one contact each fit, but only 15 lines that hold two contacts each.
+  Lines past the 30th in `line_user` order are not called at all, even when earlier lines are not
   registered, and contacts past the limit are not added; the edge logs a warning with the account id when it
   leaves lines out or fills every branch, but cannot tell whether a contact was actually left out in the
   second case. A shared extension assigned to a group with more devices than that loses calls on the extra
-  ones. Every `tm` transaction reserves room for all 31 branches in shared memory.
+  ones. Every `tm` transaction reserves room for all 30 branches in shared memory.
 - A phone that declines an incoming call with 603 Decline, or any other 6xx, ends it for every line of the
   account, not only for itself: RFC 3261 section 16.7 makes a forking proxy cancel its other branches on a
   6xx and pass the 6xx on, and Kamailio's `tm` does. A phone that should only stop its own ringing answers 486
