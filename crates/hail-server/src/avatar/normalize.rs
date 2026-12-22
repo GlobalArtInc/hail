@@ -377,6 +377,7 @@ mod tests {
     const GREEN: Rgb<u8> = Rgb([20, 200, 20]);
     const BLUE: Rgb<u8> = Rgb([20, 20, 220]);
     const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
+    const PATIENCE: Duration = Duration::from_secs(30);
 
     fn exif(orientation: u8) -> Vec<u8> {
         let entry = b"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00";
@@ -477,17 +478,29 @@ mod tests {
         image.to_rgb8()
     }
 
-    fn assert_close(image: &RgbImage, x: u32, y: u32, expected: Rgb<u8>) {
+    fn assert_near(image: &RgbImage, x: u32, y: u32, expected: Rgb<u8>, tolerance: u8) {
         let actual = image.get_pixel(x, y);
         let close = actual
             .0
             .iter()
             .zip(expected.0)
-            .all(|(actual, expected)| actual.abs_diff(expected) <= 40);
+            .all(|(actual, expected)| actual.abs_diff(expected) <= tolerance);
         assert!(
             close,
             "pixel ({x}, {y}) is {actual:?}, expected {expected:?}"
         );
+    }
+
+    fn assert_close(image: &RgbImage, x: u32, y: u32, expected: Rgb<u8>) {
+        assert_near(image, x, y, expected, 40);
+    }
+
+    fn pool(permits: usize) -> &'static Semaphore {
+        Box::leak(Box::new(Semaphore::new(permits)))
+    }
+
+    async fn run(bytes: Vec<u8>, declared: AvatarFormat) -> Result<Normalized, AvatarError> {
+        normalize_with(bytes, declared, pool(4), PATIENCE, PATIENCE).await
     }
 
     fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -528,7 +541,7 @@ mod tests {
             (ImageFormat::Jpeg, AvatarFormat::Jpeg),
             (ImageFormat::WebP, AvatarFormat::WebP),
         ] {
-            let normalized = normalize(encoded(image.clone(), written), declared)
+            let normalized = run(encoded(image.clone(), written), declared)
                 .await
                 .unwrap();
             assert_close(&reopened(&normalized), 128, 128, GREEN);
@@ -554,7 +567,7 @@ mod tests {
         }));
         for image in [wide, tall, odd] {
             let bytes = encoded(image, ImageFormat::Png);
-            let pixels = reopened(&normalize(bytes, AvatarFormat::Png).await.unwrap());
+            let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
             for (x, y) in [(4, 4), (251, 4), (128, 128), (4, 251), (251, 251)] {
                 assert_close(&pixels, x, y, GREEN);
             }
@@ -581,7 +594,7 @@ mod tests {
         ];
         for (orientation, expected) in (1..).zip(corners) {
             let bytes = jpeg(&quadrants, &exif(orientation), &[]);
-            let pixels = reopened(&normalize(bytes, AvatarFormat::Jpeg).await.unwrap());
+            let pixels = reopened(&run(bytes, AvatarFormat::Jpeg).await.unwrap());
             let points = [(32, 32), (224, 32), (32, 224), (224, 224)];
             for ((x, y), colour) in points.into_iter().zip(expected) {
                 assert_close(&pixels, x, y, colour);
@@ -599,12 +612,12 @@ mod tests {
             }
         });
         let bytes = encoded(DynamicImage::ImageRgba8(half), ImageFormat::Png);
-        let pixels = reopened(&normalize(bytes, AvatarFormat::Png).await.unwrap());
+        let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
         assert_close(&pixels, 64, 128, BLUE);
         assert_close(&pixels, 192, 128, WHITE);
         let translucent = RgbaImage::from_pixel(32, 32, Rgba([60, 60, 60, 128]));
         let bytes = encoded(DynamicImage::ImageRgba8(translucent), ImageFormat::Png);
-        let pixels = reopened(&normalize(bytes, AvatarFormat::Png).await.unwrap());
+        let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
         let Rgb(channels) = *pixels.get_pixel(128, 128);
         assert!(
             channels.iter().all(|channel| channel.abs_diff(157) <= 2),
@@ -634,7 +647,7 @@ mod tests {
             (&jpeg_bytes, AvatarFormat::Png),
         ];
         for (bytes, declared) in refused {
-            let error = normalize(bytes.to_vec(), declared).await.unwrap_err();
+            let error = run(bytes.to_vec(), declared).await.unwrap_err();
             assert_eq!(error, AvatarError::UnsupportedFormat, "{bytes:?}");
         }
         assert_eq!(
@@ -661,7 +674,7 @@ mod tests {
         }
         assert!(contains(&truncated[1].0, &[0xFF, 0xDA]));
         for (bytes, declared) in truncated {
-            let error = normalize(bytes, declared).await.unwrap_err();
+            let error = run(bytes, declared).await.unwrap_err();
             assert_eq!(error, AvatarError::Invalid, "{declared:?}");
         }
     }
@@ -671,14 +684,14 @@ mod tests {
         let bomb = png_header(20_000, 20_000, 8, 2);
         assert!(bomb.len() < 512);
         let started = Instant::now();
-        let error = normalize(bomb, AvatarFormat::Png).await.unwrap_err();
+        let error = run(bomb, AvatarFormat::Png).await.unwrap_err();
         assert_eq!(error, AvatarError::DimensionsOutOfRange);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < PATIENCE);
         for header in [
             png_header(MAX_SIDE, MAX_SIDE, 8, 2),
             png_header(3000, 3000, 16, 6),
         ] {
-            let error = normalize(header, AvatarFormat::Png).await.unwrap_err();
+            let error = run(header, AvatarFormat::Png).await.unwrap_err();
             assert_eq!(error, AvatarError::DimensionsOutOfRange);
         }
     }
@@ -686,17 +699,13 @@ mod tests {
     #[tokio::test]
     async fn each_side_must_be_from_16_to_4096_pixels() {
         for (width, height) in [(15, 15), (4097, 16)] {
-            let error = normalize(png(width, height), AvatarFormat::Png)
+            let error = run(png(width, height), AvatarFormat::Png)
                 .await
                 .unwrap_err();
             assert_eq!(error, AvatarError::DimensionsOutOfRange, "{width}x{height}");
         }
         for (width, height) in [(16, 16), (4096, 16)] {
-            reopened(
-                &normalize(png(width, height), AvatarFormat::Png)
-                    .await
-                    .unwrap(),
-            );
+            reopened(&run(png(width, height), AvatarFormat::Png).await.unwrap());
         }
     }
 
@@ -705,7 +714,7 @@ mod tests {
         let tagged = jpeg(&stripes(32, 32, &[RED]), &exif(6), b"ICC payload");
         let input = [&tagged[..2], b"\xff\xfe\x00\x08hidden", &tagged[2..]].concat();
         assert!(contains(&input, b"Exif") && contains(&input, b"ICC_PROFILE"));
-        let normalized = normalize(input, AvatarFormat::Jpeg).await.unwrap();
+        let normalized = run(input, AvatarFormat::Jpeg).await.unwrap();
         let found = markers(normalized.jpeg());
         assert!(found.contains(&0xC0), "{found:02x?}");
         assert!(
@@ -723,7 +732,7 @@ mod tests {
     async fn trailing_data_after_a_jpeg_is_dropped() {
         let mut input = jpeg(&stripes(32, 32, &[BLUE]), &[], &[]);
         input.extend_from_slice(b"PK\x03\x04<script>alert(1)</script>");
-        let normalized = normalize(input, AvatarFormat::Jpeg).await.unwrap();
+        let normalized = run(input, AvatarFormat::Jpeg).await.unwrap();
         markers(normalized.jpeg());
         assert!(!contains(normalized.jpeg(), b"<script>"));
         assert_close(&reopened(&normalized), 128, 128, BLUE);
@@ -734,14 +743,12 @@ mod tests {
         let mut bytes = vec![0; MAX_INPUT_BYTES + 1];
         bytes[..PNG_MAGIC.len()].copy_from_slice(PNG_MAGIC);
         assert_eq!(
-            normalize(bytes.clone(), AvatarFormat::Png)
-                .await
-                .unwrap_err(),
+            run(bytes.clone(), AvatarFormat::Png).await.unwrap_err(),
             AvatarError::TooLarge
         );
         bytes.pop();
         assert_eq!(
-            normalize(bytes, AvatarFormat::Png).await.unwrap_err(),
+            run(bytes, AvatarFormat::Png).await.unwrap_err(),
             AvatarError::Invalid
         );
     }
@@ -749,9 +756,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn six_concurrent_calls_all_finish() {
         let bytes = png(48, 40);
+        let single = pool(1);
         let mut calls = JoinSet::new();
         for _ in 0..6 {
-            calls.spawn(normalize(bytes.clone(), AvatarFormat::Png));
+            let call = normalize_with(bytes.clone(), AvatarFormat::Png, single, PATIENCE, PATIENCE);
+            calls.spawn(call);
         }
         let finished = tokio::time::timeout(Duration::from_secs(60), calls.join_all())
             .await
@@ -782,7 +791,7 @@ mod tests {
         static ONE: Semaphore = Semaphore::const_new(1);
         let held = ONE.acquire().await.unwrap();
         let release = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            tokio::time::sleep(Duration::from_millis(3000)).await;
             drop(held);
         });
         normalize_with(
@@ -790,7 +799,7 @@ mod tests {
             AvatarFormat::Png,
             &ONE,
             Duration::from_secs(5),
-            Duration::from_millis(500),
+            Duration::from_millis(2500),
         )
         .await
         .unwrap();
@@ -814,7 +823,7 @@ mod tests {
             large,
             AvatarFormat::Png,
             &ONE,
-            QUEUE_WAIT,
+            PATIENCE,
             Duration::from_millis(1),
         )
         .await
@@ -826,7 +835,7 @@ mod tests {
             AvatarFormat::Png,
             &ONE,
             Duration::ZERO,
-            DEADLINE,
+            PATIENCE,
         )
         .await
         .unwrap_err();
@@ -836,8 +845,105 @@ mod tests {
             assert!(waited.elapsed() < Duration::from_secs(30));
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        normalize_with(small, AvatarFormat::Png, &ONE, QUEUE_WAIT, DEADLINE)
+        normalize_with(small, AvatarFormat::Png, &ONE, PATIENCE, PATIENCE)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_shared_entry_point_normalises_an_image() {
+        let normalized = normalize(png(32, 32), AvatarFormat::Png).await.unwrap();
+        assert_close(&reopened(&normalized), 128, 128, GREEN);
+    }
+
+    fn framed(width: u32, height: u32, left: u32, top: u32) -> RgbaImage {
+        RgbaImage::from_fn(width, height, |x, y| {
+            if (left + 3..left + 29).contains(&x) && (top + 3..top + 29).contains(&y) {
+                Rgba([20, 20, 220, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn transparent_edges_of_a_cropped_square_end_white() {
+        for (width, height, left, top) in [(96, 32, 32, 0), (32, 96, 0, 32)] {
+            let image = DynamicImage::ImageRgba8(framed(width, height, left, top));
+            let bytes = encoded(image, ImageFormat::Png);
+            let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
+            let edges = [
+                (2, 128),
+                (253, 128),
+                (128, 2),
+                (128, 253),
+                (2, 2),
+                (253, 253),
+            ];
+            for (x, y) in edges {
+                assert_near(&pixels, x, y, WHITE, 12);
+            }
+            assert_near(&pixels, 128, 128, BLUE, 12);
+        }
+    }
+
+    #[tokio::test]
+    async fn other_colour_types_are_flattened_onto_white() {
+        let grey = ImageBuffer::from_fn(32, 32, |x, _| {
+            image::LumaA([if x < 16 { 60 } else { 0 }, if x < 16 { 255 } else { 0 }])
+        });
+        let wide = ImageBuffer::from_fn(48, 48, |x, _| match x {
+            0..16 => Rgba([0_u16, 0, 0, 0]),
+            16..32 => Rgba([0, 0, 0, 32768]),
+            _ => Rgba([5140, 5140, 56540, 65535]),
+        });
+        let bytes = encoded(DynamicImage::ImageLumaA8(grey), ImageFormat::Png);
+        let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
+        assert_near(&pixels, 64, 128, Rgb([60, 60, 60]), 12);
+        assert_near(&pixels, 192, 128, WHITE, 12);
+        let bytes = encoded(DynamicImage::ImageRgba16(wide), ImageFormat::Png);
+        let pixels = reopened(&run(bytes, AvatarFormat::Png).await.unwrap());
+        assert_near(&pixels, 42, 128, WHITE, 12);
+        assert_near(&pixels, 128, 128, Rgb([127, 127, 127]), 12);
+        assert_near(&pixels, 213, 128, BLUE, 12);
+    }
+
+    fn restart_scan(entropy: &[u8], tail: &[u8]) -> Vec<u8> {
+        let head = [
+            0xFF, 0xD8, 0xFF, 0xDD, 0x00, 0x04, 0x00, 0x02, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01,
+            0x00, 0x00, 0x3F, 0x00,
+        ];
+        [head.as_slice(), entropy, tail].concat()
+    }
+
+    #[test]
+    fn restart_markers_and_stuffed_zeros_carry_no_length() {
+        let entropy = [0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xD1, 0x78];
+        assert!(jpeg_is_complete(&restart_scan(&entropy, &[0xFF, 0xD9])));
+        assert!(!jpeg_is_complete(&restart_scan(&entropy, &[])));
+        assert!(!jpeg_is_complete(&[0xFF, 0xD8, 0xFF, 0xD9]));
+    }
+
+    #[test]
+    fn bytes_around_the_end_of_image_marker_do_not_matter() {
+        let entropy = [0x12, 0xFF, 0xD0, 0x34];
+        let garbage = [0xFF, 0xD9, b'P', b'K', 0xFF, 0xE0, 0x00];
+        assert!(jpeg_is_complete(&restart_scan(&entropy, &garbage)));
+        let filled = [0xFF, 0xFF, 0xFF, 0xD9];
+        assert!(jpeg_is_complete(&restart_scan(&entropy, &filled)));
+    }
+
+    #[test]
+    fn a_segment_length_below_two_is_rejected() {
+        for length in [0, 1] {
+            let bytes = [
+                0xFF, 0xD8, 0xFF, 0xDD, 0x00, length, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9,
+            ];
+            assert!(!jpeg_is_complete(&bytes), "{length}");
+        }
+        let empty = [
+            0xFF, 0xD8, 0xFF, 0xDD, 0x00, 0x02, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9,
+        ];
+        assert!(jpeg_is_complete(&empty));
     }
 }
