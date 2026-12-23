@@ -141,43 +141,12 @@ struct KeypadTab: View {
 
     private func column(metrics: KeypadMetrics?) -> some View {
         VStack(spacing: 0) {
-            if case .registered = AccountsSummary(
-                accounts: context.state.accounts,
-                updateRequired: KeypadBanner.updateRequired(context.state) != nil
-            ).kind {
-                Spacer(minLength: 0).frame(maxHeight: 44)
-            } else {
-                callFromRow
-            }
+            Spacer(minLength: 0).frame(maxHeight: 44)
             numberDisplay
             region(height: metrics?.regionHeight)
             keyGrid(side: metrics?.keySide ?? 72, gap: metrics?.keyGap ?? 10)
-            callButton
+            callActions(side: metrics?.keySide ?? 72)
         }
-    }
-
-    private var callFromRow: some View {
-        Button {
-            showsCallFrom = true
-        } label: {
-            HStack(spacing: 6) {
-                (Text(L10n.string("ios.keypad.call_from")).foregroundStyle(Color(.text2))
-                    + Text(verbatim: " ")
-                    + Text(account?.keypadTitle ?? "").fontWeight(.semibold)
-                    .foregroundStyle(Color(.accent)))
-                    .multilineTextAlignment(.center)
-                IconView(.chevronDown, size: 16)
-                    .foregroundStyle(Color(.accent))
-            }
-            .hailFont(14)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel(L10n.string("ios.keypad.call_from"))
-        .accessibilityValue(account?.keypadTitle ?? "")
     }
 
     private var numberDisplay: some View {
@@ -192,30 +161,15 @@ struct KeypadTab: View {
                         .monospacedDigit()
                 }
             }
-            .font(.system(size: 34, weight: .medium))
+            .font(.system(size: input.isEmpty ? 28 : 38, weight: .medium))
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .frame(maxWidth: .infinity)
             .accessibilityLabel(L10n.string("ios.keypad.number"))
             .accessibilityValue(input.digits)
-            if input.isEmpty {
-                Color.clear.frame(width: 44, height: 44)
-            } else {
-                Button {
-                    input.deleteLast()
-                } label: {
-                    IconView(.backspace)
-                        .foregroundStyle(Color(.text2))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(L10n.string("ios.keypad.delete"))
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.5).onEnded { _ in input.clear() })
-            }
         }
         .frame(minHeight: 56)
-        .padding(.leading, 52)
-        .padding(.trailing, 8)
+        .padding(.horizontal, 16)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
@@ -289,22 +243,47 @@ struct KeypadTab: View {
         dialing ? SilentKeyTones() : keyTones
     }
 
-    private var callButton: some View {
-        VStack {
-            Spacer(minLength: 0)
+    private func callActions(side: Double) -> some View {
+        let international = "+" + input.digits
+        return HStack(spacing: 28) {
+            Button {
+                input.replace(with: international)
+            } label: {
+                Image(systemName: "plus").font(.system(size: 23, weight: .medium))
+                    .frame(width: side, height: side).contentShape(Rectangle())
+            }
+            .disabled(!DialTarget.accepts(international))
+            .accessibilityLabel(Text(verbatim: "+"))
             Button {
                 dial(to: input.digits)
             } label: {
-                IconView(.phone, size: 28)
+                Image(systemName: "phone.fill")
+                    .font(.system(size: min(side, 68) * 0.42))
                     .foregroundStyle(readiness.canCall ? Color.white : Color(.textDisabled))
-                    .frame(width: 64, height: 64)
+                    .frame(width: min(side, 68), height: min(side, 68))
                     .background(
-                        readiness.canCall ? Color(.accentSolid) : Color(.surface2), in: Circle())
+                        readiness.canCall ? Color(.accentSolid) : Color(.surface2), in: Circle()
+                    )
+                    .shadow(
+                        color: Color(.accentSolid).opacity(readiness.canCall ? 0.25 : 0), radius: 9,
+                        y: 4
+                    )
+                    .frame(width: side, height: side)
             }
             .disabled(!readiness.canCall || dialing)
             .accessibilityLabel(L10n.string("ios.keypad.call"))
-            Spacer(minLength: 0)
+            Button {
+                input.deleteLast()
+            } label: {
+                IconView(.backspace, size: 26)
+                    .frame(width: side, height: side).contentShape(Rectangle())
+            }
+            .disabled(input.isEmpty)
+            .accessibilityLabel(L10n.string("ios.keypad.delete"))
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.5).onEnded { _ in input.clear() })
         }
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity, minHeight: 84)
     }
 

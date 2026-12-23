@@ -8,7 +8,6 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.settingsActions) private var actions
     @State private var confirmsSignOut: Bool
-    @State private var presetRoute: SettingsRoute?
     @State private var failed = false
 
     init(state: WireState, signOut: @escaping () -> Void) {
@@ -16,7 +15,6 @@ struct SettingsView: View {
         self.signOut = signOut
         let preset = SettingsLaunch.preset
         _confirmsSignOut = State(initialValue: preset.confirmsSignOut)
-        _presetRoute = State(initialValue: preset.route)
     }
 
     private var sections: AccountSections {
@@ -71,10 +69,6 @@ struct SettingsView: View {
             if isSignedIn {
                 SettingsSignOutRow { confirmsSignOut = true }
             }
-        }
-        .settingsDestinations(state: state, signOut: signOut)
-        .navigationDestination(item: $presetRoute) { route in
-            SettingsRouteView(route: route, state: state, signOut: signOut)
         }
         .signOutConfirmation(isPresented: $confirmsSignOut, organisation: organisation) {
             signOut()
@@ -219,6 +213,8 @@ struct SettingsRouteView: View {
 
     var body: some View {
         switch route {
+        case .root:
+            SettingsView(state: state, signOut: signOut)
         case .accounts(let launch):
             AccountsView(state: state, launch: launch, signOut: signOut)
         case .accountDetail(let id):

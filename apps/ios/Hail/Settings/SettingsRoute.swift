@@ -4,6 +4,7 @@ enum AccountsLaunch: Hashable {
 }
 
 enum SettingsRoute: Hashable {
+    case root
     case accounts(AccountsLaunch)
     case accountDetail(String)
     case privacy
@@ -19,6 +20,11 @@ enum SettingsLaunch {
         var formDraft: AccountDraft?
         var formPassword = ""
         var formAutoSubmit = false
+    }
+
+    static var path: [SettingsRoute] {
+        if let route = preset.route { return [.root, route] }
+        return [.root]
     }
 
     static var preset: Preset {

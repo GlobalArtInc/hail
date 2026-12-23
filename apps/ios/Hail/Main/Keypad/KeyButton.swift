@@ -107,12 +107,13 @@ struct KeyButton: View {
     private var face: some View {
         VStack(spacing: 0) {
             Text(key.digit)
-                .font(.system(size: 28))
+                .font(.system(size: min(34, side * 0.47), weight: .regular, design: .rounded))
                 .foregroundStyle(Color(.text))
             Text(key.letters)
-                .font(.system(size: 14))
+                .font(.system(size: min(11, side * 0.17), weight: .semibold))
+                .tracking(1.5)
                 .foregroundStyle(Color(.text2))
-                .frame(minHeight: 16)
+                .frame(minHeight: 13)
         }
         .frame(width: side, height: side)
         .background {

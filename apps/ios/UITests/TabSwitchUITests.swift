@@ -212,3 +212,87 @@ final class TabSwitchUITests: XCTestCase {
             && abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5
     }
 }
+
+final class SettingsNavigationUITests: XCTestCase {
+    @MainActor
+    func testSectionsOpenOnFirstTapAndBackReturnsOneLevel() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-HailBackend", "mock", "-HailMockScenario", "main", "-HailMockTab", "keypad",
+        ]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        try XCTUnwrap(
+            app.buttons.matching(identifier: "Settings").allElementsBoundByIndex.first(
+                where: \.isHittable)
+        ).tap()
+        let title = app.staticTexts["Settings"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        for (section, content) in [
+            ("Accounts", "Call from"), ("Device and network", "This iPhone"),
+            ("Privacy", "Call history"), ("About", "Updates come from the App Store."),
+        ] {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", section))
+                .firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 3), section)
+            row.tap()
+            XCTAssertTrue(app.staticTexts[content].firstMatch.waitForExistence(timeout: 3), section)
+            XCTAssertFalse(title.exists && title.isHittable, section)
+            if section == "About" {
+                app.buttons["Open-source licences"].tap()
+                XCTAssertTrue(
+                    app.navigationBars["Open-source licences"].waitForExistence(timeout: 3))
+                app.navigationBars.buttons.firstMatch.tap()
+                XCTAssertTrue(app.staticTexts[content].waitForExistence(timeout: 3))
+            }
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(title.waitForExistence(timeout: 3))
+            XCTAssertTrue(row.isHittable)
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["5"].waitForExistence(timeout: 3))
+    }
+}
+
+final class KeypadEditingUITests: XCTestCase {
+    @MainActor
+    func testHistoryMatchShowsNumberInsteadOfSIPAddress() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-HailBackend", "mock", "-HailMockScenario", "keypad", "-HailMockTab", "keypad",
+            "-HailMockDigits", "+12025550142",
+        ]
+        app.launch()
+        let suggestion = app.buttons["keypadSuggestion"].firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 15))
+        XCTAssertEqual(suggestion.label, "Call +12025550142")
+        XCTAssertTrue(suggestion.isHittable)
+    }
+
+    @MainActor
+    func testInternationalPrefixAndDeleteWhileConnecting() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-HailBackend", "mock", "-HailMockScenario", "main-connecting", "-HailMockTab",
+            "keypad",
+            "-HailMockDigits", "15550142",
+        ]
+        app.launch()
+        let plus = app.buttons["+"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["pendingLine"].firstMatch.isHittable)
+        plus.tap()
+        let number = app.staticTexts["Number or name"].firstMatch
+        XCTAssertEqual(number.value as? String, "+15550142")
+        XCTAssertFalse(plus.isEnabled)
+        let delete = app.buttons["Delete last digit"]
+        delete.tap()
+        XCTAssertEqual(number.value as? String, "+1555014")
+        delete.press(forDuration: 0.8)
+        XCTAssertFalse(delete.isEnabled)
+        XCTAssertTrue(plus.isEnabled)
+    }
+}

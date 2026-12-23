@@ -59,6 +59,7 @@
                     return true
                 }
                 return entry.peer.hasPrefix(search)
+                    || PeerLabel(peer: entry.peer).number.hasPrefix(search)
             }
             var start = 0
             if let cursor {
@@ -199,6 +200,8 @@
                 keypadEntry("h1", .answered, "3012", "Marcus Chen", hour: 10, minute: 2),
                 keypadEntry("h2", .missed, "+1 555 0142", nil, hour: 9, minute: 47),
                 keypadEntry("h3", .outgoing, "2002", "Priya Nair", hour: 9, minute: 10),
+                keypadEntry(
+                    "h4", .outgoing, "sip:+12025550142@pbx.example.com", nil, hour: 9, minute: 5),
             ]
         }
 

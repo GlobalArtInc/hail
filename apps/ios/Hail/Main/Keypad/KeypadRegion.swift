@@ -56,6 +56,11 @@ struct SuggestionRow: View {
     let row: KeypadSuggestion
     let action: () -> Void
 
+    private var title: String {
+        guard case .history = row.detail, row.title == row.target else { return row.title }
+        return PeerLabel(peer: row.target).number
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -66,7 +71,7 @@ struct SuggestionRow: View {
                     .background(Color(.accentSoft), in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: row.title)
+                    Text(verbatim: title)
                         .hailFont(15, weight: .medium, lineHeight: 1.3)
                         .foregroundStyle(Color(.text))
                         .lineLimit(1)
@@ -76,15 +81,21 @@ struct SuggestionRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                IconView(.phone, size: 20)
-                    .foregroundStyle(Color(.success))
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color(.accent))
+                    .frame(width: 34, height: 34)
+                    .background(Color(.accentSoft), in: Circle())
             }
-            .frame(minHeight: 52)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            .background(Color(.surface2), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.vertical, 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.format("ios.keypad.suggestion.call", row.title))
+        .accessibilityIdentifier("keypadSuggestion")
+        .accessibilityLabel(L10n.format("ios.keypad.suggestion.call", title))
         .accessibilityValue(subtitle)
     }
 

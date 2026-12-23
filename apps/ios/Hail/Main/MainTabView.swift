@@ -26,7 +26,7 @@ struct MainTabView: View {
         return state.session.kind == .signedIn ? [] : ["personal"]
     }
     @State private var selection: MainTab
-    @State private var showsSettings: Bool
+    @State private var settingsPath: [SettingsRoute]
     @State private var microphone = MicrophonePermissionModel.live()
 
     init(
@@ -39,7 +39,7 @@ struct MainTabView: View {
         self.lookup = lookup
         self.signOut = signOut
         _selection = State(initialValue: initialTab)
-        _showsSettings = State(initialValue: opensSettings)
+        _settingsPath = State(initialValue: opensSettings ? SettingsLaunch.path : [])
     }
 
     var body: some View {
@@ -49,7 +49,7 @@ struct MainTabView: View {
     }
 
     private var tabs: some View {
-        NavigationStack {
+        NavigationStack(path: $settingsPath) {
             VStack(spacing: 0) {
                 ZStack {
                     KeypadTab(context: context, active: selection == .keypad)
@@ -67,9 +67,7 @@ struct MainTabView: View {
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(isPresented: $showsSettings) {
-                SettingsView(state: state, signOut: signOut)
-            }
+            .settingsDestinations(state: state, signOut: signOut)
             .revokedSheet(state: state)
         }
         .environment(\.sessionRevoked, state.session.revoked)
@@ -86,8 +84,8 @@ struct MainTabView: View {
             store: store,
             callActions: callActions,
             lookup: lookup,
-            settingsShown: showsSettings,
-            openSettings: { showsSettings = true },
+            settingsShown: !settingsPath.isEmpty,
+            openSettings: { settingsPath = SettingsLaunch.path },
             select: { selection = $0 })
     }
 }

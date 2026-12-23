@@ -1,6 +1,13 @@
 import HailModel
 import SwiftUI
 
+private extension AccountsSummary {
+    var allRegistered: Bool {
+        if case .registered = kind { return true }
+        return false
+    }
+}
+
 struct StatusPill: View {
     let summary: AccountsSummary
 
@@ -30,7 +37,7 @@ struct StatusPill: View {
         }
     }
 
-    private var text: String {
+    var text: String {
         switch summary.kind {
         case .empty: L10n.string("ios.header.no_accounts")
         case .updateRequired: L10n.string("ios.header.update_required")
@@ -53,7 +60,7 @@ struct StatusPill: View {
         }
     }
 
-    private var foreground: Color {
+    var foreground: Color {
         switch summary.kind {
         case .empty, .offline: Color(.text2)
         case .connecting: Color(.accent)
@@ -75,26 +82,38 @@ struct MainHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             let summary = AccountsSummary(accounts: accounts, updateRequired: updateRequired)
-            if case .registered = summary.kind,
-                let selected = DialAccounts.pick(accounts: accounts, chosenId: line),
-                selected.status == .registered
+            let status = StatusPill(summary: summary)
+            let connected = summary.allRegistered
+            if let selected = DialAccounts.pick(accounts: accounts, chosenId: line),
+                chooseLine != nil || connected
             {
                 Button {
                     if let chooseLine { chooseLine() } else { showLines = true }
                 } label: {
                     HStack(spacing: 9) {
-                        Circle().fill(Color(.success)).frame(width: 9, height: 9)
-                        Text(selected.keypadTitle).hailFont(16, weight: .semibold).lineLimit(1)
+                        Circle().fill(
+                            selected.status == .registered ? Color(.success) : Color(.warning)
+                        )
+                        .frame(width: 9, height: 9)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(selected.keypadTitle).hailFont(
+                                16, weight: .semibold, lineHeight: nil)
+                            if !connected {
+                                Text(status.text).hailFont(13, lineHeight: nil).foregroundStyle(
+                                    status.foreground)
+                            }
+                        }.lineLimit(1)
                         IconView(.chevronDown, size: 15)
                     }.frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.string("ios.keypad.call_from"))
-                .accessibilityValue(selected.keypadTitle)
-                .accessibilityIdentifier("registeredLine")
+                .accessibilityValue([selected.keypadTitle, status.text].joined(separator: ", "))
+                .accessibilityIdentifier(
+                    selected.status == .registered ? "registeredLine" : "pendingLine")
             } else {
                 Button(action: openSettings) {
-                    StatusPill(summary: summary).frame(minHeight: 44)
+                    status.frame(minHeight: 44)
                 }.buttonStyle(.plain)
             }
             Spacer(minLength: 8)
