@@ -19,7 +19,6 @@ enum Icon: String {
     case lockOpen
     case user
     case sliders
-    case backspace
 
     var pathData: String {
         switch self {
@@ -59,8 +58,6 @@ enum Icon: String {
             "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"
         case .sliders:
             "M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4"
-        case .backspace:
-            "M9 5h11v14H9l-6-7zM12 9l6 6M18 9l-6 6"
         }
     }
 }
@@ -90,6 +87,14 @@ struct IconView: View {
                 style: StrokeStyle(lineWidth: 1.75 * size / 24, lineCap: .round, lineJoin: .round)
             )
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct DeleteDigitIcon: View {
+    var body: some View {
+        Image(systemName: "delete.left")
+            .font(.system(size: 21, weight: .medium))
             .accessibilityHidden(true)
     }
 }

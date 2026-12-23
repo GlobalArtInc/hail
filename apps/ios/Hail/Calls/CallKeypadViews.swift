@@ -255,7 +255,7 @@ struct AddCallPanel: View {
                 Button {
                     digits = String(digits.dropLast())
                 } label: {
-                    IconView(.backspace)
+                    DeleteDigitIcon()
                         .foregroundStyle(Color(.text2))
                         .frame(width: 44, height: 44)
                 }

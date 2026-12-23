@@ -275,7 +275,7 @@ struct KeypadTab: View {
             Button {
                 input.deleteLast()
             } label: {
-                IconView(.backspace, size: 26)
+                DeleteDigitIcon()
                     .frame(width: side, height: side).contentShape(Rectangle())
             }
             .disabled(input.isEmpty)
