@@ -48,6 +48,6 @@ extension View {
     }
 
     func hailTitle() -> some View {
-        hailFont(28, weight: .semibold, lineHeight: 1.25)
+        hailFont(31, weight: .bold, lineHeight: 1.25)
     }
 }

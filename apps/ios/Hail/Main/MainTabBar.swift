@@ -42,9 +42,10 @@ struct MainTabBar: View {
                 .accessibilityAddTraits(selection == tab ? .isSelected : [])
             }
         }
-        .background(alignment: .top) {
-            Rectangle().fill(Color(.border)).frame(height: 1)
-        }
+        .padding(4)
+        .background(Color(.surface2), in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
         .background(Color(.surface), ignoresSafeAreaEdges: .bottom)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .contain)
@@ -57,9 +58,9 @@ struct MainTabBar: View {
         return VStack(spacing: 0) {
             IconView(tab.icon, size: 22)
                 .frame(width: 56, height: 28)
-                .background(selected ? Color(.accentSoft) : Color.clear, in: Capsule())
+
             Text(L10n.string(tab.titleKey))
-                .hailFont(14, weight: selected ? .semibold : .regular)
+                .hailFont(12, weight: selected ? .semibold : .regular)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -67,6 +68,11 @@ struct MainTabBar: View {
         .padding(.top, 8)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
+        .background {
+            if selected {
+                Capsule().fill(Color(.surface)).shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+            }
+        }
         .contentShape(Rectangle())
     }
 }

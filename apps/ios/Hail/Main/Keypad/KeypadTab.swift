@@ -54,7 +54,7 @@ struct KeypadTab: View {
             MainHeader(
                 accounts: context.state.accounts,
                 updateRequired: KeypadBanner.updateRequired(context.state) != nil,
-                openSettings: context.openSettings)
+                chooseLine: { showsCallFrom = true }, openSettings: context.openSettings)
             if accounts.isEmpty {
                 noAccounts
             } else {
@@ -141,7 +141,14 @@ struct KeypadTab: View {
 
     private func column(metrics: KeypadMetrics?) -> some View {
         VStack(spacing: 0) {
-            callFromRow
+            if case .registered = AccountsSummary(
+                accounts: context.state.accounts,
+                updateRequired: KeypadBanner.updateRequired(context.state) != nil
+            ).kind {
+                Spacer(minLength: 0).frame(maxHeight: 44)
+            } else {
+                callFromRow
+            }
             numberDisplay
             region(height: metrics?.regionHeight)
             keyGrid(side: metrics?.keySide ?? 72, gap: metrics?.keyGap ?? 10)
@@ -292,7 +299,7 @@ struct KeypadTab: View {
                     .foregroundStyle(readiness.canCall ? Color.white : Color(.textDisabled))
                     .frame(width: 64, height: 64)
                     .background(
-                        readiness.canCall ? Color(.successSolid) : Color(.surface2), in: Circle())
+                        readiness.canCall ? Color(.accentSolid) : Color(.surface2), in: Circle())
             }
             .disabled(!readiness.canCall || dialing)
             .accessibilityLabel(L10n.string("ios.keypad.call"))

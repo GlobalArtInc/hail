@@ -1,7 +1,7 @@
 import HailModel
 
-struct ContactNumber: Equatable, Hashable, Identifiable {
-    enum Kind: Equatable, Hashable {
+struct ContactNumber: Codable, Equatable, Hashable, Identifiable {
+    enum Kind: Codable, Equatable, Hashable {
         case phoneExtension
         case number
     }
@@ -13,7 +13,7 @@ struct ContactNumber: Equatable, Hashable, Identifiable {
     var id: String { "\(kind)-\(value)" }
 }
 
-struct ContactPerson: Equatable, Hashable {
+struct ContactPerson: Codable, Equatable, Hashable {
     let name: String
     let hasName: Bool
     let department: String?

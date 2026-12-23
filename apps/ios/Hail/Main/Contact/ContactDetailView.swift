@@ -30,8 +30,17 @@ struct ContactDetailView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     hero
-                    details
+                    if let number = person.numbers.first, person.numbers.count == 1 {
+                        Button {
+                            dial(number.dialTarget)
+                        } label: {
+                            Label(
+                                L10n.format("ios.contact.call_number", number.value),
+                                systemImage: "phone.fill")
+                        }.buttonStyle(PrimaryButtonStyle()).disabled(!canCall)
+                    }
                     callFrom
+                    details.padding(.top, 14)
                     footer
                 }
                 .padding(.horizontal, 16)
@@ -61,6 +70,7 @@ struct ContactDetailView: View {
             }
             .accessibilityLabel(L10n.format("ios.contact.back", backTitle))
             Spacer(minLength: 0)
+            FavouriteButton(person: person).padding(.trailing, 8)
         }
         .padding(.leading, 8)
         .frame(minHeight: 44)
@@ -69,8 +79,10 @@ struct ContactDetailView: View {
     private var hero: some View {
         VStack(spacing: 0) {
             PersonAvatar(
-                name: person.name, hasName: person.hasName, diameter: 88, fontSize: 28,
-                userId: person.userId, token: person.avatar)
+                name: person.name, hasName: person.hasName, diameter: 104, fontSize: 36,
+                userId: person.userId, token: person.avatar
+            )
+            .padding(8).background(Color(.surface), in: Circle())
             Text(person.name)
                 .hailTitle()
                 .multilineTextAlignment(.center)
@@ -99,7 +111,7 @@ struct ContactDetailView: View {
                     emailRow(email, separated: !person.numbers.isEmpty)
                 }
             }
-            .background(Color(.surface), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color(.surface), in: RoundedRectangle(cornerRadius: 20))
             .accessibilityElement(children: .contain)
             .accessibilityLabel(L10n.string("ios.contact.details"))
         }
@@ -117,19 +129,21 @@ struct ContactDetailView: View {
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                dial(number.dialTarget)
-            } label: {
-                IconView(.phone, size: 20)
-                    .foregroundStyle(canCall ? Color(.success) : Color(.textDisabled))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if person.numbers.count > 1 {
+                Button {
+                    dial(number.dialTarget)
+                } label: {
+                    IconView(.phone, size: 20)
+                        .foregroundStyle(canCall ? Color(.accent) : Color(.textDisabled))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!canCall)
+                .accessibilityLabel(
+                    L10n.format(
+                        isExtension ? "ios.contact.call_extension" : "ios.contact.call_number",
+                        number.value))
             }
-            .disabled(!canCall)
-            .accessibilityLabel(
-                L10n.format(
-                    isExtension ? "ios.contact.call_extension" : "ios.contact.call_number",
-                    number.value))
         }
         .padding(.leading, 16)
         .padding(.trailing, 4)
@@ -191,7 +205,7 @@ struct ContactDetailView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 12)
                 .frame(minHeight: 48)
-                .background(Color(.surface), in: RoundedRectangle(cornerRadius: 12))
+                .background(Color(.surface), in: RoundedRectangle(cornerRadius: 20))
                 .contentShape(Rectangle())
             }
             .padding(.top, 20)

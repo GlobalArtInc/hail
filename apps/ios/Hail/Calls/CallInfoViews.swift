@@ -14,7 +14,8 @@ struct CallInfo: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CallAvatar(initials: party.initials, size: compact || shortScreen ? 64 : 88)
+            CallAvatar(initials: party.initials, size: compact || shortScreen ? 64 : 104)
+                .padding(.vertical, compact || shortScreen ? 0 : 14)
             Text(party.title)
                 .hailFont(28, weight: .semibold, lineHeight: 1.25)
                 .multilineTextAlignment(.center)
@@ -24,7 +25,7 @@ struct CallInfo: View {
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .hailBody()
-                    .foregroundStyle(Color(.text2))
+                    .foregroundStyle(Color(.text).opacity(0.88))
                     .multilineTextAlignment(.center)
                     .padding(.top, 2)
             }

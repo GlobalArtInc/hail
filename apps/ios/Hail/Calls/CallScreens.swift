@@ -47,6 +47,17 @@ struct LiveCallView: View {
                 BlindTransferView(context: context, call: call)
             } else {
                 SingleCallView(context: context, call: call, waiting: lines.waiting)
+                    .background {
+                        RadialGradient(
+                            colors: [
+                                Color(red: 0.30, green: 0.31, blue: 0.72),
+                                Color(red: 0.07, green: 0.07, blue: 0.17),
+                            ],
+                            center: UnitPoint(x: 0.5, y: 0.28), startRadius: 0, endRadius: 440
+                        )
+                        .ignoresSafeArea()
+                    }
+                    .environment(\.colorScheme, .dark)
             }
         case (_, .two(let active, let held)):
             TwoCallsView(context: context, active: active, held: held, waiting: lines.waiting)

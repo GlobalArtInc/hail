@@ -31,7 +31,7 @@ struct RecentsRowView: View {
             .accessibilityLabel(L10n.format("ios.recents.details", row.title))
         }
         .padding(.leading, 16)
-        .frame(minHeight: 56)
+        .frame(minHeight: 68)
         .overlay(alignment: .top) {
             Rectangle().fill(Color(.border)).frame(height: 1)
         }
@@ -39,9 +39,14 @@ struct RecentsRowView: View {
 
     private var callContent: some View {
         HStack(alignment: .center, spacing: 8) {
+            if !typeSize.isAccessibilitySize {
+                PersonAvatar(
+                    name: row.displayName ?? "", hasName: row.displayName != nil, diameter: 42,
+                    fontSize: 15)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: row.title)
-                    .hailFont(15, weight: missed ? .semibold : .medium)
+                    .hailFont(16, weight: missed ? .semibold : .medium)
                     .foregroundStyle(missed ? Color(.danger) : Color(.text))
                     .multilineTextAlignment(.leading)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {

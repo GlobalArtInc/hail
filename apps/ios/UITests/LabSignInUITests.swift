@@ -57,7 +57,7 @@ final class LabSignInUITests: XCTestCase {
         password.typeText(lab.password)
         page.buttons["Sign in"].tap()
 
-        let registered = app.staticTexts["1 account registered"]
+        let registered = app.buttons["registeredLine"].firstMatch
         let setupDone = app.buttons["Continue"]
         let microphoneAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts
             .buttons["Allow"].firstMatch

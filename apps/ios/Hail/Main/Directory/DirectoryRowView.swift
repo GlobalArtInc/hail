@@ -15,11 +15,11 @@ struct DirectoryRowView: View {
             Button(action: open) {
                 HStack(spacing: 12) {
                     PersonAvatar(
-                        name: entry.name, hasName: true, diameter: 40, fontSize: 15,
+                        name: entry.name, hasName: true, diameter: 44, fontSize: 15,
                         userId: entry.id, token: entry.avatar)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(highlighted)
-                            .hailFont(15)
+                            .hailFont(16, weight: .medium)
                             .multilineTextAlignment(.leading)
                         if let meta = metaLine {
                             Text(verbatim: meta)
@@ -37,10 +37,11 @@ struct DirectoryRowView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(.isButton)
+            FavouriteButton(person: ContactPerson(directory: entry))
             if hasNumber {
                 Button(action: call) {
                     IconView(.phone, size: 20)
-                        .foregroundStyle(canCall ? Color(.success) : Color(.textDisabled))
+                        .foregroundStyle(canCall ? Color(.accent) : Color(.textDisabled))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }

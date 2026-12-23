@@ -17,6 +17,7 @@ struct AccountsView: View {
     let state: WireState
     let signOut: () -> Void
     @Environment(\.settingsActions) private var actions
+    @AppStorage(PreferenceKey.callFromAccountId) private var line: String?
     @State private var form: AccountFormRoute?
     @State private var confirmsSignOut = false
     @State private var removing: WireAccount?
@@ -47,6 +48,30 @@ struct AccountsView: View {
                 Callout(
                     kind: .info, title: L10n.string("ios.accounts.no_organisation.title"),
                     message: L10n.string("ios.accounts.no_organisation.body"))
+            }
+            if let selected = DialAccounts.pick(accounts: state.accounts, chosenId: line) {
+                SettingsSection(heading: L10n.string("ios.keypad.call_from")) {
+                    Menu {
+                        ForEach(DialAccounts.candidates(state.accounts)) { item in
+                            Button {
+                                line = item.id
+                            } label: {
+                                if item.id == selected.id {
+                                    Label(item.callFromTitle, systemImage: "checkmark")
+                                } else {
+                                    Text(item.callFromTitle)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(selected.callFromTitle).hailFont(16, weight: .semibold)
+                            Spacer()
+                            StatusBadge(status: selected.status)
+                            IconView(.chevronDown, size: 16)
+                        }.padding(16)
+                    }
+                }
             }
             if !sections.organisation.isEmpty {
                 organisationSection

@@ -17,8 +17,9 @@ struct DirectoryTab: View {
                 lookup: context.lookup, initialText: DirectoryLaunch.initialText))
     }
 
+    @AppStorage(PreferenceKey.callFromAccountId) private var line: String?
     private var dialAccount: WireAccount? {
-        DialAccounts.pick(accounts: context.state.accounts)
+        DialAccounts.pick(accounts: context.state.accounts, rememberedId: line)
     }
 
     var body: some View {

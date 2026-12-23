@@ -24,14 +24,18 @@ struct CallAvatar: View {
     var body: some View {
         Text(initials)
             .font(.system(size: fontSize, weight: .semibold))
-            .foregroundStyle(Color(.accent))
+            .foregroundStyle(size >= 88 ? Color.indigo : Color(.accent))
             .frame(width: size, height: size)
-            .background(Color(.accentSoft), in: Circle())
+            .background(size >= 88 ? Color(white: 0.94) : Color(.accentSoft), in: Circle())
+            .background {
+                if size >= 88 { Circle().fill(Color.white.opacity(0.09)).padding(-9) }
+            }
             .accessibilityHidden(true)
     }
 
     private var fontSize: CGFloat {
         switch size {
+        case 104: 36
         case 88: 28
         case 64: 24
         case 44: 17
@@ -91,7 +95,7 @@ struct CallControlButton: View {
         guard isEnabled else {
             return Color(.surface2)
         }
-        return pressed ? Color(.text) : Color(.surface2)
+        return pressed ? Color(.text) : Color(.text).opacity(0.13)
     }
 
     private var foreground: Color {
@@ -202,7 +206,7 @@ struct CallHeaderBar: View {
             }
             Text(title)
                 .hailFont(prominent ? 17 : 15, weight: prominent ? .semibold : .regular)
-                .foregroundStyle(prominent ? Color(.text) : Color(.text2))
+                .foregroundStyle(Color(.text))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)

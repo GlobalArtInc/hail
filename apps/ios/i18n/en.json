@@ -224,6 +224,8 @@
   "ios.recents.section.yesterday": "Yesterday",
   "ios.error.command_failed.body": "Hail couldn't do that. Try again.",
   "ios.error.command_failed.title": "That didn't work",
+  "ios.favourites.add": "Add to favourites",
+  "ios.favourites.remove": "Remove from favourites",
   "ios.favourites.call": "Call {name}",
   "ios.favourites.edit": "Edit",
   "ios.favourites.empty.action": "Open directory",

@@ -17,6 +17,14 @@ struct MainTabView: View {
     let callActions: any CallActions
     let lookup: any LookupService
     let signOut: () -> Void
+    @State private var favourites = Favourites()
+    private var owner: [String] {
+        guard !state.session.revoked else { return [] }
+        if let user = state.user {
+            return [state.session.server?.domain ?? "", user.id ?? user.email]
+        }
+        return state.session.kind == .signedIn ? [] : ["personal"]
+    }
     @State private var selection: MainTab
     @State private var showsSettings: Bool
     @State private var microphone = MicrophonePermissionModel.live()
@@ -65,6 +73,11 @@ struct MainTabView: View {
             .revokedSheet(state: state)
         }
         .environment(\.sessionRevoked, state.session.revoked)
+        .environment(favourites)
+        .onChange(of: owner, initial: true) { favourites.load(owner: owner) }
+        .alert(L10n.string("ios.error.command_failed.title"), isPresented: $favourites.failed) {
+            Button(L10n.string("ios.contact.dismiss"), role: .cancel) {}
+        }
     }
 
     private var context: MainContext {

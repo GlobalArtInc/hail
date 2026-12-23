@@ -69,8 +69,8 @@ struct SettingsSection<Content: View>: View {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.surface), in: RoundedRectangle(cornerRadius: 12))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(Color(.surface), in: RoundedRectangle(cornerRadius: 20))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
             if let footnote {
                 Text(footnote)
                     .hailSecondary()
@@ -339,7 +339,7 @@ struct Callout: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
-        .background(kind.background, in: RoundedRectangle(cornerRadius: 12))
+        .background(kind.background, in: RoundedRectangle(cornerRadius: 20))
         .accessibilityElement(children: .combine)
     }
 }

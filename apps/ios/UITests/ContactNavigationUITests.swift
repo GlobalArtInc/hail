@@ -13,6 +13,32 @@ final class ContactNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func testFavouriteSurvivesRelaunchAndCanBeRemoved() {
+        continueAfterFailure = false
+        let app = openContact()
+        let back = app.buttons["Back to Directory"]
+        XCTAssertTrue(back.waitForExistence(timeout: 30))
+        let remove = app.buttons["Remove from favourites"].firstMatch
+        if remove.exists { remove.tap() }
+        app.buttons["Add to favourites"].firstMatch.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(back.waitForExistence(timeout: 30))
+        XCTAssertTrue(remove.exists)
+        back.tap()
+        app.buttons["Favourites"].firstMatch.tap()
+        let call = app.buttons["Call Priya Nair"]
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+        app.buttons["favouriteContact"].firstMatch.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        app.buttons["Back to Favourites"].tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: call)
+        waitForExpectations(timeout: 5)
+    }
+
+    @MainActor
     func testEdgeSwipeLeavesTheContactDetail() {
         let app = openContact()
         let back = app.buttons["Back to Directory"]

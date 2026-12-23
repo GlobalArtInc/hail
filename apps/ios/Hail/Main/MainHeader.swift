@@ -67,27 +67,56 @@ struct StatusPill: View {
 struct MainHeader: View {
     let accounts: [WireAccount]
     var updateRequired = false
+    var chooseLine: (() -> Void)?
+    @AppStorage(PreferenceKey.callFromAccountId) private var line: String?
+    @State private var showLines = false
     let openSettings: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: openSettings) {
-                StatusPill(
-                    summary: AccountsSummary(accounts: accounts, updateRequired: updateRequired)
-                )
-                .frame(minHeight: 44)
+            let summary = AccountsSummary(accounts: accounts, updateRequired: updateRequired)
+            if case .registered = summary.kind,
+                let selected = DialAccounts.pick(accounts: accounts, chosenId: line),
+                selected.status == .registered
+            {
+                Button {
+                    if let chooseLine { chooseLine() } else { showLines = true }
+                } label: {
+                    HStack(spacing: 9) {
+                        Circle().fill(Color(.success)).frame(width: 9, height: 9)
+                        Text(selected.keypadTitle).hailFont(16, weight: .semibold).lineLimit(1)
+                        IconView(.chevronDown, size: 15)
+                    }.frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.string("ios.keypad.call_from"))
+                .accessibilityValue(selected.keypadTitle)
+                .accessibilityIdentifier("registeredLine")
+            } else {
+                Button(action: openSettings) {
+                    StatusPill(summary: summary).frame(minHeight: 44)
+                }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Spacer(minLength: 8)
             Button(action: openSettings) {
                 IconView(.sliders)
                     .foregroundStyle(Color(.accent))
                     .frame(width: 44, height: 44)
+                    .background(Color(.surface2), in: Circle())
             }
             .accessibilityLabel(L10n.string("ios.header.settings"))
         }
         .padding(.leading, 16)
-        .padding(.trailing, 4)
+        .padding(.trailing, 12)
+        .sheet(isPresented: $showLines) {
+            CallFromSheet(
+                accounts: DialAccounts.candidates(accounts),
+                selectedId: DialAccounts.pick(accounts: accounts, chosenId: line)?.id
+            ) {
+                line = $0
+                showLines = false
+            }
+        }
         .frame(height: 44)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }

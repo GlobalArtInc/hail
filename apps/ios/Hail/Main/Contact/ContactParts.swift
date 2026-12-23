@@ -22,6 +22,11 @@ struct PersonAvatar: View {
         _side = ScaledMetric(wrappedValue: diameter, relativeTo: .body)
     }
 
+    private var tint: Color {
+        let palette: [Color] = [Color(.accent), .teal, .orange, .pink, .purple, .blue]
+        return palette[name.utf8.reduce(0) { ($0 + Int($1)) % palette.count }]
+    }
+
     var body: some View {
         let initials = hasName ? PersonInitials.of(name) : ""
         Group {
@@ -32,9 +37,9 @@ struct PersonAvatar: View {
                     .hailFont(fontSize, weight: .semibold, lineHeight: nil)
             }
         }
-        .foregroundStyle(Color(.accent))
+        .foregroundStyle(Color(.text))
         .frame(width: min(side, baseSide * 1.6), height: min(side, baseSide * 1.6))
-        .background(Color(.accentSoft), in: Circle())
+        .background(tint.opacity(0.15), in: Circle())
         .avatarPicture(userId: userId, token: token)
         .accessibilityHidden(true)
     }
