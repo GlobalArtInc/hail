@@ -5,6 +5,10 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#ifdef __ANDROID__
+#include <netinet/in.h>
+#include <android/multinetwork.h>
+#endif
 #include <re.h>
 #include <rem.h>
 #include <baresip.h>
@@ -149,6 +153,9 @@ int hail_sip_network_reset(void)
 		return EINVAL;
 
 	net_dns_refresh(net);
+#ifdef __ANDROID__
+	dnsc_cache_flush(net_dnsc(net));
+#endif
 
 	err = hail_sip_collect_addresses();
 	if (err)
@@ -156,6 +163,235 @@ int hail_sip_network_reset(void)
 
 	return uag_reset_transp(false, false);
 }
+
+#ifdef __ANDROID__
+enum {
+	HAIL_DNS_MAX_PENDING = 32,
+	HAIL_DNS_TIMEOUT_MS  = 10000,
+	HAIL_DNS_HEADER_SIZE = 12,
+	HAIL_DNS_QUERY_MAX   = 512,
+	HAIL_DNS_ANSWER_MAX  = 8192,
+	HAIL_DNS_QR          = 0x80,
+	HAIL_DNS_OPCODE      = 0x78,
+	HAIL_DNS_TC          = 0x02,
+	HAIL_DNS_RCODE       = 0x0f,
+};
+
+struct hail_dns {
+	struct udp_sock *us;
+	struct list reqs;
+};
+
+struct hail_dns_req {
+	struct le le;
+	struct hail_dns *dns;
+	struct re_fhs *fhs;
+	struct tmr tmr;
+	struct sa src;
+	int fd;
+	size_t len;
+	uint8_t msg[HAIL_DNS_QUERY_MAX];
+};
+
+static struct hail_dns *hail_dns_active;
+
+static void hail_dns_send(struct hail_dns *dns, const struct sa *dst,
+			  uint8_t *msg, size_t len)
+{
+	struct mbuf mb = {
+		.buf  = msg,
+		.size = len,
+		.pos  = 0,
+		.end  = len,
+	};
+
+	(void)udp_send(dns->us, dst, &mb);
+}
+
+static void hail_dns_servfail(struct hail_dns *dns, const struct sa *dst,
+			      const uint8_t *query, size_t len)
+{
+	uint8_t msg[HAIL_DNS_QUERY_MAX];
+
+	memcpy(msg, query, len);
+	msg[2] = (msg[2] | HAIL_DNS_QR) & ~HAIL_DNS_TC;
+	msg[3] = (msg[3] & ~HAIL_DNS_RCODE) | DNS_RCODE_SRV_FAIL;
+
+	hail_dns_send(dns, dst, msg, len);
+}
+
+static void hail_dns_req_destructor(void *data)
+{
+	struct hail_dns_req *req = data;
+
+	tmr_cancel(&req->tmr);
+	list_unlink(&req->le);
+	req->fhs = fd_close(req->fhs);
+	if (req->fd >= 0)
+		android_res_cancel(req->fd);
+}
+
+static void hail_dns_fail(struct hail_dns_req *req)
+{
+	hail_dns_servfail(req->dns, &req->src, req->msg, req->len);
+	mem_deref(req);
+}
+
+static void hail_dns_timeout(void *arg)
+{
+	mem_deref(arg);
+}
+
+static void hail_dns_answer(int flags, void *arg)
+{
+	struct hail_dns_req *req = arg;
+	uint8_t answer[HAIL_DNS_ANSWER_MAX];
+	int rcode;
+	int len;
+
+	(void)flags;
+
+	req->fhs = fd_close(req->fhs);
+	len = android_res_nresult(req->fd, &rcode, answer, sizeof(answer));
+	req->fd = -1;
+
+	if (len < HAIL_DNS_HEADER_SIZE) {
+		hail_dns_fail(req);
+		return;
+	}
+
+	answer[0] = req->msg[0];
+	answer[1] = req->msg[1];
+	hail_dns_send(req->dns, &req->src, answer, (size_t)len);
+	mem_deref(req);
+}
+
+static bool hail_dns_inflight(const struct hail_dns *dns, const struct sa *src,
+			      const uint8_t *msg)
+{
+	struct le *le;
+
+	LIST_FOREACH(&dns->reqs, le) {
+		const struct hail_dns_req *req = le->data;
+
+		if (sa_cmp(&req->src, src, SA_ALL) && !memcmp(req->msg, msg, 2))
+			return true;
+	}
+
+	return false;
+}
+
+static void hail_dns_recv(const struct sa *src, struct mbuf *mb, void *arg)
+{
+	struct hail_dns *dns = arg;
+	const uint8_t *msg = mbuf_buf(mb);
+	size_t len = mbuf_get_left(mb);
+	struct hail_dns_req *req;
+
+	if (sa_af(src) != AF_INET || sa_in(src) != INADDR_LOOPBACK)
+		return;
+
+	if (len < HAIL_DNS_HEADER_SIZE || len > HAIL_DNS_QUERY_MAX)
+		return;
+
+	if (msg[2] & (HAIL_DNS_QR | HAIL_DNS_OPCODE))
+		return;
+
+	if (msg[4] != 0 || msg[5] != 1)
+		return;
+
+	if (hail_dns_inflight(dns, src, msg))
+		return;
+
+	if (list_count(&dns->reqs) >= HAIL_DNS_MAX_PENDING) {
+		hail_dns_servfail(dns, src, msg, len);
+		return;
+	}
+
+	req = mem_zalloc(sizeof(*req), hail_dns_req_destructor);
+	if (!req) {
+		hail_dns_servfail(dns, src, msg, len);
+		return;
+	}
+
+	req->dns = dns;
+	req->src = *src;
+	req->fd  = -1;
+	req->len = len;
+	memcpy(req->msg, msg, len);
+	tmr_init(&req->tmr);
+	list_append(&dns->reqs, &req->le, req);
+
+	req->fd = android_res_nsend(NETWORK_UNSPECIFIED, req->msg, req->len, 0);
+	if (req->fd < 0) {
+		req->fd = -1;
+		hail_dns_fail(req);
+		return;
+	}
+
+	if (fd_listen(&req->fhs, req->fd, FD_READ, hail_dns_answer, req)) {
+		hail_dns_fail(req);
+		return;
+	}
+
+	tmr_start(&req->tmr, HAIL_DNS_TIMEOUT_MS, hail_dns_timeout, req);
+}
+
+static void hail_dns_destructor(void *data)
+{
+	struct hail_dns *dns = data;
+
+	list_flush(&dns->reqs);
+	mem_deref(dns->us);
+}
+
+int hail_sip_dns_start(void)
+{
+	struct network *net = baresip_network();
+	struct hail_dns *dns;
+	struct sa local;
+	int err;
+
+	if (!net)
+		return EINVAL;
+
+	if (hail_dns_active)
+		return EALREADY;
+
+	dns = mem_zalloc(sizeof(*dns), hail_dns_destructor);
+	if (!dns)
+		return ENOMEM;
+
+	list_init(&dns->reqs);
+
+	err = sa_set_str(&local, "127.0.0.1", 0);
+	if (err)
+		goto out;
+
+	err = udp_listen(&dns->us, &local, hail_dns_recv, dns);
+	if (err)
+		goto out;
+
+	err = udp_local_get(dns->us, &local);
+	if (err)
+		goto out;
+
+	err = net_use_nameserver(net, &local, 1);
+
+ out:
+	if (err)
+		mem_deref(dns);
+	else
+		hail_dns_active = dns;
+
+	return err;
+}
+
+void hail_sip_dns_stop(void)
+{
+	hail_dns_active = mem_deref(hail_dns_active);
+}
+#endif
 
 enum {
 	HAIL_AUDIO_MODULE_SIZE = 16,

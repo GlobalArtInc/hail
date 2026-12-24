@@ -85,6 +85,7 @@ public class Main extends Activity {
   void start() {
     try {
       File dir = getNoBackupFilesDir();
+      new File(dir, "dns.txt").delete();
       TrustManagerFactory factory =
           TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
       factory.init((KeyStore) null);
@@ -100,13 +101,6 @@ public class Main extends Activity {
                           + "\n"
                           + "-----END CERTIFICATE-----\n")
                       .getBytes(UTF_8));
-      }
-      android.net.ConnectivityManager network =
-          getSystemService(android.net.ConnectivityManager.class);
-      android.net.LinkProperties link = network.getLinkProperties(network.getActiveNetwork());
-      try (PrintWriter out = new PrintWriter(new File(dir, "dns.txt"))) {
-        if (link != null && !link.isPrivateDnsActive())
-          for (java.net.InetAddress ip : link.getDnsServers()) out.println(ip.getHostAddress());
       }
       String r = bridge("start " + dir);
       if (r.startsWith("!")) throw new IOException(r);

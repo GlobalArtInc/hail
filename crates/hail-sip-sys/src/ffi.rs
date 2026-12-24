@@ -319,6 +319,10 @@ unsafe extern "C" {
     pub fn hail_sip_listen_unhandled() -> c_int;
     pub fn hail_sip_collect_addresses() -> c_int;
     pub fn hail_sip_network_reset() -> c_int;
+    #[cfg(target_os = "android")]
+    pub fn hail_sip_dns_start() -> c_int;
+    #[cfg(target_os = "android")]
+    pub fn hail_sip_dns_stop();
     pub fn hail_sip_audio_config_set(
         role: c_int,
         module: *const c_char,

@@ -156,15 +156,6 @@ pub(crate) fn client_config(settings: &CoreSettings) -> Result<ClientConfig, &'s
     };
     config.direct_push_issuers = direct_push_issuers;
     config.secret_store = SecretStoreChoice::Auto;
-    #[cfg(target_os = "android")]
-    {
-        config.engine.dns_servers =
-            std::fs::read_to_string(std::path::Path::new(&settings.data_dir).join("dns.txt"))
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| line.parse().ok())
-                .collect();
-    }
     config.engine.tls_trust = tls_trust;
     config.engine.tls_policy = TlsPolicy::VerifyServer;
     config.engine.user_agent = format!("{USER_AGENT_PRODUCT}/{}", settings.app_version);

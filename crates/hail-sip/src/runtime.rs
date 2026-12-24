@@ -2232,6 +2232,8 @@ impl<'a> Runtime<'a> {
             unsafe { ffi::baresip_init(ffi::conf_config()) },
             Stage::BaresipInit,
         )?;
+        #[cfg(target_os = "android")]
+        check_start(unsafe { ffi::hail_sip_dns_start() }, Stage::BaresipInit)?;
         check_start(
             unsafe { ffi::hail_sip_collect_addresses() },
             Stage::BaresipInit,
@@ -2342,6 +2344,8 @@ impl Drop for Runtime<'_> {
         }
         if self.libre {
             unsafe {
+                #[cfg(target_os = "android")]
+                ffi::hail_sip_dns_stop();
                 ffi::re_thread_async_close();
                 ffi::libre_close();
             }
