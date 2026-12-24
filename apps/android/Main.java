@@ -542,7 +542,10 @@ public class Main extends Activity {
             light,
             () -> command("call_set_dnd", obj("enabled", !dnd))),
         54);
-    line(body, text("Hail   ·   Android   ·   0.1.0-test", 14, muted), 52);
+    String policy = "https://github.com/GlobalArtInc/hail/blob/main/docs/PRIVACY.md";
+    Intent open = Intent.createChooser(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(policy)), null);
+    line(body, button("Политика конфиденциальности", purple, light, () -> startActivity(open)), 54);
+    line(body, text("Hail   ·   Android   ·   0.1.0", 14, muted), 52);
     line(body, text("После перезапуска введите пароль снова.", 14, muted), 66);
   }
 
