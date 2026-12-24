@@ -8,7 +8,7 @@ use crate::error::EngineError;
 #[cfg(not(target_os = "ios"))]
 use crate::error::Limit;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 const DEFAULT_DEVICE: &CStr = c"default";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -105,7 +105,17 @@ fn platform() -> Result<PreparedAudio, EngineError> {
     })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "android")]
+fn platform() -> Result<PreparedAudio, EngineError> {
+    Ok(PreparedAudio {
+        files: false,
+        module: c"aaudio".to_owned(),
+        capture_default: DEFAULT_DEVICE.to_owned(),
+        playback_default: DEFAULT_DEVICE.to_owned(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 fn platform() -> Result<PreparedAudio, EngineError> {
     Err(EngineError::Unsupported(
         "no platform audio driver is built for this OS; use file audio",

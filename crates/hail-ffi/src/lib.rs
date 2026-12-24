@@ -15,3 +15,6 @@ pub use crate::logs::LogWriter;
 pub use crate::settings::CoreSettings;
 
 uniffi::setup_scaffolding!();
+
+#[cfg(target_os = "android")]
+mod android;

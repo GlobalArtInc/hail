@@ -132,6 +132,7 @@ fn module_set(target_os: &str) -> Vec<&'static str> {
     let mut modules = COMMON_MODULES.to_vec();
     match target_os {
         "macos" => modules.push("coreaudio"),
+        "android" => modules.push("aaudio"),
         "ios" => modules.push("audiounit"),
         "linux" => {}
         other => panic!("hail-sip-sys has no module set for target OS {other}"),
@@ -243,6 +244,11 @@ fn openssl_paths() -> OpenSsl {
 fn cmake_config(env: &Env, source: &str, out: &str) -> cmake::Config {
     let mut cfg = cmake::Config::new(env.third_party.join(source));
     cfg.init_c_cfg(c_build(env));
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        cfg.define("ANDROID_ABI", "arm64-v8a")
+            .define("ANDROID_PLATFORM", "android-29")
+            .define("ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES", "ON");
+    }
     if let Some(apple) = &env.apple {
         cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", &apple.deployment_target)
             .env(apple.deployment_env, &apple.deployment_target);
@@ -435,6 +441,11 @@ fn system_libs(target_os: &str) {
                 println!("cargo:rustc-link-lib=framework={fw}");
             }
             println!("cargo:rustc-link-lib=dylib=resolv");
+        }
+        "android" => {
+            for lib in ["aaudio", "log", "android", "m", "dl", "z"] {
+                println!("cargo:rustc-link-lib=dylib={lib}");
+            }
         }
         "ios" => {
             for fw in ["CoreFoundation", "CoreAudio", "AudioToolbox"] {

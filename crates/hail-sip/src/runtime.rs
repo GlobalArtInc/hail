@@ -2390,6 +2390,25 @@ pub(crate) fn install_trust(
         (Verifier::Platform, _) => install_platform(tls)?,
         (Verifier::Anchors, TlsTrust::CaFiles(files)) => {
             for file in files {
+                if cfg!(target_os = "android") {
+                    let pem = std::fs::read_to_string(file)
+                        .map_err(|_| EngineError::TlsTrust("cannot read Android roots"))?;
+                    let mut loaded = 0;
+                    for cert in pem.split_inclusive("-----END CERTIFICATE-----") {
+                        if cert.trim().is_empty() {
+                            continue;
+                        }
+                        let data = CString::new(format!("{}\n", cert.trim()))
+                            .map_err(|_| EngineError::TlsTrust("invalid Android root"))?;
+                        if unsafe { ffi::tls_add_capem(tls.as_ptr(), data.as_ptr()) } == 0 {
+                            loaded += 1;
+                        }
+                    }
+                    if loaded == 0 {
+                        return Err(EngineError::TlsTrust("no Android roots loaded"));
+                    }
+                    continue;
+                }
                 let path = file
                     .to_str()
                     .and_then(|text| CString::new(text).ok())

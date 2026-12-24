@@ -12,11 +12,20 @@ use hail_sip::{TlsPolicy, TlsTrust};
 pub(crate) const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const LOOPBACK_HTTP_WARNING: &str =
     "plain HTTP is allowed for loopback hosts: a password crosses loopback in clear";
+#[cfg(target_os = "android")]
+const APP: &str = "hail-android";
+#[cfg(not(target_os = "android"))]
 const APP: &str = "hail-ios";
+#[cfg(target_os = "android")]
+const USER_AGENT_PRODUCT: &str = "Hail-Android";
+#[cfg(not(target_os = "android"))]
 const USER_AGENT_PRODUCT: &str = "Hail-iOS";
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(600);
 pub(crate) const CALLBACK_SCHEME: &str = "dev.globalart.hail";
 const APP_REDIRECT: &str = "dev.globalart.hail:/oauth/callback";
+#[cfg(target_os = "android")]
+const PAGE: &str = "Hail for Android signs in through the app redirect.";
+#[cfg(not(target_os = "android"))]
 const PAGE: &str = "Hail for iOS signs in through the app redirect.";
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_VERSION_BYTES: usize = 32;
@@ -88,12 +97,20 @@ fn push_issuers(issuers: &[String]) -> Result<Vec<String>, &'static str> {
 
 fn auth_config(app_version: &str, allow_loopback_http: bool) -> AuthConfig {
     AuthConfig {
-        client_id: ClientId::Ios,
+        client_id: if cfg!(target_os = "android") {
+            ClientId::Android
+        } else {
+            ClientId::Ios
+        },
         client_info: ClientInfo {
             app: APP.to_owned(),
             version: app_version.to_owned(),
             core: CORE_VERSION.to_owned(),
-            platform: Platform::Ios,
+            platform: if cfg!(target_os = "android") {
+                Platform::Android
+            } else {
+                Platform::Ios
+            },
             caps: Vec::new(),
         },
         transport: if allow_loopback_http {
@@ -139,6 +156,15 @@ pub(crate) fn client_config(settings: &CoreSettings) -> Result<ClientConfig, &'s
     };
     config.direct_push_issuers = direct_push_issuers;
     config.secret_store = SecretStoreChoice::Auto;
+    #[cfg(target_os = "android")]
+    {
+        config.engine.dns_servers =
+            std::fs::read_to_string(std::path::Path::new(&settings.data_dir).join("dns.txt"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.parse().ok())
+                .collect();
+    }
     config.engine.tls_trust = tls_trust;
     config.engine.tls_policy = TlsPolicy::VerifyServer;
     config.engine.user_agent = format!("{USER_AGENT_PRODUCT}/{}", settings.app_version);
