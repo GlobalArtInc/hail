@@ -6,7 +6,11 @@ import android.app.*;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.media.ToneGenerator;
 import android.os.*;
 import android.text.*;
 import android.view.*;
@@ -38,6 +42,11 @@ public class Main extends Activity {
   LinearLayout root, body;
   SharedPreferences prefs;
   AudioManager audio;
+  Vibrator vibrator;
+  Ringtone ringtone;
+  ToneGenerator tone;
+  int alerting;
+  final Set<String> silenced = new HashSet<>();
   JSONObject state = new JSONObject(), contacts, call;
   JSONArray history = new JSONArray();
   boolean skipped, missed, speaker, adding;
@@ -140,6 +149,7 @@ public class Main extends Activity {
             } catch (JSONException e) {
               toast("Ошибка состояния");
             }
+          alert();
           if (timer != null && call != null && call.optLong("answeredAtMs") > 0) {
             long seconds =
                 Math.max(0, (System.currentTimeMillis() - call.optLong("answeredAtMs")) / 1000);
@@ -151,6 +161,7 @@ public class Main extends Activity {
   public void onCreate(Bundle b) {
     super.onCreate(b);
     audio = getSystemService(AudioManager.class);
+    vibrator = getSystemService(Vibrator.class);
     prefs = getSharedPreferences("local", 0);
     selected = prefs.getString("line", "");
     try {
@@ -176,7 +187,68 @@ public class Main extends Activity {
 
   public void onDestroy() {
     poll.cancel(false);
+    alerting = AudioManager.RINGER_MODE_SILENT;
+    quiet();
     super.onDestroy();
+  }
+
+  int ring() {
+    JSONArray calls = array("calls");
+    int ring = 0;
+    boolean busy = false;
+    for (int i = 0; i < calls.length(); i++) {
+      JSONObject c = calls.optJSONObject(i);
+      if (!c.optString("phase").equals("incoming")) busy = true;
+      else if (!silenced.contains(c.optString("id"))) ring = 1;
+    }
+    return busy ? ring * 2 : ring;
+  }
+
+  void quiet() {
+    if (ringtone != null) ringtone.stop();
+    ringtone = null;
+    vibrator.cancel();
+    if (tone != null) {
+      tone.stopTone();
+      tone.release();
+    }
+    tone = null;
+  }
+
+  void alert() {
+    JSONArray calls = array("calls");
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; i < calls.length(); i++) ids.add(calls.optJSONObject(i).optString("id"));
+    silenced.retainAll(ids);
+    int ring = ring(),
+        mode = ring == 0 ? AudioManager.RINGER_MODE_SILENT : ring == 2 ? -1 : audio.getRingerMode();
+    if (mode == alerting) return;
+    alerting = mode;
+    quiet();
+    AudioAttributes attributes =
+        new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+    if (mode == -1)
+      try {
+        tone = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80);
+        if (!tone.startTone(ToneGenerator.TONE_SUP_CALL_WAITING))
+          toast("Не удалось включить сигнал второго вызова");
+      } catch (RuntimeException e) {
+        toast("Не удалось включить сигнал второго вызова");
+      }
+    if (mode == AudioManager.RINGER_MODE_NORMAL) {
+      ringtone =
+          RingtoneManager.getRingtone(
+              this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE));
+      if (ringtone != null) {
+        ringtone.setLooping(true);
+        ringtone.play();
+      }
+    }
+    if (mode == AudioManager.RINGER_MODE_NORMAL || mode == AudioManager.RINGER_MODE_VIBRATE)
+      vibrator.vibrate(VibrationEffect.createWaveform(new long[] {0, 1000, 1000}, 0), attributes);
   }
 
   int dp(int n) {
@@ -865,8 +937,8 @@ public class Main extends Activity {
     root.setBackground(
         new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0xff454494, 0xff151735}));
-    if (audio.getMode() != AudioManager.MODE_IN_COMMUNICATION)
-      audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+    int audioMode = ring() == 1 ? AudioManager.MODE_NORMAL : AudioManager.MODE_IN_COMMUNICATION;
+    if (audio.getMode() != audioMode) audio.setMode(audioMode);
     String id = call.optString("id"),
         phase = call.optString("phase"),
         peer = call.optString("peer");
@@ -928,7 +1000,19 @@ public class Main extends Activity {
     if (incoming)
       line(
           root,
-          button("Ответить", white, 0xff20875f, () -> mic(() -> command("call_answer", ref))),
+          button(
+              "Ответить",
+              white,
+              0xff20875f,
+              () ->
+                  mic(
+                      () -> {
+                        silenced.add(id);
+                        alert();
+                        if (silenced.contains(id))
+                          audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                        command("call_answer", ref);
+                      })),
           62);
     else {
       Runnable[] actions = {
@@ -990,7 +1074,14 @@ public class Main extends Activity {
     endButton.setGravity(Gravity.CENTER);
     add(endButton, hang, 30, 30, 0, 0);
     endButton.setContentDescription(incoming ? "Отклонить" : "Завершить");
-    endButton.setOnClickListener(v -> command(incoming ? "call_decline" : "call_hangup", ref));
+    endButton.setOnClickListener(
+        v -> {
+          if (incoming) {
+            silenced.add(id);
+            alert();
+            command("call_decline", ref);
+          } else command("call_hangup", ref);
+        });
     add(end, endButton, 152, 66, 0, 0);
     line(root, end, 116);
   }
