@@ -49,7 +49,7 @@ public class Main extends Activity {
   final Set<String> silenced = new HashSet<>();
   JSONObject state = new JSONObject(), contacts, call;
   JSONArray history = new JSONArray();
-  boolean skipped, missed, speaker, adding;
+  boolean skipped, missed, speaker, adding, tight;
   String digits = "", selected = "", query = "", focusId = "";
   int tab;
   Runnable grant;
@@ -178,6 +178,10 @@ public class Main extends Activity {
               i.getSystemWindowInsetRight(),
               i.getSystemWindowInsetBottom());
           return i;
+        });
+    root.addOnLayoutChangeListener(
+        (v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
+          if (call != null && bottom - top != oldB - oldT) v.post(this::draw);
         });
     setContentView(root);
     draw();
@@ -713,6 +717,19 @@ public class Main extends Activity {
     return person == null ? id : person.optString("name");
   }
 
+  String label(JSONObject record) {
+    String peer = record.optString("peer"),
+        user = peer.replaceFirst("^sips?:", "").split("@", 2)[0],
+        shown = record.isNull("displayName") ? "" : record.optString("displayName");
+    if (contacts.optJSONObject(peer) != null) return name(peer);
+    if (contacts.optJSONObject(user) != null) return name(user);
+    return shown.isEmpty() ? peer : shown;
+  }
+
+  int u(int n) {
+    return tight ? n * 3 / 4 : n;
+  }
+
   void save() {
     prefs.edit().putString("contacts", contacts.toString()).apply();
     draw();
@@ -872,7 +889,7 @@ public class Main extends Activity {
                   .toString();
       TextView t =
           button(
-              name(id)
+              label(h)
                   + "\n"
                   + (lost
                       ? "Пропущенный"
@@ -943,10 +960,13 @@ public class Main extends Activity {
         phase = call.optString("phase"),
         peer = call.optString("peer");
     String number = peer.replaceFirst("^sips?:", "").split("@", 2)[0];
-    String display = name(number);
-    if (display.equals(number)
-        && !call.isNull("displayName")
-        && !call.optString("displayName").isEmpty()) display = call.optString("displayName");
+    String display = label(call);
+    if (display.equals(peer)) display = number;
+    int room =
+        Math.round(
+            (root.getHeight() - root.getPaddingTop() - root.getPaddingBottom())
+                / getResources().getDisplayMetrics().density);
+    tight = room > 0 && room < 654 + 48 * (array("calls").length() - 1);
     for (int i = 0; i < array("accounts").length(); i++) {
       JSONObject a = array("accounts").optJSONObject(i);
       if (a.optString("id").equals(call.optString("accountId"))) {
@@ -958,9 +978,9 @@ public class Main extends Activity {
                 0x22ffffff,
                 () -> toast(a.optString("address"))),
             164,
-            46,
+            u(46),
             0,
-            16);
+            u(16));
       }
     }
     JSONObject ref = obj("callId", id);
@@ -970,14 +990,14 @@ public class Main extends Activity {
         line(
             root,
             button(
-                other.optString("peer"),
+                label(other),
                 white,
                 0x33ffffff,
                 () -> {
                   focusId = other.optString("id");
                   draw();
                 }),
-            42);
+            u(42));
     }
     TextView avatar =
         text(display.isEmpty() ? "#" : display.substring(0, 1).toUpperCase(), 44, ink);
@@ -986,8 +1006,19 @@ public class Main extends Activity {
     hero.setGravity(Gravity.CENTER);
     add(root, hero, -1, 0, 1, 0);
     add(hero, avatar, 108, 108, 0, 12);
-    line(hero, text(display, 30, white), 58);
-    line(hero, text(peer, 15, 0xffd4d4f9), 32);
+    int rest = dp(u(58) + u(32) + u(46) + 18 + 24);
+    hero.addOnLayoutChangeListener(
+        (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+          int size = Math.max(dp(64), Math.min(dp(108), b - t - rest));
+          LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) avatar.getLayoutParams();
+          if (p.height != size) {
+            p.width = size;
+            p.height = size;
+            avatar.setLayoutParams(p);
+          }
+        });
+    line(hero, text(display, 30, white), u(58));
+    line(hero, text(peer, 15, 0xffd4d4f9), u(32));
     boolean incoming = phase.equals("incoming"),
         held = call.optString("media").equals("held"),
         mute = call.optBoolean("muted");
@@ -996,7 +1027,7 @@ public class Main extends Activity {
             incoming ? "Входящий вызов" : phase.equals("established") ? "00:00" : "Вызов…",
             19,
             white);
-    line(hero, timer, 46);
+    line(hero, timer, u(46));
     if (incoming)
       line(
           root,
@@ -1047,7 +1078,7 @@ public class Main extends Activity {
       };
       for (int i = 0; i < 2; i++) {
         LinearLayout row = layout(true);
-        line(root, row, 96);
+        line(root, row, u(96));
         for (int j = i * 3; j < i * 3 + 3; j++) {
           LinearLayout tile = layout(false);
           tile.setGravity(Gravity.CENTER);
@@ -1058,7 +1089,7 @@ public class Main extends Activity {
               control,
               (j == 0 && mute || j == 2 && speaker || j == 3 && held) ? purple : 0x33ffffff,
               24);
-          add(tile, control, 94, 54, 0, 1);
+          add(tile, control, 94, u(54), 0, 1);
           line(tile, text(labels[j], 13, white), 22);
           Runnable click = actions[j];
           tile.setOnClickListener(v -> click.run());
@@ -1082,8 +1113,8 @@ public class Main extends Activity {
             command("call_decline", ref);
           } else command("call_hangup", ref);
         });
-    add(end, endButton, 152, 66, 0, 0);
-    line(root, end, 116);
+    add(end, endButton, 152, u(66), 0, 0);
+    line(root, end, u(116));
   }
 
   public void onBackPressed() {
