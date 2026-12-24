@@ -30,8 +30,8 @@ The first release (version 0.1.0, code 301) went to internal testing through the
 | Store listing (en-US) | Saved as a draft: name, both descriptions, icon, feature graphic. Phone screenshots are missing, so it cannot be submitted. The ru-RU texts are not entered. |
 | App access | Not filled. It needs the test SIP account (section 2) and blocks target audience. |
 | Target audience | Not filled, blocked by app access. |
-| Content rating | Not filled. It needs a contact e-mail and acceptance of the IARC terms by the publisher. |
-| Contact e-mail | Not filled. |
+| Content rating | Not filled. Starting the questionnaire accepts the IARC terms, so the publisher has to approve it first. |
+| Contact details | Saved and published: a contact e-mail, and the repository as the website. |
 | Review | Nothing has been sent for review. |
 
 If the account was created after 2023-11-13, production needs a closed test with at least 12 testers opted in for 14 days. Internal testing does not count. Source: support.google.com/googleplay/android-developer/answer/14151465
