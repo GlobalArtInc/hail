@@ -39,10 +39,10 @@ Hail Softphone is an open-source softphone for the SIP account you already have.
 
 WHAT YOU CAN DO
 - Add one or more SIP accounts by hand and pick the line for each call.
-- Place calls from a dial pad that also accepts numbers and SIP addresses.
+- Dial a number on the keypad, or type a SIP address that starts with sip: or sips:.
 - Answer or decline incoming calls while the app is open.
 - During a call: mute, speaker, hold and resume, tone dialling (DTMF) keypad, a second call, and blind transfer to another number.
-- Choose the transport per account: TLS, TCP, UDP or automatic, and SRTP for encrypted audio. New accounts start with TLS and required SRTP.
+- Choose the transport per account: TLS, TCP or UDP. SRTP audio encryption works with TLS. New accounts start with TLS and required SRTP.
 - Keep contacts and favourites on the device, search them by name or number, and see recent and missed calls.
 - Switch on Do not disturb to reject incoming calls.
 
@@ -55,7 +55,7 @@ PRIVACY
 GOOD TO KNOW
 - This is an early release. The interface is currently in Russian only.
 - You need an existing SIP account: server address, number and password from your administrator or provider.
-- There is no push notification or background service yet, so incoming calls ring while the app is running. Keep the app open if you wait for a call.
+- There is no ringtone, vibration, push notification or background service yet: an incoming call is only shown on screen while Hail is open. Keep the app on screen when you expect a call, and during a call.
 - Passwords are not saved, so enter the password again in the account settings after the app restarts.
 - The Android app has no sign-in to a Hail server yet. Accounts are entered by hand.
 - Requires a 64-bit ARM device with Android 10 or newer.
@@ -91,10 +91,10 @@ Hail Softphone: открытый софтфон для SIP-аккаунта, к�
 
 ЧТО УМЕЕТ ПРИЛОЖЕНИЕ
 - Добавление одного или нескольких SIP-аккаунтов вручную и выбор линии для звонка.
-- Набор номера или SIP-адреса на клавиатуре.
+- Набор номера на клавиатуре или ввод SIP-адреса, который начинается с sip: или sips:.
 - Ответ на входящий звонок и отклонение, пока приложение открыто.
 - Во время разговора: выключение микрофона, громкая связь, удержание и возобновление, тональный набор (DTMF), второй звонок и слепой перевод на другой номер.
-- Транспорт для каждого аккаунта: TLS, TCP, UDP или автоматически, и SRTP для шифрования звука. Новый аккаунт по умолчанию использует TLS и обязательный SRTP.
+- Транспорт для каждого аккаунта: TLS, TCP или UDP. Шифрование звука SRTP работает с TLS. Новый аккаунт по умолчанию использует TLS и обязательный SRTP.
 - Контакты и избранное на устройстве, поиск по имени и номеру, список недавних и пропущенных звонков.
 - Режим «Не беспокоить» отклоняет входящие звонки.
 
@@ -107,7 +107,7 @@ Hail Softphone: открытый софтфон для SIP-аккаунта, к�
 ВАЖНО ЗНАТЬ
 - Это ранняя версия.
 - Нужен готовый SIP-аккаунт: адрес сервера, номер и пароль выдаёт администратор или провайдер.
-- Push-уведомлений и фоновой службы пока нет, поэтому входящий звонок слышен, пока приложение работает. Если ждёте звонок, держите приложение открытым.
+- Пока нет ни звукового сигнала, ни вибрации, ни push-уведомлений, ни фоновой службы: входящий вызов только показывается на экране, пока Hail открыт. Держите приложение на экране, если ждёте звонок, и во время разговора.
 - Пароль не сохраняется: после перезапуска приложения введите его снова в настройках аккаунта.
 - Входа через сервер Hail в Android-версии пока нет, аккаунты вводятся вручную.
 - Нужно 64-разрядное ARM-устройство с Android 10 или новее.

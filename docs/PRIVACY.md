@@ -21,7 +21,7 @@ This is the privacy policy of Hail and of the Hail Softphone app on Google Play.
 
 ## Android app (Hail Softphone)
 
-The Android app is a manual SIP client. It does not sign in to a Hail server, it has no account with the publisher, and it does not register for push notifications. Incoming calls ring while the app is running.
+The Android app is a manual SIP client. It does not sign in to a Hail server, it has no account with the publisher, and it does not register for push notifications. An incoming call is shown on screen while the app is open; there is no ringtone or notification yet.
 
 **Permissions.** The app requests four permissions:
 
@@ -33,17 +33,20 @@ The app does not read your device address book, location, photos, files, device 
 
 **What is sent, and to whom.** Everything below goes only to the SIP server and the call partner you chose, never to the publisher:
 
-- SIP account details you typed: user name, authentication user name, server address and port, and a password used for digest authentication when registering. The transport (TLS, TCP, UDP) and media encryption (SRTP) are your choice. New accounts default to TLS with SRTP required. If you select UDP or TCP, signalling travels unencrypted, and if you set SRTP to off, so does the audio.
+- SIP account details you typed: user name, authentication user name, server address and port, and a password used for digest authentication when registering. The transport (TLS, TCP, UDP) and media encryption (SRTP) are your choice. New accounts default to TLS with SRTP required. If you select UDP or TCP, neither signalling nor audio is encrypted. With TLS, the audio is unencrypted when SRTP is off and may be when it is optional.
 - The number or SIP address you dial, and the caller identity of incoming calls.
 - Your voice during a call, as audio packets.
 - Network details inherent to the protocol, such as your IP address.
+
+The server name you typed is looked up through the DNS servers of your network.
 
 **What is stored on the device.** All of it sits in the app's private storage, excluded from Android cloud backup (`allowBackup` is off):
 
 - SIP account settings (everything above except the password), in a local database.
 - Contacts and favourites that you enter yourself, in the app's private preferences.
 - Call history: number or address, display name, direction, start time, duration and outcome. The app keeps at most 10,000 entries and at most 365 days.
-- Do not disturb state and the selected line.
+- The selected line.
+- A copy of the system root certificates and the DNS server addresses of your network, used by the SIP engine.
 - A technical log file with at most 4 MiB, plus one rotated copy. The core removes known secret patterns such as passwords and authentication headers before writing it. It stays on the device. The Android app has no function to export or upload it.
 
 **Passwords.** The Android app keeps SIP passwords in memory only. They are not written to disk, and you enter them again after the app process restarts.
@@ -85,7 +88,7 @@ Users of an organisation's server should ask that organisation about retention, 
 
 ## Sharing, selling and advertising
 
-We do not sell or share personal data, we show no advertisements, and we use no advertising identifiers, analytics or tracking libraries. The only recipients of data from the apps are the servers you configure.
+We do not sell or share personal data, we show no advertisements, and we use no advertising identifiers, analytics or tracking libraries. The only recipients of data from the apps are the servers you configure; the DNS servers of your network answer the lookups of their names.
 
 ## Security
 
