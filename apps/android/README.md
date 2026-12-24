@@ -7,3 +7,7 @@ Install with `adb install -r target/Hail-test.apk` on ARM64 Android 10 or newer.
 This prototype uses foreground calling, local contacts and the first history page. No push, system call integration or managed sign-in. Passwords are in memory only. Re-enter the password in account settings after restarting the process. The SIP resolver reads network DNS servers at startup, skipping private DNS. Hostname registration may fail with private DNS or after network changes.
 
 Tested on the Android 15 ARM64 emulator with a loopback SIP test endpoint using UDP and PCMU. Registration, outgoing call setup, AAudio startup, hangup, history, DND and local favorites were exercised. No physical audio, external PBX, TLS interoperability or incoming call test.
+
+## Google Play internal testing
+
+Run `bash apps/android/bundle.sh` with absolute paths for BUNDLETOOL (bundletool-all-1.18.3.jar), UPLOAD_KEY (PKCS12 with alias upload) and UPLOAD_PASSWORD_FILE (private password file). Keep both signing files outside Git and back them up securely. The signed output is target/Hail.aab. Play uses dev.globalart.hail while GitHub test APKs use dev.globalart.hail.test. Increment android:versionCode before each new Play upload.
