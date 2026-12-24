@@ -26,10 +26,10 @@ The first release (version 0.1.0, code 301) went to internal testing through the
 | Financial features | Saved: none. |
 | Health apps | Saved: no health features. |
 | Category | Saved: App, Communication. |
-| Data safety | Saved as a draft with Option A (section 6). It can be completed only after target audience. |
-| Store listing (en-US) | Saved as a draft: name, both descriptions, icon, feature graphic. Phone screenshots are missing, so it cannot be submitted. The ru-RU texts are not entered. |
-| App access | Not filled. It needs the test SIP account (section 2) and blocks target audience. |
-| Target audience | Not filled, blocked by app access. |
+| Data safety | Saved with Option A (section 6): user IDs and phone numbers collected, nothing shared, not encrypted in transit, voice processed ephemerally. |
+| Store listing (en-US) | Saved as a draft: name, both descriptions, icon, feature graphic. Phone screenshots (2 to 8, 9:16 or 16:9) are the only unfinished setup task. The ru-RU texts are not entered. |
+| App access | Filled by the publisher with the test SIP account (section 2). |
+| Target audience | Saved: 18 and over. |
 | Content rating | Saved with the publisher's approval of the IARC terms: category Social or Communication, type Communication, every other answer No. Result: Everyone in North America and Brazil, parental guidance in Europe, 16+ in Germany, 12+ in Russia, South Korea and the rest of the world. |
 | Contact details | Saved and published: a contact e-mail, and the repository as the website. |
 | Review | Nothing has been sent for review. |
