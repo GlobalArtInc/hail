@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.globalart.hail.test" android:versionCode="1" android:versionName="0.1.0-test">
-<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-<application android:allowBackup="false" android:label="Hail" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<application android:allowBackup="false" android:enableOnBackInvokedCallback="false" android:label="Hail" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar">
 <activity android:name="dev.globalart.hail.Main" android:exported="true" android:windowSoftInputMode="adjustResize">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>

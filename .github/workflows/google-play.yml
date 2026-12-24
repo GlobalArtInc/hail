@@ -1,5 +1,19 @@
 name: Google Play Internal
 on:
+  push:
+    branches: [main]
+    paths:
+      - apps/android/**
+      - crates/**
+      - third_party/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/google-play.yml
+      - "!apps/android/**.md"
+      - "!apps/android/test_publish.py"
+      - "!apps/android/setup-release.sh"
+      - "!apps/android/setup-cloud.sh"
   pull_request:
     paths:
       - apps/android/**
@@ -7,68 +21,188 @@ on:
   workflow_dispatch:
     inputs:
       upload:
-        description: Publish to internal testing (off signs with a disposable verification key)
+        description: Sign with the upload key and publish to internal testing; off builds and checks with a disposable key
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  group: google-play-internal
-  cancel-in-progress: false
+  group: >-
+    google-play-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
+    || (github.event_name == 'push' || inputs.upload) && github.ref == 'refs/heads/main' && 'publish'
+    || format('check-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  android:
+  plan:
+    name: plan
     if: github.repository == 'GlobalArtInc/hail' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'google-play' || 'android-check' }}
+    timeout-minutes: 5
+    environment: ${{ github.event_name != 'pull_request' && (github.event_name == 'push' || inputs.upload) && 'google-play' || 'android-check' }}
+    permissions: {}
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Decide whether to check, sign or publish
+        id: plan
+        env:
+          PUBLISH: ${{ github.event_name != 'pull_request' && (github.event_name == 'push' || inputs.upload) }}
+          HAS_KEY: ${{ secrets.ANDROID_UPLOAD_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD != '' }}
+          PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
+        run: |
+          set -euo pipefail
+          note=
+          if [[ "$PUBLISH" != true ]]; then
+            mode=check
+          elif [[ "$HAS_KEY" != true ]]; then
+            mode=skip
+            note="Nothing was built or published: environment google-play has no ANDROID_UPLOAD_KEY secret. Run bash apps/android/setup-release.sh on the release Mac."
+          elif [[ "$HAS_PASSWORD" != true ]]; then
+            echo "::error::Environment google-play has ANDROID_UPLOAD_KEY but no ANDROID_UPLOAD_PASSWORD. Run bash apps/android/setup-release.sh again."
+            exit 1
+          elif [[ -z "$PROJECT_NUMBER" ]]; then
+            mode=sign
+            note="Publishing is off: environment google-play has no GCP_PROJECT_NUMBER variable. This run signs the bundle with the upload key and keeps it as an artifact for the first manual upload."
+          elif [[ "$PROJECT_NUMBER" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            mode=publish
+          else
+            echo "::error::GCP_PROJECT_NUMBER of environment google-play is not a project number"
+            exit 1
+          fi
+          if [[ -n "$note" ]]; then
+            echo "::notice title=Google Play::$note"
+            echo "$note" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Mode: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+  build:
+    name: build
+    needs: plan
+    if: needs.plan.outputs.mode == 'check' || needs.plan.outputs.mode == 'sign' || needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
-      id-token: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Configure Android and Rust
         run: |
           set -eu
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
           rustup target add aarch64-linux-android
-          curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"
-          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
           {
             echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724"
             echo "ANDROID_USER_HOME=$RUNNER_TEMP/android"
             echo "JAVA_HOME=$JAVA_HOME_21_X64"
-            echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar"
-            echo "VERSION_CODE=$((GITHUB_RUN_NUMBER+1))"
           } >> "$GITHUB_ENV"
-      - name: Build and verify bundle
+      - name: Build the app
+        run: bash apps/android/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-build
+          path: target/Hail-test.apk
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+  bundle:
+    name: bundle, sign and publish
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'check' || needs.plan.outputs.mode == 'sign' || needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ (needs.plan.outputs.mode == 'sign' || needs.plan.outputs.mode == 'publish') && 'google-play' || 'android-check' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MODE: ${{ needs.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure Android
         env:
-          KEY_DATA: ${{ inputs.upload && secrets.ANDROID_UPLOAD_KEY || '' }}
-          PASSWORD: ${{ inputs.upload && secrets.ANDROID_UPLOAD_PASSWORD || '' }}
-          UPLOAD: ${{ inputs.upload }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          OFFSET: ${{ vars.VERSION_CODE_OFFSET }}
         run: |
-          set -eu
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          offset=${OFFSET:-0}
+          if ! [[ "$RUN_NUMBER" =~ ^[1-9][0-9]{0,6}$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]?$ && "$offset" =~ ^(0|[1-9][0-9]{0,9})$ ]]; then
+            echo "::error::The run number, the run attempt (1 to 99) or VERSION_CODE_OFFSET is out of range"
+            exit 1
+          fi
+          code=$(( offset + RUN_NUMBER * 100 + RUN_ATTEMPT ))
+          if (( code > 2100000000 )); then
+            echo "::error::Version code $code is above the Google Play limit"
+            exit 1
+          fi
+          echo "Version code: $code"
+          {
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar"
+            echo "VERSION_CODE=$code"
+          } >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-build
+          path: target
+      - name: Assemble the bundle
+        run: bash apps/android/bundle.sh assemble
+      - name: Sign the bundle
+        env:
+          KEY_DATA: ${{ (needs.plan.outputs.mode == 'sign' || needs.plan.outputs.mode == 'publish') && secrets.ANDROID_UPLOAD_KEY || '' }}
+          PASSWORD: ${{ (needs.plan.outputs.mode == 'sign' || needs.plan.outputs.mode == 'publish') && secrets.ANDROID_UPLOAD_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
           umask 077
-          export UPLOAD_KEY="$RUNNER_TEMP/upload.p12" UPLOAD_PASSWORD_FILE="$RUNNER_TEMP/password"
-          trap 'rm -f "$UPLOAD_KEY" "$UPLOAD_PASSWORD_FILE"' EXIT
-          if [[ "$UPLOAD" == true ]]; then
-            printf '%s' "${KEY_DATA:?Missing upload key}" | base64 -d > "$UPLOAD_KEY"
-            printf '%s' "${PASSWORD:?Missing password}" > "$UPLOAD_PASSWORD_FILE"
-          else
+          keys=$(mktemp -d "$RUNNER_TEMP/keys.XXXXXX")
+          trap 'rm -rf "$keys"' EXIT
+          export UPLOAD_KEY="$keys/upload.p12" UPLOAD_PASSWORD_FILE="$keys/password"
+          if [[ "$MODE" == check ]]; then
             openssl rand -hex 32 > "$UPLOAD_PASSWORD_FILE"
-            keytool -genkeypair -alias upload -keystore "$UPLOAD_KEY" -storepass:file "$UPLOAD_PASSWORD_FILE" -dname CN=VerifyOnly -keyalg RSA -validity 2
+            "$JAVA_HOME/bin/keytool" -genkeypair -alias upload -keystore "$UPLOAD_KEY" -storepass:file "$UPLOAD_PASSWORD_FILE" -dname CN=VerifyOnly -keyalg RSA -validity 2
+          else
+            printf '%s' "${KEY_DATA:?Missing upload key}" | base64 -d > "$UPLOAD_KEY"
+            printf '%s' "${PASSWORD:?Missing upload key password}" > "$UPLOAD_PASSWORD_FILE"
           fi
           unset KEY_DATA PASSWORD
-          bash apps/android/bundle.sh
-          java -jar "$BUNDLETOOL" dump manifest --bundle=target/Hail.aab | grep -F "android:versionCode=\"$VERSION_CODE\""
-      - if: inputs.upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+          bash apps/android/bundle.sh sign
+      - name: Verify the bundle
+        run: |
+          set -euo pipefail
+          manifest=$("$JAVA_HOME/bin/java" -jar "$BUNDLETOOL" dump manifest --bundle=target/Hail.aab)
+          for expected in 'package="dev.globalart.hail"' "android:versionCode=\"$VERSION_CODE\"" 'android:targetSdkVersion="36"'; do
+            grep -qF "$expected" <<< "$manifest" || { echo "::error::The bundle manifest lacks $expected"; exit 1; }
+          done
+          name=$(grep -o 'android:versionName="[^"]*"' <<< "$manifest" || true)
+          if [[ ! "$name" =~ ^android:versionName=\"[0-9]+(\.[0-9]+)*\"$ ]]; then
+            echo "::error::The bundle carries $name, not a release version name"
+            exit 1
+          fi
+          libs=$(mktemp -d)
+          unzip -q target/Hail.aab 'base/lib/arm64-v8a/*.so' -d "$libs"
+          for lib in "$libs"/base/lib/arm64-v8a/*.so; do
+            if ! readelf -lW "$lib" | awk '$1 == "LOAD" { n++; if ($NF != "0x4000") bad++ } END { exit !(n > 0 && bad == 0) }'; then
+              echo "::error::$(basename "$lib") has LOAD segments not aligned to 16 KB"
+              exit 1
+            fi
+          done
+          echo "Bundle: dev.globalart.hail, version code $VERSION_CODE, $name, target API 36, 16 KB aligned native code"
+      - if: env.MODE == 'sign' || env.MODE == 'publish'
+        id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Hail-Softphone-${{ github.run_number }}
+          name: Hail-Softphone-${{ env.VERSION_CODE }}
           path: target/Hail.aab
           if-no-files-found: error
-      - if: inputs.upload
+      - if: env.MODE == 'publish'
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
         id: google
         with:
@@ -77,8 +211,28 @@ jobs:
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false
-      - if: inputs.upload
+      - if: env.MODE == 'publish'
+        id: publish
         name: Release to internal testing
         env:
           PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
-        run: python3 apps/android/publish.py
+        run: exec python3 apps/android/publish.py
+      - name: Summary
+        if: always()
+        env:
+          ARTIFACT: ${{ steps.artifact.outcome }}
+          PUBLISHED: ${{ steps.publish.outputs.state || steps.publish.outcome }}
+        run: |
+          artifact="not kept"
+          if [[ "$ARTIFACT" == success ]]; then
+            artifact="Hail-Softphone-$VERSION_CODE"
+          fi
+          {
+            echo "| Mode | Version code | Signed artifact | Publish |"
+            echo "|---|---|---|---|"
+            echo "| $MODE | ${VERSION_CODE:-none} | $artifact | ${PUBLISHED:-skipped} |"
+            if [[ "$MODE" == sign ]]; then
+              echo
+              echo "Publishing is off until environment google-play has the GCP_PROJECT_NUMBER variable. Upload the artifact by hand in Play Console for the first release, see apps/android/README.md."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

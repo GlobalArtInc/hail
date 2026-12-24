@@ -1,7 +1,7 @@
 set -eu
 cd "$(dirname "$0")"
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
-jar="$ANDROID_HOME/platforms/android-35/android.jar"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
+jar="$ANDROID_HOME/platforms/android-36/android.jar"
 out=$(mktemp -d)
 mkdir -p "$out/classes" "$out/lib/arm64-v8a"
 bash native.sh
