@@ -1,0 +1,84 @@
+name: Google Play Internal
+on:
+  pull_request:
+    paths:
+      - apps/android/**
+      - .github/workflows/google-play.yml
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Publish to internal testing (off signs with a disposable verification key)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: google-play-internal
+  cancel-in-progress: false
+jobs:
+  android:
+    if: github.repository == 'GlobalArtInc/hail' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'google-play' || 'android-check' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Configure Android and Rust
+        run: |
+          set -eu
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          rustup target add aarch64-linux-android
+          curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724"
+            echo "ANDROID_USER_HOME=$RUNNER_TEMP/android"
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+            echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar"
+            echo "VERSION_CODE=$((GITHUB_RUN_NUMBER+1))"
+          } >> "$GITHUB_ENV"
+      - name: Build and verify bundle
+        env:
+          KEY_DATA: ${{ inputs.upload && secrets.ANDROID_UPLOAD_KEY || '' }}
+          PASSWORD: ${{ inputs.upload && secrets.ANDROID_UPLOAD_PASSWORD || '' }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -eu
+          umask 077
+          export UPLOAD_KEY="$RUNNER_TEMP/upload.p12" UPLOAD_PASSWORD_FILE="$RUNNER_TEMP/password"
+          trap 'rm -f "$UPLOAD_KEY" "$UPLOAD_PASSWORD_FILE"' EXIT
+          if [[ "$UPLOAD" == true ]]; then
+            printf '%s' "${KEY_DATA:?Missing upload key}" | base64 -d > "$UPLOAD_KEY"
+            printf '%s' "${PASSWORD:?Missing password}" > "$UPLOAD_PASSWORD_FILE"
+          else
+            openssl rand -hex 32 > "$UPLOAD_PASSWORD_FILE"
+            keytool -genkeypair -alias upload -keystore "$UPLOAD_KEY" -storepass:file "$UPLOAD_PASSWORD_FILE" -dname CN=VerifyOnly -keyalg RSA -validity 2
+          fi
+          unset KEY_DATA PASSWORD
+          bash apps/android/bundle.sh
+          java -jar "$BUNDLETOOL" dump manifest --bundle=target/Hail.aab | grep -F "android:versionCode=\"$VERSION_CODE\""
+      - if: inputs.upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Hail-Softphone-${{ github.run_number }}
+          path: target/Hail.aab
+          if-no-files-found: error
+      - if: inputs.upload
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        id: google
+        with:
+          workload_identity_provider: projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/hail-github/providers/actions
+          service_account: hail-publisher@globalart-hail-6454828151.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - if: inputs.upload
+        name: Release to internal testing
+        env:
+          PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: python3 apps/android/publish.py
