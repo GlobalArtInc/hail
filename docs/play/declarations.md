@@ -14,19 +14,27 @@ Facts about the app that every answer relies on (all from `apps/android`):
 - Contacts and favourites are saved by the user in app-private `SharedPreferences` (`Main.java`, `save()`). `android:allowBackup="false"`.
 - Call history, account metadata and a redacted log are in `getNoBackupFilesDir()` (`Main.java` `start()`; `crates/hail-core/migrations/`).
 
-## 0. Before the first upload (findings that block or delay the release)
+## 0. State of the Console (2026-12-24)
 
-| Item | Finding | Evidence |
-|---|---|---|
-| Target API level | Google Play requires new apps and updates to target Android 16 (API 36) since 2026-08-31. The manifest says `targetSdkVersion` 35, and `bundle.sh`, `build.sh` and `google-play.yml` use platform and build-tools 35. Move to 36 before uploading, then test the Android 16 behaviour changes. No exemption for the internal track is documented, so plan as if it applies to every track. | `apps/android/AndroidManifest.xml`; `apps/android/build.sh`; support.google.com/googleplay/android-developer/answer/11926878 |
-| Privacy policy in the app | Play requires the policy link in the Console and also inside the app. `Main.java` has no such link. Add one, for example on the Accounts screen, before a release that is checked by policy review. Needs a code change by an executor. | `apps/android/Main.java` `accounts()` |
-| Interface language | The whole interface is Russian. The English listing says so. Reviewers who do not read Russian need the label map in section 2. | `apps/android/Main.java` |
-| 16 KB pages | The Rust library links with `max-page-size=16384` and `bundle.sh` uses `zipalign -P 16`. Confirm with the Console warning or an alignment check after the first build. | `apps/android/native.sh`, `apps/android/build.sh` |
-| First bundle | The Publishing API cannot create the first release of a new app. The first AAB must be uploaded by hand in the Console. With `upload=true` the workflow saves `target/Hail.aab` as an artifact before the Google auth step, so it can be downloaded and uploaded. | `.github/workflows/google-play.yml` |
-| Draft app and release status | `publish.py` sends status `completed`. Reports say a Draft app only accepts `draft` releases, so expect this to fail until the app has left Draft. The internal track may have to be addressed as `qa` instead of `internal`. | `apps/android/publish.py` |
-| Privacy policy before upload | Bundles that request `RECORD_AUDIO` have been reported rejected until a privacy policy URL is entered. Enter it first. | Section 1 |
-| Closed test before production | If the account was created after 2023-11-13, production needs a closed test with at least 12 testers opted in for 14 days. Internal testing does not count. Whether this account is affected is **OWNER ONLY** to check on the Console dashboard. | support.google.com/googleplay/android-developer/answer/14151465 |
-| Version name | `android:versionName` is `0.1.0-test` and `bundle.sh` does not change it, so testers see that. Acceptable for internal testing. | `apps/android/AndroidManifest.xml` |
+The first release (version 0.1.0, code 301) went to internal testing through the Publishing API, run by `.github/workflows/google-play.yml`. No bundle was uploaded by hand.
+
+| Item | State |
+|---|---|
+| Privacy policy | URL saved. The app links to it from the Accounts screen. |
+| Ads | Saved: no ads. |
+| Government apps | Saved: no. |
+| Financial features | Saved: none. |
+| Health apps | Saved: no health features. |
+| Category | Saved: App, Communication. |
+| Data safety | Saved as a draft with Option A (section 6). It can be completed only after target audience. |
+| Store listing (en-US) | Saved as a draft: name, both descriptions, icon, feature graphic. Phone screenshots are missing, so it cannot be submitted. The ru-RU texts are not entered. |
+| App access | Not filled. It needs the test SIP account (section 2) and blocks target audience. |
+| Target audience | Not filled, blocked by app access. |
+| Content rating | Not filled. It needs a contact e-mail and acceptance of the IARC terms by the publisher. |
+| Contact e-mail | Not filled. |
+| Review | Nothing has been sent for review. |
+
+If the account was created after 2023-11-13, production needs a closed test with at least 12 testers opted in for 14 days. Internal testing does not count. Source: support.google.com/googleplay/android-developer/answer/14151465
 
 ## 1. Privacy policy
 
@@ -107,8 +115,8 @@ Internal-testing-only apps are exempt from the form, but it is mandatory for clo
 |---|---|---|---|---|
 | Does your app collect or share any of the required user data types? | Yes | No | The app transmits user ID, dialled numbers and voice to the user's SIP server: `Main.java` `edit()`, `dial()`; `crates/hail-sip/src/engine.rs` | OWNER ONLY |
 | Is all of the user data collected by your app encrypted in transit? | No. The user can pick UDP or TCP and SRTP "off" (`Main.java` `edit()` spinners). The defaults are TLS and SRTP required. | Not asked | `Main.java` `edit()`, `select()` | OWNER ONLY |
-| Do you provide a way for users to request that their data be deleted? | Yes. The publisher holds none of it. The user deletes accounts and contacts in the app and removes the rest by clearing storage or uninstalling. Use the privacy policy URL as the link. | Not asked | `Main.java` (`manual_delete`, contact delete); `docs/PRIVACY.md` | OWNER ONLY |
-| Account creation methods | None. The app does not create accounts. It stores credentials of an account that already exists on the user's own server. | same | `Main.java` `edit()` | PROPOSED |
+| Do you provide a way for users to request that their data be deleted? | Optional question, left unanswered. The publisher holds none of the data: the user deletes accounts and contacts in the app and removes the rest by clearing storage or uninstalling. | Not asked | `Main.java` (`manual_delete`, contact delete); `docs/PRIVACY.md` | OWNER ONLY |
+| Account creation methods | None in the app. Users sign in with accounts made elsewhere, by a company or through a service subscription. | same | `Main.java` `edit()` | PROPOSED |
 | Independent security review | No | No | | PROPOSED |
 | Committed to the Play Families Policy | No | No | | PROPOSED |
 
@@ -118,15 +126,15 @@ Every category not listed here: answer No. Evidence for all of them is the permi
 
 | Category | Type | Collected | Shared | Processed ephemerally | Required or optional | Purpose | Evidence |
 |---|---|---|---|---|---|---|---|
-| Personal info | User IDs | Yes: SIP user name and authentication user name, sent to the SIP server to register | No | Yes | Required | App functionality | `Main.java` `edit()`; `docs/design/MANUAL-ACCOUNTS.md` |
-| Personal info | Phone number | Yes: numbers or addresses the user dials, caller identity on calls | No | Yes | Required | App functionality | `Main.java` `dial()`, `active()` |
+| Personal info | User IDs | Yes: SIP user name and authentication user name, sent to the SIP server to register | No | No | Required | App functionality | `Main.java` `edit()`; `docs/design/MANUAL-ACCOUNTS.md` |
+| Personal info | Phone number | Yes: numbers or addresses the user dials, caller identity on calls | No | No | Required | App functionality | `Main.java` `dial()`, `active()` |
 | Audio | Voice or sound recordings | Yes: microphone audio streamed to the call partner during a call. The app records nothing to storage. | No | Yes | Required | App functionality | `Main.java` `mic()`; `AndroidManifest.xml` `RECORD_AUDIO` |
 
 Notes on the rows:
 
 - The SIP password is a credential, not a listed data type. It is used for digest authentication and is not stored (memory only). Mention it in the policy, which `docs/PRIVACY.md` does. No row is needed. If the Console asks where credentials belong, put them under "Personal info, User IDs".
 - "Shared: No". The transfer goes to a destination that the user chose and typed, in order to perform the action the user asked for, and the publisher is not a party. Google's help text for "sharing" has an exception for user-initiated transfers. Confirm in the Console tooltip. If a reviewer disagrees, change to Yes for the three rows, which is the only edit needed. **OWNER ONLY.**
-- "Processed ephemerally: Yes". The app keeps no copy of voice, and does not store the SIP password. It does keep dialled numbers in the local history, but only on the device. **OWNER ONLY.**
+- "Processed ephemerally": Yes for voice only, which the app streams and never stores. No for user IDs and phone numbers, because a SIP server normally keeps call records.
 - Not collected, and why: Name and email (never requested). Address book (`READ_CONTACTS` absent; contacts exist only as entries the user typed in and are never transmitted). Location (no permission). Device or other IDs (none read). Diagnostics and crash logs (the core writes a redacted log file locally. The Android app has no export or upload function and no crash reporter). App interactions and search history (no analytics; contact search is local). Messages, photos, files, calendar, health, financial (no such feature).
 
 ### 6.3 Option B (not recommended)
