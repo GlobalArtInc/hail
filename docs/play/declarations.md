@@ -30,7 +30,7 @@ The first release (version 0.1.0, code 301) went to internal testing through the
 | Store listing (en-US) | Saved as a draft: name, both descriptions, icon, feature graphic. Phone screenshots are missing, so it cannot be submitted. The ru-RU texts are not entered. |
 | App access | Not filled. It needs the test SIP account (section 2) and blocks target audience. |
 | Target audience | Not filled, blocked by app access. |
-| Content rating | Not filled. Starting the questionnaire accepts the IARC terms, so the publisher has to approve it first. |
+| Content rating | Saved with the publisher's approval of the IARC terms: category Social or Communication, type Communication, every other answer No. Result: Everyone in North America and Brazil, parental guidance in Europe, 16+ in Germany, 12+ in Russia, South Korea and the rest of the world. |
 | Contact details | Saved and published: a contact e-mail, and the repository as the website. |
 | Review | Nothing has been sent for review. |
 
@@ -76,20 +76,18 @@ Test number: <test number>. Expected result: <what the reviewer hears>.
 
 ## 4. Content rating (IARC questionnaire)
 
-The Console asks for a contact e-mail and a category first.
+Answered on 2026-12-24. The Console asks for a contact e-mail, a category and acceptance of the IARC terms first.
 
-| Question | Proposed answer | Evidence | Mark |
-|---|---|---|---|
-| Category | "Utility, Productivity, Communication, or Other" (use the closest label if the wording differs) | `docs/play/listing.md` | PROPOSED |
-| Violence, blood, sexual content, nudity, profanity, crude humour, controlled substances, gambling, horror | No to all | The app has no content of its own: `Main.java` is a dial pad, contacts and call controls. | PROPOSED |
-| User-generated content | No. Users cannot post content that others browse. | `Main.java` | PROPOSED |
-| Can users interact or exchange information? | Yes, by voice calls to whatever number the user dials. No chat, no file or media exchange. Recommended to answer Yes, since the app is a calling tool. This usually adds the "Users Interact" notice and does not raise the age band. | `Main.java` `dial()`, `active()` | OWNER ONLY |
-| Shares the user's location | No | No location permission or code | PROPOSED |
-| Digital purchases | No | No billing library | PROPOSED |
-| Unrestricted web access or browser | No | No `WebView` or browser intent in `Main.java` | PROPOSED |
-| News or other categories | No | | PROPOSED |
-
-Expected result: the lowest age band (Everyone or its regional equivalent), possibly with the interaction notice. Verify in the Console result page. If the band is higher than expected, the questionnaire was answered differently from this table.
+| Question | Answer | Evidence |
+|---|---|---|
+| Category | Social or Communication | The store's own example for this category is Skype. |
+| Which describes the app best | Communication: talking to people the user already knows, one to one or in small groups | `Main.java` `dial()`, `active()` |
+| Shares the user's precise location with other users | No | No location permission or code |
+| Users can buy digital goods | No | No billing library |
+| Users or content can be blocked | No. Do not disturb rejects all calls, there is no per-user block. | `Main.java` |
+| Users or content can be reported | No | `Main.java` |
+| Chat moderation | No | The app has no chat |
+| Interactions can be limited to invited friends | No | Calls go to any number the SIP server accepts |
 
 ## 5. Target audience and content
 
