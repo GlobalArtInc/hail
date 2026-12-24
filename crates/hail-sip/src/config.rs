@@ -39,6 +39,8 @@ pub struct EngineConfig {
     pub command_queue: usize,
     pub audio: AudioConfig,
     pub data_dir: PathBuf,
+    #[cfg(target_os = "android")]
+    pub dns_servers: Vec<std::net::IpAddr>,
     pub instance_uuid: Option<Uuid>,
     pub transfer_request_timeout: Duration,
     pub transfer_outcome_timeout: Duration,
@@ -64,6 +66,8 @@ impl Default for EngineConfig {
             command_queue: EngineConfig::DEFAULT_COMMAND_QUEUE,
             audio: AudioConfig::Platform,
             data_dir: PathBuf::new(),
+            #[cfg(target_os = "android")]
+            dns_servers: Vec::new(),
             instance_uuid: None,
             transfer_request_timeout: EngineConfig::DEFAULT_TRANSFER_REQUEST_TIMEOUT,
             transfer_outcome_timeout: EngineConfig::DEFAULT_TRANSFER_OUTCOME_TIMEOUT,
@@ -312,6 +316,15 @@ pub(crate) fn prepare_engine(config: &EngineConfig) -> Result<PreparedEngine, En
         TlsPolicy::AllowInsecureTls => None,
     };
     let conf = render_engine_conf(config.tls_policy, &config.audio)?;
+    #[cfg(target_os = "android")]
+    let conf = {
+        let mut rendered = conf;
+        for ip in config.dns_servers.iter().take(4) {
+            let server = std::net::SocketAddr::new(*ip, 53);
+            writeln!(rendered, "dns_server\t{server}").map_err(|_| EngineError::Internal)?;
+        }
+        rendered
+    };
     let audio = PreparedAudio::new(&config.audio)?;
     let user_agent = CString::new(user_agent.as_str())
         .map_err(|_| EngineError::InvalidConfig("user_agent contains NUL"))?;
@@ -448,7 +461,12 @@ fn platform_audio() -> Result<(String, String), EngineError> {
     ))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "android")]
+fn platform_audio() -> Result<(String, String), EngineError> {
+    Ok(("aaudio,default".to_owned(), "aaudio,default".to_owned()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 fn platform_audio() -> Result<(String, String), EngineError> {
     Err(EngineError::Unsupported(
         "no platform audio driver is built for this OS; use file audio",
