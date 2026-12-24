@@ -1,0 +1,119 @@
+name: Android Screenshots
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    name: screenshots
+    if: github.repository == 'GlobalArtInc/hail'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure Android and Rust
+        run: |
+          set -eu
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+          rustup target add aarch64-linux-android
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724"
+            echo "ANDROID_USER_HOME=$RUNNER_TEMP/android"
+            echo "JAVA_HOME=$JAVA_HOME_21_X64"
+          } >> "$GITHUB_ENV"
+      - name: Build the app
+        run: bash apps/android/build.sh
+      - name: Enable KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install the emulator and the system image
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" "emulator" "system-images;android-30;google_apis;x86_64"
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/avd" >> "$GITHUB_ENV"
+          {
+            echo "$ANDROID_HOME/platform-tools"
+            echo "$ANDROID_HOME/emulator"
+          } >> "$GITHUB_PATH"
+          df -h /
+      - name: Create the virtual device
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name hail --package "system-images;android-30;google_apis;x86_64" --device pixel <<< no
+          config="$ANDROID_AVD_HOME/hail.avd/config.ini"
+          sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path|dynamic)|hw\.keyboard|hw\.ramSize|hw\.cpu\.ncore|disk\.dataPartition\.size)=/d' "$config"
+          printf '%s\n' hw.lcd.width=1080 hw.lcd.height=1920 hw.lcd.density=420 hw.keyboard=yes hw.ramSize=3072 hw.cpu.ncore=4 disk.dataPartition.size=4096M >> "$config"
+          grep -E '^(hw\.lcd|hw\.keyboard|image\.sysdir|hw\.ramSize)' "$config"
+      - name: Install Asterisk
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y asterisk
+          asterisk -V
+      - name: Start the emulator
+        run: |
+          set -euo pipefail
+          setsid nohup "$ANDROID_HOME/emulator/emulator" -avd hail -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 < /dev/null &
+          sleep 5
+          pgrep -f 'emulator.* -avd hail' > /dev/null || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Wait for the emulator to boot
+        run: |
+          set -euo pipefail
+          adb start-server
+          deadline=$((SECONDS + 900))
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if (( SECONDS > deadline )); then
+              echo "::error::The emulator did not finish booting in 900 seconds"
+              tail -n 100 "$RUNNER_TEMP/emulator.log"
+              adb devices
+              exit 1
+            fi
+            if ! pgrep -f 'emulator.* -avd hail' > /dev/null; then
+              echo "::error::The emulator process died"
+              tail -n 100 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Booted after $SECONDS seconds"
+          adb shell getprop ro.product.cpu.abilist
+      - name: Capture screenshots
+        run: python3 scripts/android-screenshots.py --apk target/Hail-test.apk --out "$RUNNER_TEMP/screenshots" --debug "$RUNNER_TEMP/debug"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Collect debug files
+        if: failure()
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/debug"
+          if [ -f "$RUNNER_TEMP/emulator.log" ]; then
+            cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/debug/emulator.log"
+          fi
+          if [ -d /var/log/asterisk ]; then
+            sudo cp -r /var/log/asterisk "$RUNNER_TEMP/debug/asterisk-log"
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/debug"
+          fi
+          if [ -d "$RUNNER_TEMP/screenshots" ]; then
+            cp -r "$RUNNER_TEMP/screenshots" "$RUNNER_TEMP/debug/screenshots"
+          fi
+          ls -lR "$RUNNER_TEMP/debug"
+      - name: Upload debug files
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-screenshots-debug
+          path: ${{ runner.temp }}/debug
+          retention-days: 7
+          if-no-files-found: ignore
