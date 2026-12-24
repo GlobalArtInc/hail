@@ -55,7 +55,7 @@ PRIVACY
 GOOD TO KNOW
 - This is an early release. The interface is currently in Russian only.
 - You need an existing SIP account: server address, number and password from your administrator or provider.
-- There is no ringtone, vibration, push notification or background service yet: an incoming call is only shown on screen while Hail is open. Keep the app on screen when you expect a call, and during a call.
+- There is no push notification or background service yet: an incoming call rings and vibrates, following your ringer mode, only while Hail is open. A second call during a conversation is signalled by a call waiting tone. Keep the app on screen when you expect a call, and during a call.
 - Passwords are not saved, so enter the password again in the account settings after the app restarts.
 - The Android app has no sign-in to a Hail server yet. Accounts are entered by hand.
 - Requires a 64-bit ARM device with Android 10 or newer.
@@ -107,7 +107,7 @@ Hail Softphone: открытый софтфон для SIP-аккаунта, к�
 ВАЖНО ЗНАТЬ
 - Это ранняя версия.
 - Нужен готовый SIP-аккаунт: адрес сервера, номер и пароль выдаёт администратор или провайдер.
-- Пока нет ни звукового сигнала, ни вибрации, ни push-уведомлений, ни фоновой службы: входящий вызов только показывается на экране, пока Hail открыт. Держите приложение на экране, если ждёте звонок, и во время разговора.
+- Пока нет push-уведомлений и фоновой службы: входящий вызов звонит и вибрирует, с учётом режима звонка телефона, только пока Hail открыт. О втором вызове во время разговора сообщает сигнал ожидания. Держите приложение на экране, если ждёте звонок, и во время разговора.
 - Пароль не сохраняется: после перезапуска приложения введите его снова в настройках аккаунта.
 - Входа через сервер Hail в Android-версии пока нет, аккаунты вводятся вручную.
 - Нужно 64-разрядное ARM-устройство с Android 10 или новее.

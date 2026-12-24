@@ -4,7 +4,7 @@ Build on macOS with JDK 21, CMake, Perl, Rust with aarch64-linux-android install
 
 Install with `adb install -r target/Hail-test.apk` on ARM64 Android 10 or newer. Tap the line selector to add a manual SIP account. Use TLS and SRTP where available. For UDP or TCP set SRTP to off. Grant microphone access when calling. Tap the number for keyboard input. Hold C to clear.
 
-This prototype uses foreground calling, local contacts and the first history page. No push, system call integration or managed sign-in. Passwords are in memory only. Re-enter the password in account settings after restarting the process. The SIP resolver reads network DNS servers at startup, skipping private DNS. Hostname registration may fail with private DNS or after network changes.
+This prototype uses foreground calling, local contacts and the first history page. No push, system call integration or managed sign-in. Passwords are in memory only. Re-enter the password in account settings after restarting the process. SIP DNS queries go through a loopback forwarder to the system resolver, so Private DNS and network changes apply. An incoming call rings and vibrates while the app is open.
 
 Tested on the Android 15 ARM64 emulator with a loopback SIP test endpoint using UDP and PCMU. Registration, outgoing call setup, AAudio startup, hangup, history, DND and local favorites were exercised. No physical audio, external PBX, TLS interoperability or incoming call test.
 

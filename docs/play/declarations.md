@@ -7,9 +7,9 @@ Package `dev.globalart.hail`. Proposed answers for every item under App content,
 
 Facts about the app that every answer relies on (all from `apps/android`):
 
-- Permissions in `AndroidManifest.xml`: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`. Nothing else. No ad permission, no `AD_ID`, no foreground service, no contacts, location, storage or camera permission.
+- Permissions in `AndroidManifest.xml`: `INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `VIBRATE`. Nothing else. No ad permission, no `AD_ID`, no foreground service, no contacts, location, storage or camera permission.
 - No third-party SDK: `build.sh` compiles `Main.java` with `javac` against `android.jar` and links one Rust library (`hail_ffi`). There is no Gradle dependency list.
-- The app connects only to the SIP server the user types in (and to DNS). It has no sign-in to a Hail server: `Main.java` sends `signin_skip` as soon as the core reports "no session".
+- The app connects only to the SIP server the user types in (server names are resolved by the system resolver). It has no sign-in to a Hail server: `Main.java` sends `signin_skip` as soon as the core reports "no session".
 - Accounts are manual (`manual_create` in `Main.java`). SIP passwords live in memory only: on Android the core's secret store resolves to the ephemeral backend (`crates/hail-core/src/secrets/open.rs`, no store for `target_os = "android"`), and `apps/android/README.md` says so.
 - Contacts and favourites are saved by the user in app-private `SharedPreferences` (`Main.java`, `save()`). `android:allowBackup="false"`.
 - Call history, account metadata and a redacted log are in `getNoBackupFilesDir()` (`Main.java` `start()`; `crates/hail-core/migrations/`).
