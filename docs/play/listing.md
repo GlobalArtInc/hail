@@ -128,7 +128,7 @@ Hail распространяется по лицензии MIT. Исходны�
 |---|---|---|
 | App icon 512x512, 32-bit PNG | docs/play/graphics/icon-512.png | Done. Made from the iOS 1024 px icon, which is the same artwork as the in-app icon (white "h" on #4844c9). |
 | Feature graphic 1024x500, no alpha | docs/play/graphics/feature-1024x500.png | Done. Icon, "Hail Softphone", "Open-source SIP softphone". |
-| Phone screenshots, at least 2, up to 8 (PNG or JPEG, 320-3840 px per side, aspect ratio 9:16 or 16:9, 8 MB at most) | none | Missing. Not produced here: there is no Android SDK or device on this machine. Suggested set: dial pad, active call, recent calls, account form, contacts. For recommendation surfaces use at least 4 at 1080x1920. Capture them from the emulator or a device, with a test account and no real numbers, and pad taller phone captures to 9:16. |
+| Phone screenshots, at least 2, up to 8 (PNG or JPEG, 320-3840 px per side, aspect ratio 9:16 or 16:9, 8 MB at most) | docs/play/graphics/phone/ | Done. Six 1080x1920 captures of the running app, made by the Android Screenshots workflow (scripts/android-screenshots.py) in an emulator against a throwaway Asterisk. Run the workflow again after the interface changes. |
 | Tablet screenshots | none | Optional. |
 
 ## Open points for the owner
